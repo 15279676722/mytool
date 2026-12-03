@@ -5223,9 +5223,10 @@
     });
     function options(list, selected) {
       return list.map(function(attr) {
+        var unit = Number(attr.cfg.type) === 2 ? "百分比" : "固定值";
         return "<option value='" + attr.type + "'" +
           (Number(selected) === attr.type ? " selected" : "") + ">" +
-          attr.name + "</option>";
+          attr.name + "（" + unit + "）</option>";
       }).join("");
     }
     var box = document.createElement("div");
@@ -5263,8 +5264,10 @@
           return "<option value='" + n + "'" + (Number(saved.keepCount) === n ? " selected" : "") + ">" + n + " 条</option>";
         }).join("") + "</select>" +
         "<span>主词最低值</span><select id='ec_minmain' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
-        [9.5,9.6,9.7,9.8,9.9].map(function(n) {
-          return "<option value='" + n + "'" + (Number(saved.minMain) === n ? " selected" : "") + ">" + n.toFixed(1) + "%（须大于）</option>";
+        [9.5,9.6,9.7,9.8,9.9,9.99].map(function(n) {
+          return "<option value='" + n + "'" + (Number(saved.minMain) === n ? " selected" : "") + ">" +
+            n.toFixed(n === 9.99 ? 2 : 1) + "%（" +
+            "大于等于）</option>";
         }).join("") + "</select>" +
       "</div>" +
       "<div id='ec_current' style='margin:9px 0;padding:8px;border:1px solid #354231;border-radius:8px;background:#131d16'></div>" +
@@ -5350,7 +5353,7 @@
       }).length;
       var mainOk = !!main &&
         Number(main.type) === condition.mainType &&
-        Number(main.value) > condition.minMainRaw;
+        Number(main.value) >= condition.minMainRaw;
       return {
         main: main,
         matchCount: matchCount,
