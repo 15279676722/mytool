@@ -5577,12 +5577,35 @@
       return item && item.name ? textOf(item.name) : ("神器 #" + artifact.uid);
     }
     function artifactSkillNames(artifact) {
+      return artifactSkillRows(artifact).map(function(skill) {
+        return skill.name + "（数值" + skill.value + "）";
+      });
+    }
+    function artifactSkillRows(artifact) {
       return (artifact.skills || []).map(function(skill) {
         var config = G.Config.KnightsArtifactSkill &&
           G.Config.KnightsArtifactSkill[skill.id];
         var name = config && config.name ? textOf(config.name) : ("词条" + skill.id);
-        return name + "（数值" + (Number(skill.value) || 0) + "）";
+        return {
+          name: name,
+          value: Number(skill.value) || 0
+        };
       });
+    }
+    function artifactSkillHtml(artifact) {
+      var rows = artifactSkillRows(artifact);
+      if (!rows.length) {
+        return "<div style='min-height:20px;color:#7f8b91'>无词条</div>";
+      }
+      return rows.map(function(skill, index) {
+        return "<div class='ac-skill-row' style='display:grid;grid-template-columns:minmax(0,1fr) auto;" +
+          "gap:5px;align-items:start;min-height:20px;padding:2px 0;color:#e3c4df;" +
+          "white-space:normal;overflow-wrap:anywhere'>" +
+          "<span class='ac-skill-name' style='min-width:0'>" + (index + 1) + ". " +
+          skill.name + "</span>" +
+          "<b class='ac-skill-value' style='color:#ffcfde;white-space:nowrap'>" +
+          skill.value + "</b></div>";
+      }).join("");
     }
     function artifactBaseAttrs(artifact) {
       var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
@@ -5605,10 +5628,9 @@
       var otherRows = (artifact.attrs || []).filter(function(attr) {
         return Number(attr.type) !== type;
       });
-      var skills = artifactSkillNames(artifact);
       return "<div style='min-width:0;flex:1 1 160px;padding:7px;border:2px solid #8b7448;" +
         "border-radius:8px;background:linear-gradient(180deg,#2d3442,#171c25);" +
-        "box-shadow:inset 0 1px 0 #ffffff1a'>" +
+        "box-shadow:inset 0 1px 0 #ffffff1a;box-sizing:border-box;overflow:visible'>" +
         "<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'>" +
           "<b style='color:#ffd77d'>" + label + "</b>" +
           "<span style='color:#c9bda0;font-size:10px'>#" + artifact.uid + "</span>" +
@@ -5618,8 +5640,8 @@
         "<div style='color:#8fc6ff;font-size:10px'>" + QUALITY[quality] +
           "品质 · Lv." + (config.lv || 1) + "</div>" +
         "<div style='margin:5px 0;padding:4px 6px;border:1px solid #87653f;" +
-        "border-radius:5px;background:#5a351f;color:#ffe6a8;white-space:nowrap;" +
-        "overflow:hidden;text-overflow:ellipsis'>" +
+        "border-radius:5px;background:#5a351f;color:#ffe6a8;white-space:normal;" +
+        "overflow-wrap:anywhere'>" +
           einherjarAttrName(type) + "总和 " + score.value +
           "（" + score.count + "条） · <span style='color:#fff'>" +
           (targetRows.length
@@ -5627,21 +5649,22 @@
             :
             "无该属性") +
         "</span></div>" +
-        "<div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:nowrap;" +
-        "overflow:hidden;text-overflow:ellipsis'>" +
+        "<div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:normal;" +
+        "overflow-wrap:anywhere'>" +
           "基础：" + artifactBaseAttrs(artifact).map(attrLabel).join(" · ") +
-        "</div><div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:nowrap;" +
-        "overflow:hidden;text-overflow:ellipsis'>特殊：" +
+        "</div><div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:normal;" +
+        "overflow-wrap:anywhere'>特殊：" +
           (otherRows.length ? otherRows.map(attrLabel).join(" · ") : "无") +
-        "</div><div style='color:#d9a7d2;font-size:10px;line-height:1.5;white-space:nowrap;" +
-        "overflow:hidden;text-overflow:ellipsis'>词条：" +
-          (skills.length ? skills.join(" · ") : "无") +
+        "</div><div style='color:#d9a7d2;font-size:10px;line-height:1.5;margin-top:3px'>" +
+          "<b>词条</b>" + artifactSkillHtml(artifact) +
         "</div></div>";
     }
     function artifactSummaryHtml(artifact) {
       var type = currentType();
       var score = targetScore(artifact, type);
-      var skills = artifactSkillNames(artifact);
+      var skills = artifactSkillRows(artifact).map(function(skill, index) {
+        return (index + 1) + "." + skill.name + "(" + skill.value + ")";
+      });
       return "<div style='padding:6px;margin:4px 0;border:1px solid #3c4b55;" +
         "border-radius:7px;background:#1a232b'>" +
         "<div style='display:flex;justify-content:space-between;gap:8px'>" +
@@ -5703,10 +5726,13 @@
     var box = document.createElement("div");
     box.id = "yd_artifact_compose_panel";
     box.style.cssText = einherjarPanelStyle();
-    box.style.height = "min(760px,92vh)";
+    box.style.width = "min(860px,calc(100vw - 16px))";
+    box.style.height = "auto";
+    box.style.maxHeight = "calc(100vh - 16px)";
     box.style.display = "flex";
     box.style.flexDirection = "column";
-    box.style.overflow = "hidden";
+    box.style.overflowY = "auto";
+    box.style.overflowX = "hidden";
     box.innerHTML =
       "<div id='ac_drag' style='display:flex;justify-content:space-between;align-items:center;" +
       "cursor:move;user-select:none'>" +
@@ -5752,9 +5778,10 @@
       "</div>" +
       "<div id='ac_preview' style='margin:8px 0;padding:8px;border:1px solid #7f6b45;" +
       "border-radius:8px;background:linear-gradient(180deg,#232936,#161b23);" +
-      "min-height:250px;max-height:330px;overflow:auto'></div>" +
+      "flex:0 0 auto;overflow:visible'></div>" +
       "<div id='ac_summary' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
-      "border-radius:8px;background:#131d16;flex:1;min-height:0;overflow:auto'></div>" +
+      "border-radius:8px;background:#131d16;flex:0 1 170px;min-height:74px;" +
+      "overflow:auto'></div>" +
       "<div id='ac_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
       "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
       "<div style='display:flex;gap:8px'>" +
@@ -5821,6 +5848,9 @@
       var left = previewState.left;
       var right = previewState.right;
       var candidates = previewState.candidates.slice(0, 3);
+      var chosenCandidate = previewState.candidates.find(function(candidate) {
+        return Number(candidate.uid) === previewState.chosenUid;
+      });
       var emptyCard = "<div style='min-height:112px;display:flex;align-items:center;" +
         "justify-content:center;border:1px dashed #52606d;border-radius:8px;" +
         "color:#75818a;background:#151b22'>待选择</div>";
@@ -5828,15 +5858,16 @@
       for (var i = 0; i < 3; i++) {
         var candidate = candidates[i];
         if (!candidate) {
-          resultHtml += "<div style='min-height:72px;display:flex;align-items:center;" +
+          resultHtml += "<div style='min-height:166px;display:flex;align-items:center;" +
             "justify-content:center;border:1px dashed #4d5862;border-radius:7px;" +
-            "color:#6f7980;background:#151a20'>结果 " + (i + 1) + "</div>";
+            "color:#6f7980;background:#151a20'>结果 " + (i + 1) + " · 待生成</div>";
           continue;
         }
         var chosen = Number(candidate.uid) === previewState.chosenUid;
         var config = G.Config.KnightsArtifactConfig[candidate.id] || {};
         var score = targetScore(candidate, currentType());
-        resultHtml += "<div style='min-height:72px;padding:6px;border:2px solid " +
+        resultHtml += "<div style='min-width:0;min-height:166px;padding:6px;" +
+          "box-sizing:border-box;overflow:visible;border:2px solid " +
           (chosen ? "#77df9a" : "#4f6074") + ";border-radius:7px;background:" +
           (chosen ? "#1e3b2b" : "#1a2029") + "'>" +
           "<div style='display:flex;justify-content:space-between;color:" +
@@ -5845,8 +5876,14 @@
           "<div style='color:#f1e6d1;margin-top:3px'>" + artifactName(candidate) + "</div>" +
           "<div style='color:#ffbd7c;font-size:10px'>" +
           einherjarAttrName(currentType()) + "总和" + score.value +
-          "（" + score.count + "条） · " + QUALITY[config.quality] + "</div></div>";
+          "（" + score.count + "条） · " + QUALITY[config.quality] + "</div>" +
+          "<div style='margin-top:4px;padding-top:3px;border-top:1px solid #3e4a59;" +
+          "color:#e3c4df;font-size:10px'>" + artifactSkillHtml(candidate) + "</div></div>";
       }
+      var keepText = chosenCandidate
+        ? "保留结果：结果 " + (previewState.candidates.indexOf(chosenCandidate) + 1) +
+          " · " + artifactName(chosenCandidate) + " · #" + chosenCandidate.uid
+        : "保留结果：待生成";
       previewBox.innerHTML =
         "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch'>" +
           "<div style='min-width:0'>" + (left
@@ -5854,8 +5891,13 @@
           "<div style='min-width:0'>" + (right
             ? artifactCardHtml(right, "右 · 副神器") : emptyCard) + "</div>" +
         "</div>" +
-        "<div style='margin-top:8px;color:#9fb0bb;font-size:10px;font-weight:bold'>" +
-        "本次合成结果</div>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;" +
+        "margin-top:8px;color:#9fb0bb;font-size:10px'>" +
+          "<span style='font-weight:bold'>本次合成结果（3个候选）</span>" +
+          "<b style='min-width:0;text-align:right;color:" +
+          (chosenCandidate ? "#a8f4bd" : "#7f8b91") + ";overflow-wrap:anywhere'>" +
+          keepText + "</b>" +
+        "</div>" +
         "<div id='ac_results' style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
         "gap:7px;margin-top:5px'>" + resultHtml + "</div>";
     }
