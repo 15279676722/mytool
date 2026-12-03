@@ -5714,7 +5714,7 @@
         "<button type='button' id='ac_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
-        "未指定时只做传说/完美升阶，保留合成出的超凡并继续处理剩余完美；指定后才重洗超凡特殊属性。" +
+        "未指定时只做传说/完美升阶；指定主神器后，即使没有新超凡，也会继续用它处理库存中的其他超凡。" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;padding:9px;" +
       "border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
@@ -5752,7 +5752,7 @@
       "</div>" +
       "<div id='ac_preview' style='margin:8px 0;padding:8px;border:1px solid #7f6b45;" +
       "border-radius:8px;background:linear-gradient(180deg,#232936,#161b23);" +
-      "min-height:112px;max-height:210px;overflow:auto'></div>" +
+      "min-height:250px;max-height:330px;overflow:auto'></div>" +
       "<div id='ac_summary' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
       "border-radius:8px;background:#131d16;flex:1;min-height:0;overflow:auto'></div>" +
       "<div id='ac_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
@@ -5774,7 +5774,12 @@
     var status = box.querySelector("#ac_st");
     var running = false;
     var runToken = 0;
-    var previewItems = [];
+    var previewState = {
+      left: null,
+      right: null,
+      candidates: [],
+      chosenUid: 0
+    };
     function currentType() {
       return Number(attrSelect.value);
     }
@@ -5803,27 +5808,56 @@
         check();
       });
     }
-    function setPreview(items) {
-      previewItems = items || [];
+    function setPreview(left, right, candidates, chosen) {
+      previewState = {
+        left: left || null,
+        right: right || null,
+        candidates: candidates || [],
+        chosenUid: chosen ? Number(chosen.uid) : 0
+      };
       renderPreview();
     }
     function renderPreview() {
-      var items = previewItems;
-      if (!items.length) {
-        var selected = (model.getAllArtifact(false) || []).find(function(artifact) {
-          return Number(artifact.uid) === Number(superMainSelect.value);
-        });
-        if (selected) items = [{ label: "预设超凡主神器", artifact: selected }];
+      var left = previewState.left;
+      var right = previewState.right;
+      var candidates = previewState.candidates.slice(0, 3);
+      var emptyCard = "<div style='min-height:112px;display:flex;align-items:center;" +
+        "justify-content:center;border:1px dashed #52606d;border-radius:8px;" +
+        "color:#75818a;background:#151b22'>待选择</div>";
+      var resultHtml = "";
+      for (var i = 0; i < 3; i++) {
+        var candidate = candidates[i];
+        if (!candidate) {
+          resultHtml += "<div style='min-height:72px;display:flex;align-items:center;" +
+            "justify-content:center;border:1px dashed #4d5862;border-radius:7px;" +
+            "color:#6f7980;background:#151a20'>结果 " + (i + 1) + "</div>";
+          continue;
+        }
+        var chosen = Number(candidate.uid) === previewState.chosenUid;
+        var config = G.Config.KnightsArtifactConfig[candidate.id] || {};
+        var score = targetScore(candidate, currentType());
+        resultHtml += "<div style='min-height:72px;padding:6px;border:2px solid " +
+          (chosen ? "#77df9a" : "#4f6074") + ";border-radius:7px;background:" +
+          (chosen ? "#1e3b2b" : "#1a2029") + "'>" +
+          "<div style='display:flex;justify-content:space-between;color:" +
+          (chosen ? "#a8f4bd" : "#d8cbb4") + "'><b>结果 " + (i + 1) +
+          (chosen ? " · 保留" : "") + "</b><span>#" + candidate.uid + "</span></div>" +
+          "<div style='color:#f1e6d1;margin-top:3px'>" + artifactName(candidate) + "</div>" +
+          "<div style='color:#ffbd7c;font-size:10px'>" +
+          einherjarAttrName(currentType()) + "总和" + score.value +
+          "（" + score.count + "条） · " + QUALITY[config.quality] + "</div></div>";
       }
-      previewBox.innerHTML = items.length
-        ? "<div style='display:grid;grid-template-columns:" +
-          (items.length >= 2 ? "1fr 1fr" : "1fr") + ";gap:8px;align-items:stretch'>" +
-          items.map(function(item, index) {
-            return "<div style='" + (index === 2 ? "grid-column:1 / -1;" : "") +
-              "min-width:0'>" + artifactCardHtml(item.artifact, item.label) + "</div>";
-          }).join("") + "</div>"
-        : "<div style='color:#8fa99a;text-align:center;padding:24px 6px'>" +
-          "左 / 右神器预览</div>";
+      previewBox.innerHTML =
+        "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch'>" +
+          "<div style='min-width:0'>" + (left
+            ? artifactCardHtml(left, "左 · 主神器") : emptyCard) + "</div>" +
+          "<div style='min-width:0'>" + (right
+            ? artifactCardHtml(right, "右 · 副神器") : emptyCard) + "</div>" +
+        "</div>" +
+        "<div style='margin-top:8px;color:#9fb0bb;font-size:10px;font-weight:bold'>" +
+        "本次合成结果</div>" +
+        "<div id='ac_results' style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+        "gap:7px;margin-top:5px'>" + resultHtml + "</div>";
     }
     function refreshSuperOptions(forceUid) {
       var selectedUid = Number(forceUid || superMainSelect.value) || 0;
@@ -6008,17 +6042,12 @@
         }
         if (!right) {
           status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
-          setPreview([
-            { label: "当前超凡主神器", artifact: fixedMain }
-          ]);
+          setPreview(fixedMain, null, [], null);
           uiLog(status.textContent, "success");
           return true;
         }
         var previousMain = fixedMain;
-        setPreview([
-          { label: "左 · 超凡主神器", artifact: fixedMain },
-          { label: "右 · 超凡副神器", artifact: right }
-        ]);
+        setPreview(fixedMain, right, [], null);
         status.textContent = "重洗超凡特殊属性：主 #" + fixedMain.uid +
           " / 副 #" + right.uid;
         var superResult = await composeOnce(
@@ -6035,11 +6064,12 @@
           return false;
         }
         fixedMain = superResult.chosen;
-        setPreview([
-          { label: "左", artifact: previousMain },
-          { label: "右", artifact: right },
-          { label: "本次保留", artifact: fixedMain }
-        ]);
+        setPreview(
+          previousMain,
+          right,
+          superResult.candidates,
+          fixedMain
+        );
         refreshSuperOptions(fixedMain.uid);
         addUiMetric(
           "artifactCompose",
@@ -6083,9 +6113,7 @@
           setComposeActive(false);
           return;
         }
-        setPreview([
-          { label: "预设超凡主神器", artifact: selectedSuperMain }
-        ]);
+        setPreview(selectedSuperMain, null, [], null);
       }
 
       for (var quality = 6; quality <= 7 && !composeCancelled() && token === runToken; quality++) {
@@ -6099,10 +6127,7 @@
           var sub = list.slice(1).sort(function(a, b) {
             return scoreCompareForRight(a, b, attrType);
           })[0];
-          setPreview([
-            { label: "左 · 主神器", artifact: main },
-            { label: "右 · 副神器", artifact: sub }
-          ]);
+          setPreview(main, sub, [], null);
           status.textContent = "合成 " + QUALITY[quality] + "：左 #" +
             main.uid + "（总和" + targetScore(main, attrType).value + "） / 右 #" +
             sub.uid + "（总和" + targetScore(sub, attrType).value + "）";
@@ -6126,19 +6151,11 @@
           addUiMetric("artifactCompose", 1,
             "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
             "success");
-          setPreview([
-            { label: "左", artifact: main },
-            { label: "右", artifact: sub },
-            { label: "本次保留", artifact: result.chosen }
-          ]);
+          setPreview(main, sub, result.candidates, result.chosen);
           renderSummary();
           var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
           if (chosenConfig && Number(chosenConfig.quality) === 8) {
-            setPreview([
-              { label: "左", artifact: main },
-              { label: "右", artifact: sub },
-              { label: "新超凡", artifact: result.chosen }
-            ]);
+            setPreview(main, sub, result.candidates, result.chosen);
             if (selectedSuperMain) {
               status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
               uiLog(status.textContent, "success");
@@ -6161,6 +6178,22 @@
           await waitComposeDelay(composeDelayMs());
         }
       }
+      if (!composeCancelled() && selectedSuperMain) {
+        status.textContent = "继续使用预设超凡主神器处理其他未锁定超凡神器";
+        uiLog(status.textContent, "info");
+        refreshSuperOptions(selectedSuperMain.uid);
+        await runSuperStage(
+          selectedSuperMain,
+          attrType,
+          useChaos,
+          useStone,
+          null
+        );
+        running = false;
+        setComposeActive(false);
+        renderSummary();
+        return;
+      }
       if (composeCancelled()) {
         running = false;
         setComposeActive(false);
@@ -6181,7 +6214,7 @@
       renderPreview();
     });
     superMainSelect.addEventListener("change", function() {
-      setPreview([]);
+      setPreview(null, null, [], null);
       renderSummary();
     });
     box.querySelector("#ac_start").onclick = start;
