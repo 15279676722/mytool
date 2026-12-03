@@ -5,6 +5,7 @@
   var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
   var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 120;
+  var UI_LOG_RECORD_LIMIT = 5000;
   var UI_RECORD_LIMIT = 20000;
   var UI_LOGS = [];
   var UI_LOG_RECORDS = [];
@@ -25,6 +26,8 @@
     rateLimit: true,
     error: true
   };
+  var uiLogRenderPending = false;
+  var uiStatsRenderPending = false;
   try {
     var savedLogFilters = JSON.parse(
       window.localStorage.getItem(UI_LOG_FILTER_KEY) || "{}"
@@ -75,9 +78,27 @@
     return minutes ? minutes + "分" + seconds + "秒" : seconds + "秒";
   }
 
-  function pushBounded(list, item) {
+  function pushBounded(list, item, limit) {
     list.push(item);
-    if (list.length > UI_RECORD_LIMIT) list.shift();
+    if (list.length > (limit || UI_RECORD_LIMIT)) list.shift();
+  }
+
+  function scheduleUiLogRender() {
+    if (uiLogRenderPending) return;
+    uiLogRenderPending = true;
+    setTimeout(function() {
+      uiLogRenderPending = false;
+      renderUiLog();
+    }, 40);
+  }
+
+  function scheduleUiStatsRender() {
+    if (uiStatsRenderPending) return;
+    uiStatsRenderPending = true;
+    setTimeout(function() {
+      uiStatsRenderPending = false;
+      renderUiStats();
+    }, 120);
   }
 
   function escapeHtml(value) {
@@ -145,9 +166,14 @@
     }
     UI_LOGS.push(entry);
     if (UI_LOGS.length > UI_LOG_LIMIT) UI_LOGS.shift();
-    pushBounded(UI_LOG_RECORDS, entry);
-    renderUiLog();
-    renderUiStats();
+    pushBounded(UI_LOG_RECORDS, {
+      time: entry.time,
+      message: entry.message,
+      level: entry.level,
+      type: entry.type
+    }, UI_LOG_RECORD_LIMIT);
+    scheduleUiLogRender();
+    scheduleUiStatsRender();
   }
 
   function uiLog(message, level, type) {
@@ -179,6 +205,7 @@
       error: "报错"
     };
     logBox.innerHTML = "";
+    var fragment = document.createDocumentFragment();
     UI_LOGS.filter(function (entry) {
       return UI_LOG_FILTERS[entry.type] !== false;
     }).forEach(function (entry) {
@@ -217,8 +244,9 @@
       row.appendChild(time);
       row.appendChild(type);
       row.appendChild(message);
-      logBox.appendChild(row);
+      fragment.appendChild(row);
     });
+    logBox.appendChild(fragment);
     logBox.scrollTop = logBox.scrollHeight;
   }
 
@@ -294,7 +322,7 @@
           : "normal"
       );
     }
-    renderUiStats();
+    scheduleUiStatsRender();
   }
 
   function resetUiSession() {
@@ -5949,6 +5977,7 @@
     var status = box.querySelector("#ac_st");
     var running = false;
     var runToken = 0;
+    var summaryRenderPending = false;
     var previewState = {
       left: null,
       right: null,
@@ -6251,6 +6280,14 @@
       summaryBox.innerHTML = html +
         "<div style='margin-top:7px;color:#8fa99a'>已锁定并排除：" + locked + " 把</div>";
     }
+    function scheduleSummaryRender() {
+      if (summaryRenderPending) return;
+      summaryRenderPending = true;
+      setTimeout(function() {
+        summaryRenderPending = false;
+        renderSummary();
+      }, 250);
+    }
     function itemCount(id) {
       try {
         return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
@@ -6509,7 +6546,7 @@
           "超凡特殊属性重洗：保留 #" + fixedMain.uid,
           "success"
         );
-        renderSummary();
+        scheduleSummaryRender();
         await waitComposeDelay(composeDelayMs());
       }
       return false;
@@ -6636,7 +6673,7 @@
           result.chosen,
           result.chosenIndex
         );
-        renderSummary();
+        scheduleSummaryRender();
         var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
         if (chosenConfig && Number(chosenConfig.quality) === 8) {
           setPreview(
