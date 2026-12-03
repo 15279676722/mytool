@@ -5816,8 +5816,11 @@
         if (selected) items = [{ label: "预设超凡主神器", artifact: selected }];
       }
       previewBox.innerHTML = items.length
-        ? "<div style='display:flex;gap:8px;flex-wrap:wrap'>" + items.map(function(item) {
-            return artifactCardHtml(item.artifact, item.label);
+        ? "<div style='display:grid;grid-template-columns:" +
+          (items.length >= 2 ? "1fr 1fr" : "1fr") + ";gap:8px;align-items:stretch'>" +
+          items.map(function(item, index) {
+            return "<div style='" + (index === 2 ? "grid-column:1 / -1;" : "") +
+              "min-width:0'>" + artifactCardHtml(item.artifact, item.label) + "</div>";
           }).join("") + "</div>"
         : "<div style='color:#8fa99a;text-align:center;padding:24px 6px'>" +
           "左 / 右神器预览</div>";
@@ -7694,8 +7697,7 @@
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" },
-      { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" },
-      { key: "artifactStop", text: "停止神器任务", note: "停止神器锻造、分解和自动合成" }
+      { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" }
     ] },
     { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
       { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" }
@@ -7812,15 +7814,6 @@
           try { openArtifactComposePanel(); } catch(e) {
             st.textContent = "神器合成面板出错：" + (e && e.message || e);
           }
-        } else if (item.key === "artifactStop") {
-          STOP.artifact = true;
-          STOP.artifactCompose = true;
-          ACTIVE.artifact = false;
-          ACTIVE.artifactCompose = false;
-          refreshStatus();
-          renderConsole();
-          st.textContent = "神器任务正在停止";
-          uiLog("已请求停止神器锻造和自动合成", "warn");
         } else if (item.key === "chestReplaceThreshold") {
           chestReplaceThreshold = chestReplaceThreshold >= 4
             ? 0
