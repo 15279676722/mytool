@@ -38,6 +38,7 @@
   var UI_METRICS = {
     chestOpen: { label: "开箱", unit: "个", color: "#8fc6ff" },
     chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
+    equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
     artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
     artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
     normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
@@ -461,11 +462,41 @@
     5: { factor: 1.5, sellBatch: 50 }
   };
   var CHEST_SPEED_KEY = "yd_chest_speed";
+  var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
+  var CHEST_PRIORITY_ATTRS = [
+    { type: 1, label: "速度" },
+    { type: 2, label: "生命" },
+    { type: 3, label: "攻击" },
+    { type: 4, label: "防御" }
+  ];
+  var CHEST_BASE_PRIORITY = [1, 3, 2, 4];
   var chestSpeed = 1;
+  var chestAutoEquip = false;
+  var chestUpgradeMatchCount = 2;
   var chestLastResult = null;
   try {
     var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
     if (CHEST_SPEEDS.indexOf(savedChestSpeed) >= 0) chestSpeed = savedChestSpeed;
+  } catch (e) {}
+  try {
+    var savedUpgrade = JSON.parse(
+      window.localStorage.getItem(CHEST_UPGRADE_KEY) || "{}"
+    );
+    if (typeof savedUpgrade.autoEquip === "boolean") {
+      chestAutoEquip = savedUpgrade.autoEquip;
+    }
+    var savedMatchCount = Number(savedUpgrade.matchCount);
+    if (savedMatchCount >= 1 && savedMatchCount <= 4) {
+      chestUpgradeMatchCount = Math.floor(savedMatchCount);
+    }
+    if (Array.isArray(savedUpgrade.priority)) {
+      var candidatePriority = savedUpgrade.priority.map(Number);
+      var validPriority = candidatePriority.length === 4 &&
+        [1, 2, 3, 4].every(function(type) {
+          return candidatePriority.indexOf(type) >= 0;
+        });
+      if (validPriority) CHEST_BASE_PRIORITY = candidatePriority;
+    }
   } catch (e) {}
 
   function chestProfile() {
@@ -488,6 +519,57 @@
 
   function chestSpeedText() {
     return "开箱倍速：" + chestSpeed + "x（实际约" + chestProfile().factor + "x）";
+  }
+
+  function saveChestUpgradeSettings() {
+    try {
+      window.localStorage.setItem(
+        CHEST_UPGRADE_KEY,
+        JSON.stringify({
+          autoEquip: chestAutoEquip,
+          matchCount: chestUpgradeMatchCount,
+          priority: CHEST_BASE_PRIORITY.slice()
+        })
+      );
+    } catch (e) {}
+  }
+
+  function chestUpgradeText() {
+    return "自动替换更优装备：" + (chestAutoEquip ? "开" : "关");
+  }
+
+  function chestUpgradeCountText() {
+    return "替换达标条数：" + chestUpgradeMatchCount + "条";
+  }
+
+  function chestPriorityAttr(type) {
+    for (var i = 0; i < CHEST_PRIORITY_ATTRS.length; i++) {
+      if (CHEST_PRIORITY_ATTRS[i].type === Number(type)) {
+        return CHEST_PRIORITY_ATTRS[i];
+      }
+    }
+    return { type: Number(type), label: "属性" + type };
+  }
+
+  function chestPriorityText(slot) {
+    return "优先" + (slot + 1) + "：" +
+      chestPriorityAttr(CHEST_BASE_PRIORITY[slot]).label;
+  }
+
+  function cycleChestPriority(slot) {
+    var currentType = CHEST_BASE_PRIORITY[slot];
+    var currentIndex = CHEST_PRIORITY_ATTRS.findIndex(function(attr) {
+      return attr.type === currentType;
+    });
+    var nextAttr = CHEST_PRIORITY_ATTRS[
+      (currentIndex + 1) % CHEST_PRIORITY_ATTRS.length
+    ];
+    var swapSlot = CHEST_BASE_PRIORITY.indexOf(nextAttr.type);
+    if (swapSlot >= 0) {
+      CHEST_BASE_PRIORITY[swapSlot] = currentType;
+      CHEST_BASE_PRIORITY[slot] = nextAttr.type;
+    }
+    saveChestUpgradeSettings();
   }
 
   async function runChest() {
@@ -632,6 +714,7 @@
   let adaptiveBatchGapMs = CONFIG.batchGapMs;
   let rateLimitCount = 0;
   let openedBoxes = 0;
+  let equippedUpgrades = 0;
   let soldEquipment = 0;
   let completedBatches = 0;
 
@@ -834,6 +917,184 @@
     }
 
     return getValidOpenList();
+  }
+
+  function equipmentAttrName(type) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    try {
+      return window.OpenBoxUtil.ConvertLanguageToText(attr && attr.name) ||
+        ("属性" + type);
+    } catch (_) {
+      return "属性" + type;
+    }
+  }
+
+  function equipmentAttrValue(type, value) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    if (attr && Number(attr.type) === 2) {
+      return (Number(value || 0) / 100).toFixed(2) + "%";
+    }
+    return String(Number(value || 0));
+  }
+
+  function equipmentAttrs(attrs) {
+    var result = {};
+    (attrs || []).forEach(function(attr) {
+      var type = Number(attr && attr.type);
+      if (type) result[type] = Number(attr.value) || 0;
+    });
+    return result;
+  }
+
+  function compareEquipmentToWorn(item) {
+    var itemCfg = G.Config.KnightsItemConfig &&
+      G.Config.KnightsItemConfig[item.id] || {};
+    var part = Number(itemCfg.subtype) || Number(item.type) || 0;
+    if (!part || !Array.isArray(item.attrs)) return null;
+    var current = typeof model.getEquipByPart === "function"
+      ? model.getEquipByPart(part)
+      : null;
+    var nextValues = equipmentAttrs(item.attrs);
+    var currentValues = equipmentAttrs(current && current.attrs);
+    var fixed = CHEST_BASE_PRIORITY.map(function(type) {
+      var nextValue = Number(nextValues[type]) || 0;
+      var currentValue = Number(currentValues[type]) || 0;
+      return {
+        type: type,
+        current: currentValue,
+        next: nextValue,
+        better: nextValue > currentValue
+      };
+    });
+    var fixedWins = fixed.filter(function(row) {
+      return row.better;
+    }).length;
+    var requiredRows = fixed.slice(0, chestUpgradeMatchCount);
+    var priorityWins = requiredRows.filter(function(row) {
+      return row.better;
+    }).length;
+    var baseTypes = { 1: true, 2: true, 3: true, 4: true };
+    var specialTypes = {};
+    Object.keys(nextValues).concat(Object.keys(currentValues)).forEach(
+      function(type) {
+        var numberType = Number(type);
+        if (numberType && !baseTypes[numberType]) {
+          specialTypes[numberType] = true;
+        }
+      }
+    );
+    var special = Object.keys(specialTypes).map(function(type) {
+      var numberType = Number(type);
+      return {
+        type: numberType,
+        current: Number(currentValues[numberType]) || 0,
+        next: Number(nextValues[numberType]) || 0
+      };
+    });
+    var specialBetter = special.filter(function(row) {
+      return row.next > row.current;
+    }).length;
+    var specialWorse = special.filter(function(row) {
+      return row.next < row.current;
+    }).length;
+    var fixedText = fixed.map(function(row) {
+      var arrow = row.next > row.current ? "↑" :
+        row.next < row.current ? "↓" : "=";
+      return equipmentAttrName(row.type) + " " +
+        equipmentAttrValue(row.type, row.current) + "→" +
+        equipmentAttrValue(row.type, row.next) + arrow;
+    }).join(" ");
+    var specialText = special
+      .filter(function(row) {
+        return row.next !== row.current;
+      })
+      .slice(0, 6)
+      .map(function(row) {
+        var arrow = row.next > row.current ? "↑" : "↓";
+        return equipmentAttrName(row.type) + " " +
+          equipmentAttrValue(row.type, row.current) + "→" +
+          equipmentAttrValue(row.type, row.next) + arrow;
+      }).join(" ");
+    return {
+      part: part,
+      current: current,
+      fixedWins: fixedWins,
+      priorityWins: priorityWins,
+      fixedText: fixedText,
+      specialBetter: specialBetter,
+      specialWorse: specialWorse,
+      specialText: specialText,
+      replace: !current || priorityWins === chestUpgradeMatchCount
+    };
+  }
+
+  async function equipBetterEquipment(candidates) {
+    if (!chestAutoEquip) return 0;
+    var replaced = 0;
+    for (var i = 0; i < candidates.length; i++) {
+      var item = candidates[i];
+      if (!item || !Number(item.uid)) continue;
+      var stillOpen = getValidOpenList().some(function(openItem) {
+        return Number(openItem.uid) === Number(item.uid);
+      });
+      if (!stillOpen) continue;
+      var comparison = compareEquipmentToWorn(item);
+      if (!comparison) continue;
+      var compareText =
+        "P" + comparison.part + " 前" + chestUpgradeMatchCount + "项 " +
+        comparison.priorityWins + "/" +
+        chestUpgradeMatchCount + (comparison.current ? "" : "（原装备为空）") +
+        " | " + comparison.fixedText +
+        (comparison.specialText
+          ? " | 特殊↑" + comparison.specialBetter +
+            "↓" + comparison.specialWorse + " " + comparison.specialText
+          : "");
+      if (!comparison.replace) {
+        uiLog("装备保留：" + compareText, "info");
+        continue;
+      }
+      try {
+        var reply = await sendRpc(
+          10001,
+          { uid: Number(item.uid) },
+          "替换装备P" + comparison.part
+        );
+        if (
+          reply &&
+          reply.result !== undefined &&
+          Number(reply.result) !== 0
+        ) {
+          throw new Error(JSON.stringify(reply));
+        }
+        if (typeof model.updateEquipByPart === "function") {
+          model.updateEquipByPart(comparison.part, item);
+        }
+        var list = model.getOpenList();
+        for (var li = list.length - 1; li >= 0; li--) {
+          if (Number(list[li].uid) === Number(item.uid)) {
+            list.splice(li, 1);
+            break;
+          }
+        }
+        replaced++;
+        addUiMetric(
+          "equipUpgrade",
+          1,
+          "装备替换：" + compareText,
+          "success"
+        );
+      } catch (error) {
+        addUiMetric(
+          "error",
+          1,
+          "装备替换失败 P" + comparison.part + "：" + getErrorMessage(error),
+          "error"
+        );
+      }
+    }
+    return replaced;
   }
 
   async function sellAllCurrentEquipment() {
@@ -1117,6 +1378,7 @@
 
       openedBoxes += result.count;
       completedBatches++;
+      equippedUpgrades += await equipBetterEquipment(equipment);
 
       console.log(
         `开箱完成：本批${result.count}个，` +
@@ -1165,6 +1427,7 @@
     本次开箱数量: openedBoxes,
     完成批次: completedBatches,
     出售装备数量: soldEquipment,
+    装备替换数量: equippedUpgrades,
     宝箱剩余: getBoxStock(),
     未处理装备: getValidOpenList().length,
     累计限频: rateLimitCount,
@@ -1176,6 +1439,7 @@
   chestLastResult = {
     openedBoxes,
     completedBatches,
+    equippedUpgrades,
     rateLimitCount,
     speed: chestSpeed,
     factor: chestProfile().factor,
@@ -4260,9 +4524,15 @@
       { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
       { key: "soulEvolve", text: "魂卡淬炼", note: "自动带入当前魂卡 · 批量提升" }
     ] },
-    { name: "开箱", icon: "箱", color: "#8fc6ff", note: "批量开启 · 自动出售 · 1/2/3/5倍", buttons: [
+    { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1/2/3/5倍", buttons: [
       { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
-      { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" }
+      { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
+      { key: "chestAutoEquip", text: chestUpgradeText(), note: "基础属性达标记 · 特殊属性同屏比较" },
+      { key: "chestUpgradeCount", text: chestUpgradeCountText(), note: "按优先级前N项严格提升判定" },
+      { key: "chestPriority0", text: chestPriorityText(0), note: "点击更换并交换优先级" },
+      { key: "chestPriority1", text: chestPriorityText(1), note: "点击更换并交换优先级" },
+      { key: "chestPriority2", text: chestPriorityText(2), note: "点击更换并交换优先级" },
+      { key: "chestPriority3", text: chestPriorityText(3), note: "点击更换并交换优先级" }
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" }
@@ -4328,6 +4598,48 @@
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
           try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
+        } else if (item.key === "chestAutoEquip") {
+          chestAutoEquip = !chestAutoEquip;
+          item.text = chestUpgradeText();
+          var equipTitle = button.querySelector("div");
+          if (equipTitle) equipTitle.textContent = item.text;
+          saveChestUpgradeSettings();
+          uiLog(
+            "自动替换更优装备已" + (chestAutoEquip ? "开启" : "关闭"),
+            "info"
+          );
+          st.textContent = chestUpgradeText();
+        } else if (item.key === "chestUpgradeCount") {
+          chestUpgradeMatchCount =
+            chestUpgradeMatchCount >= 4 ? 1 : chestUpgradeMatchCount + 1;
+          item.text = chestUpgradeCountText();
+          var countTitle = button.querySelector("div");
+          if (countTitle) countTitle.textContent = item.text;
+          saveChestUpgradeSettings();
+          uiLog(
+            "装备替换条件设为基础属性达标" +
+            chestUpgradeMatchCount + "条",
+            "info"
+          );
+          st.textContent = chestUpgradeCountText();
+        } else if (/^chestPriority[0-3]$/.test(item.key)) {
+          var prioritySlot = Number(item.key.slice(-1));
+          cycleChestPriority(prioritySlot);
+          feature.buttons.forEach(function(action) {
+            if (/^chestPriority[0-3]$/.test(action.key)) {
+              action.text = chestPriorityText(Number(action.key.slice(-1)));
+            }
+          });
+          uiLog(
+            "装备优先级已设为：" + CHEST_BASE_PRIORITY.map(function(type) {
+              return chestPriorityAttr(type).label;
+            }).join(" > "),
+            "info"
+          );
+          renderConsole();
+          st.textContent = "装备优先级：" + CHEST_BASE_PRIORITY.map(function(type) {
+            return chestPriorityAttr(type).label;
+          }).join(" > ");
         } else if (item.key === "chestSpeed") {
           var speedIndex = CHEST_SPEEDS.indexOf(chestSpeed);
           setChestSpeed(CHEST_SPEEDS[(speedIndex + 1) % CHEST_SPEEDS.length]);
@@ -4373,6 +4685,7 @@
         st.textContent =
           "开箱结束：" + chestLastResult.completedBatches + "批 · " +
           chestLastResult.speed + "档（约" + chestLastResult.factor + "x） · " +
+          "替换" + chestLastResult.equippedUpgrades + "件 · " +
           "限频" + chestLastResult.rateLimitCount + "次 · 用时" + sec + "秒";
       }
       if (!Object.keys(ACTIVE).some(function (key) { return ACTIVE[key]; })) {
