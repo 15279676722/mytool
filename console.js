@@ -5528,6 +5528,13 @@
         }, 0)
       };
     }
+    function superOptionText(artifact, attrType) {
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      return artifactName(artifact) + " · Lv." + (config.lv || 1) +
+        " · " + einherjarAttrName(attrType) + "总和" + score.value +
+        "（" + score.count + "条） · #" + artifact.uid;
+    }
     function scoreCompare(a, b, attrType) {
       var sa = targetScore(a, attrType);
       var sb = targetScore(b, attrType);
@@ -5675,7 +5682,8 @@
     box.style.flexDirection = "column";
     box.style.overflow = "hidden";
     box.innerHTML =
-      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+      "<div id='ac_drag' style='display:flex;justify-content:space-between;align-items:center;" +
+      "cursor:move;user-select:none'>" +
         "<b style='color:#ffe6a8;font-size:18px'>神器自动合成</b>" +
         "<button type='button' id='ac_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
@@ -5696,11 +5704,9 @@
         "<option value='0'" + (defaultSuperUid === 0 ? " selected" : "") +
         ">不指定（只升阶，不重洗超凡）</option>" +
         superOptions.map(function(artifact) {
-          var score = targetScore(artifact, defaultType);
           return "<option value='" + artifact.uid + "'" +
-            (Number(artifact.uid) === defaultSuperUid ? " selected" : "") + ">#" +
-            artifact.uid + " · " + einherjarAttrName(defaultType) +
-            "总和" + score.value + "（" + score.count + "条）</option>";
+            (Number(artifact.uid) === defaultSuperUid ? " selected" : "") + ">" +
+            superOptionText(artifact, defaultType) + "</option>";
         }).join("") + "</select>" +
       "</div>" +
       "<div style='display:flex;gap:16px;margin:8px 0;padding:8px;border:1px solid #40584a;" +
@@ -5769,11 +5775,9 @@
         "<option value='0'" + (selectedUid === 0 ? " selected" : "") +
         ">不指定（只升阶，不重洗超凡）</option>" +
         options.map(function(artifact) {
-          var score = targetScore(artifact, type);
           return "<option value='" + artifact.uid + "'" +
-            (Number(artifact.uid) === selectedUid ? " selected" : "") + ">#" +
-            artifact.uid + " · " + einherjarAttrName(type) +
-            "总和" + score.value + "（" + score.count + "条）</option>";
+            (Number(artifact.uid) === selectedUid ? " selected" : "") + ">" +
+            superOptionText(artifact, type) + "</option>";
         }).join("");
     }
     function renderSummary() {
@@ -6091,6 +6095,44 @@
       running = false;
       box.remove();
     };
+    var dragHandle = box.querySelector("#ac_drag");
+    var dragging = false, dragX = 0, dragY = 0;
+    function beginDrag(event) {
+      if (event.target.closest && event.target.closest("button")) return;
+      var point = event.touches ? event.touches[0] : event;
+      var rect = box.getBoundingClientRect();
+      dragging = true;
+      dragX = point.clientX - rect.left;
+      dragY = point.clientY - rect.top;
+      document.addEventListener("mousemove", movePanel);
+      document.addEventListener("mouseup", endDrag);
+      document.addEventListener("touchmove", movePanel, { passive: false });
+      document.addEventListener("touchend", endDrag);
+      if (event.cancelable) event.preventDefault();
+    }
+    function movePanel(event) {
+      if (!dragging) return;
+      var point = event.touches ? event.touches[0] : event;
+      box.style.left = Math.max(
+        4,
+        Math.min(window.innerWidth - box.offsetWidth - 4, point.clientX - dragX)
+      ) + "px";
+      box.style.top = Math.max(
+        4,
+        Math.min(window.innerHeight - 60, point.clientY - dragY)
+      ) + "px";
+      box.style.right = "auto";
+      if (event.cancelable) event.preventDefault();
+    }
+    function endDrag() {
+      dragging = false;
+      document.removeEventListener("mousemove", movePanel);
+      document.removeEventListener("mouseup", endDrag);
+      document.removeEventListener("touchmove", movePanel);
+      document.removeEventListener("touchend", endDrag);
+    }
+    dragHandle.addEventListener("mousedown", beginDrag);
+    dragHandle.addEventListener("touchstart", beginDrag, { passive: false });
     renderSummary();
     renderPreview();
   }
