@@ -5613,6 +5613,51 @@
         return skill.id + ":" + skill.value + ":" + skill.lv;
       }).join(",");
     }
+    function artifactMatchKey(artifact) {
+      if (!artifact) return "";
+      var attrs = (artifact.attrs || []).map(function(attr) {
+        return Number(attr.type) + ":" + Number(attr.value);
+      }).sort().join(",");
+      return Number(artifact.id) + "|" + attrs + "|" + artifactSkillKey(artifact);
+    }
+    function findCurrentArtifact(artifact, excludeUid) {
+      if (!artifact) return null;
+      var rows = model.getAllArtifact(false) || [];
+      var exact = rows.find(function(row) {
+        return Number(row.uid) === Number(artifact.uid) &&
+          Number(row.uid) !== Number(excludeUid || 0);
+      });
+      if (exact) return exact;
+      var matches = rows.filter(function(row) {
+        return Number(row.uid) !== Number(excludeUid || 0) &&
+          artifactMatchKey(row) === artifactMatchKey(artifact);
+      });
+      return matches.length === 1 ? matches[0] : null;
+    }
+    function findChosenArtifact(expected, beforeUids, attrType) {
+      var rows = model.getAllArtifact(false) || [];
+      var exact = rows.find(function(row) {
+        return Number(row.uid) === Number(expected.uid);
+      });
+      if (exact) return exact;
+      var added = rows.filter(function(row) {
+        return !beforeUids[Number(row.uid)];
+      });
+      var sameArtifact = added.filter(function(row) {
+        return artifactMatchKey(row) === artifactMatchKey(expected);
+      });
+      var pool = sameArtifact.length
+        ? sameArtifact
+        : added.filter(function(row) {
+          return Number(row.id) === Number(expected.id);
+        });
+      if (!pool.length && added.length === 1) pool = added;
+      if (!pool.length) return null;
+      pool.sort(function(a, b) {
+        return composeResultCompare(a, b, attrType);
+      });
+      return pool[0];
+    }
     function attrLabel(attr) {
       return einherjarAttrName(attr.type) + " +" +
         einherjarAttrValue(attr.type, attr.value);
@@ -5905,7 +5950,9 @@
       left: null,
       right: null,
       candidates: [],
-      chosenUid: 0
+      chosenUid: 0,
+      chosenArtifact: null,
+      chosenIndex: -1
     };
     function currentType() {
       return Number(attrSelect.value);
@@ -6091,12 +6138,14 @@
         check();
       });
     }
-    function setPreview(left, right, candidates, chosen) {
+    function setPreview(left, right, candidates, chosen, chosenIndex) {
       previewState = {
         left: left || null,
         right: right || null,
         candidates: candidates || [],
-        chosenUid: chosen ? Number(chosen.uid) : 0
+        chosenUid: chosen ? Number(chosen.uid) : 0,
+        chosenArtifact: chosen || null,
+        chosenIndex: chosenIndex == null ? -1 : Number(chosenIndex)
       };
       renderPreview();
     }
@@ -6104,9 +6153,14 @@
       var left = previewState.left;
       var right = previewState.right;
       var candidates = previewState.candidates.slice(0, 3);
-      var chosenCandidate = previewState.candidates.find(function(candidate) {
-        return Number(candidate.uid) === previewState.chosenUid;
-      });
+      var chosenIndex = previewState.chosenIndex;
+      var chosenCandidate = previewState.chosenArtifact;
+      if (!chosenCandidate && previewState.chosenUid) {
+        chosenIndex = previewState.candidates.findIndex(function(candidate) {
+          return Number(candidate.uid) === previewState.chosenUid;
+        });
+        chosenCandidate = previewState.candidates[chosenIndex] || null;
+      }
       var composed = candidates.length > 0;
       var slots = composed
         ? [left, candidates[1] || null, candidates[2] || null]
@@ -6115,14 +6169,9 @@
         ? ["1 · 结果1 · 左神器", "2 · 结果2", "3 · 结果3"]
         : ["1 · 左神器", "2 · 右神器", "3 · 合成后显示结果3"];
       var chosenSlot = 0;
-      if (composed && chosenCandidate) {
-        slots.some(function(artifact, index) {
-          if (artifact && Number(artifact.uid) === Number(chosenCandidate.uid)) {
-            chosenSlot = index + 1;
-            return true;
-          }
-          return false;
-        });
+      if (composed && chosenCandidate && chosenIndex >= 0 && chosenIndex < 3) {
+        slots[chosenIndex] = chosenCandidate;
+        chosenSlot = chosenIndex + 1;
       }
       var keepText = chosenCandidate
         ? "保留结果：结果 " + chosenSlot +
@@ -6233,6 +6282,16 @@
       return best;
     }
     function composeOnce(main, sub, attrType, useChaos, useStone, preserveSkills) {
+      var currentMain = findCurrentArtifact(main);
+      var currentSub = findCurrentArtifact(sub, currentMain && currentMain.uid);
+      if (!currentMain || !currentSub) {
+        return Promise.resolve({
+          ok: false,
+          reason: "合成前神器已被替换或同步变化，请重新读取神器列表"
+        });
+      }
+      main = currentMain;
+      sub = currentSub;
       var mainConfig = G.Config.KnightsArtifactConfig[main.id];
       var composeConfig = G.Config.KnightsArtifactComposeConfig &&
         G.Config.KnightsArtifactComposeConfig[mainConfig.quality];
@@ -6308,17 +6367,36 @@
                   }]),
                   "success"
                 );
+                var beforeChooseUids = {};
+                (model.getAllArtifact(false) || []).forEach(function(artifact) {
+                  beforeChooseUids[Number(artifact.uid)] = true;
+                });
                 model.SendChooseArtifactReq(bestIndex);
               } catch (e) {
                 finish({ ok: false, reason: getErrorMessage(e) });
                 return;
               }
               einherjarWaitFor(function() {
-                return !model.composeList;
-              }, 5000).then(function(selected) {
-                finish(selected
-                  ? { ok: true, chosen: list[bestIndex], candidates: list }
-                  : { ok: false, reason: "选择合成结果失败" });
+                return !model.composeList &&
+                  !!findChosenArtifact(
+                    list[bestIndex],
+                    beforeChooseUids,
+                    attrType
+                  );
+              }, 8000).then(function(selected) {
+                var actualChosen = findChosenArtifact(
+                  list[bestIndex],
+                  beforeChooseUids,
+                  attrType
+                );
+                finish(selected && actualChosen
+                  ? {
+                    ok: true,
+                    chosen: actualChosen,
+                    chosenIndex: bestIndex,
+                    candidates: list
+                  }
+                  : { ok: false, reason: "选择合成结果后未找到实际保留的神器" });
               });
             }
           );
@@ -6374,7 +6452,8 @@
           previousMain,
           right,
           superResult.candidates,
-          fixedMain
+          fixedMain,
+          superResult.chosenIndex
         );
         refreshSuperOptions(fixedMain.uid);
         addUiMetric(
@@ -6503,11 +6582,23 @@
         addUiMetric("artifactCompose", 1,
           "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
           "success");
-        setPreview(main, sub, result.candidates, result.chosen);
+        setPreview(
+          main,
+          sub,
+          result.candidates,
+          result.chosen,
+          result.chosenIndex
+        );
         renderSummary();
         var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
         if (chosenConfig && Number(chosenConfig.quality) === 8) {
-          setPreview(main, sub, result.candidates, result.chosen);
+          setPreview(
+            main,
+            sub,
+            result.candidates,
+            result.chosen,
+            result.chosenIndex
+          );
           if (selectedSuperMain) {
             status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
             uiLog(status.textContent, "success");
