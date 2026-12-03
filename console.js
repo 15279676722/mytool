@@ -6082,12 +6082,12 @@
     });
     box.querySelector("#ac_start").onclick = start;
     box.querySelector("#ac_stop").onclick = function() {
-      token++;
+      runToken++;
       running = false;
       status.textContent = "已停止";
     };
     box.querySelector("#ac_close").onclick = function() {
-      token++;
+      runToken++;
       running = false;
       box.remove();
     };
