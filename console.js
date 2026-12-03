@@ -39,6 +39,7 @@
     chestOpen: { label: "开箱", unit: "个", color: "#8fc6ff" },
     chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
     equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
+    giftBuy: { label: "购买礼包", unit: "个", color: "#ff9fc8" },
     artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
     artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
     normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
@@ -3316,6 +3317,452 @@
     uiLog("秘境奖励领取结束，共处理 " + claimed + " 项", "success");
   }
 
+  function collectSecret648GiftRows() {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.Config) return [];
+    var cfg = g.Config;
+    var activity = null;
+    try {
+      activity = g.OpenBoxActivityModel.GetActivityDataByType(36);
+    } catch (e) {}
+    if (!activity) return [];
+    var goodsRows = cfg.KnightsShopGoodsConfig || {};
+    var packageRows = cfg.KnightsPackageConfig || {};
+    var payRows = cfg.PayItemsConfig || {};
+    var lootRows = cfg.KnightsLootConfig || {};
+    var shopRows =
+      cfg.KnightsActivityType36ShopConfig &&
+      cfg.KnightsActivityType36ShopConfig[activity.id] || {};
+    var base = {};
+    try {
+      base = activity.getBaseConfig() || {};
+    } catch (e) {}
+    var diceId = Number(base.cost && base.cost.id) || 14800000;
+    function text(id) {
+      try { return String(window.OpenBoxUtil.ConvertLanguageToText(id)); }
+      catch (e) { return String(id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? text(item.name) : ("道具" + id);
+    }
+    var result = [];
+    var seen = {};
+    Object.keys(shopRows).forEach(function(key) {
+      var shopRow = shopRows[key] || {};
+      var id = Number(shopRow.shopId);
+      if (!id || seen[id]) return;
+      var goods = goodsRows[id];
+      var pack = packageRows[id] || {};
+      if (!goods || Number(goods.switch) === 0) return;
+      if (goods.costId && goods.costId.length) return;
+      var payId = Number(goods.payId) || id;
+      var pay = payRows[payId] || {};
+      if (Number(pay.cash) !== 648) return;
+      var bought = 0;
+      try {
+        bought = Math.max(
+          Number(g.OpenBoxModel.getBuyItemCount(id)) || 0,
+          Number(g.OpenBoxModel.getBuyItemCount(payId)) || 0
+        );
+      } catch (e) {}
+      try {
+        bought = Math.max(
+          bought,
+          Number(activity.buyRecords && activity.buyRecords[id]) || 0
+        );
+        if (typeof activity.getBuyCount === "function") {
+          bought = Math.max(bought, Number(activity.getBuyCount(id)) || 0);
+        }
+      } catch (e) {}
+      var limit = Number(shopRow.limit);
+      if (!Number.isFinite(limit)) limit = Number(goods.limit);
+      if (!Number.isFinite(limit) || limit < 0) limit = 99;
+      var remaining = Math.max(0, limit - bought);
+      if (remaining <= 0) return;
+      var rewards = [];
+      var itemIds = pack.item || [];
+      var itemCounts = pack.count || [];
+      for (var i = 0; i < itemIds.length && i < 4; i++) {
+        rewards.push(itemName(itemIds[i]) + "×" + (itemCounts[i] || 0));
+      }
+      var diceAmount = 0;
+      var lootIds = goods.lootId || [];
+      for (var li = 0; li < lootIds.length; li++) {
+        var loot = lootRows[lootIds[li]];
+        if (!loot) continue;
+        var lootItems = loot.randomItemId || [];
+        var lootCounts = loot.randomItemNum || [];
+        var probabilities = loot.randomItemProbability || [];
+        for (var ii = 0; ii < lootItems.length; ii++) {
+          if (
+            Number(lootItems[ii]) === diceId &&
+            Number(probabilities[ii]) === 1
+          ) {
+            diceAmount += Number(lootCounts[ii]) || 0;
+          }
+        }
+      }
+      if (!diceAmount) {
+        for (var pi = 0; pi < itemIds.length; pi++) {
+          if (Number(itemIds[pi]) === diceId) {
+            diceAmount += Number(itemCounts[pi]) || 0;
+          }
+        }
+      }
+      seen[id] = true;
+      result.push({
+        id: id,
+        shopId: id,
+        payId: payId,
+        cash: Number(pay.cash) || 0,
+        name: pay.nameCN || text(pack.itemDesc && pack.itemDesc[0]) ||
+          ("648档礼包 " + id),
+        rewards: rewards.join(" · "),
+        remaining: remaining,
+        limit: limit,
+        diceAmount: diceAmount
+      });
+    });
+    return result;
+  }
+
+  function openSecret648GiftPanel() {
+    var existing = document.getElementById("yd_secret_648_panel");
+    if (existing) existing.remove();
+    var rows = collectSecret648GiftRows();
+    if (!rows.length) {
+      uiLog("没有找到可购买的648档秘境礼包", "warn");
+      st.textContent = "没有找到可购买的648档礼包";
+      return;
+    }
+    var useVoucher = !!(
+      window.VOUCHER_API &&
+      window.fetch &&
+      window.UserInfo &&
+      window.UserInfo.openId &&
+      window.UserInfo.ServerID &&
+      window.GameGlobalYDXZ.actorModel &&
+      window.GameGlobalYDXZ.actorModel.actorID &&
+      window.GameGlobalYDXZ.RechargeModel &&
+      typeof window.GameGlobalYDXZ.RechargeModel.applyVoucherPayResult ===
+        "function"
+    );
+    var receiptKey =
+      "yd_secret_648_receipt:" +
+      String(window.UserInfo && window.UserInfo.ServerID || "") + ":" +
+      String(
+        window.GameGlobalYDXZ.actorModel &&
+        window.GameGlobalYDXZ.actorModel.actorID || ""
+      );
+
+    var box = document.createElement("div");
+    box.id = "yd_secret_648_panel";
+    box.style.cssText =
+      "position:fixed;top:70px;right:16px;z-index:2147483600;width:390px;" +
+      "max-width:calc(100vw - 24px);max-height:80vh;overflow:auto;box-sizing:border-box;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(18,29,22,.99);color:#e6e0cf;font:13px sans-serif;" +
+      "box-shadow:0 10px 36px #000c";
+    box.innerHTML =
+      "<div id='yd_secret_648_drag' style='display:flex;justify-content:space-between;" +
+      "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>秘境648档礼包</b>" +
+        "<button id='yd_secret_648_close' type='button' style='padding:5px 10px;" +
+        "border:1px solid #9b5c50;border-radius:6px;background:#4a251c;color:#ffd2c4'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3bf;font-size:11px;margin-bottom:8px'>" +
+      "仅扫描当前秘境活动的 648 档礼包；支付方式：" +
+      (useVoucher ? "代金券直购 648券/份" : "游戏支付窗口") + "。</div>" +
+      "<div style='display:grid;gap:6px;margin-bottom:10px'>" +
+      rows.map(function(row) {
+        return (
+          "<label style='display:grid;grid-template-columns:18px 1fr 64px;gap:7px;" +
+          "align-items:center;padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "<input type='radio' name='yd_secret_648' data-pay-id='" + row.payId +
+          "' data-row-id='" + row.id + "'>" +
+          "<span><b style='color:#ffd2df'>" + row.name + "</b><br>" +
+          "<small style='color:#93a39a'>" +
+          (row.diceAmount ? "骰子×" + row.diceAmount + " · " : "") +
+          row.rewards + "</small></span>" +
+          "<span style='text-align:right;color:#ffbd7c'>" +
+          (useVoucher ? "648券" : "游戏支付") + "<br>剩余" +
+          row.remaining + "</span></label>"
+        );
+      }).join("") +
+      "</div>" +
+      "<button id='yd_secret_648_buy' type='button' style='display:block;width:100%;" +
+      "padding:10px;border:1px solid #8ecf9b;border-radius:8px;" +
+      "background:#28653e;color:#eaffed;font-size:15px;font-weight:bold'>" +
+      (useVoucher ? "购买1份（消耗648代金券）" : "打开游戏支付窗口") + "</button>" +
+      "<button id='yd_secret_648_clear_receipt' type='button' style='display:none;" +
+      "width:100%;margin-top:7px;padding:8px;border:1px solid #9b5c50;" +
+      "border-radius:7px;background:#3d2922;color:#ffd2c4'>已核对，清除待确认记录</button>";
+    document.body.appendChild(box);
+
+    var running = false;
+    var requestSent = false;
+    var buyButton = box.querySelector("#yd_secret_648_buy");
+    var clearReceiptButton = box.querySelector("#yd_secret_648_clear_receipt");
+    function readReceipt() {
+      try {
+        return JSON.parse(window.localStorage.getItem(receiptKey) || "null");
+      } catch (e) {
+        return null;
+      }
+    }
+    function clearReceipt() {
+      try { window.localStorage.removeItem(receiptKey); } catch (e) {}
+    }
+    function lockForReceipt() {
+      requestSent = true;
+      buyButton.disabled = true;
+      buyButton.style.opacity = ".6";
+      buyButton.textContent = "请核对，本次未重试";
+      clearReceiptButton.style.display = "block";
+    }
+    if (readReceipt()) lockForReceipt();
+    box.querySelector("#yd_secret_648_close").onclick = function() {
+      running = false;
+      if (box.parentNode) box.parentNode.removeChild(box);
+    };
+    clearReceiptButton.onclick = function() {
+      if (
+        typeof window.confirm !== "function" ||
+        !window.confirm("确认已经核对过上一笔648礼包的余额和到账情况？")
+      ) return;
+      clearReceipt();
+      requestSent = false;
+      clearReceiptButton.style.display = "none";
+      buyButton.disabled = false;
+      buyButton.style.opacity = "1";
+      buyButton.textContent = useVoucher
+        ? "购买1份（消耗648代金券）"
+        : "打开游戏支付窗口";
+    };
+    buyButton.onclick = async function() {
+      if (running || requestSent) return;
+      var checked = box.querySelector("input[name='yd_secret_648']:checked");
+      if (!checked) {
+        uiLog("请先选择一个648档礼包", "warn");
+        return;
+      }
+      var row = rows.find(function(item) {
+        return Number(item.payId) === Number(checked.getAttribute("data-pay-id"));
+      });
+      if (!row) return;
+      var message =
+        "确认购买“" + row.name + "”648档礼包？\n" +
+        (useVoucher
+          ? "将消耗 648 代金券购买 1 份。"
+          : "将打开游戏支付窗口，实际金额以支付页为准。") +
+        "\n本次只发起一次购买，结果未确认时不会自动重试。";
+      if (typeof window.confirm !== "function" || !window.confirm(message)) return;
+      var G = window.GameGlobalYDXZ;
+      var recharge = G && G.RechargeModel;
+      if (!useVoucher && (!recharge || typeof recharge.sendRecharge !== "function")) {
+        uiLog("支付接口未就绪，未发起购买", "error");
+        return;
+      }
+      running = true;
+      requestSent = true;
+      buyButton.disabled = true;
+      buyButton.style.opacity = ".6";
+      buyButton.textContent = "等待支付结果...";
+      if (useVoucher) {
+        var playerId = String(G.actorModel.actorID);
+        var serverId = window.UserInfo.ServerID;
+        try {
+          window.localStorage.setItem(receiptKey, JSON.stringify({
+            playerId: playerId,
+            serverId: serverId,
+            payId: row.payId,
+            count: 1,
+            cost: 648,
+            time: Date.now()
+          }));
+        } catch (e) {
+          running = false;
+          requestSent = false;
+          buyButton.disabled = false;
+          buyButton.style.opacity = "1";
+          buyButton.textContent = "购买1份（消耗648代金券）";
+          uiLog("无法保存购买核对记录，本次未购买", "error");
+          return;
+        }
+        clearReceiptButton.style.display = "block";
+        uiLog("发起秘境648礼包代金券购买：" + row.name, "info");
+        var controller = window.AbortController
+          ? new window.AbortController()
+          : null;
+        var timeoutId = null;
+        try {
+          var response = await Promise.race([
+            window.fetch(window.VOUCHER_API, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "pay",
+                key: window.VOUCHER_KEY || "",
+                username: window.UserInfo.openId,
+                playerId: playerId,
+                payId: row.payId,
+                count: 1,
+                serverId: serverId
+              }),
+              signal: controller ? controller.signal : undefined
+            }),
+            new Promise(function(_, reject) {
+              timeoutId = setTimeout(function() {
+                if (controller) controller.abort();
+                reject(new Error("购买请求超时"));
+              }, 30000);
+            })
+          ]);
+          var reply = await response.json();
+          if (!reply || !reply.ok) {
+            var failure = reply && reply.data || {};
+            var insufficient =
+              Number(failure.need) === 648 &&
+              failure.balance !== null &&
+              Number.isFinite(Number(failure.balance)) &&
+              Number(failure.balance) < 648;
+            if (insufficient) {
+              clearReceipt();
+              clearReceiptButton.style.display = "none";
+              requestSent = false;
+              buyButton.disabled = false;
+              buyButton.style.opacity = "1";
+              buyButton.textContent = "购买1份（消耗648代金券）";
+              uiLog("代金券余额不足，本次未扣除", "warn");
+            } else {
+              lockForReceipt();
+              uiLog(
+                "秘境648礼包结果未确认：" +
+                String(reply && reply.msg || "接口未返回成功") +
+                "，本次未重试",
+                "error"
+              );
+            }
+            running = false;
+            return;
+          }
+          var paid = reply.data || {};
+          if (
+            Number(paid.payId) !== Number(row.payId) ||
+            Number(paid.count) !== 1 ||
+            Number(paid.cost) !== 648 ||
+            String(paid.playerId) !== playerId
+          ) {
+            throw new Error("购买回执校验失败");
+          }
+          recharge.applyVoucherPayResult(paid, row.payId, 1);
+          clearReceipt();
+          addUiMetric(
+            "giftBuy",
+            1,
+            "购买秘境648礼包：" + row.name,
+            "success"
+          );
+          running = false;
+          if (box.parentNode) box.parentNode.removeChild(box);
+          return;
+        } catch (e) {
+          running = false;
+          lockForReceipt();
+          uiLog(
+            "秘境648礼包请求异常：" + getErrorMessage(e) +
+            "，已保留核对记录且未重试",
+            "error"
+          );
+          return;
+        } finally {
+          if (timeoutId) clearTimeout(timeoutId);
+        }
+      }
+      var model = G.OpenBoxModel;
+      var before = 0;
+      try {
+        before = Number(model.getBuyItemCount(row.payId)) || 0;
+      } catch (e) {}
+      uiLog("发起秘境648礼包购买：" + row.name + "，等待支付窗口", "info");
+      recharge.sendRecharge(row.payId, 1);
+      var end = Date.now() + 60000;
+      while (Date.now() < end && running) {
+        await new Promise(function(resolve) { setTimeout(resolve, 700); });
+        var current = 0;
+        try {
+          current = Number(model.getBuyItemCount(row.payId)) || 0;
+        } catch (e) {}
+        if (current > before) {
+          addUiMetric(
+            "giftBuy",
+            1,
+            "购买秘境648礼包：" + row.name,
+            "success"
+          );
+          box.remove();
+          running = false;
+          return;
+        }
+      }
+      if (running) {
+        addUiMetric(
+          "error",
+          1,
+          "秘境648礼包未检测到支付完成：" + row.name,
+          "error"
+        );
+        lockForReceipt();
+      }
+      running = false;
+    };
+
+    var drag = false, dragX = 0, dragY = 0;
+    var dragHandle = box.querySelector("#yd_secret_648_drag");
+    dragHandle.addEventListener("mousedown", function(event) {
+      var rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = event.clientX - rect.left;
+      dragY = event.clientY - rect.top;
+    });
+    dragHandle.addEventListener("touchstart", function(event) {
+      var point = event.touches[0], rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = point.clientX - rect.left;
+      dragY = point.clientY - rect.top;
+    }, { passive: true });
+    function move(event) {
+      if (!drag) return;
+      var point = event.touches ? event.touches[0] : event;
+      box.style.left = Math.max(
+        6,
+        Math.min(window.innerWidth - box.offsetWidth - 6, point.clientX - dragX)
+      ) + "px";
+      box.style.top = Math.max(
+        6,
+        Math.min(window.innerHeight - 60, point.clientY - dragY)
+      ) + "px";
+      box.style.right = "auto";
+      if (event.cancelable) event.preventDefault();
+    }
+    function end() {
+      drag = false;
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", end);
+      document.removeEventListener("touchmove", move);
+      document.removeEventListener("touchend", end);
+    }
+    dragHandle.addEventListener("mousedown", function() {
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", end);
+    });
+    dragHandle.addEventListener("touchstart", function() {
+      document.addEventListener("touchmove", move, { passive: false });
+      document.addEventListener("touchend", end);
+    }, { passive: true });
+  }
+
   function findOpenSoulNode(skinNames) {
     var stage = null;
     try {
@@ -4747,7 +5194,8 @@
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
       { key: "secretClaimNow", text: "立即领取进度奖励", note: "独立执行一次 · 不消耗骰子" },
       { key: "secretClaim", text: secretClaimText(), note: "普通/黄金骰子通用" },
-      { key: "secretBudget", text: secretBudgetText(), note: "普通骰子自动补购的本次上限" }
+      { key: "secretBudget", text: secretBudgetText(), note: "普通骰子自动补购的本次上限" },
+      { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
     ] },
     { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "洗练属性 · 淬炼提升", buttons: [
       { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
@@ -4845,6 +5293,8 @@
           if (budgetTitle) budgetTitle.textContent = item.text;
           uiLog(secretBudgetText(), "info");
           st.textContent = secretBudgetText();
+        } else if (item.key === "secret648Gift") {
+          openSecret648GiftPanel();
         } else if (item.key === "chestAutoEquip") {
           chestAutoEquip = !chestAutoEquip;
           item.text = chestUpgradeText();
