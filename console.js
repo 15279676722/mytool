@@ -468,9 +468,7 @@
   var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
   var EQUIP_REFINE_KEY = "yd_equip_refine_v1";
   var EQUIP_REFINE_STONE_ID = 14600000;
-  var EQUIP_REFINE_BOX_ID = 10400000;
   var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
-  var EQUIP_REFINE_BOX_BATCHES = [10, 25, 50];
   var EQUIP_REFINE_LIMITS = [50, 100, 500, 1000, 0];
   var CHEST_PRIORITY_ATTRS = [
     { type: 1, label: "速度" },
@@ -484,9 +482,7 @@
   var chestUpgradeMatchCount = 2;
   var chestLastResult = null;
   var equipRefineLastResult = null;
-  var equipRefineAutoBox = false;
   var equipRefineRecycleMode = "auto";
-  var equipRefineBoxBatch = 50;
   var equipRefineMaxSteps = 0;
   try {
     var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
@@ -496,19 +492,12 @@
     var savedEquipRefine = JSON.parse(
       window.localStorage.getItem(EQUIP_REFINE_KEY) || "{}"
     );
-    if (typeof savedEquipRefine.autoBox === "boolean") {
-      equipRefineAutoBox = savedEquipRefine.autoBox;
-    }
     if (
       EQUIP_REFINE_RECYCLE_MODES.indexOf(
         savedEquipRefine.recycleMode
       ) >= 0
     ) {
       equipRefineRecycleMode = savedEquipRefine.recycleMode;
-    }
-    var savedEquipBoxBatch = Number(savedEquipRefine.boxBatch);
-    if (EQUIP_REFINE_BOX_BATCHES.indexOf(savedEquipBoxBatch) >= 0) {
-      equipRefineBoxBatch = savedEquipBoxBatch;
     }
     var savedEquipLimit = Number(savedEquipRefine.maxSteps);
     if (EQUIP_REFINE_LIMITS.indexOf(savedEquipLimit) >= 0) {
@@ -584,17 +573,11 @@
       window.localStorage.setItem(
         EQUIP_REFINE_KEY,
         JSON.stringify({
-          autoBox: equipRefineAutoBox,
           recycleMode: equipRefineRecycleMode,
-          boxBatch: equipRefineBoxBatch,
           maxSteps: equipRefineMaxSteps
         })
       );
     } catch (e) {}
-  }
-
-  function equipRefineAutoBoxText() {
-    return "强化时自动开箱：" + (equipRefineAutoBox ? "开" : "关");
   }
 
   function equipRefineRecycleText() {
@@ -604,10 +587,6 @@
       decompose: "仅分解"
     };
     return "装备回收：" + (labels[equipRefineRecycleMode] || "优先分解");
-  }
-
-  function equipRefineBoxBatchText() {
-    return "强化循环每次开箱：" + equipRefineBoxBatch + "个";
   }
 
   function equipRefineLimitText() {
@@ -620,15 +599,6 @@
     equipRefineRecycleMode =
       EQUIP_REFINE_RECYCLE_MODES[
         (index + 1) % EQUIP_REFINE_RECYCLE_MODES.length
-      ];
-    saveEquipRefineSettings();
-  }
-
-  function cycleEquipRefineBoxBatch() {
-    var index = EQUIP_REFINE_BOX_BATCHES.indexOf(equipRefineBoxBatch);
-    equipRefineBoxBatch =
-      EQUIP_REFINE_BOX_BATCHES[
-        (index + 1) % EQUIP_REFINE_BOX_BATCHES.length
       ];
     saveEquipRefineSettings();
   }
@@ -1896,7 +1866,6 @@
       throw new Error("装备数据尚未加载");
     }
     var refined = 0;
-    var boxes = 0;
     var stonesSpent = 0;
     var recycled = 0;
     var maxSteps = Number(equipRefineMaxSteps) || 0;
@@ -1905,6 +1874,9 @@
       "一键均衡强化开始：最低星级优先，神石不保留",
       "info"
     );
+    if ((model.getOpenList() || []).length > 0) {
+      recycled = await recycleEquipmentForRefine();
+    }
     while (!STOP.equipRefine) {
       if (maxSteps > 0 && refined >= maxSteps) {
         uiLog("达到本次强化上限 " + maxSteps + " 次", "info");
@@ -1955,69 +1927,22 @@
         uiLog("精炼缺少至尊神石以外的材料，停止", "warn");
         break;
       }
-      if (!equipRefineAutoBox) {
-        uiLog(
-          "至尊神石不足，剩余 " + plan.stones +
-          "，自动开箱未开启",
-          "warn"
-        );
-        break;
-      }
-      var stock = Number(
-        model.getItemCountById(EQUIP_REFINE_BOX_ID)
-      ) || 0;
-      if (stock <= 0) {
-        uiLog("宝箱已用完，至尊神石不足，停止", "warn");
-        break;
-      }
-      var capacity = Number(
-        model.getChestCount(model.getBoxTier())
-      ) || 1;
-      var count = Math.min(stock, equipRefineBoxBatch, capacity);
-      var boxReply = await Promise.race([
-        new Promise(function(resolve, reject) {
-          model.Rpc(10000, { count: count }, resolve, reject);
-        }),
-        new Promise(function(_, reject) {
-          setTimeout(function() {
-            reject(new Error("强化循环开箱超时"));
-          }, 12000);
-        })
-      ]);
-      if (!boxReply || Number(boxReply.result) !== 0) {
-        throw new Error("开箱失败");
-      }
-      boxes += count;
-      var waitEnd = Date.now() + 6000;
-      while (
-        Date.now() < waitEnd &&
-        (model.getOpenList() || []).length === 0 &&
-        !STOP.equipRefine
-      ) {
-        await equipRefineSleep(chestDelay(80));
-      }
-      if ((model.getOpenList() || []).length === 0) {
-        throw new Error("开箱后装备列表未同步");
-      }
-      recycled += await recycleEquipmentForRefine();
-      closeEquipRefinePopups();
       uiLog(
-        "强化循环开箱 " + count + " 个，累计 " + boxes + " 个",
-        "info"
+        "至尊神石不足，剩余 " + plan.stones,
+        "warn"
       );
-      await equipRefineSleep(chestDelay(60));
+      break;
     }
     var finalPlan = getEquipmentRefinePlan();
     equipRefineLastResult = {
       refined,
-      boxes,
       recycled,
       stonesSpent,
       stonesLeft: finalPlan.stones
     };
     uiLog(
-      "装备均衡强化结束：强化 " + refined + " 次 · 开箱 " +
-      boxes + " 个 · 回收 " + recycled + " 件 · 消耗神石 " +
+      "装备均衡强化结束：强化 " + refined + " 次 · 回收 " +
+      recycled + " 件 · 消耗神石 " +
       stonesSpent + " · 剩余 " + finalPlan.stones,
       "success"
     );
@@ -5896,9 +5821,7 @@
       { key: "chestUpgradeCount", text: chestUpgradeCountText(), note: "按优先级前N项严格提升判定" },
       { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
       { key: "equipRefine", text: "一键均衡强化", note: "最低精炼星级优先 · 神石全部用完" },
-      { key: "equipRefineAutoBox", text: equipRefineAutoBoxText(), note: "关闭时只消耗现有至尊神石" },
       { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
-      { key: "equipRefineBoxBatch", text: equipRefineBoxBatchText(), note: "批次越小对原开箱速度影响越小" },
       { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
@@ -6037,24 +5960,11 @@
             chestProfile().factor + "x）",
             "info"
           );
-        } else if (item.key === "equipRefineAutoBox") {
-          equipRefineAutoBox = !equipRefineAutoBox;
-          item.text = equipRefineAutoBoxText();
-          var autoBoxTitle = button.querySelector("div");
-          if (autoBoxTitle) autoBoxTitle.textContent = item.text;
-          saveEquipRefineSettings();
-          st.textContent = item.text;
         } else if (item.key === "equipRefineRecycle") {
           cycleEquipRefineRecycleMode();
           item.text = equipRefineRecycleText();
           var recycleTitle = button.querySelector("div");
           if (recycleTitle) recycleTitle.textContent = item.text;
-          st.textContent = item.text;
-        } else if (item.key === "equipRefineBoxBatch") {
-          cycleEquipRefineBoxBatch();
-          item.text = equipRefineBoxBatchText();
-          var boxBatchTitle = button.querySelector("div");
-          if (boxBatchTitle) boxBatchTitle.textContent = item.text;
           st.textContent = item.text;
         } else if (item.key === "equipRefineLimit") {
           cycleEquipRefineLimit();
@@ -6106,8 +6016,7 @@
       if (kind === "equipRefine" && equipRefineLastResult) {
         st.textContent =
           "均衡强化结束：强化" + equipRefineLastResult.refined +
-          "次 · 开箱" + equipRefineLastResult.boxes +
-          "个 · 回收" + equipRefineLastResult.recycled +
+          "次 · 回收" + equipRefineLastResult.recycled +
           "件 · 消耗神石" + equipRefineLastResult.stonesSpent +
           " · 剩余" + equipRefineLastResult.stonesLeft;
       }
