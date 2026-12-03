@@ -5581,7 +5581,7 @@
         "<button type='button' id='ac_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
-        "未指定超凡主神器时只做传说→完美，首次合成超凡后停止；指定后固定主神器在左侧继续重洗特殊属性。" +
+        "一次启动完成全部阶段；指定超凡主神器时，首次生成的新超凡会立即放在右侧与其合成。" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;padding:9px;" +
       "border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
@@ -5595,7 +5595,7 @@
         "<span>超凡主神器</span><select id='ac_supermain' style='padding:7px;background:#111a13;" +
         "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
         "<option value='0'" + (defaultSuperUid === 0 ? " selected" : "") +
-        ">不指定（合成出超凡后停止）</option>" +
+        ">不指定（自动使用新超凡继续）</option>" +
         superOptions.map(function(artifact) {
           var score = targetScore(artifact, defaultType);
           return "<option value='" + artifact.uid + "'" +
@@ -5644,7 +5644,7 @@
       })) selectedUid = 0;
       superMainSelect.innerHTML =
         "<option value='0'" + (selectedUid === 0 ? " selected" : "") +
-        ">不指定（合成出超凡后停止）</option>" +
+        ">不指定（自动使用新超凡继续）</option>" +
         options.map(function(artifact) {
           var score = targetScore(artifact, type);
           return "<option value='" + artifact.uid + "'" +
@@ -5778,6 +5778,58 @@
         }
       });
     }
+    async function runSuperStage(
+      fixedMain,
+      attrType,
+      useChaos,
+      useStone,
+      initialRight
+    ) {
+      var nextRight = initialRight || null;
+      while (running) {
+        var right = nextRight;
+        nextRight = null;
+        if (!right) {
+          var supers = artifactList(8).filter(function(artifact) {
+            return Number(artifact.uid) !== Number(fixedMain.uid);
+          }).sort(function(a, b) {
+            return scoreCompareForRight(a, b, attrType);
+          });
+          right = supers[0] || null;
+        }
+        if (!right) {
+          status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
+          uiLog(status.textContent, "success");
+          return true;
+        }
+        status.textContent = "重洗超凡特殊属性：主 #" + fixedMain.uid +
+          " / 副 #" + right.uid;
+        var superResult = await composeOnce(
+          fixedMain,
+          right,
+          attrType,
+          useChaos,
+          useStone,
+          true
+        );
+        if (!superResult.ok) {
+          status.textContent = "合成停止：" + superResult.reason;
+          uiLog(status.textContent, "error");
+          return false;
+        }
+        fixedMain = superResult.chosen;
+        refreshSuperOptions(fixedMain.uid);
+        addUiMetric(
+          "artifactCompose",
+          1,
+          "超凡特殊属性重洗：保留 #" + fixedMain.uid,
+          "success"
+        );
+        renderSummary();
+        await new Promise(function(resolve) { setTimeout(resolve, 180); });
+      }
+      return false;
+    }
     async function start() {
       if (running) return;
       var attrType = currentType();
@@ -5796,57 +5848,16 @@
         }));
       } catch (e) {}
 
+      var selectedSuperMain = null;
       if (selectedSuperUid) {
-        var fixedMain = (model.getAllArtifact(false) || []).find(function(artifact) {
+        selectedSuperMain = (model.getAllArtifact(false) || []).find(function(artifact) {
           return Number(artifact.uid) === selectedSuperUid;
         });
-        if (!fixedMain || fixedMain.lock) {
+        if (!selectedSuperMain || selectedSuperMain.lock) {
           status.textContent = "指定的超凡主神器不可用";
           running = false;
           return;
         }
-        while (running && token === runToken) {
-          var supers = artifactList(8).filter(function(artifact) {
-            return Number(artifact.uid) !== Number(fixedMain.uid);
-          }).sort(function(a, b) {
-            return scoreCompareForRight(a, b, attrType);
-          });
-          if (!supers.length) {
-            status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
-            uiLog(status.textContent, "success");
-            break;
-          }
-          var right = supers[0];
-          status.textContent = "重洗超凡特殊属性：主 #" + fixedMain.uid +
-            " / 副 #" + right.uid;
-          var superResult = await composeOnce(
-            fixedMain,
-            right,
-            attrType,
-            useChaos,
-            useStone,
-            true
-          );
-          if (!superResult.ok) {
-            status.textContent = "合成停止：" + superResult.reason;
-            uiLog(status.textContent, "error");
-            break;
-          }
-          totalComposes++;
-          fixedMain = superResult.chosen;
-          refreshSuperOptions(fixedMain.uid);
-          addUiMetric(
-            "artifactCompose",
-            1,
-            "超凡特殊属性重洗：保留 #" + fixedMain.uid,
-            "success"
-          );
-          renderSummary();
-          await new Promise(function(resolve) { setTimeout(resolve, 180); });
-        }
-        running = false;
-        renderSummary();
-        return;
       }
 
       for (var quality = 6; quality <= 7 && running && token === runToken; quality++) {
@@ -5885,8 +5896,20 @@
           renderSummary();
           var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
           if (chosenConfig && Number(chosenConfig.quality) === 8) {
-            status.textContent = "已合成超凡神器，停止";
+            var superMain = selectedSuperMain || result.chosen;
+            var firstRight = selectedSuperMain ? result.chosen : null;
+            status.textContent = selectedSuperMain
+              ? "已合成超凡：预设主神器放左，新超凡放右"
+              : "已合成超凡：自动作为主神器继续";
             uiLog(status.textContent, "success");
+            refreshSuperOptions(superMain.uid);
+            await runSuperStage(
+              superMain,
+              attrType,
+              useChaos,
+              useStone,
+              firstRight
+            );
             running = false;
             renderSummary();
             return;
