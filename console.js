@@ -40,6 +40,7 @@
     chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
     equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
     equipRefine: { label: "装备精炼", unit: "次", color: "#ffd27a" },
+    einherjarRefine: { label: "战魂洗练", unit: "次", color: "#ff9fc8" },
     giftBuy: { label: "购买礼包", unit: "个", color: "#ff9fc8" },
     artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
     artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
@@ -4788,6 +4789,585 @@
     return found ? Number(found._uid || found.cardUid || 0) : 0;
   }
 
+  function einherjarAttributeConfig(type) {
+    var g = window.GameGlobalYDXZ;
+    return g && g.Config && g.Config.KnightsAttributeConfig &&
+      g.Config.KnightsAttributeConfig[type] || null;
+  }
+
+  function einherjarAttrName(type) {
+    var attr = einherjarAttributeConfig(type);
+    if (!attr) return "属性" + type;
+    try {
+      return String(window.OpenBoxUtil.ConvertLanguageToText(attr.name));
+    } catch (e) {
+      return attr.name == null ? ("属性" + type) : String(attr.name);
+    }
+  }
+
+  function einherjarAttrValue(type, value) {
+    var attr = einherjarAttributeConfig(type);
+    return attr && Number(attr.type) === 2
+      ? (Number(value || 0) / 100).toFixed(2) + "%"
+      : String(Number(value || 0));
+  }
+
+  function einherjarAttrText(attr) {
+    if (!attr) return "";
+    return einherjarAttrName(attr.type) + " +" +
+      einherjarAttrValue(attr.type, attr.value);
+  }
+
+  function einherjarWaitFor(test, timeoutMs) {
+    var end = Date.now() + (timeoutMs || 5000);
+    return new Promise(function(resolve) {
+      function check() {
+        var value = false;
+        try { value = test(); } catch (e) {}
+        if (value || Date.now() >= end) {
+          resolve(!!value);
+          return;
+        }
+        setTimeout(check, 120);
+      }
+      check();
+    });
+  }
+
+  function einherjarPanelStyle() {
+    return "position:fixed;top:42px;right:12px;z-index:2147483600;width:400px;" +
+      "max-width:calc(100vw - 20px);max-height:90vh;overflow:auto;box-sizing:border-box;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(19,29,24,.99);color:#e8e1d0;font:13px/1.45 sans-serif;" +
+      "box-shadow:0 10px 36px #000c";
+  }
+
+  function openEinherjarRefinePanel() {
+    var G = window.GameGlobalYDXZ;
+    var model = G && G.EinherjarModel;
+    if (!model || !model.einherjarInfo) {
+      uiLog("战魂数据未加载，请先进入战魂页面", "warn");
+      st.textContent = "请先进入战魂页面";
+      return;
+    }
+    var old = document.getElementById("yd_einherjar_refine_panel");
+    if (old) old.remove();
+    var heroes = model.getHeroList ? model.getHeroList() : [];
+    if (!heroes.length) {
+      uiLog("没有读取到战魂", "warn");
+      st.textContent = "没有读取到战魂";
+      return;
+    }
+    var wearing = model.getWearingEinherjarInfo
+      ? model.getWearingEinherjarInfo()
+      : null;
+    var box = document.createElement("div");
+    box.id = "yd_einherjar_refine_panel";
+    box.style.cssText = einherjarPanelStyle();
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>战魂洗练</b>" +
+        "<button type='button' id='er_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
+        "从第1条补到10条，只保留彩星（5星及以上）结果；非彩星会自动返洗后继续。" +
+      "</div>" +
+      "<div style='margin:7px 0'><span style='color:#cfc7b2'>选择战魂</span>" +
+        "<select id='er_hero' style='width:100%;margin-top:4px;padding:7px;background:#111a13;" +
+        "border:1px solid #587064;border-radius:7px;color:#f2ead4'>" +
+        heroes.map(function(hero) {
+          var cfg = G.Config.EinherjarConfig[hero.id] || {};
+          var name = String(
+            window.OpenBoxUtil.ConvertText ? window.OpenBoxUtil.ConvertText(cfg.name) :
+            (window.OpenBoxUtil.ConvertLanguageToText(cfg.name) || hero.id)
+          );
+          return "<option value='" + hero.uid + "'>" + name +
+            " · 品质" + hero.quality + " · " +
+            (hero.attrLocal || []).length + "/" + hero.refineMaxLevel +
+            (wearing && wearing.uid === hero.uid ? " · 已穿戴" : "") +
+            "</option>";
+        }).join("") +
+      "</select></div>" +
+      "<div id='er_attrs' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
+      "border-radius:8px;background:#131d16;min-height:42px'></div>" +
+      "<div id='er_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='er_start' type='button' style='flex:1;padding:9px;border:1px solid #8ecf9b;" +
+        "border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>开始洗练</button>" +
+        "<button id='er_stop' type='button' style='flex:1;padding:9px;border:1px solid #c87555;" +
+        "border-radius:8px;background:#4a251c;color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var heroSelect = box.querySelector("#er_hero");
+    var attrBox = box.querySelector("#er_attrs");
+    var status = box.querySelector("#er_st");
+    var running = false;
+    var runToken = 0;
+    var COLOR_STAR = 5;
+    if (wearing) heroSelect.value = String(wearing.uid);
+
+    function currentHero() {
+      return model.getHero ? model.getHero(Number(heroSelect.value)) : null;
+    }
+    function renderHero() {
+      var hero = currentHero();
+      if (!hero) {
+        attrBox.textContent = "没有选择战魂";
+        return;
+      }
+      var rows = (hero.attrLocal || []).slice().sort(function(a, b) {
+        return Number(a.serverAttrIndex) - Number(b.serverAttrIndex);
+      });
+      attrBox.innerHTML = rows.length
+        ? rows.map(function(attr, index) {
+            var color = Number(attr.starLv) >= COLOR_STAR ? "#ff8fb7" : "#9aa5a0";
+            return "<div style='display:flex;gap:7px;padding:4px 2px;border-bottom:" +
+              "1px solid #26352b'><span style='width:32px;color:#8fa99a'>" +
+              (attr.serverAttrIndex != null ? attr.serverAttrIndex : index) +
+              "</span><span style='flex:1'>" + einherjarAttrText(
+                attr.mainAttrList && attr.mainAttrList[0]
+              ) + "</span><span style='color:" + color + "'>" +
+              attr.starLv + "星" + (attr.isLock ? " · 锁" : "") + "</span></div>";
+          }).join("")
+        : "<span style='color:#8fa99a'>暂无属性，将从第1条开始洗练</span>";
+    }
+    function itemCount(id) {
+      try {
+        return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function hasCost(cost) {
+      return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 &&
+        itemCount(cost.id) >= Number(cost.count);
+    }
+    function refineCost(hero) {
+      try {
+        return G.Config.EinherjarRefineConfig[(hero.attrLocal || []).length]
+          [hero.quality].refineCost[0];
+      } catch (e) {
+        return null;
+      }
+    }
+    function rollbackCostMap(hero, attrs) {
+      var map = {};
+      attrs.forEach(function(attr) {
+        var config = G.Config.EinherjarRefineStarConfig[attr.starLv] &&
+          G.Config.EinherjarRefineStarConfig[attr.starLv][hero.quality];
+        var normalCost = config && config.rollBackCost && config.rollBackCost[0];
+        map[attr.serverAttrIndex] = hasCost(normalCost) ? 0 : 1;
+      });
+      return map;
+    }
+
+    async function run() {
+      if (running) return;
+      var hero = currentHero();
+      if (!hero) return;
+      running = true;
+      var token = ++runToken;
+      var uid = Number(hero.uid);
+      var rounds = 0;
+      status.textContent = "开始洗练，只保留彩星结果";
+      while (running && token === runToken) {
+        hero = model.getHero(uid);
+        if (!hero) {
+          status.textContent = "战魂数据已丢失，停止";
+          break;
+        }
+        var attrs = hero.attrLocal || [];
+        var maxLevel = Number(hero.refineMaxLevel) || 10;
+        renderHero();
+        if (attrs.length >= maxLevel) {
+          var low = attrs.filter(function(attr) {
+            return Number(attr.starLv) < COLOR_STAR;
+          });
+          if (!low.length) {
+            status.textContent = "完成：战魂已达到 " + attrs.length +
+              " 条彩星（最低 " + Math.min.apply(null, attrs.map(function(attr) {
+                return Number(attr.starLv) || 0;
+              })) + " 星）";
+            uiLog("战魂洗练完成：" + einherjarAttrName(
+              attrs[0] && attrs[0].mainAttrList && attrs[0].mainAttrList[0].type
+            ) + "，共" + attrs.length + "条彩星", "success");
+            break;
+          }
+          var lockedLow = low.filter(function(attr) { return attr.isLock; });
+          for (var li = 0; li < lockedLow.length && running; li++) {
+            model.clickChangeRefiningLock(uid, lockedLow[li].serverAttrIndex);
+            await einherjarWaitFor(function() {
+              var row = (model.getHero(uid).attrLocal || []).filter(function(attr) {
+                return Number(attr.serverAttrIndex) === Number(lockedLow[li].serverAttrIndex);
+              })[0];
+              return row && !row.isLock;
+            }, 3000);
+          }
+          if (!running || token !== runToken) break;
+          hero = model.getHero(uid);
+          low = (hero.attrLocal || []).filter(function(attr) {
+            return Number(attr.starLv) < COLOR_STAR && !attr.isLock;
+          });
+          if (!low.length) {
+            status.textContent = "存在无法解锁的非彩星属性，请手动处理";
+            break;
+          }
+          var costMap = rollbackCostMap(hero, low);
+          var beforeBack = hero.attrLocal.length;
+          status.textContent = "返洗 " + low.length + " 条非彩星结果";
+          model.requestBackRefining(uid, costMap);
+          var removed = await einherjarWaitFor(function() {
+            var next = model.getHero(uid);
+            return next && next.attrLocal.length < beforeBack;
+          }, 8000);
+          if (!removed) {
+            status.textContent = "返洗未完成，已停止，请检查材料或网络";
+            break;
+          }
+          continue;
+        }
+        var cost = refineCost(hero);
+        if (!hasCost(cost)) {
+          status.textContent = "洗练材料不足，已停止";
+          uiLog("战魂洗练材料不足，已停止", "error");
+          break;
+        }
+        var beforeCount = hero.attrLocal.length;
+        status.textContent = "正在洗第 " + (beforeCount + 1) + "/" + maxLevel + " 条";
+        model.requestRefining(uid);
+        var added = await einherjarWaitFor(function() {
+          var next = model.getHero(uid);
+          return next && next.attrLocal.length > beforeCount;
+        }, 8000);
+        if (!added) {
+          status.textContent = "新增属性未返回，已停止";
+          break;
+        }
+        var addedAttr = model.getHero(uid).attrLocal[beforeCount];
+        rounds++;
+        if (addedAttr && Number(addedAttr.starLv) >= COLOR_STAR && !addedAttr.isLock) {
+          model.clickChangeRefiningLock(uid, addedAttr.serverAttrIndex);
+          await einherjarWaitFor(function() {
+            var row = (model.getHero(uid).attrLocal || []).filter(function(attr) {
+              return Number(attr.serverAttrIndex) === Number(addedAttr.serverAttrIndex);
+            })[0];
+            return row && row.isLock;
+          }, 3000);
+        }
+        addUiMetric("einherjarRefine", 1,
+          rounds % 10 === 0 ? "战魂洗练累计 " + rounds + " 次" : "", "info");
+        status.textContent = "已完成 " + rounds + " 次，当前 " +
+          model.getHero(uid).attrLocal.length + "/" + maxLevel +
+          " 条，保留 " + model.getHero(uid).attrLocal.filter(function(attr) {
+            return Number(attr.starLv) >= COLOR_STAR;
+          }).length + " 条彩星";
+        renderHero();
+        await new Promise(function(resolve) { setTimeout(resolve, 160); });
+      }
+      running = false;
+      renderHero();
+    }
+    heroSelect.addEventListener("change", renderHero);
+    box.querySelector("#er_start").onclick = function() { run(); };
+    box.querySelector("#er_stop").onclick = function() {
+      runToken++;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#er_close").onclick = function() {
+      runToken++;
+      running = false;
+      box.remove();
+    };
+    renderHero();
+  }
+
+  function openEinherjarColorRefinePanel() {
+    var G = window.GameGlobalYDXZ;
+    var model = G && G.EinherjarModel;
+    if (!model || !model.einherjarInfo) {
+      uiLog("战魂数据未加载，请先进入战魂页面", "warn");
+      st.textContent = "请先进入战魂页面";
+      return;
+    }
+    var old = document.getElementById("yd_einherjar_color_panel");
+    if (old) old.remove();
+    var heroes = model.getHeroList ? model.getHeroList() : [];
+    var eligibleHeroes = heroes.filter(function(hero) {
+      return (hero.attrLocal || []).some(function(attr) {
+        return !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+      });
+    });
+    if (!eligibleHeroes.length) {
+      uiLog("没有可进行彩星洗练的战魂", "warn");
+      st.textContent = "没有可进行彩星洗练的战魂";
+      return;
+    }
+    var settingKey = "yd_einherjar_color_refine_v1";
+    var saved = {};
+    try { saved = JSON.parse(window.localStorage.getItem(settingKey) || "{}"); } catch (e) {}
+    var attrs = [];
+    Object.keys(G.Config.KnightsAttributeConfig || {}).forEach(function(type) {
+      var cfg = G.Config.KnightsAttributeConfig[type];
+      if (!cfg || !cfg.name) return;
+      attrs.push({ type: Number(type), name: einherjarAttrName(Number(type)), cfg: cfg });
+    });
+    attrs.sort(function(a, b) {
+      return Number(a.cfg.showGroup || 99) - Number(b.cfg.showGroup || 99) ||
+        Number(a.cfg.showOrder || 0) - Number(b.cfg.showOrder || 0) ||
+        a.type - b.type;
+    });
+    var percentAttrs = attrs.filter(function(attr) {
+      return Number(attr.cfg.type) === 2;
+    });
+    function options(list, selected) {
+      return list.map(function(attr) {
+        return "<option value='" + attr.type + "'" +
+          (Number(selected) === attr.type ? " selected" : "") + ">" +
+          attr.name + "</option>";
+      }).join("");
+    }
+    var box = document.createElement("div");
+    box.id = "yd_einherjar_color_panel";
+    box.style.cssText = einherjarPanelStyle();
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>彩星洗练</b>" +
+        "<button type='button' id='ec_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
+        "反复重洗一条彩星属性；主词条类型和数值达标，且总匹配词条数达到要求时保留。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:90px 1fr;gap:7px;align-items:center'>" +
+        "<span>战魂</span><select id='ec_hero' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        eligibleHeroes.map(function(hero) {
+          var cfg = G.Config.EinherjarConfig[hero.id] || {};
+          var name;
+          try { name = window.OpenBoxUtil.ConvertLanguageToText(cfg.name); }
+          catch (e) { name = hero.id; }
+          return "<option value='" + hero.uid + "'>" + name + " · " + hero.quality + "品质</option>";
+        }).join("") +
+        "</select>" +
+        "<span>彩星属性</span><select id='ec_attr' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'></select>" +
+        "<span>主词条</span><select id='ec_main' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(percentAttrs, saved.mainType) + "</select>" +
+        "<span>副词条 1</span><select id='ec_sub1' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(attrs, saved.subTypes && saved.subTypes[0]) + "</select>" +
+        "<span>副词条 2</span><select id='ec_sub2' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(attrs, saved.subTypes && saved.subTypes[1]) + "</select>" +
+        "<span>副词条 3</span><select id='ec_sub3' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(attrs, saved.subTypes && saved.subTypes[2]) + "</select>" +
+        "<span>满足词条数</span><select id='ec_keepcount' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        [1,2,3,4].map(function(n) {
+          return "<option value='" + n + "'" + (Number(saved.keepCount) === n ? " selected" : "") + ">" + n + " 条</option>";
+        }).join("") + "</select>" +
+        "<span>主词最低值</span><select id='ec_minmain' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        [9.5,9.6,9.7,9.8,9.9].map(function(n) {
+          return "<option value='" + n + "'" + (Number(saved.minMain) === n ? " selected" : "") + ">" + n.toFixed(1) + "%（须大于）</option>";
+        }).join("") + "</select>" +
+      "</div>" +
+      "<div id='ec_current' style='margin:9px 0;padding:8px;border:1px solid #354231;border-radius:8px;background:#131d16'></div>" +
+      "<div id='ec_st' style='margin:8px 0;padding:7px;border:1px solid #354231;border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='ec_start' type='button' style='flex:1;padding:9px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>开始彩星洗练</button>" +
+        "<button id='ec_stop' type='button' style='flex:1;padding:9px;border:1px solid #c87555;border-radius:8px;background:#4a251c;color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var heroSelect = box.querySelector("#ec_hero");
+    var attrSelect = box.querySelector("#ec_attr");
+    var mainSelect = box.querySelector("#ec_main");
+    var subSelects = [
+      box.querySelector("#ec_sub1"),
+      box.querySelector("#ec_sub2"),
+      box.querySelector("#ec_sub3")
+    ];
+    var keepCountSelect = box.querySelector("#ec_keepcount");
+    var minMainSelect = box.querySelector("#ec_minmain");
+    var currentBox = box.querySelector("#ec_current");
+    var status = box.querySelector("#ec_st");
+    var running = false;
+    var token = 0;
+    function itemCount(id) {
+      try {
+        return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function hasCost(cost) {
+      return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 &&
+        itemCount(cost.id) >= Number(cost.count);
+    }
+    function selectedHero() {
+      return model.getHero(Number(heroSelect.value));
+    }
+    function eligibleAttrs() {
+      var hero = selectedHero();
+      if (!hero) return [];
+      return (hero.attrLocal || []).filter(function(attr) {
+        return !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+      });
+    }
+    function refreshAttrs() {
+      var rows = eligibleAttrs();
+      attrSelect.innerHTML = rows.map(function(attr) {
+        return "<option value='" + attr.serverAttrIndex + "'>" +
+          (attr.serverAttrIndex + 1) + " · " +
+          einherjarAttrText(attr.mainAttrList && attr.mainAttrList[0]) +
+          " · " + attr.starLv + "星</option>";
+      }).join("");
+      refreshCurrent();
+    }
+    function selectedAttrState() {
+      var hero = selectedHero();
+      var index = Number(attrSelect.value);
+      return hero ? model.getRefineResetState(hero.uid, index) : null;
+    }
+    function conditionFromUi() {
+      var mainType = Number(mainSelect.value);
+      var subTypes = subSelects.map(function(select) { return Number(select.value); });
+      var keepCount = Number(keepCountSelect.value);
+      var minMain = Number(minMainSelect.value);
+      return {
+        mainType: mainType,
+        subTypes: subTypes,
+        desired: [mainType].concat(subTypes),
+        keepCount: keepCount,
+        minMain: minMain,
+        minMainRaw: Math.round(minMain * 100)
+      };
+    }
+    function evaluate(attr, condition) {
+      var main = attr && attr.mainAttrList && attr.mainAttrList[0];
+      var all = attr ? [main].concat(attr.subAttrList || []) : [];
+      var desired = {};
+      condition.desired.forEach(function(type) { if (type) desired[type] = true; });
+      var matchCount = all.filter(function(row) {
+        return row && desired[Number(row.type)];
+      }).length;
+      var mainOk = !!main &&
+        Number(main.type) === condition.mainType &&
+        Number(main.value) > condition.minMainRaw;
+      return {
+        main: main,
+        matchCount: matchCount,
+        mainOk: mainOk,
+        kept: mainOk && matchCount >= condition.keepCount
+      };
+    }
+    function refreshCurrent() {
+      var state = selectedAttrState();
+      if (!state) {
+        currentBox.textContent = "当前没有可重洗的彩星属性";
+        return;
+      }
+      var result = evaluate(state.attr, conditionFromUi());
+      currentBox.innerHTML =
+        "<div><b style='color:#ffd9e6'>" + einherjarAttrText(result.main) +
+        "</b> · " + state.attr.starLv + "星</div>" +
+        "<div style='color:#9fb3a7;margin-top:4px'>" +
+        (state.attr.subAttrList || []).map(einherjarAttrText).join(" · ") +
+        "</div><div style='margin-top:5px;color:" +
+        (result.kept ? "#76e59c" : "#ffbd7c") + "'>匹配 " +
+        result.matchCount + "/" + (conditionFromUi().keepCount) +
+        "，主词条" + (result.mainOk ? "达标" : "未达标") + "</div>";
+    }
+    async function start() {
+      if (running) return;
+      var hero = selectedHero();
+      var index = Number(attrSelect.value);
+      var condition = conditionFromUi();
+      if (!hero || !model.getRefineResetState(hero.uid, index)) {
+        status.textContent = "请选择可洗练的彩星属性";
+        return;
+      }
+      running = true;
+      var runToken = ++token;
+      var rounds = 0;
+      try {
+        window.localStorage.setItem(settingKey, JSON.stringify({
+          heroUid: Number(hero.uid),
+          mainType: condition.mainType,
+          subTypes: condition.subTypes,
+          keepCount: condition.keepCount,
+          minMain: condition.minMain
+        }));
+      } catch (e) {}
+      uiLog("彩星洗练开始：" + condition.mainType + "，目标" +
+        condition.keepCount + "条，最低" + condition.minMain.toFixed(1) + "%", "info");
+      while (running && runToken === token) {
+        var state = model.getRefineResetState(hero.uid, index);
+        if (!state) {
+          status.textContent = "属性已不可洗练，停止";
+          break;
+        }
+        if (!hasCost(state.cost)) {
+          status.textContent = "洗练材料不足，已停止";
+          uiLog("彩星洗练材料不足，已停止", "error");
+          break;
+        }
+        var expected = model.refineResetFingerprint(state.attr);
+        status.textContent = "正在彩星洗练第 " + (rounds + 1) + " 次";
+        var response = await Promise.race([
+          new Promise(function(resolve) {
+            model.requestRefiningReset(hero.uid, index, expected, resolve);
+          }),
+          new Promise(function(resolve) {
+            setTimeout(function() { resolve({ result: 1, reason: "洗练请求超时" }); }, 15000);
+          })
+        ]);
+        if (response && response.result !== undefined && Number(response.result) !== 0) {
+          status.textContent = "彩星洗练失败：" + (response.reason || response.message || "请求失败");
+          break;
+        }
+        var nextState = model.getRefineResetState(hero.uid, index);
+        if (!nextState || !nextState.attr) {
+          status.textContent = "洗练结果读取失败，停止";
+          break;
+        }
+        rounds++;
+        var result = evaluate(nextState.attr, condition);
+        status.textContent = "第 " + rounds + " 次：匹配 " + result.matchCount +
+          " 条，主词条 " + einherjarAttrValue(result.main && result.main.type, result.main && result.main.value) +
+          (result.kept ? "，已保留" : "，继续洗练");
+        refreshCurrent();
+        addUiMetric("einherjarRefine", 1,
+          rounds % 10 === 0 ? "彩星洗练累计 " + rounds + " 次" : "", "info");
+        if (result.kept) {
+          uiLog("彩星洗练完成：第" + rounds + "次命中，匹配" +
+            result.matchCount + "条", "success");
+          break;
+        }
+        if (rounds >= 100000) {
+          status.textContent = "达到10万次上限，停止";
+          break;
+        }
+        await new Promise(function(resolve) { setTimeout(resolve, 160); });
+      }
+      running = false;
+      refreshCurrent();
+    }
+    heroSelect.addEventListener("change", refreshAttrs);
+    attrSelect.addEventListener("change", refreshCurrent);
+    [mainSelect, keepCountSelect, minMainSelect].concat(subSelects).forEach(function(select) {
+      select.addEventListener("change", refreshCurrent);
+    });
+    box.querySelector("#ec_start").onclick = start;
+    box.querySelector("#ec_stop").onclick = function() {
+      token++;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#ec_close").onclick = function() {
+      token++;
+      running = false;
+      box.remove();
+    };
+    if (saved.heroUid) heroSelect.value = String(saved.heroUid);
+    refreshAttrs();
+  }
+
   function openGiftPanel() {
     var g = window.GameGlobalYDXZ;
     if (!g) { alert("游戏未加载"); return; }
@@ -6219,6 +6799,10 @@
       { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
       { key: "soulEvolve", text: "魂卡淬炼", note: "自动带入当前魂卡 · 批量提升" }
     ] },
+    { name: "战魂", icon: "魂", color: "#ff9fc8", note: "彩星洗练 · 主副词条筛选", buttons: [
+      { key: "einherjarRefine", text: "战魂洗练", note: "从第1条补到10条 · 只保留彩星结果" },
+      { key: "einherjarColorRefine", text: "彩星洗练", note: "主词条数值 + 1-4条词条匹配" }
+    ] },
     { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1/2/3/5倍", buttons: [
       { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
       { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
@@ -6295,6 +6879,10 @@
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
           try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
+        } else if (item.key === "einherjarRefine") {
+          try { openEinherjarRefinePanel(); } catch(e) { st.textContent = "战魂洗练出错：" + (e && e.message || e); }
+        } else if (item.key === "einherjarColorRefine") {
+          try { openEinherjarColorRefinePanel(); } catch(e) { st.textContent = "彩星洗练出错：" + (e && e.message || e); }
         } else if (item.key === "secretPurchase") {
           openSecretPurchasePanel();
         } else if (item.key === "secret648Gift") {
