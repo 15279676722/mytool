@@ -125,18 +125,43 @@
     return level === "error" ? "error" : "normal";
   }
 
-  function uiLog(message, level, type) {
+  function pushUiLogEntry(message, level, type, segments) {
     var entry = {
       time: uiNow(),
       message: String(message),
       level: level || "info",
       type: uiLogType(level, type)
     };
+    if (segments && segments.length) {
+      entry.segments = segments.map(function(part) {
+        return {
+          text: String(part && part.text || ""),
+          color: part && part.color || "",
+          primary: !!(part && part.primary)
+        };
+      }).filter(function(part) {
+        return part.text.length > 0;
+      });
+    }
     UI_LOGS.push(entry);
     if (UI_LOGS.length > UI_LOG_LIMIT) UI_LOGS.shift();
     pushBounded(UI_LOG_RECORDS, entry);
     renderUiLog();
     renderUiStats();
+  }
+
+  function uiLog(message, level, type) {
+    pushUiLogEntry(message, level, type, null);
+  }
+
+  function uiLogRich(segments, level, type) {
+    var normalized = (segments || []).filter(function(part) {
+      return part && String(part.text || "").length > 0;
+    });
+    var message = normalized.map(function(part) {
+      return String(part.text || "");
+    }).join("");
+    pushUiLogEntry(message, level, type, normalized);
   }
 
   function renderUiLog() {
@@ -173,7 +198,22 @@
       type.textContent = typeLabels[entry.type] || "正常";
       var message = document.createElement("span");
       message.style.cssText = "min-width:0;word-break:break-all";
-      message.textContent = entry.message;
+      if (entry.segments && entry.segments.length) {
+        entry.segments.forEach(function(part) {
+          var segment = document.createElement("span");
+          segment.textContent = part.text;
+          if (part.primary) {
+            segment.setAttribute("data-artifact-main-attr", "1");
+            segment.style.color = "#ff6b6b";
+            segment.style.fontWeight = "bold";
+          } else if (part.color) {
+            segment.style.color = part.color;
+          }
+          message.appendChild(segment);
+        });
+      } else {
+        message.textContent = entry.message;
+      }
       row.appendChild(time);
       row.appendChild(type);
       row.appendChild(message);
@@ -5547,6 +5587,19 @@
       return sa.value - sb.value || sa.count - sb.count ||
         Number(a.uid) - Number(b.uid);
     }
+    function artifactQuality(artifact) {
+      var config = artifact && G.Config.KnightsArtifactConfig &&
+        G.Config.KnightsArtifactConfig[artifact.id];
+      return Number(config && config.quality) || 0;
+    }
+    function composeResultCompare(a, b, attrType) {
+      var sa = targetScore(a, attrType);
+      var sb = targetScore(b, attrType);
+      return sb.value - sa.value ||
+        artifactQuality(b) - artifactQuality(a) ||
+        sa.count - sb.count ||
+        Number(a.uid) - Number(b.uid);
+    }
     function artifactSkillKey(artifact) {
       return (artifact.skills || []).map(function(skill) {
         return {
@@ -5616,18 +5669,25 @@
         };
       });
     }
+    function artifactAttributeLinesHtml(attributes, primaryType) {
+      if (!attributes || !attributes.length) {
+        return "<div class='ac-attribute-line' style='color:#7f8b91'>无</div>";
+      }
+      return attributes.map(function(attr) {
+        var primary = primaryType != null &&
+          Number(attr.type) === Number(primaryType);
+        return "<div class='ac-attribute-line" + (primary ? " ac-primary" : "") +
+          "' style='padding:2px 0;color:" +
+          (primary ? "#ff6b6b" : "#aebac5") + ";white-space:normal;" +
+          "overflow-wrap:anywhere'>" + attrLabel(attr) + "</div>";
+      }).join("");
+    }
     function artifactCardHtml(artifact, label) {
       if (!artifact) return "";
       var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
       var quality = Number(config.quality) || 0;
       var type = currentType();
       var score = targetScore(artifact, type);
-      var targetRows = (artifact.attrs || []).filter(function(attr) {
-        return Number(attr.type) === type;
-      });
-      var otherRows = (artifact.attrs || []).filter(function(attr) {
-        return Number(attr.type) !== type;
-      });
       return "<div style='min-width:0;flex:1 1 160px;padding:7px;border:2px solid #8b7448;" +
         "border-radius:8px;background:linear-gradient(180deg,#2d3442,#171c25);" +
         "box-shadow:inset 0 1px 0 #ffffff1a;box-sizing:border-box;overflow:visible'>" +
@@ -5637,25 +5697,21 @@
         "</div>" +
         "<div style='margin-top:4px;color:#f3ead7;font-weight:bold'>" +
           artifactName(artifact) + "</div>" +
-        "<div style='color:#8fc6ff;font-size:10px'>" + QUALITY[quality] +
-          "品质 · Lv." + (config.lv || 1) + "</div>" +
+        "<div style='color:#8fc6ff;font-size:10px'><b class='ac-quality-label'>" +
+          "品阶：" + QUALITY[quality] + "（" + quality + "）</b> · Lv." +
+          (config.lv || 1) + "</div>" +
         "<div style='margin:5px 0;padding:4px 6px;border:1px solid #87653f;" +
-        "border-radius:5px;background:#5a351f;color:#ffe6a8;white-space:normal;" +
+        "border-radius:5px;background:#5a351f;color:#ff6b6b;white-space:normal;" +
         "overflow-wrap:anywhere'>" +
-          einherjarAttrName(type) + "总和 " + score.value +
-          "（" + score.count + "条） · <span style='color:#fff'>" +
-          (targetRows.length
-            ? attrLabel(targetRows[0]) + (targetRows.length > 1 ? " ×" + targetRows.length : "")
-            :
-            "无该属性") +
-        "</span></div>" +
-        "<div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:normal;" +
-        "overflow-wrap:anywhere'>" +
-          "基础：" + artifactBaseAttrs(artifact).map(attrLabel).join(" · ") +
-        "</div><div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:normal;" +
-        "overflow-wrap:anywhere'>特殊：" +
-          (otherRows.length ? otherRows.map(attrLabel).join(" · ") : "无") +
-        "</div><div style='color:#d9a7d2;font-size:10px;line-height:1.5;margin-top:3px'>" +
+          "<b class='ac-primary'>" + einherjarAttrName(type) + "总和：" +
+          score.value + "（" + score.count + "条）</b></div>" +
+        "<div style='font-size:10px;line-height:1.45'>" +
+          "<div style='color:#8fc6ff;font-weight:bold;margin-top:3px'>基础属性</div>" +
+          artifactAttributeLinesHtml(artifactBaseAttrs(artifact), null) +
+          "<div style='color:#8fc6ff;font-weight:bold;margin-top:5px'>特殊属性</div>" +
+          artifactAttributeLinesHtml(artifact.attrs || [], type) +
+        "</div>" +
+        "<div style='color:#d9a7d2;font-size:10px;line-height:1.5;margin-top:3px'>" +
           "<b>词条</b>" + artifactSkillHtml(artifact) +
         "</div></div>";
     }
@@ -5690,6 +5746,39 @@
         "/" + score.count + "条，特殊[" + attrs + "]，词条[" +
         (skills.length ? skills.join("、") : "无") + "]";
     }
+    function artifactLogParts(artifact, label, attrType) {
+      if (!artifact) return [{ text: label + "：无" }];
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      var parts = [{
+        text: label + "：" + artifactName(artifact) + " #" + artifact.uid +
+          "（品阶" + (QUALITY[config.quality] || "品质" + config.quality) +
+          "（" + config.quality + "）" +
+          " Lv." + (config.lv || 1) + "），全部特殊："
+      }];
+      var attrs = artifact.attrs || [];
+      if (!attrs.length) {
+        parts.push({ text: "无" });
+      } else {
+        attrs.forEach(function(attr, index) {
+          if (index > 0) parts.push({ text: "、" });
+          parts.push({
+            text: attrLabel(attr),
+            primary: Number(attr.type) === Number(attrType)
+          });
+        });
+      }
+      parts.push({
+        text: "；主属性" + einherjarAttrName(attrType) + "总和" +
+          score.value + "（" + score.count + "条）",
+        primary: true
+      });
+      var skills = artifactSkillNames(artifact);
+      parts.push({
+        text: "；词条[" + (skills.length ? skills.join("、") : "无") + "]"
+      });
+      return parts;
+    }
     var allUsable = (model.getAllArtifact(false) || []).filter(function(artifact) {
       var config = G.Config.KnightsArtifactConfig &&
         G.Config.KnightsArtifactConfig[artifact.id];
@@ -5719,6 +5808,8 @@
     }) ? Number(saved.superUid) : 0;
     var defaultUseChaos = saved.useChaos !== false;
     var defaultUseStone = saved.useStone !== false;
+    var defaultAutoForge = saved.autoForge === true;
+    var defaultKeepLegend = saved.keepLegend !== false;
     var defaultDelayMs = Number(saved.delayMs);
     if ([500, 1500, 2500, 4000, 6000].indexOf(defaultDelayMs) < 0) {
       defaultDelayMs = 2500;
@@ -5767,6 +5858,13 @@
         (defaultUseChaos ? "checked" : "") + "> 使用混沌火焰</label>" +
         "<label><input id='ac_use_stone' type='checkbox' " +
         (defaultUseStone ? "checked" : "") + "> 使用百炼石</label>" +
+        "<button id='ac_forge_toggle' type='button' data-enabled='" +
+        (defaultAutoForge ? "1" : "0") + "' style='padding:5px 9px;" +
+        "border:1px solid #8ea27c;border-radius:6px;background:" +
+        (defaultAutoForge ? "#315a34" : "#293029") + ";color:#e6f3df'>打造神器：" +
+        (defaultAutoForge ? "开启" : "关闭") + "</button>" +
+        "<label><input id='ac_keep_legend' type='checkbox' " +
+        (defaultKeepLegend ? "checked" : "") + "> 保留黄色（传说+完美）</label>" +
         "<span style='color:#cfc7b2'>间隔</span>" +
         "<select id='ac_delay' style='padding:5px;background:#111a13;color:#f2ead4;" +
         "border:1px solid #587064;border-radius:6px'>" +
@@ -5795,6 +5893,8 @@
     var superMainSelect = box.querySelector("#ac_supermain");
     var useChaosInput = box.querySelector("#ac_use_chaos");
     var useStoneInput = box.querySelector("#ac_use_stone");
+    var forgeToggle = box.querySelector("#ac_forge_toggle");
+    var keepLegendInput = box.querySelector("#ac_keep_legend");
     var delaySelect = box.querySelector("#ac_delay");
     var previewBox = box.querySelector("#ac_preview");
     var summaryBox = box.querySelector("#ac_summary");
@@ -5816,7 +5916,163 @@
     function composeCancelled() {
       return !running || !ACTIVE.artifactCompose || STOP.artifactCompose;
     }
+    function autoForgeEnabled() {
+      return forgeToggle.getAttribute("data-enabled") === "1";
+    }
+    function renderAutoForgeToggle() {
+      var enabled = autoForgeEnabled();
+      forgeToggle.textContent = "打造神器：" + (enabled ? "开启" : "关闭");
+      forgeToggle.style.background = enabled ? "#315a34" : "#293029";
+      forgeToggle.style.borderColor = enabled ? "#9ed79f" : "#8ea27c";
+      keepLegendInput.disabled = !enabled;
+      keepLegendInput.parentNode.style.opacity = enabled ? "1" : "0.55";
+    }
+    function closeArtifactForgeTip() {
+      try {
+        G.ViewManager.closeEasy("ArtifactMakeRewardTip");
+      } catch (e) {}
+    }
+    function composeArtifactRpc(tag, payload, label) {
+      return new Promise(function(resolve, reject) {
+        var timer = setTimeout(function() {
+          reject(new Error(label + "请求超时"));
+        }, 20000);
+        function finishError(error) {
+          clearTimeout(timer);
+          reject(error);
+        }
+        try {
+          model.Rpc(tag, payload, function(reply) {
+            clearTimeout(timer);
+            resolve(reply);
+          }, finishError);
+        } catch (e) {
+          finishError(e);
+        }
+      });
+    }
+    function addForgedArtifactLocally(artifact, reply) {
+      var uid = Number(artifact.uid);
+      var exists = false;
+      try {
+        exists = !!model.getArtifact(uid);
+      } catch (e) {}
+      if (!exists) {
+        try {
+          exists = (model.getAllArtifact(false) || []).some(function(row) {
+            return Number(row.uid) === uid;
+          });
+        } catch (e) {}
+      }
+      try {
+        var data = model._info && model._info.artifactData;
+        if (data && Array.isArray(data.artifacts)) {
+          if (Number(reply.level) >= 0) data.level = Number(reply.level);
+          if (Number(reply.exp) >= 0) data.exp = Number(reply.exp);
+          if (!exists) data.artifacts.push(artifact);
+        }
+      } catch (e) {}
+      try {
+        G.MessageCenter.dispatch(175);
+      } catch (e) {}
+      closeArtifactForgeTip();
+    }
+    function removeArtifactLocally(uid) {
+      var targetUid = Number(uid);
+      try {
+        var list = model.getAllArtifact();
+        for (var i = list.length - 1; i >= 0; i--) {
+          if (Number(list[i].uid) === targetUid) list.splice(i, 1);
+        }
+      } catch (e) {}
+      try {
+        var data = model._info && model._info.artifactData;
+        if (data && Array.isArray(data.artifacts)) {
+          for (var j = data.artifacts.length - 1; j >= 0; j--) {
+            if (Number(data.artifacts[j].uid) === targetUid) {
+              data.artifacts.splice(j, 1);
+            }
+          }
+        }
+      } catch (e) {}
+      try {
+        G.MessageCenter.dispatch(177);
+      } catch (e) {}
+    }
+    async function decomposeForCompose(artifact) {
+      var reply = await composeArtifactRpc(
+        10905,
+        { uids: [Number(artifact.uid)] },
+        "神器分解"
+      );
+      if (!reply || (reply.result !== undefined && Number(reply.result) !== 0)) {
+        throw new Error("神器分解失败：" + JSON.stringify(reply || {}));
+      }
+      removeArtifactLocally(artifact.uid);
+      addUiMetric("artifactDecompose", 1, "", "success");
+    }
+    function shouldKeepForgedArtifact(artifact, keepLegend) {
+      var config = G.Config.KnightsArtifactConfig &&
+        G.Config.KnightsArtifactConfig[artifact.id];
+      var quality = Number(config && config.quality) || 0;
+      return quality >= 7 || (keepLegend && quality === 6);
+    }
+    async function sellForgeTrashIfFull(keepLegend) {
+      if (!model.checkArtifactIsFull()) return true;
+      var rows = (model.getAllArtifact(false) || []).filter(function(artifact) {
+        return artifact && !artifact.lock &&
+          !shouldKeepForgedArtifact(artifact, keepLegend);
+      }).sort(function(a, b) {
+        var ca = G.Config.KnightsArtifactConfig[a.id] || {};
+        var cb = G.Config.KnightsArtifactConfig[b.id] || {};
+        return (Number(ca.quality) || 0) - (Number(cb.quality) || 0);
+      });
+      for (var i = 0; i < rows.length && model.checkArtifactIsFull(); i++) {
+        await decomposeForCompose(rows[i]);
+      }
+      return !model.checkArtifactIsFull();
+    }
+    async function forgeForCompose(keepLegend) {
+      try {
+        if (!model.checkData()) return { ok: false, reason: "神器数据尚未加载" };
+        if (!model.checkMaterialEnough()) {
+          return { ok: false, reason: "锻造材料不足" };
+        }
+        if (model.checkArtifactIsFull()) {
+          var freed = await sellForgeTrashIfFull(keepLegend);
+          if (!freed) return { ok: false, reason: "神器背包已满且没有可出售神器" };
+        }
+        var reply = await composeArtifactRpc(10903, { upgrade: false }, "神器锻造");
+        var artifact = reply && reply.artifact;
+        if (!artifact || !Number(artifact.uid) || !Number(artifact.id) ||
+          (reply.result !== undefined && Number(reply.result) !== 0)) {
+          return {
+            ok: false,
+            reason: "锻造返回中没有有效神器：" + JSON.stringify(reply || {})
+          };
+        }
+        addForgedArtifactLocally(artifact, reply);
+        addUiMetric("artifactForge", 1, "", "success");
+        var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+        var quality = Number(config.quality) || 0;
+        var qualityName = QUALITY[quality] || ("品质" + quality);
+        if (shouldKeepForgedArtifact(artifact, keepLegend)) {
+          uiLog("自动打造补货：保留" + qualityName + "神器 #" + artifact.uid, "success");
+          return { ok: true, kept: true, quality: quality, artifact: artifact };
+        }
+        await decomposeForCompose(artifact);
+        uiLog(
+          "自动打造补货：" + qualityName + "神器 #" + artifact.uid +
+          "不符合保留条件，已出售/分解",
+          "info"
+        );
+        return { ok: true, kept: false, quality: quality, artifact: artifact };
+      } catch (e) {
+        return { ok: false, reason: getErrorMessage(e) };
+      }
+    }
     function setComposeActive(active) {
+      if (!active && !box.isConnected) return;
       ACTIVE.artifactCompose = !!active;
       if (active) STOP.artifactCompose = false;
       refreshStatus();
@@ -5851,55 +6107,58 @@
       var chosenCandidate = previewState.candidates.find(function(candidate) {
         return Number(candidate.uid) === previewState.chosenUid;
       });
-      var emptyCard = "<div style='min-height:112px;display:flex;align-items:center;" +
-        "justify-content:center;border:1px dashed #52606d;border-radius:8px;" +
-        "color:#75818a;background:#151b22'>待选择</div>";
-      var resultHtml = "";
-      for (var i = 0; i < 3; i++) {
-        var candidate = candidates[i];
-        if (!candidate) {
-          resultHtml += "<div style='min-height:166px;display:flex;align-items:center;" +
-            "justify-content:center;border:1px dashed #4d5862;border-radius:7px;" +
-            "color:#6f7980;background:#151a20'>结果 " + (i + 1) + " · 待生成</div>";
-          continue;
-        }
-        var chosen = Number(candidate.uid) === previewState.chosenUid;
-        var config = G.Config.KnightsArtifactConfig[candidate.id] || {};
-        var score = targetScore(candidate, currentType());
-        resultHtml += "<div style='min-width:0;min-height:166px;padding:6px;" +
-          "box-sizing:border-box;overflow:visible;border:2px solid " +
-          (chosen ? "#77df9a" : "#4f6074") + ";border-radius:7px;background:" +
-          (chosen ? "#1e3b2b" : "#1a2029") + "'>" +
-          "<div style='display:flex;justify-content:space-between;color:" +
-          (chosen ? "#a8f4bd" : "#d8cbb4") + "'><b>结果 " + (i + 1) +
-          (chosen ? " · 保留" : "") + "</b><span>#" + candidate.uid + "</span></div>" +
-          "<div style='color:#f1e6d1;margin-top:3px'>" + artifactName(candidate) + "</div>" +
-          "<div style='color:#ffbd7c;font-size:10px'>" +
-          einherjarAttrName(currentType()) + "总和" + score.value +
-          "（" + score.count + "条） · " + QUALITY[config.quality] + "</div>" +
-          "<div style='margin-top:4px;padding-top:3px;border-top:1px solid #3e4a59;" +
-          "color:#e3c4df;font-size:10px'>" + artifactSkillHtml(candidate) + "</div></div>";
+      var composed = candidates.length > 0;
+      var slots = composed
+        ? [left, candidates[1] || null, candidates[2] || null]
+        : [left, right, null];
+      var labels = composed
+        ? ["1 · 结果1 · 左神器", "2 · 结果2", "3 · 结果3"]
+        : ["1 · 左神器", "2 · 右神器", "3 · 合成后显示结果3"];
+      var chosenSlot = 0;
+      if (composed && chosenCandidate) {
+        slots.some(function(artifact, index) {
+          if (artifact && Number(artifact.uid) === Number(chosenCandidate.uid)) {
+            chosenSlot = index + 1;
+            return true;
+          }
+          return false;
+        });
       }
       var keepText = chosenCandidate
-        ? "保留结果：结果 " + (previewState.candidates.indexOf(chosenCandidate) + 1) +
+        ? "保留结果：结果 " + chosenSlot +
           " · " + artifactName(chosenCandidate) + " · #" + chosenCandidate.uid
         : "保留结果：待生成";
+      var slotsHtml = slots.map(function(artifact, index) {
+        var slot = index + 1;
+        var chosen = chosenSlot === slot;
+        var label = labels[index] + (chosen ? " · 保留" : "");
+        if (!artifact) {
+          return "<div data-ac-slot='" + slot + "' style='min-width:0;min-height:232px;" +
+            "display:flex;align-items:center;justify-content:center;padding:8px;" +
+            "box-sizing:border-box;border:1px dashed #4d5862;border-radius:8px;" +
+            "color:#6f7980;background:#151a20;text-align:center'>" +
+            label + " · 空</div>";
+        }
+        return "<div data-ac-slot='" + slot + "' style='min-width:0;min-height:232px;" +
+          "padding:" + (chosen ? "3px" : "0") + ";box-sizing:border-box;" +
+          "border-radius:10px;" +
+          (chosen ? "box-shadow:0 0 0 3px #77df9a;" : "") + "'>" +
+          artifactCardHtml(artifact, label) + "</div>";
+      }).join("");
       previewBox.innerHTML =
-        "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch'>" +
-          "<div style='min-width:0'>" + (left
-            ? artifactCardHtml(left, "左 · 主神器") : emptyCard) + "</div>" +
-          "<div style='min-width:0'>" + (right
-            ? artifactCardHtml(right, "右 · 副神器") : emptyCard) + "</div>" +
-        "</div>" +
         "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;" +
-        "margin-top:8px;color:#9fb0bb;font-size:10px'>" +
-          "<span style='font-weight:bold'>本次合成结果（3个候选）</span>" +
+        "color:#9fb0bb;font-size:10px'>" +
+          "<span style='font-weight:bold'>" +
+          (composed ? "合成后：左神器 + 结果2 + 结果3" : "准备合成：左神器 + 右神器 + 空框") +
+          "<br><span style='font-weight:normal;color:#8fa5b4'>" +
+          "保留排序：主属性总和最高 → 品阶最高 → 词条数最少</span>" +
+          "</span>" +
           "<b style='min-width:0;text-align:right;color:" +
           (chosenCandidate ? "#a8f4bd" : "#7f8b91") + ";overflow-wrap:anywhere'>" +
           keepText + "</b>" +
         "</div>" +
         "<div id='ac_results' style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
-        "gap:7px;margin-top:5px'>" + resultHtml + "</div>";
+        "gap:7px;margin-top:5px;align-items:stretch'>" + slotsHtml + "</div>";
     }
     function refreshSuperOptions(forceUid) {
       var selectedUid = Number(forceUid || superMainSelect.value) || 0;
@@ -5967,7 +6226,7 @@
       var best = eligible[0].index;
       for (var i = 1; i < eligible.length; i++) {
         var row = eligible[i];
-        if (scoreCompare(row.artifact, composeList[best], attrType) < 0) {
+        if (composeResultCompare(row.artifact, composeList[best], attrType) < 0) {
           best = row.index;
         }
       }
@@ -5987,10 +6246,10 @@
         itemCount(catalyst.id) < Number(catalyst.count))) {
         return Promise.resolve({ ok: false, reason: "百炼石不足" });
       }
+      uiLogRich(artifactLogParts(main, "合成前 1（左）", attrType), "info");
+      uiLogRich(artifactLogParts(sub, "合成前 2（右）", attrType), "info");
       uiLog(
-        "合成提交：左 " + artifactLogText(main, attrType) +
-        "；右 " + artifactLogText(sub, attrType) +
-        "；混沌火焰=" + (useChaos ? "开" : "关") +
+        "合成选项：混沌火焰=" + (useChaos ? "开" : "关") +
         "，百炼石=" + (useStone ? "开" : "关"),
         "info"
       );
@@ -6020,28 +6279,33 @@
                 finish({ ok: false, reason: "合成后没有候选神器" });
                 return;
               }
-              uiLog(
-                "合成候选：" + list.map(function(artifact, index) {
-                  return (index + 1) + "." + artifactLogText(artifact, attrType);
-                }).join("；"),
-                "info"
-              );
+              list.forEach(function(artifact, index) {
+                uiLogRich(
+                  artifactLogParts(artifact, "合成后 " + (index + 1), attrType),
+                  "info"
+                );
+              });
               var bestIndex = chooseBestComposeResult(
                 list,
                 attrType,
                 preserveSkills ? main : null
               );
               try {
-                uiLog(
-                  "选择保留第 " + (bestIndex + 1) + " 个候选：" +
-                  artifactLogText(list[bestIndex], attrType) +
-                  (preserveSkills
-                    ? (
-                      artifactSkillKey(list[bestIndex]) === artifactSkillKey(main)
-                        ? "；已校验4词条与主神器一致"
-                        : "；无相同4词条候选，保留原主神器"
-                    )
-                    : ""),
+                var preserveSuffix = preserveSkills
+                  ? (
+                    artifactSkillKey(list[bestIndex]) === artifactSkillKey(main)
+                      ? "；已校验4词条与主神器一致"
+                      : "；无相同4词条候选，保留原主神器"
+                  )
+                  : "";
+                uiLogRich(
+                  artifactLogParts(
+                    list[bestIndex],
+                    "选择保留结果 " + (bestIndex + 1),
+                    attrType
+                  ).concat([{
+                    text: preserveSuffix
+                  }]),
                   "success"
                 );
                 model.SendChooseArtifactReq(bestIndex);
@@ -6130,6 +6394,12 @@
       var selectedSuperUid = Number(superMainSelect.value) || 0;
       var useChaos = !!useChaosInput.checked;
       var useStone = !!useStoneInput.checked;
+      var autoForge = autoForgeEnabled();
+      var keepLegend = !!keepLegendInput.checked;
+      if (autoForge && typeof model.Rpc !== "function") {
+        status.textContent = "当前页面不支持自动打造补货";
+        return;
+      }
       running = true;
       setComposeActive(true);
       var token = ++runToken;
@@ -6140,7 +6410,9 @@
           superUid: selectedSuperUid,
           useChaos: useChaos,
           useStone: useStone,
-          delayMs: composeDelayMs()
+          delayMs: composeDelayMs(),
+          autoForge: autoForge,
+          keepLegend: keepLegend
         }));
       } catch (e) {}
 
@@ -6158,93 +6430,120 @@
         setPreview(selectedSuperMain, null, [], null);
       }
 
-      for (var quality = 6; quality <= 7 && !composeCancelled() && token === runToken; quality++) {
-        status.textContent = "开始处理" + QUALITY[quality] + "神器";
-        while (!composeCancelled() && token === runToken) {
-          var list = artifactList(quality).sort(function(a, b) {
-            return scoreCompare(a, b, attrType);
-          });
-          if (list.length < 2) break;
-          var main = list[0];
-          var sub = list.slice(1).sort(function(a, b) {
-            return scoreCompareForRight(a, b, attrType);
-          })[0];
-          setPreview(main, sub, [], null);
-          status.textContent = "合成 " + QUALITY[quality] + "：左 #" +
-            main.uid + "（总和" + targetScore(main, attrType).value + "） / 右 #" +
-            sub.uid + "（总和" + targetScore(sub, attrType).value + "）";
-          var result = await composeOnce(
-            main,
-            sub,
-            attrType,
-            useChaos,
-            useStone,
-            false
-          );
-          if (!result.ok) {
-            status.textContent = "合成停止：" + result.reason;
-            uiLog(status.textContent, "error");
-            running = false;
-            setComposeActive(false);
-            renderSummary();
-            return;
-          }
-          totalComposes++;
-          addUiMetric("artifactCompose", 1,
-            "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
-            "success");
-          setPreview(main, sub, result.candidates, result.chosen);
-          renderSummary();
-          var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
-          if (chosenConfig && Number(chosenConfig.quality) === 8) {
-            setPreview(main, sub, result.candidates, result.chosen);
-            if (selectedSuperMain) {
-              status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
-              uiLog(status.textContent, "success");
+      var stopMessage = "";
+      while (!composeCancelled() && token === runToken) {
+        var quality = artifactList(6).length >= 2
+          ? 6
+          : (artifactList(7).length >= 2 ? 7 : 0);
+        if (!quality) {
+          if (selectedSuperMain) {
+            var otherSupers = artifactList(8).filter(function(artifact) {
+              return Number(artifact.uid) !== Number(selectedSuperMain.uid);
+            });
+            if (otherSupers.length) {
+              status.textContent = "继续使用预设超凡主神器处理其他未锁定超凡神器";
               refreshSuperOptions(selectedSuperMain.uid);
-              await runSuperStage(
+              var superStageOk = await runSuperStage(
                 selectedSuperMain,
                 attrType,
                 useChaos,
                 useStone,
-                result.chosen
+                null
               );
-              running = false;
-              setComposeActive(false);
-              renderSummary();
-              return;
+              if (!superStageOk) {
+                stopMessage = status.textContent;
+                break;
+              }
+              if (!autoForgeEnabled()) {
+                stopMessage = "超凡特殊属性处理完成";
+                break;
+              }
+              continue;
             }
-            status.textContent = "已合成超凡，保留结果并继续处理剩余完美神器";
-            uiLog(status.textContent, "success");
           }
-          await waitComposeDelay(composeDelayMs());
+          if (!autoForgeEnabled()) {
+            stopMessage = "停止：没有符合条件、可继续合成的完美神器";
+            break;
+          }
+          status.textContent = "神器资源不足，正在自动打造补货";
+          var supply = await forgeForCompose(!!keepLegendInput.checked);
+          if (!supply.ok) {
+            stopMessage = "自动打造停止：" + supply.reason;
+            break;
+          }
+          await waitComposeDelay(500);
+          continue;
         }
-      }
-      if (!composeCancelled() && selectedSuperMain) {
-        status.textContent = "继续使用预设超凡主神器处理其他未锁定超凡神器";
-        uiLog(status.textContent, "info");
-        refreshSuperOptions(selectedSuperMain.uid);
-        await runSuperStage(
-          selectedSuperMain,
+
+        var list = artifactList(quality).sort(function(a, b) {
+          return scoreCompare(a, b, attrType);
+        });
+        if (list.length < 2) continue;
+        var main = list[0];
+        var sub = list.slice(1).sort(function(a, b) {
+          return scoreCompareForRight(a, b, attrType);
+        })[0];
+        setPreview(main, sub, [], null);
+        status.textContent = "合成 " + QUALITY[quality] + "：左 #" +
+          main.uid + "（总和" + targetScore(main, attrType).value + "） / 右 #" +
+          sub.uid + "（总和" + targetScore(sub, attrType).value + "）";
+        var result = await composeOnce(
+          main,
+          sub,
           attrType,
           useChaos,
           useStone,
-          null
+          false
         );
-        running = false;
-        setComposeActive(false);
+        if (!result.ok) {
+          stopMessage = "合成停止：" + result.reason;
+          break;
+        }
+        totalComposes++;
+        addUiMetric("artifactCompose", 1,
+          "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
+          "success");
+        setPreview(main, sub, result.candidates, result.chosen);
         renderSummary();
-        return;
+        var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
+        if (chosenConfig && Number(chosenConfig.quality) === 8) {
+          setPreview(main, sub, result.candidates, result.chosen);
+          if (selectedSuperMain) {
+            status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
+            uiLog(status.textContent, "success");
+            refreshSuperOptions(selectedSuperMain.uid);
+            var immediateSuperOk = await runSuperStage(
+              selectedSuperMain,
+              attrType,
+              useChaos,
+              useStone,
+              result.chosen
+            );
+            if (!immediateSuperOk) {
+              stopMessage = status.textContent;
+              break;
+            }
+            if (!autoForgeEnabled()) {
+              stopMessage = "超凡特殊属性处理完成";
+              break;
+            }
+            continue;
+          }
+          status.textContent = "已合成超凡，保留结果并继续处理剩余完美神器";
+          uiLog(status.textContent, "success");
+        }
+        await waitComposeDelay(composeDelayMs());
       }
+      if (token !== runToken) return;
       if (composeCancelled()) {
         running = false;
         setComposeActive(false);
         renderSummary();
         return;
       }
-      if (running && token === runToken) {
-        status.textContent = "停止：没有符合条件、可继续合成的完美神器";
-        uiLog(status.textContent, "warn");
+      if (stopMessage) {
+        status.textContent = stopMessage;
+        uiLog(stopMessage, /停止/.test(stopMessage) ? "warn" : "success");
       }
       running = false;
       setComposeActive(false);
@@ -6258,6 +6557,21 @@
     superMainSelect.addEventListener("change", function() {
       setPreview(null, null, [], null);
       renderSummary();
+    });
+    forgeToggle.addEventListener("click", function() {
+      forgeToggle.setAttribute(
+        "data-enabled",
+        autoForgeEnabled() ? "0" : "1"
+      );
+      renderAutoForgeToggle();
+      status.textContent = autoForgeEnabled()
+        ? "自动打造补货已开启；合成缺资源时会先打造再继续"
+        : "自动打造补货已关闭；合成缺少资源时会停止";
+    });
+    keepLegendInput.addEventListener("change", function() {
+      status.textContent = keepLegendInput.checked
+        ? "打造补货会保留传说和完美神器"
+        : "打造补货只保留完美神器，其他神器会出售/分解";
     });
     box.querySelector("#ac_start").onclick = start;
     box.querySelector("#ac_stop").onclick = function() {
@@ -6312,6 +6626,7 @@
     }
     dragHandle.addEventListener("mousedown", beginDrag);
     dragHandle.addEventListener("touchstart", beginDrag, { passive: false });
+    renderAutoForgeToggle();
     renderSummary();
     renderPreview();
   }
