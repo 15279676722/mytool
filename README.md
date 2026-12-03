@@ -7,7 +7,7 @@
 在目标网页按 F12 打开控制台,粘贴下面这行回车:
 
 ```js
-fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@2d803b2/loader.js').then(r=>r.text()).then(eval)
+fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@b249bc2/loader.js').then(r=>r.text()).then(eval)
 ```
 
 首次粘贴时 Chrome 会要求输入 `allow pasting`,照做即可。
