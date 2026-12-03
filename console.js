@@ -5581,7 +5581,7 @@
         "<button type='button' id='ac_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
-        "一次启动完成全部阶段；指定超凡主神器时，首次生成的新超凡会立即放在右侧与其合成。" +
+        "未指定时只做传说/完美升阶，保留合成出的超凡并继续处理剩余完美；指定后才重洗超凡特殊属性。" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;padding:9px;" +
       "border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
@@ -5595,7 +5595,7 @@
         "<span>超凡主神器</span><select id='ac_supermain' style='padding:7px;background:#111a13;" +
         "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
         "<option value='0'" + (defaultSuperUid === 0 ? " selected" : "") +
-        ">不指定（自动使用新超凡继续）</option>" +
+        ">不指定（只升阶，不重洗超凡）</option>" +
         superOptions.map(function(artifact) {
           var score = targetScore(artifact, defaultType);
           return "<option value='" + artifact.uid + "'" +
@@ -5644,7 +5644,7 @@
       })) selectedUid = 0;
       superMainSelect.innerHTML =
         "<option value='0'" + (selectedUid === 0 ? " selected" : "") +
-        ">不指定（自动使用新超凡继续）</option>" +
+        ">不指定（只升阶，不重洗超凡）</option>" +
         options.map(function(artifact) {
           var score = targetScore(artifact, type);
           return "<option value='" + artifact.uid + "'" +
@@ -5896,29 +5896,29 @@
           renderSummary();
           var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
           if (chosenConfig && Number(chosenConfig.quality) === 8) {
-            var superMain = selectedSuperMain || result.chosen;
-            var firstRight = selectedSuperMain ? result.chosen : null;
-            status.textContent = selectedSuperMain
-              ? "已合成超凡：预设主神器放左，新超凡放右"
-              : "已合成超凡：自动作为主神器继续";
+            if (selectedSuperMain) {
+              status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
+              uiLog(status.textContent, "success");
+              refreshSuperOptions(selectedSuperMain.uid);
+              await runSuperStage(
+                selectedSuperMain,
+                attrType,
+                useChaos,
+                useStone,
+                result.chosen
+              );
+              running = false;
+              renderSummary();
+              return;
+            }
+            status.textContent = "已合成超凡，保留结果并继续处理剩余完美神器";
             uiLog(status.textContent, "success");
-            refreshSuperOptions(superMain.uid);
-            await runSuperStage(
-              superMain,
-              attrType,
-              useChaos,
-              useStone,
-              firstRight
-            );
-            running = false;
-            renderSummary();
-            return;
           }
           await new Promise(function(resolve) { setTimeout(resolve, 180); });
         }
       }
       if (running && token === runToken) {
-        status.textContent = "停止：没有可继续合成的传说或完美神器";
+        status.textContent = "停止：没有符合条件、可继续合成的完美神器";
         uiLog(status.textContent, "warn");
       }
       running = false;
