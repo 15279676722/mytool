@@ -2,8 +2,8 @@
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   var __consoleDeadline = new Date(2026, 11, 6, 23, 59, 59, 999).getTime();
   function __consoleAllowed() { return Date.now() <= __consoleDeadline; }
-  var STOP = { chest: false, artifact: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false };
-  var ACTIVE = { chest: false, artifact: false, norm: false, gold: false, claim: false, equipRefine: false };
+  var STOP = { chest: false, artifact: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chest: false, artifact: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 120;
   var UI_RECORD_LIMIT = 20000;
   var UI_LOGS = [];
@@ -46,6 +46,7 @@
     normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
     goldDraw: { label: "黄金骰子", unit: "次", color: "#f2ca52" },
     claimReward: { label: "领取奖励", unit: "次", color: "#8fe3b3" },
+    redeemCode: { label: "兑换码", unit: "个", color: "#ffd27a" },
     diceBought: { label: "补购骰子", unit: "颗", color: "#a8d98f" },
     soulRefine: { label: "魂卡洗练", unit: "次", color: "#c6a8ff" },
     soulEvolve: { label: "魂卡淬炼", unit: "次", color: "#a890ff" },
@@ -482,8 +483,30 @@
   var chestUpgradeMatchCount = 2;
   var chestLastResult = null;
   var equipRefineLastResult = null;
+  var redeemLastResult = null;
   var equipRefineRecycleMode = "auto";
   var equipRefineMaxSteps = 0;
+  var REDEEM_CODES = [
+    { code: "JQYD111", label: "幻凯" },
+    { code: "JQYD222", label: "幻凯" },
+    { code: "JQYD333", label: "经验+钻石" },
+    { code: "JQYD444", label: "宝箱+加速劵+符文碎片" },
+    { code: "JQYD555", label: "钻石+战役挑战卡+驯兽鞭+4级宝石选择+史诗级魔兽蛋" },
+    { code: "JQYD666", label: "幻凯" },
+    { code: "JQYD777", label: "完美群雄随机包+传说炼魂果+高级寻宝令+完美魂卡随机包" },
+    { code: "JQYD888", label: "魔能矿+极品魔能矿+回溯石+保级花" },
+    { code: "JQYD999", label: "金币" },
+    { code: "JQYD123", label: "称号+幻凯+头像框（限时福利码）不朽嘴圣" },
+    { code: "JQYD124", label: "经验+宝箱+魂核+传说炼魂果+完美卡牌选择箱+高级寻宝令" },
+    { code: "JQYD125", label: "传说炼魂果+高级寻宝令+保级花" },
+    { code: "JQYD126", label: "经验+宝箱+魂核+传说炼魂果+高级寻宝令" },
+    { code: "JQYD127", label: "钻石" },
+    { code: "JQYDBCMM", label: "代金劵300万" },
+    { code: "JQYDBCM1", label: "至尊神石" },
+    { code: "JXLBM121", label: "代金卷" },
+    { code: "JQYD129", label: "跃动主宰（永久动态称号）" },
+    { code: "JQYD131", label: "多倍挑战" }
+  ];
   try {
     var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
     if (CHEST_SPEEDS.indexOf(savedChestSpeed) >= 0) chestSpeed = savedChestSpeed;
@@ -1950,6 +1973,180 @@
       "均衡强化结束：强化" + refined + "次 · 神石剩余" +
       finalPlan.stones;
     renderStopSummary("装备均衡强化汇总");
+  }
+
+  function redeemCodeResultText(result) {
+    var messageIds = {
+      1: 888102010048,
+      2: 888102010049,
+      3: 888102010054
+    };
+    try {
+      if (window.CC && window.CC.ConvertLanguageToText) {
+        var translated = window.CC.ConvertLanguageToText(messageIds[result]);
+        if (translated && String(translated) !== String(messageIds[result])) {
+          return String(translated);
+        }
+      }
+    } catch (e) {}
+    if (result === 2) return "该兑换码已经领取过";
+    if (result === 3) return "兑换码已失效或已过期";
+    return "兑换码无效或当前不可用";
+  }
+
+  function rewardSummaryText(rewards) {
+    return (rewards || []).map(function(reward) {
+      var cfg = window.GameGlobalYDXZ &&
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[reward.id];
+      var name = "道具" + reward.id;
+      try {
+        if (cfg) {
+          name = window.OpenBoxUtil.ConvertLanguageToText(cfg.name);
+        }
+      } catch (e) {}
+      return name + "×" + (reward.count || reward.num || 0);
+    }).join("、");
+  }
+
+  async function requestRedeemCode(code) {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.FuliModel || typeof g.FuliModel.Rpc !== "function") {
+      throw new Error("兑换码接口尚未加载");
+    }
+    for (var attempt = 1; attempt <= 6; attempt++) {
+      var reply;
+      try {
+        reply = await Promise.race([
+          new Promise(function(resolve, reject) {
+            g.FuliModel.Rpc(
+              10080,
+              { redeemcode: code },
+              resolve,
+              reject
+            );
+          }),
+          new Promise(function(_, reject) {
+            setTimeout(function() {
+              reject(new Error("兑换码请求超时"));
+            }, 12000);
+          })
+        ]);
+      } catch (error) {
+        if (
+          String(getErrorMessage(error)).indexOf("action_rate_limited") < 0
+        ) {
+          throw error;
+        }
+        reply = { error: "action_rate_limited" };
+      }
+      if (
+        reply &&
+        String(reply.error || reply.message || "").indexOf(
+          "action_rate_limited"
+        ) >= 0
+      ) {
+        var waitMs = Math.min(
+          60000,
+          Math.max(
+            1000,
+            Number(reply.retryAfterMs) ||
+            Number(reply.data && reply.data.retryAfterMs) ||
+            1000 * Math.pow(2, attempt - 1)
+          )
+        );
+        addUiMetric("rateLimit", 1, "兑换码领取限频", "warn");
+        await equipRefineSleep(waitMs);
+        continue;
+      }
+      return reply;
+    }
+    throw new Error("兑换码领取连续限频");
+  }
+
+  async function runRedeemCodes() {
+    var g = window.GameGlobalYDXZ;
+    var success = 0;
+    var failed = 0;
+    redeemLastResult = null;
+    uiLog("开始按顺序领取 " + REDEEM_CODES.length + " 个兑换码", "info");
+    for (var i = 0; i < REDEEM_CODES.length && !STOP.redeemCodes; i++) {
+      var item = REDEEM_CODES[i];
+      st.textContent =
+        "兑换码 " + (i + 1) + "/" + REDEEM_CODES.length +
+        "：" + item.code;
+      var reply;
+      try {
+        reply = await requestRedeemCode(item.code);
+      } catch (error) {
+        failed++;
+        uiLog(
+          item.code + "（" + item.label + "）请求失败：" +
+          getErrorMessage(error),
+          "error",
+          "error"
+        );
+        await equipRefineSleep(900);
+        continue;
+      }
+      if (reply && Number(reply.result) === 0) {
+        success++;
+        var rewards = rewardSummaryText(reply.rewards);
+        var voucher = Number(reply.voucherAmount) || 0;
+        if (voucher > 0) {
+          rewards += (rewards ? "、" : "") + "代金券×" + voucher;
+          try {
+            g.MessageCenter.ins().dispatch(
+              "VOUCHER_BALANCE_UPDATE",
+              { force: true }
+            );
+          } catch (e) {}
+        }
+        addUiMetric(
+          "redeemCode",
+          1,
+          item.code + " 领取成功" +
+            (rewards ? "：" + rewards : ""),
+          "success"
+        );
+        uiLog(
+          item.code + "（" + item.label + "）领取成功" +
+            (rewards ? "：" + rewards : ""),
+          "success"
+        );
+      } else {
+        failed++;
+        var resultCode = reply ? Number(reply.result) : -1;
+        var reason = resultCode >= 1 && resultCode <= 3
+          ? redeemCodeResultText(resultCode)
+          : String(
+              reply && (reply.message || reply.error) ||
+              "服务器未返回有效结果"
+            );
+        uiLog(
+          item.code + "（" + item.label + "）：" + reason,
+          resultCode === 2 ? "warn" : "error",
+          resultCode === 2 ? "normal" : "error"
+        );
+        if (resultCode !== 2) {
+          addUiMetric(
+            "error",
+            1,
+            item.code + " 兑换失败：" + reason,
+            "error"
+          );
+        }
+      }
+      await equipRefineSleep(900);
+    }
+    uiLog(
+      "兑换码领取结束：成功 " + success + " 个，失败/已领取 " +
+      failed + " 个",
+      "success"
+    );
+    redeemLastResult = { success, failed };
+    st.textContent =
+      "兑换码领取结束：成功" + success +
+      "个，失败/已领取" + failed + "个";
   }
 
   async function runArtifact() {
@@ -5799,8 +5996,8 @@
       setSettingsVisible(false);
     }
   });
-  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "装备均衡强化" };
-  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine };
+  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "装备均衡强化", redeemCodes: "兑换码" };
+  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var FEATURES = [
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
@@ -5826,6 +6023,9 @@
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" }
+    ] },
+    { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
+      { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" }
     ] }
   ];
   var activeFeature = -1;
@@ -6020,6 +6220,11 @@
           "件 · 消耗神石" + equipRefineLastResult.stonesSpent +
           " · 剩余" + equipRefineLastResult.stonesLeft;
       }
+      if (kind === "redeemCodes" && redeemLastResult) {
+        st.textContent =
+          "兑换码领取结束：成功" + redeemLastResult.success +
+          "个，失败/已领取" + redeemLastResult.failed + "个";
+      }
       if (!Object.keys(ACTIVE).some(function (key) { return ACTIVE[key]; })) {
         renderStopSummary("任务结束汇总");
       }
@@ -6048,6 +6253,7 @@
     ACTIVE.gold = false;
     ACTIVE.claim = false;
     ACTIVE.equipRefine = false;
+    ACTIVE.redeemCodes = false;
     uiLog(
       activeBeforeStop.length
         ? "请求停止：" + activeBeforeStop.join("、")
