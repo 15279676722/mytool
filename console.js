@@ -2,8 +2,8 @@
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   var __consoleDeadline = new Date(2026, 11, 6, 23, 59, 59, 999).getTime();
   function __consoleAllowed() { return Date.now() <= __consoleDeadline; }
-  var STOP = { chest: false, artifact: false, norm: false, gold: false, gift: false };
-  var ACTIVE = { chest: false, artifact: false, norm: false, gold: false };
+  var STOP = { chest: false, artifact: false, norm: false, gold: false, claim: false, gift: false };
+  var ACTIVE = { chest: false, artifact: false, norm: false, gold: false, claim: false };
   var UI_LOG_LIMIT = 120;
   var UI_RECORD_LIMIT = 20000;
   var UI_LOGS = [];
@@ -43,6 +43,7 @@
     artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
     normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
     goldDraw: { label: "黄金骰子", unit: "次", color: "#f2ca52" },
+    claimReward: { label: "领取奖励", unit: "次", color: "#8fe3b3" },
     diceBought: { label: "补购骰子", unit: "颗", color: "#a8d98f" },
     soulRefine: { label: "魂卡洗练", unit: "次", color: "#c6a8ff" },
     soulEvolve: { label: "魂卡淬炼", unit: "次", color: "#a890ff" },
@@ -540,6 +541,64 @@
 
   function chestUpgradeCountText() {
     return "替换达标条数：" + chestUpgradeMatchCount + "条";
+  }
+
+  var SECRET_SETTINGS_KEY = "yd_secret_settings_v1";
+  var SECRET_DIAMOND_BUDGETS = [
+    500000,
+    1000000,
+    5000000,
+    10000000,
+    50000000,
+    500000000
+  ];
+  var secretClaimRewards = false;
+  var secretDiamondBudget = 5000000;
+  try {
+    var savedSecret = JSON.parse(
+      window.localStorage.getItem(SECRET_SETTINGS_KEY) || "{}"
+    );
+    if (typeof savedSecret.claimRewards === "boolean") {
+      secretClaimRewards = savedSecret.claimRewards;
+    }
+    var savedBudget = Number(savedSecret.diamondBudget);
+    if (SECRET_DIAMOND_BUDGETS.indexOf(savedBudget) >= 0) {
+      secretDiamondBudget = savedBudget;
+    }
+  } catch (e) {}
+
+  function saveSecretSettings() {
+    try {
+      window.localStorage.setItem(
+        SECRET_SETTINGS_KEY,
+        JSON.stringify({
+          claimRewards: secretClaimRewards,
+          diamondBudget: secretDiamondBudget
+        })
+      );
+    } catch (e) {}
+  }
+
+  function secretCompactNumber(value) {
+    var number = Number(value) || 0;
+    if (number >= 100000000) return (number / 100000000) + "亿";
+    if (number >= 10000) return (number / 10000) + "万";
+    return String(number);
+  }
+
+  function secretClaimText() {
+    return "领取进度奖励：" + (secretClaimRewards ? "开" : "关");
+  }
+
+  function secretBudgetText() {
+    return "本次钻石消耗上限：" + secretCompactNumber(secretDiamondBudget);
+  }
+
+  function cycleSecretBudget() {
+    var index = SECRET_DIAMOND_BUDGETS.indexOf(secretDiamondBudget);
+    secretDiamondBudget =
+      SECRET_DIAMOND_BUDGETS[(index + 1) % SECRET_DIAMOND_BUDGETS.length];
+    saveSecretSettings();
   }
 
   function chestPriorityAttr(type) {
@@ -1985,10 +2044,10 @@
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: false,         // 是否自动领取进度奖励和免费骰子
+    autoClaimRewards: secretClaimRewards, // 是否自动领取进度奖励和免费骰子
     autoPurchase: true,              // 骰子不足时是否自动购买
     purchaseBatch: 9999,             // 每次尝试购买9999颗
-    maxDiamondSpend: 5_000_000,      // 本次最多消耗500万钻石
+    maxDiamondSpend: secretDiamondBudget, // 本次最多消耗钻石
     expectedDicePrice: 50,           // 每颗骰子预期50钻石
 
     maxRateLimitRetries: 6,          // 单次操作最多重试次数
@@ -2662,7 +2721,7 @@
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: false,         // 是否自动领取进度奖励
+    autoClaimRewards: secretClaimRewards, // 是否自动领取进度奖励
 
     maxRateLimitRetries: 6,          // 单次操作最多重试次数
     requestTimeoutMs: 12000,         // 单次请求超时
@@ -3152,6 +3211,111 @@
   });
 
   }
+
+  async function runClaimRewards() {
+    const G = window.GameGlobalYDXZ;
+    const activityModel = G && G.OpenBoxActivityModel;
+    if (!activityModel) throw new Error("秘境寻宝数据未加载");
+    const sleepClaim = function(ms) {
+      return new Promise(function(resolve) { setTimeout(resolve, ms); });
+    };
+    const activityId = function() {
+      var current = activityModel.GetActivityDataByType(36);
+      if (!current) throw new Error("请先进入秘境寻宝页面");
+      return current;
+    };
+    async function requestReward(module, index, label) {
+      for (var attempt = 1; attempt <= 6; attempt++) {
+        var current = activityId();
+        var reply;
+        try {
+          reply = await Promise.race([
+            new Promise(function(resolve, reject) {
+              activityModel.sendActivityReward(
+                current.id, module, index, 0, resolve, reject
+              );
+            }),
+            new Promise(function(_, reject) {
+              setTimeout(function() {
+                reject(new Error(label + "请求超时"));
+              }, 12000);
+            })
+          ]);
+        } catch (error) {
+          var errorText = String(
+            error && (error.message || error.error || error.reason) || error
+          );
+          if (errorText.indexOf("action_rate_limited") < 0) throw error;
+          reply = { error: "action_rate_limited" };
+        }
+        if (
+          reply &&
+          String(reply.error || reply.message || "").indexOf(
+            "action_rate_limited"
+          ) >= 0
+        ) {
+          var retryAfter = Math.min(
+            60000,
+            Math.max(
+              1000,
+              Number(reply.retryAfterMs) ||
+              Number(reply.data && reply.data.retryAfterMs) ||
+              1000 * Math.pow(2, attempt - 1)
+            )
+          );
+          addUiMetric(
+            "rateLimit",
+            1,
+            label + "限频，等待" + retryAfter + "ms",
+            "warn"
+          );
+          await sleepClaim(retryAfter);
+          continue;
+        }
+        return reply;
+      }
+      throw new Error("领取奖励连续限频");
+    }
+
+    var activity = activityId();
+    var claimed = 0;
+    if (
+      typeof activity.getPoolSaveDiceCount === "function" &&
+      activity.getPoolSaveDiceCount() > 0 &&
+      !STOP.claim
+    ) {
+      var freeReply = await requestReward(5, 0, "领取免费骰子");
+      if (freeReply && freeReply.result === 0) {
+        claimed++;
+        addUiMetric("claimReward", 1, "领取免费骰子", "success");
+      }
+      await sleepClaim(150);
+    }
+
+    for (var count = 0; count < 100 && !STOP.claim; count++) {
+      activity = activityModel.GetActivityDataByType(36) || activity;
+      var nextStep = activity.getFirstUnclaimedBoxStep();
+      var score = Number(activity.getStep()) || 0;
+      if (nextStep > score) break;
+      var reply = await requestReward(2, nextStep, "领取" + nextStep + "档奖励");
+      if (!reply || reply.result !== 0) {
+        if (reply && reply.message === "pleasance_milestone_already_claimed") {
+          break;
+        }
+        throw new Error("领取" + nextStep + "档奖励失败：" + JSON.stringify(reply));
+      }
+      claimed++;
+      addUiMetric(
+        "claimReward",
+        1,
+        "领取秘境进度奖励 " + nextStep + " 档",
+        "success"
+      );
+      await sleepClaim(150);
+    }
+    uiLog("秘境奖励领取结束，共处理 " + claimed + " 项", "success");
+  }
+
   function findOpenSoulNode(skinNames) {
     var stage = null;
     try {
@@ -4575,12 +4739,15 @@
       setSettingsVisible(false);
     }
   });
-  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子" };
-  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice };
+  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励" };
+  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards };
   var FEATURES = [
-    { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子", buttons: [
+    { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
-      { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" }
+      { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
+      { key: "secretClaimNow", text: "立即领取进度奖励", note: "独立执行一次 · 不消耗骰子" },
+      { key: "secretClaim", text: secretClaimText(), note: "普通/黄金骰子通用" },
+      { key: "secretBudget", text: secretBudgetText(), note: "普通骰子自动补购的本次上限" }
     ] },
     { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "洗练属性 · 淬炼提升", buttons: [
       { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
@@ -4657,6 +4824,27 @@
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
           try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
+        } else if (item.key === "secretClaim") {
+          secretClaimRewards = !secretClaimRewards;
+          item.text = secretClaimText();
+          var claimTitle = button.querySelector("div");
+          if (claimTitle) claimTitle.textContent = item.text;
+          saveSecretSettings();
+          uiLog(
+            "秘境进度奖励领取已" + (secretClaimRewards ? "开启" : "关闭"),
+            "info"
+          );
+          st.textContent = secretClaimText();
+          if (secretClaimRewards) start("claim");
+        } else if (item.key === "secretClaimNow") {
+          start("claim");
+        } else if (item.key === "secretBudget") {
+          cycleSecretBudget();
+          item.text = secretBudgetText();
+          var budgetTitle = button.querySelector("div");
+          if (budgetTitle) budgetTitle.textContent = item.text;
+          uiLog(secretBudgetText(), "info");
+          st.textContent = secretBudgetText();
         } else if (item.key === "chestAutoEquip") {
           chestAutoEquip = !chestAutoEquip;
           item.text = chestUpgradeText();
@@ -4760,6 +4948,7 @@
     ACTIVE.artifact = false;
     ACTIVE.norm = false;
     ACTIVE.gold = false;
+    ACTIVE.claim = false;
     uiLog(
       activeBeforeStop.length
         ? "请求停止：" + activeBeforeStop.join("、")
