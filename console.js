@@ -1538,8 +1538,17 @@
   }
 
   const existingEquipment = getValidOpenList();
+  let startupEquipReplaced = 0;
 
   if (existingEquipment.length > 0) {
+    if (chestReplaceThreshold > 0) {
+      uiLog(
+        "开始前比较 " + existingEquipment.length +
+        " 件已有装备，达标时先替换",
+        "info"
+      );
+      startupEquipReplaced = await equipBetterEquipment(existingEquipment);
+    }
     if (!CONFIG.sellExistingEquipment) {
       console.error(
         `开始前已有${existingEquipment.length}件装备，` +
@@ -1576,7 +1585,8 @@
     批次间隔: `${chestDelay(CONFIG.batchGapMs)}ms`,
     出售间隔: `${chestDelay(CONFIG.waitAfterSellMs)}ms`,
     出售批量: chestSellBatchSize(CONFIG.sellBatchSize),
-    已有装备已出售: existingEquipment.length
+    启动前替换装备: startupEquipReplaced,
+    已有装备已处理: existingEquipment.length
   });
 
   if (initialStock <= 0) {
