@@ -87,6 +87,22 @@
       .replace(/'/g, "&#39;");
   }
 
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+    try {
+      return String(
+        error && (
+          error.message ||
+          error.error ||
+          error.reason ||
+          JSON.stringify(error)
+        ) || error
+      );
+    } catch (e) {
+      return String(error);
+    }
+  }
+
   function recordUiClick(button) {
     if (!button) return;
     var text = String(button.innerText || button.textContent || "")
@@ -471,6 +487,7 @@
   var EQUIP_REFINE_STONE_ID = 14600000;
   var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
   var EQUIP_REFINE_LIMITS = [50, 100, 500, 1000, 0];
+  var EQUIP_REFINE_REQUEST_GAP_MS = 2200;
   var CHEST_PRIORITY_ATTRS = [
     { type: 1, label: "速度" },
     { type: 2, label: "生命" },
@@ -1729,7 +1746,7 @@
         var waitMs = Math.min(
           60000,
           Math.max(
-            1000,
+            EQUIP_REFINE_REQUEST_GAP_MS,
             Number(reply.retryAfterMs) ||
             Number(reply.data && reply.data.retryAfterMs) ||
             1000 * Math.pow(2, attempt - 1)
@@ -1934,6 +1951,7 @@
             "info"
           );
         }
+        await equipRefineSleep(EQUIP_REFINE_REQUEST_GAP_MS);
         continue;
       }
       var otherMissing = false;
