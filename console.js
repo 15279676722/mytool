@@ -671,6 +671,9 @@
     if (typeof savedSecret.autoPurchase === "boolean") {
       secretAutoPurchase = savedSecret.autoPurchase;
     }
+    if (typeof savedSecret.claimRewards === "boolean") {
+      secretClaimRewards = savedSecret.claimRewards;
+    }
     var savedBudget = Number(savedSecret.diamondBudget);
     if (SECRET_DIAMOND_BUDGETS.indexOf(savedBudget) >= 0) {
       secretDiamondBudget = savedBudget;
@@ -699,6 +702,10 @@
 
   function secretBudgetText() {
     return "本次钻石消耗上限：" + secretCompactNumber(secretDiamondBudget);
+  }
+
+  function secretClaimText() {
+    return "自动领取奖励：" + (secretClaimRewards ? "开" : "关");
   }
 
   function secretPurchaseText() {
@@ -2800,7 +2807,7 @@
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: true,          // 普通/黄金骰子开始时自动领取
+    autoClaimRewards: secretClaimRewards, // 开关开启时并行领取
     autoPurchase: secretAutoPurchase, // 骰子不足时是否自动购买
     purchaseBatch: 9999,             // 每次尝试购买9999颗
     maxDiamondSpend: secretDiamondBudget, // 本次最多消耗钻石
@@ -3524,7 +3531,7 @@
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: true,          // 任务开始后自动领取进度奖励
+    autoClaimRewards: secretClaimRewards, // 开关开启时自动领取
 
     maxRateLimitRetries: 6,          // 单次操作最多重试次数
     requestTimeoutMs: 12000,         // 单次请求超时
@@ -4873,13 +4880,17 @@
     var box = document.createElement("div");
     box.id = "yd_einherjar_refine_panel";
     box.style.cssText = einherjarPanelStyle();
+    box.style.height = "min(760px,92vh)";
+    box.style.display = "flex";
+    box.style.flexDirection = "column";
+    box.style.overflow = "hidden";
     box.innerHTML =
       "<div style='display:flex;justify-content:space-between;align-items:center'>" +
         "<b style='color:#ffe6a8;font-size:18px'>战魂洗练</b>" +
         "<button type='button' id='er_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
-        "从第1条补到10条，按所选星级及以上锁定；其他星级会自动返洗后继续。" +
+        "从第1条补到10条；选择红星及以上会保留7、8星，选择彩星及以上只保留8星。" +
       "</div>" +
       "<div id='er_star_config' style='display:flex;gap:10px;align-items:center;margin:6px 0;padding:8px;" +
       "border:1px solid #40584a;border-radius:7px;background:#18261c'>" +
@@ -4887,9 +4898,9 @@
         "<select id='er_star_threshold' style='flex:1;padding:6px;background:#111a13;" +
         "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
           "<option value='7'" + (starThreshold === 7 ? " selected" : "") +
-          ">红7及以上（7、8星）</option>" +
+          ">红星及以上（7、8星）</option>" +
           "<option value='8'" + (starThreshold === 8 ? " selected" : "") +
-          ">彩8及以上（仅8星）</option>" +
+          ">彩星及以上（仅8星）</option>" +
         "</select>" +
       "</div>" +
       "<div style='margin:7px 0'><span style='color:#cfc7b2'>选择战魂</span>" +
@@ -4923,6 +4934,9 @@
     var starThresholdSelect = box.querySelector("#er_star_threshold");
     var attrBox = box.querySelector("#er_attrs");
     var status = box.querySelector("#er_st");
+    attrBox.style.flex = "1";
+    attrBox.style.minHeight = "0";
+    attrBox.style.overflowY = "auto";
     var running = false;
     var runToken = 0;
     function saveStarSetting() {
@@ -4937,6 +4951,10 @@
     function isAllowedStar(attr) {
       var star = Number(attr && attr.starLv);
       return star >= starThreshold;
+    }
+    function starLabel(star) {
+      star = Number(star);
+      return star === 7 ? "红星" : (star === 8 ? "彩星" : star + "星");
     }
     if (wearing) heroSelect.value = String(wearing.uid);
 
@@ -4958,12 +4976,13 @@
             var color = star === 8 ? "#ff8fb7" :
               (star === 7 ? "#ff6f61" : "#9aa5a0");
             return "<div style='display:flex;gap:7px;padding:4px 2px;border-bottom:" +
-              "1px solid #26352b'><span style='width:32px;color:#8fa99a'>" +
+              "1px solid #26352b;white-space:nowrap;min-width:0'><span style='width:32px;" +
+              "color:#8fa99a'>" +
               (attr.serverAttrIndex != null ? attr.serverAttrIndex : index) +
-              "</span><span style='flex:1'>" + einherjarAttrText(
+              "</span><span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis'>" + einherjarAttrText(
                 attr.mainAttrList && attr.mainAttrList[0]
               ) + "</span><span style='color:" + color + "'>" +
-              attr.starLv + "星" + (attr.isLock ? " · 锁" : "") + "</span></div>";
+              starLabel(attr.starLv) + (attr.isLock ? " · 锁" : "") + "</span></div>";
           }).join("")
         : "<span style='color:#8fa99a'>暂无属性，将从第1条开始洗练</span>";
     }
@@ -5021,9 +5040,9 @@
           });
           if (!low.length) {
             status.textContent = "完成：战魂已达到 " + attrs.length +
-              " 条目标星（红7 " + attrs.filter(function(attr) {
+              " 条目标星（红星 " + attrs.filter(function(attr) {
                 return Number(attr.starLv) === 7;
-              }).length + "，彩8 " + attrs.filter(function(attr) {
+              }).length + "，彩星 " + attrs.filter(function(attr) {
                 return Number(attr.starLv) === 8;
               }).length + "）";
             uiLog("战魂洗练完成：" + einherjarAttrName(
@@ -5146,19 +5165,61 @@
     var settingKey = "yd_einherjar_color_refine_v1";
     var saved = {};
     try { saved = JSON.parse(window.localStorage.getItem(settingKey) || "{}"); } catch (e) {}
-    var attrs = [];
-    Object.keys(G.Config.KnightsAttributeConfig || {}).forEach(function(type) {
-      var cfg = G.Config.KnightsAttributeConfig[type];
-      if (!cfg || !cfg.name) return;
-      attrs.push({ type: Number(type), name: einherjarAttrName(Number(type)), cfg: cfg });
-    });
+    function buildAttributePool(group) {
+      var pool = G.Config.EinherjarRefineValueConfig &&
+        G.Config.EinherjarRefineValueConfig[group] || {};
+      var result = Object.keys(pool).map(function(type) {
+        var cfg = G.Config.KnightsAttributeConfig &&
+          G.Config.KnightsAttributeConfig[type];
+        return cfg && cfg.name
+          ? { type: Number(type), name: einherjarAttrName(Number(type)), cfg: cfg }
+          : null;
+      }).filter(Boolean);
+      result.sort(function(a, b) {
+        return Number(a.cfg.showOrder || 0) - Number(b.cfg.showOrder || 0) ||
+          a.type - b.type;
+      });
+      return result;
+    }
+    var mainAttrs = buildAttributePool(1);
+    var subAttrs = buildAttributePool(2);
+    if (!mainAttrs.length) {
+      mainAttrs = buildAttributePool(2);
+    }
+    if (!subAttrs.length) {
+      subAttrs = mainAttrs.slice();
+    }
+    var attrs = subAttrs.slice();
     attrs.sort(function(a, b) {
       return Number(a.cfg.showGroup || 99) - Number(b.cfg.showGroup || 99) ||
         Number(a.cfg.showOrder || 0) - Number(b.cfg.showOrder || 0) ||
         a.type - b.type;
     });
-    var percentAttrs = attrs.filter(function(attr) {
-      return Number(attr.cfg.type) === 2;
+    function hasType(list, type) {
+      return list.some(function(attr) { return attr.type === Number(type); });
+    }
+    var initialHero = eligibleHeroes.find(function(hero) {
+      return Number(hero.uid) === Number(saved.heroUid);
+    }) || eligibleHeroes[0];
+    var initialAttrs = (initialHero.attrLocal || []).filter(function(attr) {
+      return Number(attr.starLv) === 8 &&
+        !!model.getRefineResetState(initialHero.uid, attr.serverAttrIndex);
+    });
+    var initialAttr = initialAttrs[0];
+    var initialMain = initialAttr &&
+      initialAttr.mainAttrList && initialAttr.mainAttrList[0];
+    var initialSubs = initialAttr && initialAttr.subAttrList || [];
+    var defaultMainType = hasType(mainAttrs, saved.mainType)
+      ? Number(saved.mainType)
+      : (initialMain && hasType(mainAttrs, initialMain.type)
+        ? Number(initialMain.type)
+        : mainAttrs[0] && mainAttrs[0].type);
+    var defaultSubTypes = [0, 1, 2].map(function(index) {
+      var savedType = saved.subTypes && saved.subTypes[index];
+      if (hasType(subAttrs, savedType)) return Number(savedType);
+      var row = initialSubs[index];
+      if (row && hasType(subAttrs, row.type)) return Number(row.type);
+      return subAttrs[index] && subAttrs[index].type;
     });
     function options(list, selected) {
       return list.map(function(attr) {
@@ -5190,13 +5251,13 @@
         "</select>" +
         "<span>彩星属性</span><select id='ec_attr' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'></select>" +
         "<span>主词条</span><select id='ec_main' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
-        options(percentAttrs, saved.mainType) + "</select>" +
+        options(mainAttrs, defaultMainType) + "</select>" +
         "<span>副词条 1</span><select id='ec_sub1' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
-        options(attrs, saved.subTypes && saved.subTypes[0]) + "</select>" +
+        options(subAttrs, defaultSubTypes[0]) + "</select>" +
         "<span>副词条 2</span><select id='ec_sub2' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
-        options(attrs, saved.subTypes && saved.subTypes[1]) + "</select>" +
+        options(subAttrs, defaultSubTypes[1]) + "</select>" +
         "<span>副词条 3</span><select id='ec_sub3' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
-        options(attrs, saved.subTypes && saved.subTypes[2]) + "</select>" +
+        options(subAttrs, defaultSubTypes[2]) + "</select>" +
         "<span>满足词条数</span><select id='ec_keepcount' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
         [1,2,3,4].map(function(n) {
           return "<option value='" + n + "'" + (Number(saved.keepCount) === n ? " selected" : "") + ">" + n + " 条</option>";
@@ -5255,7 +5316,8 @@
         return "<option value='" + attr.serverAttrIndex + "'>" +
           (attr.serverAttrIndex + 1) + " · " +
           einherjarAttrText(attr.mainAttrList && attr.mainAttrList[0]) +
-          " · " + attr.starLv + "星</option>";
+          " · " + (Number(attr.starLv) === 8 ? "彩星" : attr.starLv + "星") +
+          "</option>";
       }).join("");
       refreshCurrent();
     }
@@ -5305,7 +5367,7 @@
       var result = evaluate(state.attr, conditionFromUi());
       currentBox.innerHTML =
         "<div><b style='color:#ffd9e6'>" + einherjarAttrText(result.main) +
-        "</b> · " + state.attr.starLv + "星</div>" +
+        "</b> · " + (Number(state.attr.starLv) === 8 ? "彩星" : state.attr.starLv + "星") + "</div>" +
         "<div style='color:#9fb3a7;margin-top:4px'>" +
         (state.attr.subAttrList || []).map(einherjarAttrText).join(" · ") +
         "</div><div style='margin-top:5px;color:" +
@@ -6834,6 +6896,7 @@
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
+      { key: "secretClaim", text: secretClaimText(), note: "与普通/黄金骰子并行领取免费骰子和进度奖励" },
       { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
       { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
     ] },
@@ -6925,6 +6988,21 @@
           try { openEinherjarRefinePanel(); } catch(e) { st.textContent = "战魂洗练出错：" + (e && e.message || e); }
         } else if (item.key === "einherjarColorRefine") {
           try { openEinherjarColorRefinePanel(); } catch(e) { st.textContent = "彩星洗练出错：" + (e && e.message || e); }
+        } else if (item.key === "secretClaim") {
+          secretClaimRewards = !secretClaimRewards;
+          item.text = secretClaimText();
+          var claimTitle = button.querySelector("div");
+          if (claimTitle) claimTitle.textContent = item.text;
+          saveSecretSettings();
+          if (secretClaimRewards) {
+            ensureAutoClaim();
+          } else {
+            STOP.claim = true;
+            ACTIVE.claim = false;
+            refreshStatus();
+          }
+          uiLog(secretClaimText(), "info");
+          st.textContent = secretClaimText();
         } else if (item.key === "secretPurchase") {
           openSecretPurchasePanel();
         } else if (item.key === "secret648Gift") {
@@ -6991,7 +7069,7 @@
     st.textContent = list.length ? ("运行中：" + list.join("、")) : "就绪（可并行；普通/黄金骰子互斥）";
   }
   function ensureAutoClaim() {
-    if (ACTIVE.claim) return;
+    if (!secretClaimRewards || ACTIVE.claim) return;
     ACTIVE.claim = true;
     STOP.claim = false;
     uiLog("自动领取奖励已随任务启动", "info");
