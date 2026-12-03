@@ -487,7 +487,7 @@
   var EQUIP_REFINE_STONE_ID = 14600000;
   var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
   var EQUIP_REFINE_LIMITS = [50, 100, 500, 1000, 0];
-  var EQUIP_REFINE_REQUEST_GAP_MS = 2200;
+  var EQUIP_REFINE_REQUEST_GAP_MS = 350;
   var CHEST_PRIORITY_ATTRS = [
     { type: 1, label: "速度" },
     { type: 2, label: "生命" },
@@ -503,6 +503,7 @@
   var redeemLastResult = null;
   var equipRefineRecycleMode = "auto";
   var equipRefineMaxSteps = 0;
+  var equipRefineAdaptiveGapMs = EQUIP_REFINE_REQUEST_GAP_MS;
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
     { code: "JQYD222", label: "幻凯" },
@@ -1743,16 +1744,41 @@
           "action_rate_limited"
         ) >= 0
       ) {
+        equipRefineAdaptiveGapMs = Math.min(
+          1500,
+          Math.max(
+            EQUIP_REFINE_REQUEST_GAP_MS,
+            equipRefineAdaptiveGapMs + 120
+          )
+        );
         var waitMs = Math.min(
           60000,
           Math.max(
-            EQUIP_REFINE_REQUEST_GAP_MS,
+            equipRefineAdaptiveGapMs,
             Number(reply.retryAfterMs) ||
             Number(reply.data && reply.data.retryAfterMs) ||
-            1000 * Math.pow(2, attempt - 1)
+            EQUIP_REFINE_REQUEST_GAP_MS * Math.pow(2, attempt - 1)
           )
         );
-        addUiMetric("rateLimit", 1, "装备精炼限频", "warn");
+        addUiMetric(
+          "rateLimit",
+          1,
+          "装备精炼限频，后续间隔调整为" +
+            equipRefineAdaptiveGapMs + "ms" +
+            (
+              reply && (
+                Number(reply.retryAfterMs) ||
+                Number(reply.data && reply.data.retryAfterMs)
+              )
+                ? "（服务器冷却" +
+                  (
+                    Number(reply.retryAfterMs) ||
+                    Number(reply.data && reply.data.retryAfterMs)
+                  ) + "ms）"
+                : "（本地退避）"
+            ),
+          "warn"
+        );
         await equipRefineSleep(waitMs);
         continue;
       }
@@ -1951,7 +1977,7 @@
             "info"
           );
         }
-        await equipRefineSleep(EQUIP_REFINE_REQUEST_GAP_MS);
+        await equipRefineSleep(equipRefineAdaptiveGapMs);
         continue;
       }
       var otherMissing = false;
