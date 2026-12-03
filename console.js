@@ -2,8 +2,8 @@
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   var __consoleDeadline = new Date(2026, 11, 6, 23, 59, 59, 999).getTime();
   function __consoleAllowed() { return Date.now() <= __consoleDeadline; }
-  var STOP = { chest: false, artifact: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
-  var ACTIVE = { chest: false, artifact: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
+  var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 120;
   var UI_RECORD_LIMIT = 20000;
   var UI_LOGS = [];
@@ -5549,8 +5549,16 @@
     }
     function artifactSkillKey(artifact) {
       return (artifact.skills || []).map(function(skill) {
-        return Number(skill && skill.id);
-      }).sort(function(a, b) { return a - b; }).join(",");
+        return {
+          id: Number(skill && skill.id) || 0,
+          value: Number(skill && skill.value) || 0,
+          lv: Number(skill && (skill.lv || skill.level)) || 0
+        };
+      }).sort(function(a, b) {
+        return a.id - b.id || a.value - b.value || a.lv - b.lv;
+      }).map(function(skill) {
+        return skill.id + ":" + skill.value + ":" + skill.lv;
+      }).join(",");
     }
     function attrLabel(attr) {
       return einherjarAttrName(attr.type) + " +" +
@@ -5572,7 +5580,8 @@
       return (artifact.skills || []).map(function(skill) {
         var config = G.Config.KnightsArtifactSkill &&
           G.Config.KnightsArtifactSkill[skill.id];
-        return config && config.name ? textOf(config.name) : ("词条" + skill.id);
+        var name = config && config.name ? textOf(config.name) : ("词条" + skill.id);
+        return name + "（数值" + (Number(skill.value) || 0) + "）";
       });
     }
     function artifactBaseAttrs(artifact) {
@@ -5645,6 +5654,19 @@
         "</div><div style='color:#d49bcf;font-size:10px;margin-top:2px'>词条：" +
           (skills.length ? skills.join(" · ") : "无") + "</div></div>";
     }
+    function artifactLogText(artifact, attrType) {
+      if (!artifact) return "无";
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      var attrs = (artifact.attrs || []).map(attrLabel).join("、") || "无";
+      var skills = artifactSkillNames(artifact);
+      return artifactName(artifact) + " #" + artifact.uid +
+        "（" + (QUALITY[config.quality] || "品质" + config.quality) +
+        " Lv." + (config.lv || 1) + "）" +
+        "，目标" + einherjarAttrName(attrType) + "总和" + score.value +
+        "/" + score.count + "条，特殊[" + attrs + "]，词条[" +
+        (skills.length ? skills.join("、") : "无") + "]";
+    }
     var allUsable = (model.getAllArtifact(false) || []).filter(function(artifact) {
       var config = G.Config.KnightsArtifactConfig &&
         G.Config.KnightsArtifactConfig[artifact.id];
@@ -5674,6 +5696,10 @@
     }) ? Number(saved.superUid) : 0;
     var defaultUseChaos = saved.useChaos !== false;
     var defaultUseStone = saved.useStone !== false;
+    var defaultDelayMs = Number(saved.delayMs);
+    if ([500, 1500, 2500, 4000, 6000].indexOf(defaultDelayMs) < 0) {
+      defaultDelayMs = 2500;
+    }
     var box = document.createElement("div");
     box.id = "yd_artifact_compose_panel";
     box.style.cssText = einherjarPanelStyle();
@@ -5710,11 +5736,19 @@
         }).join("") + "</select>" +
       "</div>" +
       "<div style='display:flex;gap:16px;margin:8px 0;padding:8px;border:1px solid #40584a;" +
-      "border-radius:8px;background:#18261c'>" +
+      "border-radius:8px;background:#18261c;align-items:center;flex-wrap:wrap'>" +
         "<label><input id='ac_use_chaos' type='checkbox' " +
         (defaultUseChaos ? "checked" : "") + "> 使用混沌火焰</label>" +
         "<label><input id='ac_use_stone' type='checkbox' " +
         (defaultUseStone ? "checked" : "") + "> 使用百炼石</label>" +
+        "<span style='color:#cfc7b2'>间隔</span>" +
+        "<select id='ac_delay' style='padding:5px;background:#111a13;color:#f2ead4;" +
+        "border:1px solid #587064;border-radius:6px'>" +
+        [500,1500,2500,4000,6000].map(function(ms) {
+          return "<option value='" + ms + "'" +
+            (defaultDelayMs === ms ? " selected" : "") + ">" +
+            (ms / 1000).toFixed(1) + " 秒</option>";
+        }).join("") + "</select>" +
       "</div>" +
       "<div id='ac_preview' style='margin:8px 0;padding:8px;border:1px solid #7f6b45;" +
       "border-radius:8px;background:linear-gradient(180deg,#232936,#161b23);" +
@@ -5734,6 +5768,7 @@
     var superMainSelect = box.querySelector("#ac_supermain");
     var useChaosInput = box.querySelector("#ac_use_chaos");
     var useStoneInput = box.querySelector("#ac_use_stone");
+    var delaySelect = box.querySelector("#ac_delay");
     var previewBox = box.querySelector("#ac_preview");
     var summaryBox = box.querySelector("#ac_summary");
     var status = box.querySelector("#ac_st");
@@ -5742,6 +5777,31 @@
     var previewItems = [];
     function currentType() {
       return Number(attrSelect.value);
+    }
+    function composeDelayMs() {
+      return Math.max(500, Number(delaySelect.value) || 2500);
+    }
+    function composeCancelled() {
+      return !running || !ACTIVE.artifactCompose || STOP.artifactCompose;
+    }
+    function setComposeActive(active) {
+      ACTIVE.artifactCompose = !!active;
+      if (active) STOP.artifactCompose = false;
+      refreshStatus();
+      renderConsole();
+    }
+    function waitComposeDelay(ms) {
+      return new Promise(function(resolve) {
+        var end = Date.now() + ms;
+        function check() {
+          if (composeCancelled() || Date.now() >= end) {
+            resolve();
+          } else {
+            setTimeout(check, 100);
+          }
+        }
+        check();
+      });
     }
     function setPreview(items) {
       previewItems = items || [];
@@ -5848,6 +5908,13 @@
         itemCount(catalyst.id) < Number(catalyst.count))) {
         return Promise.resolve({ ok: false, reason: "百炼石不足" });
       }
+      uiLog(
+        "合成提交：左 " + artifactLogText(main, attrType) +
+        "；右 " + artifactLogText(sub, attrType) +
+        "；混沌火焰=" + (useChaos ? "开" : "关") +
+        "，百炼石=" + (useStone ? "开" : "关"),
+        "info"
+      );
       return new Promise(function(resolve) {
         var settled = false;
         var timer = setTimeout(function() {
@@ -5874,12 +5941,30 @@
                 finish({ ok: false, reason: "合成后没有候选神器" });
                 return;
               }
+              uiLog(
+                "合成候选：" + list.map(function(artifact, index) {
+                  return (index + 1) + "." + artifactLogText(artifact, attrType);
+                }).join("；"),
+                "info"
+              );
               var bestIndex = chooseBestComposeResult(
                 list,
                 attrType,
                 preserveSkills ? main : null
               );
               try {
+                uiLog(
+                  "选择保留第 " + (bestIndex + 1) + " 个候选：" +
+                  artifactLogText(list[bestIndex], attrType) +
+                  (preserveSkills
+                    ? (
+                      artifactSkillKey(list[bestIndex]) === artifactSkillKey(main)
+                        ? "；已校验4词条与主神器一致"
+                        : "；无相同4词条候选，保留原主神器"
+                    )
+                    : ""),
+                  "success"
+                );
                 model.SendChooseArtifactReq(bestIndex);
               } catch (e) {
                 finish({ ok: false, reason: getErrorMessage(e) });
@@ -5907,7 +5992,7 @@
       initialRight
     ) {
       var nextRight = initialRight || null;
-      while (running) {
+      while (!composeCancelled()) {
         var right = nextRight;
         nextRight = null;
         if (!right) {
@@ -5960,7 +6045,7 @@
           "success"
         );
         renderSummary();
-        await new Promise(function(resolve) { setTimeout(resolve, 180); });
+        await waitComposeDelay(composeDelayMs());
       }
       return false;
     }
@@ -5971,6 +6056,7 @@
       var useChaos = !!useChaosInput.checked;
       var useStone = !!useStoneInput.checked;
       running = true;
+      setComposeActive(true);
       var token = ++runToken;
       var totalComposes = 0;
       try {
@@ -5978,7 +6064,8 @@
           attrType: attrType,
           superUid: selectedSuperUid,
           useChaos: useChaos,
-          useStone: useStone
+          useStone: useStone,
+          delayMs: composeDelayMs()
         }));
       } catch (e) {}
 
@@ -5990,6 +6077,7 @@
         if (!selectedSuperMain || selectedSuperMain.lock) {
           status.textContent = "指定的超凡主神器不可用";
           running = false;
+          setComposeActive(false);
           return;
         }
         setPreview([
@@ -5997,9 +6085,9 @@
         ]);
       }
 
-      for (var quality = 6; quality <= 7 && running && token === runToken; quality++) {
+      for (var quality = 6; quality <= 7 && !composeCancelled() && token === runToken; quality++) {
         status.textContent = "开始处理" + QUALITY[quality] + "神器";
-        while (running && token === runToken) {
+        while (!composeCancelled() && token === runToken) {
           var list = artifactList(quality).sort(function(a, b) {
             return scoreCompare(a, b, attrType);
           });
@@ -6027,6 +6115,7 @@
             status.textContent = "合成停止：" + result.reason;
             uiLog(status.textContent, "error");
             running = false;
+            setComposeActive(false);
             renderSummary();
             return;
           }
@@ -6059,20 +6148,28 @@
                 result.chosen
               );
               running = false;
+              setComposeActive(false);
               renderSummary();
               return;
             }
             status.textContent = "已合成超凡，保留结果并继续处理剩余完美神器";
             uiLog(status.textContent, "success");
           }
-          await new Promise(function(resolve) { setTimeout(resolve, 180); });
+          await waitComposeDelay(composeDelayMs());
         }
+      }
+      if (composeCancelled()) {
+        running = false;
+        setComposeActive(false);
+        renderSummary();
+        return;
       }
       if (running && token === runToken) {
         status.textContent = "停止：没有符合条件、可继续合成的完美神器";
         uiLog(status.textContent, "warn");
       }
       running = false;
+      setComposeActive(false);
       renderSummary();
     }
     attrSelect.addEventListener("change", function() {
@@ -6088,11 +6185,15 @@
     box.querySelector("#ac_stop").onclick = function() {
       runToken++;
       running = false;
-      status.textContent = "已停止";
+      STOP.artifactCompose = true;
+      setComposeActive(false);
+      status.textContent = "已停止（当前合成请求返回后退出）";
     };
     box.querySelector("#ac_close").onclick = function() {
       runToken++;
       running = false;
+      STOP.artifactCompose = true;
+      setComposeActive(false);
       box.remove();
     };
     var dragHandle = box.querySelector("#ac_drag");
@@ -7555,7 +7656,16 @@
       setSettingsVisible(false);
     }
   });
-  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var STOP_LABELS = {
+    chest: "停止开箱",
+    artifact: "停止神器锻造",
+    artifactCompose: "停止神器合成",
+    norm: "停止普通骰子",
+    gold: "停止黄金骰子",
+    equipRefine: "停止一键精炼",
+    redeemCodes: "停止领取兑换码"
+  };
   var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var FEATURES = [
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
@@ -7584,7 +7694,8 @@
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" },
-      { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" }
+      { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" },
+      { key: "artifactStop", text: "停止神器任务", note: "停止神器锻造、分解和自动合成" }
     ] },
     { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
       { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" }
@@ -7592,8 +7703,12 @@
   ];
   var activeFeature = -1;
 
-  function actionStyle() {
-    return "display:block;width:100%;margin:3px 0;padding:7px 9px;border:1px solid #4a5845;border-radius:7px;background:#222c21;color:#f1ead8;text-align:left;font:12px sans-serif;box-sizing:border-box";
+  function actionStyle(running, stopping) {
+    return "display:block;width:100%;margin:3px 0;padding:7px 9px;border:1px solid " +
+      (running ? (stopping ? "#f0b15e" : "#e07368") : "#4a5845") +
+      ";border-radius:7px;background:" +
+      (running ? (stopping ? "#6b4620" : "#752f29") : "#222c21") +
+      ";color:#f1ead8;text-align:left;font:12px sans-serif;box-sizing:border-box";
   }
 
   function renderConsole() {
@@ -7640,12 +7755,32 @@
     feature.buttons.forEach(function(item) {
       var button = document.createElement("button");
       button.type = "button";
-      button.style.cssText = actionStyle();
+      if (item.key) button.setAttribute("data-action-key", item.key);
+      var taskRunning = !!ACTIVE[item.key];
+      var taskStopping = !!STOP[item.key];
+      var actionText = taskRunning
+        ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
+        : item.text;
+      button.style.cssText = actionStyle(taskRunning, taskStopping);
       button.innerHTML =
-        "<div style='font-weight:bold;color:#ffe3a0'>" + item.text + "</div>" +
+        "<div style='font-weight:bold;color:" +
+        (taskRunning ? "#ffe0d7" : "#ffe3a0") + "'>" + actionText + "</div>" +
         "<div style='font-size:10px;color:#939b8b;margin-top:1px'>" + item.note + "</div>";
       button.onclick = function() {
         if (!__consoleAllowed()) return;
+        if (ACTIVE[item.key]) {
+          STOP[item.key] = true;
+          st.textContent = item.key === "chest"
+            ? "开箱正在停止：当前批装备出售完成后结束"
+            : "正在停止：" + NAME[item.key];
+          uiLog("请求停止：" + NAME[item.key], "warn");
+          if (item.key === "artifactCompose") {
+            var composePanel = document.getElementById("yd_artifact_compose_panel");
+            if (composePanel) composePanel.remove();
+          }
+          renderConsole();
+          return;
+        }
         if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
@@ -7677,6 +7812,15 @@
           try { openArtifactComposePanel(); } catch(e) {
             st.textContent = "神器合成面板出错：" + (e && e.message || e);
           }
+        } else if (item.key === "artifactStop") {
+          STOP.artifact = true;
+          STOP.artifactCompose = true;
+          ACTIVE.artifact = false;
+          ACTIVE.artifactCompose = false;
+          refreshStatus();
+          renderConsole();
+          st.textContent = "神器任务正在停止";
+          uiLog("已请求停止神器锻造和自动合成", "warn");
         } else if (item.key === "chestReplaceThreshold") {
           chestReplaceThreshold = chestReplaceThreshold >= 4
             ? 0
@@ -7765,10 +7909,13 @@
     if (kind === "gold" && ACTIVE.norm) { STOP.norm = true; }
     if (kind === "norm" || kind === "gold") ensureAutoClaim();
     ACTIVE[kind] = true; STOP[kind] = false; refreshStatus();
+    renderConsole();
     uiLog("启动任务：" + NAME[kind], "info");
     Promise.resolve().then(FN[kind]).then(function(){
       ACTIVE[kind] = false;
+      STOP[kind] = true;
       refreshStatus();
+      renderConsole();
       uiLog("任务结束：" + NAME[kind], "success");
       if (kind === "chest" && chestLastResult) {
         const sec = Math.max(0.1, chestLastResult.elapsedMs / 1000).toFixed(1);
@@ -7795,7 +7942,9 @@
       }
     }).catch(function(e){
       ACTIVE[kind] = false;
+      STOP[kind] = true;
       refreshStatus();
+      renderConsole();
       st.textContent = NAME[kind] + " 出错：" + (e && e.message || e);
       addUiMetric(
         "error",
@@ -7813,26 +7962,26 @@
       .filter(function (key) { return ACTIVE[key]; })
       .map(function (key) { return NAME[key]; });
     for (var k in STOP) STOP[k] = true;
-    ACTIVE.artifact = false;
-    ACTIVE.norm = false;
-    ACTIVE.gold = false;
-    ACTIVE.claim = false;
-    ACTIVE.equipRefine = false;
-    ACTIVE.redeemCodes = false;
+    var chestWasActive = ACTIVE.chest;
+    for (var activeKey in ACTIVE) {
+      if (activeKey !== "chest") ACTIVE[activeKey] = false;
+    }
     uiLog(
       activeBeforeStop.length
         ? "请求停止：" + activeBeforeStop.join("、")
         : "当前没有运行任务",
       "warn"
     );
-    if (ACTIVE.chest) {
+    if (chestWasActive) {
       refreshStatus();
       st.textContent = "开箱正在停止：当前批装备出售完成后结束";
     } else {
       ACTIVE.chest = false;
-      st.textContent = "已停止全部";
+      refreshStatus();
+      st.textContent = activeBeforeStop.length ? "已停止全部" : "当前没有运行任务";
     }
     renderStopSummary("停止汇总");
+    renderConsole();
   };
   box.querySelector("#yd_open_report").onclick = openSessionReport;
   box.querySelector("#yd_download_report").onclick = downloadSessionReport;
