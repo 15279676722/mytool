@@ -556,20 +556,20 @@
       chestPriorityAttr(CHEST_BASE_PRIORITY[slot]).label;
   }
 
-  function cycleChestPriority(slot) {
-    var currentType = CHEST_BASE_PRIORITY[slot];
-    var currentIndex = CHEST_PRIORITY_ATTRS.findIndex(function(attr) {
-      return attr.type === currentType;
-    });
-    var nextAttr = CHEST_PRIORITY_ATTRS[
-      (currentIndex + 1) % CHEST_PRIORITY_ATTRS.length
-    ];
-    var swapSlot = CHEST_BASE_PRIORITY.indexOf(nextAttr.type);
-    if (swapSlot >= 0) {
-      CHEST_BASE_PRIORITY[swapSlot] = currentType;
-      CHEST_BASE_PRIORITY[slot] = nextAttr.type;
-    }
+  function chestPrioritySummaryText() {
+    return "属性优先级：" + CHEST_BASE_PRIORITY.map(function(type) {
+      return chestPriorityAttr(type).label;
+    }).join(" > ");
+  }
+
+  function moveChestPriority(slot, delta) {
+    var target = slot + delta;
+    if (target < 0 || target >= CHEST_BASE_PRIORITY.length) return false;
+    var value = CHEST_BASE_PRIORITY[slot];
+    CHEST_BASE_PRIORITY[slot] = CHEST_BASE_PRIORITY[target];
+    CHEST_BASE_PRIORITY[target] = value;
     saveChestUpgradeSettings();
+    return true;
   }
 
   async function runChest() {
@@ -4444,6 +4444,14 @@
       "<div style='margin-top:6px;color:#788575;font-size:9px'>记录仅保存在当前页面内存；导出时才生成HTML文件。</div>" +
       "<button id='yd_settings_close' type='button' style='width:100%;margin-top:8px;padding:5px;border:1px solid #465141;border-radius:6px;background:#222c21;color:#c8c5b8;font-size:11px'>关闭设置</button>" +
     "</div>" +
+    "<div id='yd_priority_panel' style='display:none;position:absolute;left:8px;right:8px;top:54px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:21;box-sizing:border-box'>" +
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:7px'>" +
+        "<span style='color:#ffe6a8;font-weight:bold'>装备属性优先级</span>" +
+        "<button id='yd_priority_close' type='button' style='padding:3px 8px;border:1px solid #6b715f;border-radius:5px;background:#282d25;color:#d8d2c3'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9b9f91;font-size:10px;margin-bottom:7px'>上移/下移只交换相邻两项，数字越小优先级越高。</div>" +
+      "<div id='yd_priority_rows'></div>" +
+    "</div>" +
     "<div id='yd_st' style='margin:5px 0 8px;padding:6px 8px;border:1px solid #354231;border-radius:7px;background:#1e281d;color:#9fd8ff;min-height:30px;box-sizing:border-box'>就绪（可并行；普通/黄金骰子互斥）</div>" +
     "<div id='yd_content'></div>" +
     "<div id='yd_stats' style='margin-top:8px;padding:7px 8px;border:1px solid #354231;border-radius:7px;background:#172018;color:#e6e0cf'></div>" +
@@ -4457,11 +4465,14 @@
   var content = box.querySelector("#yd_content");
   var settingsToggle = box.querySelector("#yd_settings_toggle");
   var settingsPanel = box.querySelector("#yd_settings_panel");
+  var priorityPanel = box.querySelector("#yd_priority_panel");
+  var priorityRows = box.querySelector("#yd_priority_rows");
   function setSettingsVisible(visible) {
     settingsPanel.style.display = visible ? "block" : "none";
   }
   settingsToggle.onclick = function (event) {
     event.stopPropagation();
+    setPriorityPanelVisible(false);
     setSettingsVisible(settingsPanel.style.display !== "block");
   };
   settingsToggle.addEventListener("mousedown", function (event) {
@@ -4472,6 +4483,57 @@
   }, { passive: true });
   box.querySelector("#yd_settings_close").onclick = function () {
     setSettingsVisible(false);
+  };
+  function setPriorityPanelVisible(visible) {
+    priorityPanel.style.display = visible ? "block" : "none";
+  }
+  function renderPriorityPanel() {
+    priorityRows.innerHTML = CHEST_BASE_PRIORITY.map(function(type, index) {
+      var attr = chestPriorityAttr(type);
+      return (
+        "<div style='display:grid;grid-template-columns:24px 1fr 34px 34px;gap:5px;" +
+        "align-items:center;margin:4px 0;padding:5px;border:1px solid #465141;" +
+        "border-radius:6px;background:#1b251a'>" +
+        "<span style='color:#ffd67d;font-weight:bold;text-align:center'>" +
+        (index + 1) + "</span>" +
+        "<span style='color:#f0e8d3;font-weight:bold'>" + attr.label + "</span>" +
+        "<button type='button' data-priority-move='-1' data-priority-slot='" + index +
+        "' " + (index === 0 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↑</button>" +
+        "<button type='button' data-priority-move='1' data-priority-slot='" + index +
+        "' " + (index === CHEST_BASE_PRIORITY.length - 1 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↓</button>" +
+        "</div>"
+      );
+    }).join("");
+    Array.prototype.forEach.call(
+      priorityRows.querySelectorAll("button[data-priority-move]"),
+      function(button) {
+        button.onclick = function() {
+          var slot = Number(button.getAttribute("data-priority-slot"));
+          var delta = Number(button.getAttribute("data-priority-move"));
+          if (!moveChestPriority(slot, delta)) return;
+          var chestFeature = FEATURES.find(function(feature) {
+            return feature.name === "开箱";
+          });
+          if (chestFeature) {
+            var priorityAction = chestFeature.buttons.find(function(action) {
+              return action.key === "chestPriorityConfig";
+            });
+            if (priorityAction) priorityAction.text = chestPrioritySummaryText();
+          }
+          renderPriorityPanel();
+          renderConsole();
+          st.textContent = chestPrioritySummaryText();
+          uiLog(chestPrioritySummaryText(), "info");
+        };
+      }
+    );
+  }
+  box.querySelector("#yd_priority_close").onclick = function () {
+    setPriorityPanelVisible(false);
   };
   Array.prototype.forEach.call(
     box.querySelectorAll("#yd_log_filters input[data-log-type]"),
@@ -4529,10 +4591,7 @@
       { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
       { key: "chestAutoEquip", text: chestUpgradeText(), note: "基础属性达标记 · 特殊属性同屏比较" },
       { key: "chestUpgradeCount", text: chestUpgradeCountText(), note: "按优先级前N项严格提升判定" },
-      { key: "chestPriority0", text: chestPriorityText(0), note: "点击更换并交换优先级" },
-      { key: "chestPriority1", text: chestPriorityText(1), note: "点击更换并交换优先级" },
-      { key: "chestPriority2", text: chestPriorityText(2), note: "点击更换并交换优先级" },
-      { key: "chestPriority3", text: chestPriorityText(3), note: "点击更换并交换优先级" }
+      { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" }
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" }
@@ -4622,24 +4681,11 @@
             "info"
           );
           st.textContent = chestUpgradeCountText();
-        } else if (/^chestPriority[0-3]$/.test(item.key)) {
-          var prioritySlot = Number(item.key.slice(-1));
-          cycleChestPriority(prioritySlot);
-          feature.buttons.forEach(function(action) {
-            if (/^chestPriority[0-3]$/.test(action.key)) {
-              action.text = chestPriorityText(Number(action.key.slice(-1)));
-            }
-          });
-          uiLog(
-            "装备优先级已设为：" + CHEST_BASE_PRIORITY.map(function(type) {
-              return chestPriorityAttr(type).label;
-            }).join(" > "),
-            "info"
-          );
-          renderConsole();
-          st.textContent = "装备优先级：" + CHEST_BASE_PRIORITY.map(function(type) {
-            return chestPriorityAttr(type).label;
-          }).join(" > ");
+        } else if (item.key === "chestPriorityConfig") {
+          setSettingsVisible(false);
+          renderPriorityPanel();
+          setPriorityPanelVisible(true);
+          st.textContent = chestPrioritySummaryText();
         } else if (item.key === "chestSpeed") {
           var speedIndex = CHEST_SPEEDS.indexOf(chestSpeed);
           setChestSpeed(CHEST_SPEEDS[(speedIndex + 1) % CHEST_SPEEDS.length]);
