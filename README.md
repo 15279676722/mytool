@@ -12,6 +12,8 @@ fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@master/loader.js').then(r=
 
 首次粘贴时 Chrome 会要求输入 `allow pasting`,照做即可。
 
+`loader.js` 通过固定提交版本加载 `console.js`,避免 `@master` 的 CDN 缓存继续返回旧脚本。更新脚本后需要同时修改并推送 `loader.js` 中的提交版本。
+
 ## 更新不生效?
 
 jsDelivr 默认缓存 12 小时。`loader.js` 里已加时间戳,但 `loader.js` 自己也会被缓存。改完后访问一次下面两个地址强制清缓存:
