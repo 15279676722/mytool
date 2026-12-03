@@ -39,7 +39,7 @@
     chestOpen: { label: "开箱", unit: "个", color: "#8fc6ff" },
     chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
     equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
-    equipRefine: { label: "装备强化", unit: "次", color: "#ffd27a" },
+    equipRefine: { label: "装备精炼", unit: "次", color: "#ffd27a" },
     giftBuy: { label: "购买礼包", unit: "个", color: "#ff9fc8" },
     artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
     artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
@@ -496,8 +496,7 @@
   ];
   var CHEST_BASE_PRIORITY = [1, 3, 2, 4];
   var chestSpeed = 1;
-  var chestAutoEquip = false;
-  var chestUpgradeMatchCount = 2;
+  var chestReplaceThreshold = 0;
   var chestLastResult = null;
   var equipRefineLastResult = null;
   var redeemLastResult = null;
@@ -549,12 +548,14 @@
     var savedUpgrade = JSON.parse(
       window.localStorage.getItem(CHEST_UPGRADE_KEY) || "{}"
     );
-    if (typeof savedUpgrade.autoEquip === "boolean") {
-      chestAutoEquip = savedUpgrade.autoEquip;
+    var savedThreshold = Number(savedUpgrade.threshold);
+    if (!Number.isFinite(savedThreshold) && typeof savedUpgrade.autoEquip === "boolean") {
+      savedThreshold = savedUpgrade.autoEquip
+        ? Number(savedUpgrade.matchCount) || 0
+        : 0;
     }
-    var savedMatchCount = Number(savedUpgrade.matchCount);
-    if (savedMatchCount >= 1 && savedMatchCount <= 4) {
-      chestUpgradeMatchCount = Math.floor(savedMatchCount);
+    if (savedThreshold >= 0 && savedThreshold <= 4) {
+      chestReplaceThreshold = Math.floor(savedThreshold);
     }
     if (Array.isArray(savedUpgrade.priority)) {
       var candidatePriority = savedUpgrade.priority.map(Number);
@@ -593,8 +594,7 @@
       window.localStorage.setItem(
         CHEST_UPGRADE_KEY,
         JSON.stringify({
-          autoEquip: chestAutoEquip,
-          matchCount: chestUpgradeMatchCount,
+          threshold: chestReplaceThreshold,
           priority: CHEST_BASE_PRIORITY.slice()
         })
       );
@@ -602,11 +602,9 @@
   }
 
   function chestUpgradeText() {
-    return "自动替换更优装备：" + (chestAutoEquip ? "开" : "关");
-  }
-
-  function chestUpgradeCountText() {
-    return "替换达标条数：" + chestUpgradeMatchCount + "条";
+    return chestReplaceThreshold
+      ? "替换更优装备：" + chestReplaceThreshold + "条"
+      : "替换更优装备：关";
   }
 
   function saveEquipRefineSettings() {
@@ -662,14 +660,15 @@
     50000000,
     500000000
   ];
-  var secretClaimRewards = false;
+  var secretClaimRewards = true;
+  var secretAutoPurchase = true;
   var secretDiamondBudget = 5000000;
   try {
     var savedSecret = JSON.parse(
       window.localStorage.getItem(SECRET_SETTINGS_KEY) || "{}"
     );
-    if (typeof savedSecret.claimRewards === "boolean") {
-      secretClaimRewards = savedSecret.claimRewards;
+    if (typeof savedSecret.autoPurchase === "boolean") {
+      secretAutoPurchase = savedSecret.autoPurchase;
     }
     var savedBudget = Number(savedSecret.diamondBudget);
     if (SECRET_DIAMOND_BUDGETS.indexOf(savedBudget) >= 0) {
@@ -683,6 +682,7 @@
         SECRET_SETTINGS_KEY,
         JSON.stringify({
           claimRewards: secretClaimRewards,
+          autoPurchase: secretAutoPurchase,
           diamondBudget: secretDiamondBudget
         })
       );
@@ -696,12 +696,15 @@
     return String(number);
   }
 
-  function secretClaimText() {
-    return "领取进度奖励：" + (secretClaimRewards ? "开" : "关");
-  }
-
   function secretBudgetText() {
     return "本次钻石消耗上限：" + secretCompactNumber(secretDiamondBudget);
+  }
+
+  function secretPurchaseText() {
+    return "自动补购与钻石上限：" +
+      (secretAutoPurchase ? "开" : "关") + " · " +
+      secretCompactNumber(secretDiamondBudget) +
+      "（约" + Math.max(1, Math.floor(secretDiamondBudget / 500)) + "轮）";
   }
 
   function cycleSecretBudget() {
@@ -709,6 +712,65 @@
     secretDiamondBudget =
       SECRET_DIAMOND_BUDGETS[(index + 1) % SECRET_DIAMOND_BUDGETS.length];
     saveSecretSettings();
+  }
+
+  function openSecretPurchasePanel() {
+    var old = document.getElementById("yd_secret_purchase_panel");
+    if (old) old.remove();
+    var box = document.createElement("div");
+    box.id = "yd_secret_purchase_panel";
+    box.style.cssText =
+      "position:fixed;top:84px;right:20px;z-index:2147483600;width:330px;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(20,30,22,.99);color:#eee6d2;font:13px/1.5 sans-serif;" +
+      "box-shadow:0 10px 34px #000c";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:17px'>自动补购与钻石上限</b>" +
+        "<button type='button' id='yd_sp_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<label style='display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px;" +
+      "border:1px solid #415347;border-radius:7px;background:#1a281d'>" +
+        "<input id='yd_sp_auto' type='checkbox' style='width:16px;height:16px'>" +
+        "<span>骰子不足时自动补购</span>" +
+      "</label>" +
+      "<div style='margin:9px 0 5px;color:#cfc7b2'>本次钻石消耗上限</div>" +
+      "<select id='yd_sp_budget' style='width:100%;box-sizing:border-box;padding:8px;" +
+      "border:1px solid #5d755f;border-radius:7px;background:#111a13;color:#f2ead4'>" +
+        SECRET_DIAMOND_BUDGETS.map(function(value) {
+          return "<option value='" + value + "'" +
+            (value === secretDiamondBudget ? " selected" : "") + ">" +
+            secretCompactNumber(value) + " 钻石（约 " +
+            Math.max(1, Math.floor(value / 500)) + " 轮十连）</option>";
+        }).join("") +
+      "</select>" +
+      "<div id='yd_sp_hint' style='margin:8px 0;color:#8fa99a;font-size:10px'>" +
+        "自动补购开启时，普通十连的最大轮数按“上限 ÷ 500 钻石/轮”计算。</div>" +
+      "<button id='yd_sp_save' type='button' style='width:100%;padding:9px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+      "color:#eaffed;font-weight:bold'>保存设置</button>";
+    document.body.appendChild(box);
+    var autoInput = box.querySelector("#yd_sp_auto");
+    var budgetInput = box.querySelector("#yd_sp_budget");
+    autoInput.checked = secretAutoPurchase;
+    box.querySelector("#yd_sp_close").onclick = function() {
+      box.remove();
+    };
+    box.querySelector("#yd_sp_save").onclick = function() {
+      secretAutoPurchase = !!autoInput.checked;
+      secretDiamondBudget = Number(budgetInput.value) || 5000000;
+      saveSecretSettings();
+      box.remove();
+      FEATURES.some(function(feature) {
+        return feature.buttons.some(function(item) {
+          if (item.key !== "secretPurchase") return false;
+          item.text = secretPurchaseText();
+          return true;
+        });
+      });
+      uiLog(secretPurchaseText(), "info");
+      renderConsole();
+    };
   }
 
   function chestPriorityAttr(type) {
@@ -1140,7 +1202,7 @@
     var fixedWins = fixed.filter(function(row) {
       return row.better;
     }).length;
-    var requiredRows = fixed.slice(0, chestUpgradeMatchCount);
+    var requiredRows = fixed.slice(0, chestReplaceThreshold);
     var priorityWins = requiredRows.filter(function(row) {
       return row.better;
     }).length;
@@ -1195,12 +1257,15 @@
       specialBetter: specialBetter,
       specialWorse: specialWorse,
       specialText: specialText,
-      replace: !current || priorityWins === chestUpgradeMatchCount
+      replace: !current || (
+        chestReplaceThreshold > 0 &&
+        priorityWins === chestReplaceThreshold
+      )
     };
   }
 
   async function equipBetterEquipment(candidates) {
-    if (!chestAutoEquip) return 0;
+    if (chestReplaceThreshold <= 0) return 0;
     var replaced = 0;
     for (var i = 0; i < candidates.length; i++) {
       var item = candidates[i];
@@ -1212,9 +1277,9 @@
       var comparison = compareEquipmentToWorn(item);
       if (!comparison) continue;
       var compareText =
-        "P" + comparison.part + " 前" + chestUpgradeMatchCount + "项 " +
+        "P" + comparison.part + " 前" + chestReplaceThreshold + "项 " +
         comparison.priorityWins + "/" +
-        chestUpgradeMatchCount + (comparison.current ? "" : "（原装备为空）") +
+        chestReplaceThreshold + (comparison.current ? "" : "（原装备为空）") +
         " | " + comparison.fixedText +
         (comparison.specialText
           ? " | 特殊↑" + comparison.specialBetter +
@@ -1937,7 +2002,7 @@
     var maxSteps = Number(equipRefineMaxSteps) || 0;
     equipRefineLastResult = null;
     uiLog(
-      "一键均衡强化开始：最低星级优先，神石不保留",
+      "一键精炼开始：最低星级优先，神石不保留",
       "info"
     );
     if ((model.getOpenList() || []).length > 0) {
@@ -1973,7 +2038,7 @@
         );
         if (refined % 10 === 0 || maxSteps > 0) {
           uiLog(
-            "均衡强化 " + refined + " 次，最低星级优先",
+            "装备精炼 " + refined + " 次，最低星级优先",
             "info"
           );
         }
@@ -2008,15 +2073,15 @@
       stonesLeft: finalPlan.stones
     };
     uiLog(
-      "装备均衡强化结束：强化 " + refined + " 次 · 回收 " +
+      "装备精炼结束：精炼 " + refined + " 次 · 回收 " +
       recycled + " 件 · 消耗神石 " +
       stonesSpent + " · 剩余 " + finalPlan.stones,
       "success"
     );
     st.textContent =
-      "均衡强化结束：强化" + refined + "次 · 神石剩余" +
+      "精炼结束：精炼" + refined + "次 · 神石剩余" +
       finalPlan.stones;
-    renderStopSummary("装备均衡强化汇总");
+    renderStopSummary("一键精炼汇总");
   }
 
   function redeemCodeResultText(result) {
@@ -2726,13 +2791,16 @@
     // "silent" = 完全不输出日志
     logMode: "normal",
 
-    maxRounds: 10000,                // 最多执行多少轮十连
+    maxRounds: Math.max(
+      1,
+      Math.floor(secretDiamondBudget / (50 * 10))
+    ),                               // 由本次钻石上限决定，每轮约500钻石
     drawCount: 10,                   // 每次抽取数量
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: secretClaimRewards, // 是否自动领取进度奖励和免费骰子
-    autoPurchase: true,              // 骰子不足时是否自动购买
+    autoClaimRewards: true,          // 普通/黄金骰子开始时自动领取
+    autoPurchase: secretAutoPurchase, // 骰子不足时是否自动购买
     purchaseBatch: 9999,             // 每次尝试购买9999颗
     maxDiamondSpend: secretDiamondBudget, // 本次最多消耗钻石
     expectedDicePrice: 50,           // 每颗骰子预期50钻石
@@ -3450,12 +3518,12 @@
     // "silent" = 完全不输出日志
     logMode: "normal",
 
-    maxRuns: 1000,                   // 最多使用1000颗黄金骰子
+    maxRuns: 0,                      // 0 = 不限制，黄金骰子耗尽后停止
     goldPoint: 6,                    // 固定指定6点
     gapMs: 100,                      // 正常请求间隔
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
 
-    autoClaimRewards: secretClaimRewards, // 是否自动领取进度奖励
+    autoClaimRewards: true,          // 任务开始后自动领取进度奖励
 
     maxRateLimitRetries: 6,          // 单次操作最多重试次数
     requestTimeoutMs: 12000,         // 单次请求超时
@@ -3886,7 +3954,7 @@
   closePopups();
   if (!ACTIVE.claim) await claimMilestoneRewards();
 
-  for (let i = 1; i <= CONFIG.maxRuns; i++) {
+  for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; i++) {
     beginLoggedOperation();
 
     if (STOP.gold) {
@@ -3932,7 +4000,7 @@
         adaptiveGapMs !== CONFIG.gapMs
       ) {
         console.log(
-          `第${i}/${CONFIG.maxRuns}次黄金骰子：` +
+          `第${i}次黄金骰子（不限次数）：` +
           `${CONFIG.goldPoint}点`,
           {
             result: reply?.result,
@@ -3961,7 +4029,7 @@
         "success"
       );
       closePopups();
-      await claimMilestoneRewards();
+      if (!ACTIVE.claim) await claimMilestoneRewards();
     } catch (error) {
       addUiMetric(
         "error",
@@ -4329,7 +4397,7 @@
       "</div>" +
       "<div style='color:#9fb3bf;font-size:11px;margin-bottom:8px'>" +
       "仅扫描当前秘境活动的 648 档礼包；支付方式：" +
-      (useVoucher ? "代金券直购 648券/份" : "游戏支付窗口") + "。</div>" +
+      (useVoucher ? "代金券直购，可连续自动购买" : "游戏支付窗口，每轮仍需平台确认") + "。</div>" +
       "<div style='display:grid;gap:6px;margin-bottom:10px'>" +
       rows.map(function(row) {
         return (
@@ -4347,10 +4415,20 @@
         );
       }).join("") +
       "</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px'>" +
+        "<div style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "每轮数量<br><b style='color:#ffe6a8;font-size:16px'>99 份</b></div>" +
+        "<label style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "购买次数<br><input id='yd_secret_648_times' type='number' min='1' max='99' value='10' " +
+          "style='width:76px;margin-top:3px;padding:4px;border:1px solid #617967;" +
+          "border-radius:5px;background:#0f1711;color:#fff'></label>" +
+      "</div>" +
+      "<div id='yd_secret_648_total' style='margin-bottom:8px;color:#ffbd7c'>" +
+        "预计消耗 648 × 99 × 10 = 641520 代金券</div>" +
       "<button id='yd_secret_648_buy' type='button' style='display:block;width:100%;" +
       "padding:10px;border:1px solid #8ecf9b;border-radius:8px;" +
       "background:#28653e;color:#eaffed;font-size:15px;font-weight:bold'>" +
-      (useVoucher ? "购买1份（消耗648代金券）" : "打开游戏支付窗口") + "</button>" +
+      (useVoucher ? "自动购买 10 次 × 99 份" : "连续打开 10 次游戏支付") + "</button>" +
       "<button id='yd_secret_648_clear_receipt' type='button' style='display:none;" +
       "width:100%;margin-top:7px;padding:8px;border:1px solid #9b5c50;" +
       "border-radius:7px;background:#3d2922;color:#ffd2c4'>已核对，清除待确认记录</button>";
@@ -4359,7 +4437,26 @@
     var running = false;
     var requestSent = false;
     var buyButton = box.querySelector("#yd_secret_648_buy");
+    var timesInput = box.querySelector("#yd_secret_648_times");
+    var totalText = box.querySelector("#yd_secret_648_total");
     var clearReceiptButton = box.querySelector("#yd_secret_648_clear_receipt");
+    function readTimes() {
+      return Math.max(1, Math.min(99, Math.floor(Number(timesInput.value) || 1)));
+    }
+    function idleButtonText() {
+      var times = readTimes();
+      return useVoucher
+        ? "自动购买 " + times + " 次 × 99 份"
+        : "连续打开 " + times + " 次游戏支付";
+    }
+    function updateTotal() {
+      var times = readTimes();
+      var unit = useVoucher ? "代金券" : "元游戏支付价格";
+      totalText.textContent =
+        "预计消耗 648 × 99 × " + times + " = " +
+        (648 * 99 * times).toLocaleString() + " " + unit;
+      if (!requestSent) buyButton.textContent = idleButtonText();
+    }
     function readReceipt() {
       try {
         return JSON.parse(window.localStorage.getItem(receiptKey) || "null");
@@ -4392,10 +4489,9 @@
       clearReceiptButton.style.display = "none";
       buyButton.disabled = false;
       buyButton.style.opacity = "1";
-      buyButton.textContent = useVoucher
-        ? "购买1份（消耗648代金券）"
-        : "打开游戏支付窗口";
+      buyButton.textContent = idleButtonText();
     };
+    timesInput.addEventListener("input", updateTotal);
     buyButton.onclick = async function() {
       if (running || requestSent) return;
       var checked = box.querySelector("input[name='yd_secret_648']:checked");
@@ -4407,19 +4503,14 @@
         return Number(item.payId) === Number(checked.getAttribute("data-pay-id"));
       });
       if (!row) return;
-      var message =
-        "确认购买“" + row.name + "”648档礼包？\n" +
-        (useVoucher
-          ? "将消耗 648 代金券购买 1 份。"
-          : "将打开游戏支付窗口，实际金额以支付页为准。") +
-        "\n本次只发起一次购买，结果未确认时不会自动重试。";
-      if (typeof window.confirm !== "function" || !window.confirm(message)) return;
       var G = window.GameGlobalYDXZ;
       var recharge = G && G.RechargeModel;
       if (!useVoucher && (!recharge || typeof recharge.sendRecharge !== "function")) {
         uiLog("支付接口未就绪，未发起购买", "error");
         return;
       }
+      var times = readTimes();
+      var quantityPerPurchase = 99;
       running = true;
       requestSent = true;
       buyButton.disabled = true;
@@ -4428,12 +4519,15 @@
       if (useVoucher) {
         var playerId = String(G.actorModel.actorID);
         var serverId = window.UserInfo.ServerID;
+        var completedTimes = 0;
         try {
           window.localStorage.setItem(receiptKey, JSON.stringify({
             playerId: playerId,
             serverId: serverId,
             payId: row.payId,
-            count: 1,
+            countPerPurchase: quantityPerPurchase,
+            totalTimes: times,
+            completedTimes: completedTimes,
             cost: 648,
             time: Date.now()
           }));
@@ -4442,136 +4536,180 @@
           requestSent = false;
           buyButton.disabled = false;
           buyButton.style.opacity = "1";
-          buyButton.textContent = "购买1份（消耗648代金券）";
+          buyButton.textContent = idleButtonText();
           uiLog("无法保存购买核对记录，本次未购买", "error");
           return;
         }
         clearReceiptButton.style.display = "block";
-        uiLog("发起秘境648礼包代金券购买：" + row.name, "info");
-        var controller = window.AbortController
-          ? new window.AbortController()
-          : null;
-        var timeoutId = null;
-        try {
-          var response = await Promise.race([
-            window.fetch(window.VOUCHER_API, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: "pay",
-                key: window.VOUCHER_KEY || "",
-                username: window.UserInfo.openId,
-                playerId: playerId,
-                payId: row.payId,
-                count: 1,
-                serverId: serverId
+        uiLog(
+          "开始自动购买秘境648礼包：" + row.name +
+          "，每次" + quantityPerPurchase + "份，共" + times + "次",
+          "info"
+        );
+        for (var turn = 1; turn <= times; turn++) {
+          buyButton.textContent =
+            "自动购买中 " + turn + "/" + times + "（每次99份）";
+          var controller = window.AbortController
+            ? new window.AbortController()
+            : null;
+          var timeoutId = null;
+          try {
+            var response = await Promise.race([
+              window.fetch(window.VOUCHER_API, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "pay",
+                  key: window.VOUCHER_KEY || "",
+                  username: window.UserInfo.openId,
+                  playerId: playerId,
+                  payId: row.payId,
+                  count: quantityPerPurchase,
+                  serverId: serverId
+                }),
+                signal: controller ? controller.signal : undefined
               }),
-              signal: controller ? controller.signal : undefined
-            }),
-            new Promise(function(_, reject) {
-              timeoutId = setTimeout(function() {
-                if (controller) controller.abort();
-                reject(new Error("购买请求超时"));
-              }, 30000);
-            })
-          ]);
-          var reply = await response.json();
-          if (!reply || !reply.ok) {
-            var failure = reply && reply.data || {};
-            var insufficient =
-              Number(failure.need) === 648 &&
-              failure.balance !== null &&
-              Number.isFinite(Number(failure.balance)) &&
-              Number(failure.balance) < 648;
-            if (insufficient) {
-              clearReceipt();
-              clearReceiptButton.style.display = "none";
-              requestSent = false;
-              buyButton.disabled = false;
-              buyButton.style.opacity = "1";
-              buyButton.textContent = "购买1份（消耗648代金券）";
-              uiLog("代金券余额不足，本次未扣除", "warn");
-            } else {
-              lockForReceipt();
+              new Promise(function(_, reject) {
+                timeoutId = setTimeout(function() {
+                  if (controller) controller.abort();
+                  reject(new Error("第" + turn + "次购买请求超时"));
+                }, 30000);
+              })
+            ]);
+            var reply = await response.json();
+            if (!reply || !reply.ok) {
+              var failure = reply && reply.data || {};
+              var need = Number(failure.need) || 0;
+              var balance = failure.balance;
+              var insufficient =
+                (need > 0 && balance !== null &&
+                  Number.isFinite(Number(balance)) &&
+                  Number(balance) < need) ||
+                /余额不足/.test(String(reply && reply.msg || ""));
+              if (completedTimes === 0 && insufficient) {
+                clearReceipt();
+                clearReceiptButton.style.display = "none";
+                requestSent = false;
+                buyButton.disabled = false;
+                buyButton.style.opacity = "1";
+                buyButton.textContent = idleButtonText();
+              } else {
+                lockForReceipt();
+              }
               uiLog(
-                "秘境648礼包结果未确认：" +
+                "秘境648礼包第" + turn + "/" + times + "次未完成：" +
                 String(reply && reply.msg || "接口未返回成功") +
-                "，本次未重试",
-                "error"
+                "；已完成 " + completedTimes + " 次",
+                insufficient ? "warn" : "error"
               );
+              running = false;
+              return;
             }
+            var paid = reply.data || {};
+            if (
+              Number(paid.payId) !== Number(row.payId) ||
+              Number(paid.count) !== quantityPerPurchase ||
+              (
+                Number(paid.cost) !== 648 &&
+                Number(paid.cost) !== 648 * quantityPerPurchase
+              ) ||
+              String(paid.playerId) !== playerId
+            ) {
+              throw new Error("购买回执校验失败");
+            }
+            recharge.applyVoucherPayResult(
+              paid,
+              row.payId,
+              quantityPerPurchase
+            );
+            completedTimes++;
+            window.localStorage.setItem(receiptKey, JSON.stringify({
+              playerId: playerId,
+              serverId: serverId,
+              payId: row.payId,
+              countPerPurchase: quantityPerPurchase,
+              totalTimes: times,
+              completedTimes: completedTimes,
+              cost: 648,
+              time: Date.now()
+            }));
+            addUiMetric(
+              "giftBuy",
+              quantityPerPurchase,
+              "购买秘境648礼包：" + row.name +
+                "，第" + completedTimes + "/" + times + "次",
+              "success"
+            );
+          } catch (e) {
             running = false;
+            lockForReceipt();
+            uiLog(
+              "秘境648礼包第" + turn + "/" + times + "次异常：" +
+              getErrorMessage(e) + "；已完成 " + completedTimes +
+              "次，已保留核对记录且不自动重试",
+              "error"
+            );
             return;
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
           }
-          var paid = reply.data || {};
-          if (
-            Number(paid.payId) !== Number(row.payId) ||
-            Number(paid.count) !== 1 ||
-            Number(paid.cost) !== 648 ||
-            String(paid.playerId) !== playerId
-          ) {
-            throw new Error("购买回执校验失败");
-          }
-          recharge.applyVoucherPayResult(paid, row.payId, 1);
-          clearReceipt();
-          addUiMetric(
-            "giftBuy",
-            1,
-            "购买秘境648礼包：" + row.name,
-            "success"
-          );
-          running = false;
-          if (box.parentNode) box.parentNode.removeChild(box);
-          return;
-        } catch (e) {
-          running = false;
-          lockForReceipt();
-          uiLog(
-            "秘境648礼包请求异常：" + getErrorMessage(e) +
-            "，已保留核对记录且未重试",
-            "error"
-          );
-          return;
-        } finally {
-          if (timeoutId) clearTimeout(timeoutId);
+          await new Promise(function(resolve) { setTimeout(resolve, 180); });
         }
+        clearReceipt();
+        running = false;
+        if (box.parentNode) box.parentNode.removeChild(box);
+        uiLog(
+          "秘境648礼包自动购买完成：" + row.name +
+          "，共" + completedTimes + "次 ×99份",
+          "success"
+        );
+        return;
       }
       var model = G.OpenBoxModel;
-      var before = 0;
-      try {
-        before = Number(model.getBuyItemCount(row.payId)) || 0;
-      } catch (e) {}
-      uiLog("发起秘境648礼包购买：" + row.name + "，等待支付窗口", "info");
-      recharge.sendRecharge(row.payId, 1);
-      var end = Date.now() + 60000;
-      while (Date.now() < end && running) {
-        await new Promise(function(resolve) { setTimeout(resolve, 700); });
-        var current = 0;
+      for (var payTurn = 1; payTurn <= times; payTurn++) {
+        var before = 0;
         try {
-          current = Number(model.getBuyItemCount(row.payId)) || 0;
+          before = Number(model.getBuyItemCount(row.payId)) || 0;
         } catch (e) {}
-        if (current > before) {
+        buyButton.textContent =
+          "游戏支付 " + payTurn + "/" + times + "（每次99份）";
+        uiLog(
+          "发起秘境648礼包游戏支付：" + row.name +
+          "，第" + payTurn + "/" + times + "次 ×99份",
+          "info"
+        );
+        recharge.sendRecharge(row.payId, quantityPerPurchase);
+        var end = Date.now() + 60000;
+        var current = before;
+        while (Date.now() < end && running) {
+          await new Promise(function(resolve) { setTimeout(resolve, 700); });
+          try {
+            current = Number(model.getBuyItemCount(row.payId)) || 0;
+          } catch (e) {}
+          if (current > before) break;
+        }
+        if (current <= before) {
           addUiMetric(
-            "giftBuy",
+            "error",
             1,
-            "购买秘境648礼包：" + row.name,
-            "success"
+            "秘境648礼包第" + payTurn + "次未检测到支付完成：" + row.name,
+            "error"
           );
-          box.remove();
+          lockForReceipt();
           running = false;
           return;
         }
-      }
-      if (running) {
         addUiMetric(
-          "error",
-          1,
-          "秘境648礼包未检测到支付完成：" + row.name,
-          "error"
+          "giftBuy",
+          Math.max(1, current - before),
+          "购买秘境648礼包：" + row.name +
+            "，第" + payTurn + "/" + times + "次",
+          "success"
         );
-        lockForReceipt();
       }
+      clearReceipt();
       running = false;
+      if (box.parentNode) box.parentNode.removeChild(box);
     };
 
     var drag = false, dragX = 0, dragY = 0;
@@ -5364,38 +5502,64 @@
   function computeSoulRefineLocks(card, pendingBase, pendingAwake, baseTarget, awakeTarget, maxLock){
     var baseLock = [];
     var awakeLock = [];
-    var awakeTotal = (card.awakeAttr || []).length;
     var awakeSource = pendingAwake && pendingAwake.length
       ? pendingAwake
       : (card.awakeAttr || []);
+    var baseSource = pendingBase && pendingBase.length
+      ? pendingBase
+      : (card.baseAttr || []);
+    var baseLocked = {};
+    var awakeLocked = {};
+    function remaining() {
+      return Math.max(0, Number(maxLock || 0) - baseLock.length - awakeLock.length);
+    }
+    function addAwake(index) {
+      if (!awakeLocked[index] && remaining() > 0) {
+        awakeLocked[index] = true;
+        awakeLock.push(index);
+      }
+    }
+    function addBase(index) {
+      if (!baseLocked[index] && remaining() > 0) {
+        baseLocked[index] = true;
+        baseLock.push(index);
+      }
+    }
+
+    // 下面4条优先锁红色目标词条。
     for (var i = 0; i < awakeSource.length; i++) {
       var awakeAttr = awakeSource[i];
       if (
         awakeAttr &&
         awakeAttr.type === awakeTarget &&
-        isTop(awakeAttr.type, awakeAttr.value, 1) &&
-        awakeLock.length < awakeTotal &&
-        awakeLock.length < maxLock
+        isTop(awakeAttr.type, awakeAttr.value, 1)
       ) {
-        awakeLock.push(i);
+        addAwake(i);
       }
     }
 
-    var baseSource = pendingBase && pendingBase.length
-      ? pendingBase
-      : (card.baseAttr || []);
-    if (awakeLock.length >= awakeTotal && baseLock.length < 1) {
-      for (var bi = 0; bi < baseSource.length; bi++) {
-        var baseAttr = baseSource[bi];
-        if (
-          baseAttr &&
-          baseAttr.type === baseTarget &&
-          isTop(baseAttr.type, baseAttr.value, 0) &&
-          awakeLock.length + baseLock.length < maxLock
-        ) {
-          baseLock.push(bi);
-          break;
-        }
+    // 再锁上面第一条红色目标词条。
+    for (var bi = 0; bi < baseSource.length; bi++) {
+      var baseAttr = baseSource[bi];
+      if (
+        baseAttr &&
+        baseAttr.type === baseTarget &&
+        isTop(baseAttr.type, baseAttr.value, 0)
+      ) {
+        addBase(bi);
+        break;
+      }
+    }
+
+    // 剩余锁定名额只看属性类型，不看颜色；后续可通过淬炼变红。
+    for (var bf = 0; bf < baseSource.length; bf++) {
+      if (baseSource[bf] && baseSource[bf].type === baseTarget) {
+        addBase(bf);
+      }
+    }
+    for (var af = 0; af < awakeSource.length; af++) {
+      if (awakeSource[af] && awakeSource[af].type === awakeTarget) {
+        addAwake(af);
       }
     }
     return { base: baseLock, awake: awakeLock };
@@ -5591,7 +5755,7 @@
       hasDivine: !!entry.divineEntryBase,
       baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
     cardSel.value = String(uid);
-    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（觉醒优先，再魂力1条）</div>" +
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（下面红锁优先，再上面红锁，剩余只看属性）</div>" +
       "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
       selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
       "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
@@ -5756,7 +5920,7 @@
           : "",
         "info"
       );
-      st.textContent = cur.name + " 第" + rounds + "次 | 红锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + "/1 | 类型对 魂" + baseRight + "/" + baseArr.length;
+      st.textContent = cur.name + " 第" + rounds + "次 | 优先锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + " | 类型对 魂" + baseRight + "/" + baseArr.length;
       renderAttrs();
       if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
     }
@@ -6042,15 +6206,13 @@
       setSettingsVisible(false);
     }
   });
-  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "装备均衡强化", redeemCodes: "兑换码" };
+  var NAME = { chest: "开箱", artifact: "神器", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var FEATURES = [
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
-      { key: "secretClaimNow", text: "立即领取进度奖励", note: "独立执行一次 · 不消耗骰子" },
-      { key: "secretClaim", text: secretClaimText(), note: "普通/黄金骰子通用" },
-      { key: "secretBudget", text: secretBudgetText(), note: "普通骰子自动补购的本次上限" },
+      { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
       { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
     ] },
     { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "洗练属性 · 淬炼提升", buttons: [
@@ -6060,11 +6222,10 @@
     { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1/2/3/5倍", buttons: [
       { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
       { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
-      { key: "chestAutoEquip", text: chestUpgradeText(), note: "基础属性达标记 · 特殊属性同屏比较" },
-      { key: "chestUpgradeCount", text: chestUpgradeCountText(), note: "按优先级前N项严格提升判定" },
+      { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
       { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
-      { key: "equipRefine", text: "一键均衡强化", note: "最低精炼星级优先 · 神石全部用完" },
       { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
+      { key: "equipRefine", text: "一键精炼", note: "最低精炼星级优先 · 神石全部用完" },
       { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
     ] },
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
@@ -6134,59 +6295,25 @@
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
           try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
-        } else if (item.key === "secretClaim") {
-          secretClaimRewards = !secretClaimRewards;
-          item.text = secretClaimText();
-          var claimTitle = button.querySelector("div");
-          if (claimTitle) claimTitle.textContent = item.text;
-          saveSecretSettings();
-          uiLog(
-            "秘境进度奖励领取已" + (secretClaimRewards ? "开启" : "关闭"),
-            "info"
-          );
-          st.textContent = secretClaimText();
-          if (secretClaimRewards) {
-            start("claim");
-          } else {
-            STOP.claim = true;
-            ACTIVE.claim = false;
-            refreshStatus();
-          }
-        } else if (item.key === "secretClaimNow") {
-          start("claim");
-        } else if (item.key === "secretBudget") {
-          cycleSecretBudget();
-          item.text = secretBudgetText();
-          var budgetTitle = button.querySelector("div");
-          if (budgetTitle) budgetTitle.textContent = item.text;
-          uiLog(secretBudgetText(), "info");
-          st.textContent = secretBudgetText();
+        } else if (item.key === "secretPurchase") {
+          openSecretPurchasePanel();
         } else if (item.key === "secret648Gift") {
           openSecret648GiftPanel();
-        } else if (item.key === "chestAutoEquip") {
-          chestAutoEquip = !chestAutoEquip;
+        } else if (item.key === "chestReplaceThreshold") {
+          chestReplaceThreshold = chestReplaceThreshold >= 4
+            ? 0
+            : chestReplaceThreshold + 1;
           item.text = chestUpgradeText();
           var equipTitle = button.querySelector("div");
           if (equipTitle) equipTitle.textContent = item.text;
           saveChestUpgradeSettings();
           uiLog(
-            "自动替换更优装备已" + (chestAutoEquip ? "开启" : "关闭"),
+            chestReplaceThreshold
+              ? "替换更优装备设为 " + chestReplaceThreshold + " 条"
+              : "替换更优装备已关闭",
             "info"
           );
           st.textContent = chestUpgradeText();
-        } else if (item.key === "chestUpgradeCount") {
-          chestUpgradeMatchCount =
-            chestUpgradeMatchCount >= 4 ? 1 : chestUpgradeMatchCount + 1;
-          item.text = chestUpgradeCountText();
-          var countTitle = button.querySelector("div");
-          if (countTitle) countTitle.textContent = item.text;
-          saveChestUpgradeSettings();
-          uiLog(
-            "装备替换条件设为基础属性达标" +
-            chestUpgradeMatchCount + "条",
-            "info"
-          );
-          st.textContent = chestUpgradeCountText();
         } else if (item.key === "chestPriorityConfig") {
           setSettingsVisible(false);
           renderPriorityPanel();
@@ -6233,6 +6360,19 @@
     }
     st.textContent = list.length ? ("运行中：" + list.join("、")) : "就绪（可并行；普通/黄金骰子互斥）";
   }
+  function ensureAutoClaim() {
+    if (ACTIVE.claim) return;
+    ACTIVE.claim = true;
+    STOP.claim = false;
+    uiLog("自动领取奖励已随任务启动", "info");
+    refreshStatus();
+    Promise.resolve().then(runClaimRewards).catch(function(error) {
+      uiLog("自动领取奖励异常：" + getErrorMessage(error), "error");
+    }).finally(function() {
+      ACTIVE.claim = false;
+      refreshStatus();
+    });
+  }
   function start(kind) {
     if (!__consoleAllowed()) return;
     if (ACTIVE[kind]) { st.textContent = NAME[kind] + " 已在运行"; return; }
@@ -6240,11 +6380,12 @@
       (kind === "equipRefine" && ACTIVE.chest) ||
       (kind === "chest" && ACTIVE.equipRefine)
     ) {
-      st.textContent = "请先停止当前的开箱或均衡强化任务";
+      st.textContent = "请先停止当前的开箱或一键精炼任务";
       return;
     }
     if (kind === "norm" && ACTIVE.gold) { STOP.gold = true; }
     if (kind === "gold" && ACTIVE.norm) { STOP.norm = true; }
+    if (kind === "norm" || kind === "gold") ensureAutoClaim();
     ACTIVE[kind] = true; STOP[kind] = false; refreshStatus();
     uiLog("启动任务：" + NAME[kind], "info");
     Promise.resolve().then(FN[kind]).then(function(){
@@ -6261,7 +6402,7 @@
       }
       if (kind === "equipRefine" && equipRefineLastResult) {
         st.textContent =
-          "均衡强化结束：强化" + equipRefineLastResult.refined +
+          "一键精炼结束：精炼" + equipRefineLastResult.refined +
           "次 · 回收" + equipRefineLastResult.recycled +
           "件 · 消耗神石" + equipRefineLastResult.stonesSpent +
           " · 剩余" + equipRefineLastResult.stonesLeft;
