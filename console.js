@@ -5373,6 +5373,7 @@
       if (
         awakeAttr &&
         awakeAttr.type === awakeTarget &&
+        isTop(awakeAttr.type, awakeAttr.value, 1) &&
         awakeLock.length < awakeTotal &&
         awakeLock.length < maxLock
       ) {
@@ -5389,6 +5390,7 @@
         if (
           baseAttr &&
           baseAttr.type === baseTarget &&
+          isTop(baseAttr.type, baseAttr.value, 0) &&
           awakeLock.length + baseLock.length < maxLock
         ) {
           baseLock.push(bi);
@@ -5754,7 +5756,7 @@
           : "",
         "info"
       );
-      st.textContent = cur.name + " 第" + rounds + "次 | 词条锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + "/1 | 类型对 魂" + baseRight + "/" + baseArr.length;
+      st.textContent = cur.name + " 第" + rounds + "次 | 红锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + "/1 | 类型对 魂" + baseRight + "/" + baseArr.length;
       renderAttrs();
       if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
     }
