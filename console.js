@@ -5539,6 +5539,95 @@
       return einherjarAttrName(attr.type) + " +" +
         einherjarAttrValue(attr.type, attr.value);
     }
+    function textOf(id) {
+      try {
+        return String(window.OpenBoxUtil.ConvertLanguageToText(id));
+      } catch (e) {
+        return String(id == null ? "" : id);
+      }
+    }
+    function artifactName(artifact) {
+      var item = G.Config.KnightsItemConfig &&
+        G.Config.KnightsItemConfig[artifact.id];
+      return item && item.name ? textOf(item.name) : ("神器 #" + artifact.uid);
+    }
+    function artifactSkillNames(artifact) {
+      return (artifact.skills || []).map(function(skill) {
+        var config = G.Config.KnightsArtifactSkill &&
+          G.Config.KnightsArtifactSkill[skill.id];
+        return config && config.name ? textOf(config.name) : ("词条" + skill.id);
+      });
+    }
+    function artifactBaseAttrs(artifact) {
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      return (config.type || []).map(function(type, index) {
+        return {
+          type: type,
+          value: (config.value || [])[index] || 0
+        };
+      });
+    }
+    function artifactCardHtml(artifact, label) {
+      if (!artifact) return "";
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var quality = Number(config.quality) || 0;
+      var type = currentType();
+      var score = targetScore(artifact, type);
+      var targetRows = (artifact.attrs || []).filter(function(attr) {
+        return Number(attr.type) === type;
+      });
+      var otherRows = (artifact.attrs || []).filter(function(attr) {
+        return Number(attr.type) !== type;
+      });
+      var skills = artifactSkillNames(artifact);
+      return "<div style='min-width:0;flex:1 1 160px;padding:7px;border:2px solid #8b7448;" +
+        "border-radius:8px;background:linear-gradient(180deg,#2d3442,#171c25);" +
+        "box-shadow:inset 0 1px 0 #ffffff1a'>" +
+        "<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'>" +
+          "<b style='color:#ffd77d'>" + label + "</b>" +
+          "<span style='color:#c9bda0;font-size:10px'>#" + artifact.uid + "</span>" +
+        "</div>" +
+        "<div style='margin-top:4px;color:#f3ead7;font-weight:bold'>" +
+          artifactName(artifact) + "</div>" +
+        "<div style='color:#8fc6ff;font-size:10px'>" + QUALITY[quality] +
+          "品质 · Lv." + (config.lv || 1) + "</div>" +
+        "<div style='margin:5px 0;padding:4px 6px;border:1px solid #87653f;" +
+        "border-radius:5px;background:#5a351f;color:#ffe6a8;white-space:nowrap;" +
+        "overflow:hidden;text-overflow:ellipsis'>" +
+          einherjarAttrName(type) + "总和 " + score.value +
+          "（" + score.count + "条） · <span style='color:#fff'>" +
+          (targetRows.length
+            ? attrLabel(targetRows[0]) + (targetRows.length > 1 ? " ×" + targetRows.length : "")
+            :
+            "无该属性") +
+        "</span></div>" +
+        "<div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:nowrap;" +
+        "overflow:hidden;text-overflow:ellipsis'>" +
+          "基础：" + artifactBaseAttrs(artifact).map(attrLabel).join(" · ") +
+        "</div><div style='color:#aebac5;font-size:10px;line-height:1.5;white-space:nowrap;" +
+        "overflow:hidden;text-overflow:ellipsis'>特殊：" +
+          (otherRows.length ? otherRows.map(attrLabel).join(" · ") : "无") +
+        "</div><div style='color:#d9a7d2;font-size:10px;line-height:1.5;white-space:nowrap;" +
+        "overflow:hidden;text-overflow:ellipsis'>词条：" +
+          (skills.length ? skills.join(" · ") : "无") +
+        "</div></div>";
+    }
+    function artifactSummaryHtml(artifact) {
+      var type = currentType();
+      var score = targetScore(artifact, type);
+      var skills = artifactSkillNames(artifact);
+      return "<div style='padding:6px;margin:4px 0;border:1px solid #3c4b55;" +
+        "border-radius:7px;background:#1a232b'>" +
+        "<div style='display:flex;justify-content:space-between;gap:8px'>" +
+          "<b style='color:#eedbb5'>" + artifactName(artifact) + "</b>" +
+          "<span style='color:#ffbd7c'>" + einherjarAttrName(type) +
+          "总和" + score.value + "（" + score.count + "条）</span>" +
+        "</div>" +
+        "<div style='color:#9fb0bb;font-size:10px;margin-top:3px'>#" +
+          artifact.uid + " · " + (artifact.attrs || []).map(attrLabel).join(" · ") +
+        "</div><div style='color:#d49bcf;font-size:10px;margin-top:2px'>词条：" +
+          (skills.length ? skills.join(" · ") : "无") + "</div></div>";
+    }
     var allUsable = (model.getAllArtifact(false) || []).filter(function(artifact) {
       var config = G.Config.KnightsArtifactConfig &&
         G.Config.KnightsArtifactConfig[artifact.id];
@@ -5571,7 +5660,7 @@
     var box = document.createElement("div");
     box.id = "yd_artifact_compose_panel";
     box.style.cssText = einherjarPanelStyle();
-    box.style.height = "min(680px,88vh)";
+    box.style.height = "min(760px,92vh)";
     box.style.display = "flex";
     box.style.flexDirection = "column";
     box.style.overflow = "hidden";
@@ -5611,6 +5700,9 @@
         "<label><input id='ac_use_stone' type='checkbox' " +
         (defaultUseStone ? "checked" : "") + "> 使用百炼石</label>" +
       "</div>" +
+      "<div id='ac_preview' style='margin:8px 0;padding:8px;border:1px solid #7f6b45;" +
+      "border-radius:8px;background:linear-gradient(180deg,#232936,#161b23);" +
+      "min-height:112px;max-height:210px;overflow:auto'></div>" +
       "<div id='ac_summary' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
       "border-radius:8px;background:#131d16;flex:1;min-height:0;overflow:auto'></div>" +
       "<div id='ac_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
@@ -5626,12 +5718,33 @@
     var superMainSelect = box.querySelector("#ac_supermain");
     var useChaosInput = box.querySelector("#ac_use_chaos");
     var useStoneInput = box.querySelector("#ac_use_stone");
+    var previewBox = box.querySelector("#ac_preview");
     var summaryBox = box.querySelector("#ac_summary");
     var status = box.querySelector("#ac_st");
     var running = false;
     var runToken = 0;
+    var previewItems = [];
     function currentType() {
       return Number(attrSelect.value);
+    }
+    function setPreview(items) {
+      previewItems = items || [];
+      renderPreview();
+    }
+    function renderPreview() {
+      var items = previewItems;
+      if (!items.length) {
+        var selected = (model.getAllArtifact(false) || []).find(function(artifact) {
+          return Number(artifact.uid) === Number(superMainSelect.value);
+        });
+        if (selected) items = [{ label: "预设超凡主神器", artifact: selected }];
+      }
+      previewBox.innerHTML = items.length
+        ? "<div style='display:flex;gap:8px;flex-wrap:wrap'>" + items.map(function(item) {
+            return artifactCardHtml(item.artifact, item.label);
+          }).join("") + "</div>"
+        : "<div style='color:#8fa99a;text-align:center;padding:24px 6px'>" +
+          "左 / 右神器预览</div>";
     }
     function refreshSuperOptions(forceUid) {
       var selectedUid = Number(forceUid || superMainSelect.value) || 0;
@@ -5665,13 +5778,7 @@
           "（品质" + quality + "）</span><span>" + list.length + " 把</span></div>";
         list.slice(0, 5).forEach(function(artifact) {
           var score = targetScore(artifact, type);
-          html += "<div style='display:flex;gap:8px;padding:4px 2px;border-bottom:" +
-            "1px solid #26352b;white-space:nowrap'><span style='width:42px;color:#8fa99a'>#" +
-            artifact.uid + "</span><span style='flex:1;min-width:0;overflow:hidden;" +
-            "text-overflow:ellipsis'>" + (artifact.attrs || []).map(attrLabel).join(" · ") +
-            "</span><b style='color:#76e59c'>" +
-            einherjarAttrName(type) + "总和" + score.value +
-            "（" + score.count + "条）</b></div>";
+          html += artifactSummaryHtml(artifact);
         });
       });
       var locked = (model.getAllArtifact(false) || []).filter(function(artifact) {
@@ -5799,9 +5906,17 @@
         }
         if (!right) {
           status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
+          setPreview([
+            { label: "当前超凡主神器", artifact: fixedMain }
+          ]);
           uiLog(status.textContent, "success");
           return true;
         }
+        var previousMain = fixedMain;
+        setPreview([
+          { label: "左 · 超凡主神器", artifact: fixedMain },
+          { label: "右 · 超凡副神器", artifact: right }
+        ]);
         status.textContent = "重洗超凡特殊属性：主 #" + fixedMain.uid +
           " / 副 #" + right.uid;
         var superResult = await composeOnce(
@@ -5818,6 +5933,11 @@
           return false;
         }
         fixedMain = superResult.chosen;
+        setPreview([
+          { label: "左", artifact: previousMain },
+          { label: "右", artifact: right },
+          { label: "本次保留", artifact: fixedMain }
+        ]);
         refreshSuperOptions(fixedMain.uid);
         addUiMetric(
           "artifactCompose",
@@ -5858,6 +5978,9 @@
           running = false;
           return;
         }
+        setPreview([
+          { label: "预设超凡主神器", artifact: selectedSuperMain }
+        ]);
       }
 
       for (var quality = 6; quality <= 7 && running && token === runToken; quality++) {
@@ -5871,6 +5994,10 @@
           var sub = list.slice(1).sort(function(a, b) {
             return scoreCompareForRight(a, b, attrType);
           })[0];
+          setPreview([
+            { label: "左 · 主神器", artifact: main },
+            { label: "右 · 副神器", artifact: sub }
+          ]);
           status.textContent = "合成 " + QUALITY[quality] + "：左 #" +
             main.uid + "（总和" + targetScore(main, attrType).value + "） / 右 #" +
             sub.uid + "（总和" + targetScore(sub, attrType).value + "）";
@@ -5893,9 +6020,19 @@
           addUiMetric("artifactCompose", 1,
             "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
             "success");
+          setPreview([
+            { label: "左", artifact: main },
+            { label: "右", artifact: sub },
+            { label: "本次保留", artifact: result.chosen }
+          ]);
           renderSummary();
           var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
           if (chosenConfig && Number(chosenConfig.quality) === 8) {
+            setPreview([
+              { label: "左", artifact: main },
+              { label: "右", artifact: sub },
+              { label: "新超凡", artifact: result.chosen }
+            ]);
             if (selectedSuperMain) {
               status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
               uiLog(status.textContent, "success");
@@ -5927,8 +6064,12 @@
     attrSelect.addEventListener("change", function() {
       refreshSuperOptions();
       renderSummary();
+      renderPreview();
     });
-    superMainSelect.addEventListener("change", renderSummary);
+    superMainSelect.addEventListener("change", function() {
+      setPreview([]);
+      renderSummary();
+    });
     box.querySelector("#ac_start").onclick = start;
     box.querySelector("#ac_stop").onclick = function() {
       token++;
@@ -5941,6 +6082,7 @@
       box.remove();
     };
     renderSummary();
+    renderPreview();
   }
 
   function openGiftPanel() {
