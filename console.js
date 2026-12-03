@@ -2172,20 +2172,25 @@
   function makeSnapshot() {
     const current = getActivity();
     const costItem = current?.getBaseConfig()?.cost;
+    const claimed = Array.isArray(current?.recordList)
+      ? current.recordList.map(Number).sort((a, b) => a - b).join(",")
+      : "";
 
     return {
       score: Number(current?.score) || 0,
       diceCount:
         costItem
           ? Number(G.OpenBoxModel.getItemCountById(costItem.id)) || 0
-          : 0
+          : 0,
+      claimed
     };
   }
 
   function stateChanged(before, after) {
     return (
       after.score !== before.score ||
-      after.diceCount !== before.diceCount
+      after.diceCount !== before.diceCount ||
+      after.claimed !== before.claimed
     );
   }
 
@@ -2411,12 +2416,38 @@
 
       console.log(`领取寻宝进度奖励，档位：${nextStep}`);
 
-      const reply = await sendActivityRequest(
-        2,
-        nextStep,
-        `领取${nextStep}档奖励`,
-        false
-      );
+      let reply = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          reply = await sendActivityRequest(
+            2,
+            nextStep,
+            `领取${nextStep}档奖励`,
+            false
+          );
+        } catch (error) {
+          console.warn(
+            `领取${nextStep}档奖励暂时异常（${attempt}/4）`,
+            error
+          );
+          await sleep(400 * attempt);
+          continue;
+        }
+        if (
+          reply &&
+          (
+            reply.result === 0 ||
+            reply.message === "pleasance_milestone_already_claimed"
+          )
+        ) {
+          break;
+        }
+        console.warn(
+          `领取${nextStep}档奖励未成功，等待状态同步（${attempt}/4）`,
+          reply
+        );
+        await sleep(400 * attempt);
+      }
 
       console.log("进度奖励领取结果:", reply);
 
@@ -2427,11 +2458,26 @@
           reply.message !== "pleasance_milestone_already_claimed"
         )
       ) {
-        console.warn("进度奖励领取失败，停止领取");
-        break;
+        console.warn("进度奖励暂时未领取成功，稍后继续检查");
+        await sleep(2000);
+        continue;
       }
 
-      await sleep(180);
+      const waitEnd = Date.now() + 2500;
+      let advanced = false;
+      while (Date.now() < waitEnd && !STOP.claim) {
+        await sleep(120);
+        activity = getActivity() || activity;
+        if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        console.warn("领奖状态仍在同步，稍后继续检查");
+        await sleep(500);
+        break;
+      }
     }
   }
 
@@ -2843,20 +2889,25 @@
   function makeSnapshot() {
     const current = getActivity();
     const goldItem = current?.getBaseConfig()?.optionalItem;
+    const claimed = Array.isArray(current?.recordList)
+      ? current.recordList.map(Number).sort((a, b) => a - b).join(",")
+      : "";
 
     return {
       score: Number(current?.score) || 0,
       goldCount:
         goldItem
           ? Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0
-          : 0
+          : 0,
+      claimed
     };
   }
 
   function stateChanged(before, after) {
     return (
       after.score !== before.score ||
-      after.goldCount !== before.goldCount
+      after.goldCount !== before.goldCount ||
+      after.claimed !== before.claimed
     );
   }
 
@@ -3063,12 +3114,38 @@
 
       console.log(`领取寻宝进度奖励，档位：${nextStep}`);
 
-      const reply = await sendActivityRequest(
-        2,
-        nextStep,
-        `领取${nextStep}档奖励`,
-        false
-      );
+      let reply = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          reply = await sendActivityRequest(
+            2,
+            nextStep,
+            `领取${nextStep}档奖励`,
+            false
+          );
+        } catch (error) {
+          console.warn(
+            `领取${nextStep}档奖励暂时异常（${attempt}/4）`,
+            error
+          );
+          await sleep(400 * attempt);
+          continue;
+        }
+        if (
+          reply &&
+          (
+            reply.result === 0 ||
+            reply.message === "pleasance_milestone_already_claimed"
+          )
+        ) {
+          break;
+        }
+        console.warn(
+          `领取${nextStep}档奖励未成功，等待状态同步（${attempt}/4）`,
+          reply
+        );
+        await sleep(400 * attempt);
+      }
 
       console.log("进度奖励领取结果:", reply);
 
@@ -3079,11 +3156,26 @@
           reply.message !== "pleasance_milestone_already_claimed"
         )
       ) {
-        console.warn("进度奖励领取失败，停止领取");
-        break;
+        console.warn("进度奖励暂时未领取成功，稍后继续检查");
+        await sleep(2000);
+        continue;
       }
 
-      await sleep(180);
+      const waitEnd = Date.now() + 2500;
+      let advanced = false;
+      while (Date.now() < waitEnd && !STOP.claim) {
+        await sleep(120);
+        activity = getActivity() || activity;
+        if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        console.warn("领奖状态仍在同步，稍后继续检查");
+        await sleep(500);
+        break;
+      }
     }
 
     await closePopups();
@@ -3280,41 +3372,118 @@
 
     var activity = activityId();
     var claimed = 0;
-    if (
-      typeof activity.getPoolSaveDiceCount === "function" &&
-      activity.getPoolSaveDiceCount() > 0 &&
-      !STOP.claim
-    ) {
-      var freeReply = await requestReward(5, 0, "领取免费骰子");
-      if (freeReply && freeReply.result === 0) {
-        claimed++;
-        addUiMetric("claimReward", 1, "领取免费骰子", "success");
-      }
-      await sleepClaim(150);
-    }
-
-    for (var count = 0; count < 100 && !STOP.claim; count++) {
-      activity = activityModel.GetActivityDataByType(36) || activity;
-      var nextStep = activity.getFirstUnclaimedBoxStep();
-      var score = Number(activity.getStep()) || 0;
-      if (nextStep > score) break;
-      var reply = await requestReward(2, nextStep, "领取" + nextStep + "档奖励");
-      if (!reply || reply.result !== 0) {
-        if (reply && reply.message === "pleasance_milestone_already_claimed") {
-          break;
+    do {
+      try {
+        activity = activityId();
+        if (
+          typeof activity.getPoolSaveDiceCount === "function" &&
+          activity.getPoolSaveDiceCount() > 0 &&
+          !STOP.claim
+        ) {
+          try {
+            var freeReply = await requestReward(5, 0, "领取免费骰子");
+            if (freeReply && freeReply.result === 0) {
+              claimed++;
+              addUiMetric("claimReward", 1, "领取免费骰子", "success");
+            }
+          } catch (freeError) {
+            if (STOP.claim) break;
+            uiLog(
+              "免费骰子暂时未领取，继续领取进度奖励：" + getErrorMessage(freeError),
+              "warn"
+            );
+          }
+          await sleepClaim(150);
         }
-        throw new Error("领取" + nextStep + "档奖励失败：" + JSON.stringify(reply));
+
+        for (var count = 0; count < 100 && !STOP.claim; count++) {
+          activity = activityModel.GetActivityDataByType(36) || activity;
+          var nextStep = activity.getFirstUnclaimedBoxStep();
+          var score = Number(activity.getStep()) || 0;
+          if (nextStep > score) break;
+          var reply = null;
+          for (var attempt = 1; attempt <= 4; attempt++) {
+            try {
+              reply = await requestReward(
+                2,
+                nextStep,
+                "领取" + nextStep + "档奖励"
+              );
+            } catch (claimError) {
+              if (STOP.claim) break;
+              uiLog(
+                "领取" + nextStep + "档奖励暂时异常（" +
+                attempt + "/4）：" + getErrorMessage(claimError),
+                "warn"
+              );
+              await sleepClaim(500 * attempt);
+              continue;
+            }
+            if (
+              reply &&
+              (
+                reply.result === 0 ||
+                reply.message === "pleasance_milestone_already_claimed"
+              )
+            ) {
+              break;
+            }
+            uiLog(
+              "领取" + nextStep + "档奖励暂未成功，等待同步后重试（" +
+              attempt + "/4）",
+              "warn"
+            );
+            await sleepClaim(500 * attempt);
+          }
+          if (STOP.claim) break;
+          if (
+            !reply ||
+            (
+              reply.result !== 0 &&
+              reply.message !== "pleasance_milestone_already_claimed"
+            )
+          ) {
+            uiLog("奖励状态暂未确认，稍后自动继续检查", "warn");
+            await sleepClaim(1200);
+            continue;
+          }
+          if (reply.result === 0) {
+            claimed++;
+            addUiMetric(
+              "claimReward",
+              1,
+              "领取秘境进度奖励 " + nextStep + " 档",
+              "success"
+            );
+          }
+          var waitEnd = Date.now() + 2500;
+          var advanced = false;
+          while (Date.now() < waitEnd && !STOP.claim) {
+            await sleepClaim(120);
+            activity = activityModel.GetActivityDataByType(36) || activity;
+            if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+              advanced = true;
+              break;
+            }
+          }
+          if (!advanced) {
+            uiLog("领奖状态仍在同步，稍后继续检查", "warn");
+            await sleepClaim(500);
+            break;
+          }
+        }
+      } catch (error) {
+        if (STOP.claim) break;
+        uiLog(
+          "秘境界面领奖暂时异常，稍后自动继续：" + getErrorMessage(error),
+          "warn"
+        );
+        await sleepClaim(1500);
       }
-      claimed++;
-      addUiMetric(
-        "claimReward",
-        1,
-        "领取秘境进度奖励 " + nextStep + " 档",
-        "success"
-      );
-      await sleepClaim(150);
-    }
-    uiLog("秘境奖励领取结束，共处理 " + claimed + " 项", "success");
+      if (!secretClaimRewards || STOP.claim) break;
+      await sleepClaim(1200);
+    } while (!STOP.claim && secretClaimRewards);
+    uiLog("秘境奖励领取结束，本次共处理 " + claimed + " 项", "success");
   }
 
   function collectSecret648GiftRows() {
@@ -4517,7 +4686,6 @@
       if (
         awakeAttr &&
         awakeAttr.type === awakeTarget &&
-        isTop(awakeAttr.type, awakeAttr.value, 1) &&
         awakeLock.length < awakeTotal &&
         awakeLock.length < maxLock
       ) {
@@ -4534,7 +4702,6 @@
         if (
           baseAttr &&
           baseAttr.type === baseTarget &&
-          isTop(baseAttr.type, baseAttr.value, 0) &&
           awakeLock.length + baseLock.length < maxLock
         ) {
           baseLock.push(bi);
@@ -4900,7 +5067,7 @@
           : "",
         "info"
       );
-      st.textContent = cur.name + " 第" + rounds + "次 | 红锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + "/1 | 类型对 魂" + baseRight + "/" + baseArr.length;
+      st.textContent = cur.name + " 第" + rounds + "次 | 词条锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + "/1 | 类型对 魂" + baseRight + "/" + baseArr.length;
       renderAttrs();
       if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
     }
@@ -4975,7 +5142,7 @@
           : "",
         "info"
       );
-      st.textContent = cur.name + " 天赐 第" + rounds + "次 | 目标 " + okCount + "/" + dq.length + "（需≥" + minCount + "）";
+      st.textContent = cur.name + " 天赐 第" + rounds + "次 | 目标 " + okCount + "/" + dq.length + "（需≥" + minCount + "，不判断颜色）";
       await slp(300);
       if (rounds >= 20000) { st.textContent = "达到20000次，停止"; running = false; break; }
     }
@@ -5283,7 +5450,13 @@
             "info"
           );
           st.textContent = secretClaimText();
-          if (secretClaimRewards) start("claim");
+          if (secretClaimRewards) {
+            start("claim");
+          } else {
+            STOP.claim = true;
+            ACTIVE.claim = false;
+            refreshStatus();
+          }
         } else if (item.key === "secretClaimNow") {
           start("claim");
         } else if (item.key === "secretBudget") {
