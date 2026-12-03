@@ -5613,26 +5613,13 @@
         return skill.id + ":" + skill.value + ":" + skill.lv;
       }).join(",");
     }
-    function artifactMatchKey(artifact) {
-      if (!artifact) return "";
-      var attrs = (artifact.attrs || []).map(function(attr) {
-        return Number(attr.type) + ":" + Number(attr.value);
-      }).sort().join(",");
-      return Number(artifact.id) + "|" + attrs + "|" + artifactSkillKey(artifact);
-    }
     function findCurrentArtifact(artifact, excludeUid) {
       if (!artifact) return null;
       var rows = model.getAllArtifact(false) || [];
-      var exact = rows.find(function(row) {
+      return rows.find(function(row) {
         return Number(row.uid) === Number(artifact.uid) &&
           Number(row.uid) !== Number(excludeUid || 0);
-      });
-      if (exact) return exact;
-      var matches = rows.filter(function(row) {
-        return Number(row.uid) !== Number(excludeUid || 0) &&
-          artifactMatchKey(row) === artifactMatchKey(artifact);
-      });
-      return matches.length === 1 ? matches[0] : null;
+      }) || null;
     }
     function findChosenArtifact(expected, beforeUids, attrType) {
       var rows = model.getAllArtifact(false) || [];
@@ -5643,20 +5630,36 @@
       var added = rows.filter(function(row) {
         return !beforeUids[Number(row.uid)];
       });
-      var sameArtifact = added.filter(function(row) {
-        return artifactMatchKey(row) === artifactMatchKey(expected);
+      var pool = added.filter(function(row) {
+        return Number(row.id) === Number(expected.id);
       });
-      var pool = sameArtifact.length
-        ? sameArtifact
-        : added.filter(function(row) {
-          return Number(row.id) === Number(expected.id);
-        });
       if (!pool.length && added.length === 1) pool = added;
       if (!pool.length) return null;
       pool.sort(function(a, b) {
         return composeResultCompare(a, b, attrType);
       });
       return pool[0];
+    }
+    function findReplacementMain(reference, attrType, excludeUid) {
+      var quality = artifactQuality(reference);
+      var pool = artifactList(quality).filter(function(artifact) {
+        return Number(artifact.uid) !== Number(excludeUid || 0);
+      });
+      if (!pool.length) return null;
+      var sameId = pool.filter(function(artifact) {
+        return Number(artifact.id) === Number(reference.id);
+      });
+      (sameId.length ? sameId : pool).sort(function(a, b) {
+        return scoreCompare(a, b, attrType);
+      });
+      return (sameId.length ? sameId : pool)[0];
+    }
+    function findReplacementSub(reference, attrType, mainUid) {
+      return artifactList(artifactQuality(reference)).filter(function(artifact) {
+        return Number(artifact.uid) !== Number(mainUid);
+      }).sort(function(a, b) {
+        return scoreCompareForRight(a, b, attrType);
+      })[0] || null;
     }
     function attrLabel(attr) {
       return einherjarAttrName(attr.type) + " +" +
@@ -6282,16 +6285,36 @@
       return best;
     }
     function composeOnce(main, sub, attrType, useChaos, useStone, preserveSkills) {
+      var requestedMainUid = Number(main.uid);
+      var requestedSubUid = Number(sub.uid);
       var currentMain = findCurrentArtifact(main);
+      if (!currentMain) {
+        currentMain = findReplacementMain(main, attrType, sub.uid);
+      }
       var currentSub = findCurrentArtifact(sub, currentMain && currentMain.uid);
+      if (!currentSub && currentMain) {
+        currentSub = findReplacementSub(sub, attrType, currentMain.uid);
+      }
       if (!currentMain || !currentSub) {
         return Promise.resolve({
           ok: false,
-          reason: "合成前神器已被替换或同步变化，请重新读取神器列表"
+          reason: "没有足够的未锁定神器可自动补齐左右位置"
         });
       }
       main = currentMain;
       sub = currentSub;
+      if (Number(main.uid) !== requestedMainUid ||
+        Number(sub.uid) !== requestedSubUid) {
+        setPreview(main, sub, [], null);
+        uiLog(
+          "检测到神器 UID/库存变化，已自动替换为左 #" + main.uid +
+          "、右 #" + sub.uid + " 并继续合成",
+          "warn"
+        );
+        if (preserveSkills && artifactQuality(main) === 8) {
+          refreshSuperOptions(main.uid);
+        }
+      }
       var mainConfig = G.Config.KnightsArtifactConfig[main.id];
       var composeConfig = G.Config.KnightsArtifactComposeConfig &&
         G.Config.KnightsArtifactComposeConfig[mainConfig.quality];
@@ -6389,6 +6412,14 @@
                   beforeChooseUids,
                   attrType
                 );
+                if (selected && actualChosen &&
+                  Number(actualChosen.uid) !== Number(list[bestIndex].uid)) {
+                  uiLog(
+                    "实际保留 UID 已更新：#" + list[bestIndex].uid +
+                    " → #" + actualChosen.uid + "，下一轮自动使用新 UID",
+                    "success"
+                  );
+                }
                 finish(selected && actualChosen
                   ? {
                     ok: true,
@@ -6414,8 +6445,24 @@
     ) {
       var nextRight = initialRight || null;
       while (!composeCancelled()) {
+        var currentFixedMain = findCurrentArtifact(fixedMain) ||
+          findReplacementMain(fixedMain, attrType, nextRight && nextRight.uid);
+        if (!currentFixedMain) {
+          status.textContent = "超凡主神器已变化，但库存中没有可继续使用的超凡神器";
+          uiLog(status.textContent, "warn");
+          return false;
+        }
+        if (Number(currentFixedMain.uid) !== Number(fixedMain.uid)) {
+          uiLog(
+            "超凡主神器 UID 已变化，自动切换为 #" + currentFixedMain.uid,
+            "warn"
+          );
+          fixedMain = currentFixedMain;
+          refreshSuperOptions(fixedMain.uid);
+        }
         var right = nextRight;
         nextRight = null;
+        if (right && Number(right.uid) === Number(fixedMain.uid)) right = null;
         if (!right) {
           var supers = artifactList(8).filter(function(artifact) {
             return Number(artifact.uid) !== Number(fixedMain.uid);
