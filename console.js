@@ -6502,7 +6502,7 @@
         if (!currentFixedMain) {
           status.textContent = "超凡主神器已变化，但库存中没有可继续使用的超凡神器";
           uiLog(status.textContent, "warn");
-          return false;
+          return { ok: false, main: fixedMain };
         }
         if (Number(currentFixedMain.uid) !== Number(fixedMain.uid)) {
           uiLog(
@@ -6527,7 +6527,7 @@
           status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
           setPreview(fixedMain, null, [], null);
           uiLog(status.textContent, "success");
-          return true;
+          return { ok: true, main: fixedMain };
         }
         var previousMain = fixedMain;
         setPreview(fixedMain, right, [], null);
@@ -6544,7 +6544,7 @@
         if (!superResult.ok) {
           status.textContent = "合成停止：" + superResult.reason;
           uiLog(status.textContent, "error");
-          return false;
+          return { ok: false, main: fixedMain };
         }
         fixedMain = superResult.chosen;
         setPreview(
@@ -6564,7 +6564,7 @@
         scheduleSummaryRender();
         await waitComposeDelay(composeDelayMs());
       }
-      return false;
+      return { ok: false, main: fixedMain };
     }
     async function start() {
       if (running) return;
@@ -6621,17 +6621,19 @@
             if (otherSupers.length) {
               status.textContent = "继续使用预设超凡主神器处理其他未锁定超凡神器";
               refreshSuperOptions(selectedSuperMain.uid);
-              var superStageOk = await runSuperStage(
+              var superStage = await runSuperStage(
                 selectedSuperMain,
                 attrType,
                 useChaos,
                 useStone,
                 null
               );
-              if (!superStageOk) {
+              if (!superStage.ok) {
                 stopMessage = status.textContent;
                 break;
               }
+              selectedSuperMain = superStage.main;
+              selectedSuperUid = Number(selectedSuperMain.uid);
               if (!autoForgeEnabled()) {
                 stopMessage = "超凡特殊属性处理完成";
                 break;
@@ -6702,17 +6704,19 @@
             status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
             uiLog(status.textContent, "success");
             refreshSuperOptions(selectedSuperMain.uid);
-            var immediateSuperOk = await runSuperStage(
+            var immediateSuper = await runSuperStage(
               selectedSuperMain,
               attrType,
               useChaos,
               useStone,
               result.chosen
             );
-            if (!immediateSuperOk) {
+            if (!immediateSuper.ok) {
               stopMessage = status.textContent;
               break;
             }
+            selectedSuperMain = immediateSuper.main;
+            selectedSuperUid = Number(selectedSuperMain.uid);
             if (!autoForgeEnabled()) {
               stopMessage = "超凡特殊属性处理完成";
               break;
