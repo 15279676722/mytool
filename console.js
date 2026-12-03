@@ -2483,6 +2483,7 @@
 
   async function claimAllAvailableRewards() {
     if (!CONFIG.autoClaimRewards) return;
+    if (ACTIVE.claim) return;
 
     await claimFreeDice();
     await claimMilestoneRewards();
@@ -3197,7 +3198,7 @@
   });
 
   closePopups();
-  await claimMilestoneRewards();
+  if (!ACTIVE.claim) await claimMilestoneRewards();
 
   for (let i = 1; i <= CONFIG.maxRuns; i++) {
     beginLoggedOperation();
