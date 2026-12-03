@@ -4,8 +4,8 @@
   function __consoleAllowed() { return Date.now() <= __consoleDeadline; }
   var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
   var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
-  var UI_LOG_LIMIT = 120;
-  var UI_LOG_RECORD_LIMIT = 5000;
+  var UI_LOG_LIMIT = 80;
+  var UI_LOG_RECORD_LIMIT = 2500;
   var UI_RECORD_LIMIT = 20000;
   var UI_LOGS = [];
   var UI_LOG_RECORDS = [];
@@ -181,8 +181,23 @@
   }
 
   function uiLogRich(segments, level, type) {
-    var normalized = (segments || []).filter(function(part) {
+    var filtered = (segments || []).filter(function(part) {
       return part && String(part.text || "").length > 0;
+    });
+    var normalized = [];
+    filtered.forEach(function(part) {
+      var previous = normalized[normalized.length - 1];
+      if (previous &&
+        !!previous.primary === !!part.primary &&
+        String(previous.color || "") === String(part.color || "")) {
+        previous.text += String(part.text || "");
+      } else {
+        normalized.push({
+          text: String(part.text || ""),
+          color: part.color || "",
+          primary: !!part.primary
+        });
+      }
     });
     var message = normalized.map(function(part) {
       return String(part.text || "");
@@ -6806,6 +6821,428 @@
     renderPreview();
   }
 
+  function openMeritShopPanel() {
+    var old = document.getElementById("yd_merit_shop_panel");
+    if (old) old.remove();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    var cfg = g && g.Config;
+    if (!model || !cfg) {
+      alert("游戏未加载");
+      return;
+    }
+    function text(id) {
+      try { return String(window.OpenBoxUtil.ConvertLanguageToText(id)); }
+      catch (e) { return String(id == null ? "" : id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? text(item.name) : ("道具" + id);
+    }
+    function rewardName(goods) {
+      var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[goods.id];
+      if (pack && pack.item && pack.item.length) {
+        return pack.item.map(function(id, index) {
+          return itemName(id) + "×" + (Number(pack.count && pack.count[index]) || 0);
+        }).join(" · ");
+      }
+      if (Number(goods.showAwardType) > 0) return itemName(goods.showAwardType);
+      return "商品 #" + goods.id;
+    }
+    function goodsCosts(goods) {
+      return (goods.costId || []).map(function(id, index) {
+        return {
+          id: Number(id),
+          name: itemName(Number(id)),
+          count: Number(goods.costCount && goods.costCount[index]) || 0
+        };
+      }).filter(function(cost) {
+        return cost.id > 0 && cost.count > 0;
+      });
+    }
+    function shopRowsForType(type) {
+      var result = [];
+      var seen = {};
+      (type.shopList || []).forEach(function(shopId) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        if (!shop) return;
+        (shop.goods || []).forEach(function(goodsId, index) {
+          var id = Number(goodsId);
+          if (!id || seen[id]) return;
+          var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
+          if (!goods || Number(goods.switch) === 0) return;
+          var costs = goodsCosts(goods);
+          if (!costs.length || Number(goods.payId) > 0) return;
+          try {
+            if (typeof model.isOpenGoods === "function" && !model.isOpenGoods(id)) {
+              return;
+            }
+          } catch (e) {}
+          var limit = Number(goods.limit);
+          var bought = 0;
+          try { bought = Number(model.getBuyItemCount(id)) || 0; } catch (e) {}
+          seen[id] = true;
+          result.push({
+            goodsId: id,
+            shopId: Number(shop.id),
+            order: Number(shop.order && shop.order[index]) || index + 1,
+            name: rewardName(goods),
+            goodsCount: Math.max(1, Number(goods.count) || 1),
+            costs: costs,
+            limit: Number.isFinite(limit) ? limit : -1,
+            bought: bought,
+            limitReset: Number(goods.limitReset)
+          });
+        });
+      });
+      return result.sort(function(a, b) {
+        return a.shopId - b.shopId || a.order - b.order || a.goodsId - b.goodsId;
+      });
+    }
+    var groups = Object.keys(cfg.KnightsShopTypeConfig || {}).map(function(key) {
+      var type = cfg.KnightsShopTypeConfig[key] || {};
+      var rows = shopRowsForType(type);
+      if (!rows.length) return null;
+      var typeName = text(type.tabName);
+      var shopNames = (type.shopList || []).map(function(shopId) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        return shop ? text(shop.name) : "";
+      });
+      var currencyNames = (type.moneyType || []).map(function(id) {
+        return itemName(Number(id));
+      });
+      return {
+        id: Number(type.id),
+        name: typeName,
+        rows: rows,
+        searchText: [typeName].concat(shopNames, currencyNames).join(" ")
+      };
+    }).filter(Boolean);
+    var meritGroups = groups.filter(function(group) {
+      return /功勋|军功|战功|荣耀|荣誉/.test(group.searchText);
+    });
+    var visibleGroups = meritGroups.length ? meritGroups : groups;
+    if (!visibleGroups.length) {
+      uiLog("没有读取到可购买的非付费商店", "warn");
+      st.textContent = "没有读取到功勋商店商品";
+      return;
+    }
+    var selectedGroup = visibleGroups[0];
+    var running = false;
+    var runToken = 0;
+    var settingKey = "yd_merit_shop_settings_v1";
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(settingKey) || "{}"); } catch (e) {}
+    var savedGroup = visibleGroups.find(function(group) {
+      return Number(group.id) === Number(saved.shopType);
+    });
+    if (savedGroup) selectedGroup = savedGroup;
+    var targetInputValue = Math.max(
+      1,
+      Math.min(1000000, Math.floor(Number(saved.target) || 1000000))
+    );
+
+    var box = document.createElement("div");
+    box.id = "yd_merit_shop_panel";
+    box.style.cssText =
+      "position:fixed;top:44px;right:12px;z-index:2147483600;" +
+      "width:min(660px,calc(100vw - 16px));max-height:calc(100vh - 56px);" +
+      "overflow:auto;box-sizing:border-box;padding:12px;border:2px solid #d7b46a;" +
+      "border-radius:12px;background:rgba(18,27,22,.99);color:#e8e1d0;" +
+      "font:13px/1.4 sans-serif;box-shadow:0 10px 36px #000c";
+    box.innerHTML =
+      "<div id='ms_drag' style='display:flex;justify-content:space-between;" +
+      "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>功勋商店自动购买</b>" +
+        "<button id='ms_close' type='button' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin-bottom:8px'>" +
+        "直接调用商店购买接口，不逐次弹出确认。每批最多 999 个。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:82px 1fr 100px 1fr;" +
+      "gap:7px;align-items:center;padding:8px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c;margin-bottom:8px'>" +
+        "<span>商店</span><select id='ms_group' style='padding:6px;" +
+        "background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        visibleGroups.map(function(group) {
+          return "<option value='" + group.id + "'" +
+            (group.id === selectedGroup.id ? " selected" : "") + ">" +
+            escapeHtml(group.name || ("商店" + group.id)) + "</option>";
+        }).join("") + "</select>" +
+        "<span>每件目标</span><input id='ms_target' type='number' min='1' " +
+        "max='1000000' step='999' value='" + targetInputValue + "' " +
+        "style='width:100%;padding:6px;box-sizing:border-box;background:#111a13;" +
+        "color:#fff;border:1px solid #587064;border-radius:6px'>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin-bottom:8px'>" +
+        "<button id='ms_select_all' type='button' style='flex:1'>全选</button>" +
+        "<button id='ms_select_none' type='button' style='flex:1'>全不选</button>" +
+      "</div>" +
+      "<div id='ms_rows' style='max-height:45vh;overflow:auto;border:1px solid #40584a;" +
+      "border-radius:8px;background:#131d16;padding:7px'></div>" +
+      "<div id='ms_status' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:40px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='ms_start' type='button' style='flex:1;padding:9px;" +
+        "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+        "color:#eaffed;font-weight:bold'>开始自动购买</button>" +
+        "<button id='ms_stop' type='button' style='flex:1;padding:9px;" +
+        "border:1px solid #c87555;border-radius:8px;background:#4a251c;" +
+        "color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var groupSelect = box.querySelector("#ms_group");
+    var targetInput = box.querySelector("#ms_target");
+    var rowsBox = box.querySelector("#ms_rows");
+    var status = box.querySelector("#ms_status");
+    var startButton = box.querySelector("#ms_start");
+    var stopButton = box.querySelector("#ms_stop");
+
+    function readTarget() {
+      return Math.max(1, Math.min(1000000,
+        Math.floor(Number(targetInput.value) || 1000000)));
+    }
+    function saveSettings() {
+      try {
+        localStorage.setItem(settingKey, JSON.stringify({
+          shopType: Number(groupSelect.value),
+          target: readTarget()
+        }));
+      } catch (e) {}
+    }
+    function selectedGroupValue() {
+      return visibleGroups.find(function(group) {
+        return Number(group.id) === Number(groupSelect.value);
+      }) || visibleGroups[0];
+    }
+    function remainingLimit(row) {
+      try { row.bought = Number(model.getBuyItemCount(row.goodsId)) || 0; }
+      catch (e) {}
+      if (row.limit < 0) return Infinity;
+      return Math.max(0, row.limit - row.bought);
+    }
+    function renderRows() {
+      var group = selectedGroupValue();
+      rowsBox.innerHTML = group.rows.map(function(row) {
+        var remaining = remainingLimit(row);
+        var limitText = row.limit < 0
+          ? "不限购"
+          : "剩余 " + remaining.toLocaleString() + " / 上限 " +
+            row.limit.toLocaleString();
+        return "<label style='display:grid;grid-template-columns:20px 1fr auto;" +
+          "gap:8px;align-items:center;padding:7px;margin-bottom:6px;" +
+          "border:1px solid #3f5147;border-radius:7px;background:#1a2720'>" +
+          "<input type='checkbox' class='ms-good-check' data-goods-id='" +
+          row.goodsId + "' checked>" +
+          "<span style='min-width:0'><b style='color:#ffe6a8'>" +
+          escapeHtml(row.name) + "</b><br><small style='color:#93a39a'>" +
+          escapeHtml(row.costs.map(function(cost) {
+            return cost.name + "×" + cost.count;
+          }).join(" + ")) + " · " + limitText + "</small></span>" +
+          "<span style='text-align:right;color:#8fc6ff'>每批≤999</span></label>";
+      }).join("");
+      saveSettings();
+    }
+    function selectedRows() {
+      var group = selectedGroupValue();
+      var ids = {};
+      Array.prototype.forEach.call(
+        rowsBox.querySelectorAll(".ms-good-check:checked"),
+        function(input) { ids[Number(input.getAttribute("data-goods-id"))] = true; }
+      );
+      return group.rows.filter(function(row) { return ids[row.goodsId]; });
+    }
+    function sleep(ms) {
+      return new Promise(function(resolve) {
+        var end = Date.now() + ms;
+        function check() {
+          if (STOP.gift || !running || Date.now() >= end) resolve();
+          else setTimeout(check, 50);
+        }
+        check();
+      });
+    }
+    function buyBatch(goodsId, count) {
+      return new Promise(function(resolve, reject) {
+        var timer = setTimeout(function() {
+          reject(new Error("购买请求超时，结果未确认"));
+        }, 20000);
+        try {
+          model.Rpc(10020, { index: goodsId, count: count },
+            function(reply) { clearTimeout(timer); resolve(reply); },
+            function(error) { clearTimeout(timer); reject(error); });
+        } catch (e) {
+          clearTimeout(timer);
+          reject(e);
+        }
+      });
+    }
+    function affordableCount(row) {
+      return row.costs.reduce(function(result, cost) {
+        var balance = 0;
+        try { balance = Number(model.getItemCountById(cost.id)) || 0; }
+        catch (e) {}
+        return Math.min(result, Math.floor(balance / cost.count));
+      }, Infinity);
+    }
+    async function start() {
+      if (running) return;
+      var rows = selectedRows();
+      if (!rows.length) {
+        status.textContent = "请至少勾选一种商品";
+        return;
+      }
+      running = true;
+      STOP.gift = false;
+      var token = ++runToken;
+      var target = readTarget();
+      var grandTotal = 0;
+      var lastSkip = "";
+      var lastError = "";
+      saveSettings();
+      startButton.textContent = "停止自动购买";
+      startButton.style.background = "#752f29";
+      startButton.style.borderColor = "#e07368";
+      uiLog(
+        "开始自动购买功勋商店：" + selectedGroupValue().name +
+        "，每件目标 " + target + "，每批最多999",
+        "info"
+      );
+      for (var ri = 0; ri < rows.length && running &&
+        !STOP.gift && token === runToken; ri++) {
+        var row = rows[ri];
+        var purchased = 0;
+        while (running && !STOP.gift && token === runToken) {
+          var remainLimit = remainingLimit(row);
+          var remainTarget = Math.max(0, target - purchased);
+          var affordable = affordableCount(row);
+          var quantity = Math.min(999, remainLimit, remainTarget, affordable);
+          if (quantity <= 0) {
+            status.textContent = row.name + "跳过：剩余限购 " +
+              (remainLimit === Infinity ? "不限" : remainLimit) +
+              "，余额可买 " + (affordable === Infinity ? "不限" : affordable) +
+              "，目标剩余 " + remainTarget;
+            lastSkip = status.textContent;
+            uiLog(status.textContent, "warn");
+            break;
+          }
+          status.textContent = "正在购买 " + row.name + "：本商品已买 " +
+            purchased + " / " + target + "，本批 " + quantity;
+          var reply = null;
+          try {
+            reply = await buyBatch(row.goodsId, quantity);
+          } catch (e) {
+            status.textContent = "购买停止：" + getErrorMessage(e);
+            lastError = status.textContent;
+            uiLog(status.textContent, "error");
+            running = false;
+            break;
+          }
+          if (!reply || Number(reply.result) !== 0) {
+            var message = reply && (reply.message || reply.reason) ||
+              JSON.stringify(reply || {});
+            status.textContent = "商品 " + row.name + " 停止：" + message;
+            uiLog(status.textContent, "warn");
+            break;
+          }
+          try { model.recordGoodsId?.(row.goodsId, quantity); } catch (e) {}
+          purchased += quantity;
+          grandTotal += quantity;
+          addUiMetric(
+            "giftBuy",
+            quantity,
+            purchased === quantity || purchased % 9990 === 0
+              ? "功勋商店购买：" + row.name + "，累计 " + purchased
+              : "",
+            "success"
+          );
+          await sleep(90);
+        }
+      }
+      if (token !== runToken) return;
+      running = false;
+      startButton.textContent = "开始自动购买";
+      startButton.style.background = "#28653e";
+      startButton.style.borderColor = "#8ecf9b";
+      renderRows();
+      if (STOP.gift) {
+        status.textContent = "已停止，本次共购买 " + grandTotal;
+      } else if (lastError) {
+        status.textContent = lastError;
+      } else if (!grandTotal && lastSkip) {
+        status.textContent = "未购买：" + lastSkip;
+      } else {
+        status.textContent = "自动购买完成，本次共购买 " + grandTotal;
+        uiLog(status.textContent, "success");
+      }
+    }
+    groupSelect.addEventListener("change", function() {
+      renderRows();
+      status.textContent = "已切换：" + selectedGroupValue().name;
+    });
+    targetInput.addEventListener("change", saveSettings);
+    box.querySelector("#ms_select_all").onclick = function() {
+      Array.prototype.forEach.call(rowsBox.querySelectorAll(
+        ".ms-good-check"
+      ), function(input) { input.checked = true; });
+    };
+    box.querySelector("#ms_select_none").onclick = function() {
+      Array.prototype.forEach.call(rowsBox.querySelectorAll(
+        ".ms-good-check"
+      ), function(input) { input.checked = false; });
+    };
+    startButton.onclick = function() {
+      if (running) {
+        runToken++;
+        STOP.gift = true;
+        running = false;
+        status.textContent = "正在停止...";
+        return;
+      }
+      start().catch(function(error) {
+        running = false;
+        STOP.gift = true;
+        status.textContent = "自动购买异常：" + getErrorMessage(error);
+        uiLog(status.textContent, "error");
+      });
+    };
+    stopButton.onclick = function() {
+      runToken++;
+      STOP.gift = true;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#ms_close").onclick = function() {
+      runToken++;
+      STOP.gift = true;
+      running = false;
+      box.remove();
+    };
+    var drag = false, dragX = 0, dragY = 0;
+    var dragHandle = box.querySelector("#ms_drag");
+    dragHandle.addEventListener("mousedown", function(event) {
+      if (event.target.closest("button")) return;
+      var rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = event.clientX - rect.left;
+      dragY = event.clientY - rect.top;
+    });
+    document.addEventListener("mousemove", function(event) {
+      if (!drag) return;
+      box.style.left = Math.max(4, Math.min(
+        window.innerWidth - box.offsetWidth - 4,
+        event.clientX - dragX
+      )) + "px";
+      box.style.top = Math.max(4, Math.min(
+        window.innerHeight - 60,
+        event.clientY - dragY
+      )) + "px";
+      box.style.right = "auto";
+    });
+    document.addEventListener("mouseup", function() { drag = false; });
+    renderRows();
+  }
+
   function openGiftPanel() {
     var g = window.GameGlobalYDXZ;
     if (!g) { alert("游戏未加载"); return; }
@@ -8265,7 +8702,8 @@
       { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" }
     ] },
     { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
-      { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" }
+      { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" },
+      { key: "meritShop", text: "功勋商店自动购买", note: "整店商品 · 每批999 · 自动连续购买" }
     ] }
   ];
   var activeFeature = -1;
@@ -8378,6 +8816,10 @@
         } else if (item.key === "artifactCompose") {
           try { openArtifactComposePanel(); } catch(e) {
             st.textContent = "神器合成面板出错：" + (e && e.message || e);
+          }
+        } else if (item.key === "meritShop") {
+          try { openMeritShopPanel(); } catch(e) {
+            st.textContent = "功勋商店面板出错：" + (e && e.message || e);
           }
         } else if (item.key === "chestReplaceThreshold") {
           chestReplaceThreshold = chestReplaceThreshold >= 4
