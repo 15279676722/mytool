@@ -126,6 +126,35 @@
     }
   }
 
+  function installPetDragGuard() {
+    var petModel = window.GameGlobalYDXZ && window.GameGlobalYDXZ.PetModel;
+    if (!petModel || typeof petModel.checkCompOrUpgrade !== "function" ||
+      petModel.__ydPetDragGuard) {
+      return false;
+    }
+    var original = petModel.checkCompOrUpgrade;
+    petModel.checkCompOrUpgrade = function(mainUid, materialUid) {
+      try {
+        if (
+          typeof this.getPetByUid === "function" &&
+          (
+            !this.getPetByUid(mainUid) ||
+            !this.getPetByUid(materialUid)
+          )
+        ) {
+          return 0;
+        }
+        var result = original.apply(this, arguments);
+        return result === undefined ? 0 : result;
+      } catch (error) {
+        console.warn("[跃动助手] 已忽略失效魔兽拖拽条目", error);
+        return 0;
+      }
+    };
+    petModel.__ydPetDragGuard = true;
+    return true;
+  }
+
   function recordUiClick(button) {
     if (!button) return;
     var text = String(button.innerText || button.textContent || "")
@@ -8644,6 +8673,14 @@
   );
   resetUiSession();
   uiLog("控制台就绪，等待操作", "info");
+  installPetDragGuard();
+  var petGuardAttempts = 0;
+  var petGuardTimer = setInterval(function() {
+    petGuardAttempts++;
+    if (installPetDragGuard() || petGuardAttempts >= 120) {
+      clearInterval(petGuardTimer);
+    }
+  }, 500);
   document.addEventListener("click", function(event) {
     var button = event.target && event.target.closest
       ? event.target.closest("button")
