@@ -1,7 +1,7 @@
 // loader.js —— 直接加载并运行 console.js
 
 (function () {
-    const url = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@deb5197cf2d52e9704e73751dc115de5b1f9ebfa/console.js?t=' + Date.now();
+    const url = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@bb5b0e5a80cdf1bf92f608529cc6a1874b48f966/console.js?t=' + Date.now();
     fetch(url)
         .then((r) => {
             if (!r.ok) throw new Error('HTTP ' + r.status);
