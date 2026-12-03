@@ -4685,85 +4685,54 @@
     }
     function collectGifts() {
       var result = [];
-      var seen = {};
-      function addGift(id, shopId, category, shopName, limitOverride) {
-        id = Number(id);
-        shopId = Number(shopId);
-        if (!id || seen[id]) return;
-        var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
-        var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[id];
-        if (!goods || !pack) return;
-        if (Number(goods.switch) === 0) return;
-        if (Number(pack.OpenDay) > 0) return;
-        var pay = cfg.PayItemsConfig && cfg.PayItemsConfig[goods.payId];
-        var bought = boughtCount(id, goods.payId);
-        var limit = Number(limitOverride);
-        if (!Number.isFinite(limit)) limit = Number(goods.limit);
-        if (!Number.isFinite(limit) || limit < 0) limit = 99;
-        var remaining = Math.max(0, Math.min(99, limit - bought));
-        var costId = goods.costId && goods.costId.length ? goods.costId[0] : 0;
-        var costCount = goods.costCount && goods.costCount.length ? Number(goods.costCount[0]) || 0 : 0;
-        var isPaid = !costCount && Number(goods.payId) > 0;
-        var superDay = 0;
-        try { superDay = Number(g.OpenBoxModel.getMonthCardSuperDay()) || 0; } catch (e) {}
-        var canClaimFree = !isPaid && costCount <= 0 && superDay > 0;
-        var name = pay && pay.nameCN ? String(pay.nameCN) : "";
-        if (!name && pack.itemDesc && pack.itemDesc.length) name = T(pack.itemDesc[0]);
-        if (!name) name = "礼包 " + id;
-        var rewards = [];
-        for (var ri = 0; ri < (pack.item || []).length && ri < 4; ri++) {
-          rewards.push(itemName(pack.item[ri]) + "×" + (pack.count[ri] || 0));
-        }
-        var priceText = "免费/条件领取";
-        if (isPaid) priceText = "¥" + (Number(pay && pay.cash || 0) / 10).toFixed(1);
-        else if (costCount > 0) priceText = itemName(costId) + "×" + costCount;
-        seen[id] = true;
-        result.push({
-          id: id,
-          shopId: shopId,
-          category: category || shopName || ("商店 " + shopId),
-          name: name,
-          rewards: rewards.join(" · "),
-          priceText: priceText,
-          isPaid: isPaid,
-          payId: Number(goods.payId) || 0,
-          costId: costId,
-          costCount: costCount,
-          bought: bought,
-          limit: limit,
-          remaining: remaining,
-          canClaimFree: canClaimFree
-        });
-      }
       for (var shopId = 41; shopId <= 49; shopId++) {
         var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
         if (!shop || !Array.isArray(shop.goods)) continue;
         for (var i = 0; i < shop.goods.length; i++) {
-          addGift(
-            shop.goods[i],
-            shopId,
-            shopNames[shopId] || T(shop.name)
-          );
+          var id = Number(shop.goods[i]);
+          var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
+          var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[id];
+          if (!goods || !pack) continue;
+          if (Number(pack.OpenDay) > 0) continue;
+          var pay = cfg.PayItemsConfig && cfg.PayItemsConfig[goods.payId];
+          var bought = boughtCount(id, goods.payId);
+          var limit = Number(goods.limit);
+          if (!Number.isFinite(limit) || limit < 0) limit = 99;
+          var remaining = Math.max(0, Math.min(99, limit - bought));
+          var costId = goods.costId && goods.costId.length ? goods.costId[0] : 0;
+          var costCount = goods.costCount && goods.costCount.length ? Number(goods.costCount[0]) || 0 : 0;
+          var isPaid = !costCount && Number(goods.payId) > 0;
+          var superDay = 0;
+          try { superDay = Number(g.OpenBoxModel.getMonthCardSuperDay()) || 0; } catch (e) {}
+          var canClaimFree = !isPaid && costCount <= 0 && superDay > 0;
+          var name = pay && pay.nameCN ? String(pay.nameCN) : "";
+          if (!name && pack.itemDesc && pack.itemDesc.length) name = T(pack.itemDesc[0]);
+          if (!name) name = "礼包 " + id;
+          var rewards = [];
+          for (var ri = 0; ri < (pack.item || []).length && ri < 4; ri++) {
+            rewards.push(itemName(pack.item[ri]) + "×" + (pack.count[ri] || 0));
+          }
+          var priceText = "免费/条件领取";
+          if (isPaid) priceText = "¥" + (Number(pay && pay.cash || 0) / 10).toFixed(1);
+          else if (costCount > 0) priceText = itemName(costId) + "×" + costCount;
+          result.push({
+            id: id,
+            shopId: shopId,
+            category: shopNames[shopId] || T(shop.name),
+            name: name,
+            rewards: rewards.join(" · "),
+            priceText: priceText,
+            isPaid: isPaid,
+            payId: Number(goods.payId) || 0,
+            costId: costId,
+            costCount: costCount,
+            bought: bought,
+            limit: limit,
+            remaining: remaining,
+            canClaimFree: canClaimFree
+          });
         }
       }
-      var activity = null;
-      try {
-        activity = g.OpenBoxActivityModel.GetActivityDataByType(36);
-      } catch (e) {}
-      var activityShops =
-        activity &&
-        cfg.KnightsActivityType36ShopConfig &&
-        cfg.KnightsActivityType36ShopConfig[activity.id] || {};
-      Object.keys(activityShops).forEach(function(key) {
-        var shopRow = activityShops[key] || {};
-        addGift(
-          shopRow.shopId,
-          shopRow.shopId,
-          "秘境寻宝礼包",
-          "",
-          shopRow.limit
-        );
-      });
       return result;
     }
 
@@ -4772,17 +4741,12 @@
     box.innerHTML =
       "<div style='display:flex;justify-content:space-between;align-items:center'>" +
         "<div><div style='font-size:17px;font-weight:bold;color:#ffe6a8'>礼包清单与批量购买</div>" +
-        "<div style='font-size:10px;color:#9b9f91'>静态礼包与当前秘境寻宝礼包统一扫描；付费礼包仍需逐笔完成支付确认</div></div>" +
+        "<div style='font-size:10px;color:#9b9f91'>勾选不同礼包后可一次提交；付费礼包仍需逐笔完成支付确认</div></div>" +
         "<button id='gp_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div id='gp_st' style='margin:7px 0;padding:6px 8px;background:#1e281d;border:1px solid #354231;border-radius:6px;color:#9fd8ff'>正在读取礼包...</div>" +
-      "<div style='display:flex;gap:5px;align-items:center;margin:6px 0'>" +
-        "<input id='gp_filter' type='search' autocomplete='off' placeholder='过滤：名称 / 分类 / 奖励 / ID' " +
-        "style='flex:1;min-width:0;padding:7px 9px;border:1px solid #5f755f;border-radius:6px;background:#0f1711;color:#f2ead4;outline:none'>" +
-        "<button id='gp_clear_filter' type='button' style='padding:7px 10px'>清除</button>" +
-      "</div>" +
       "<div style='display:flex;gap:5px;margin:6px 0'>" +
-        "<button id='gp_all' style='flex:1'>全选当前结果</button>" +
+        "<button id='gp_all' style='flex:1'>全选可购买</button>" +
         "<button id='gp_none' style='flex:1'>全不选</button>" +
         "<button id='gp_refresh' style='flex:1'>刷新列表</button>" +
       "</div>" +
@@ -4792,74 +4756,27 @@
 
     var listBox = box.querySelector("#gp_list");
     var st = box.querySelector("#gp_st");
-    var filterInput = box.querySelector("#gp_filter");
     function selectedRows() {
       return rows.filter(function(row) {
         var input = listBox.querySelector("input[data-gift='" + row.id + "']");
         if (!input || !input.checked) return false;
         var qtyInput = listBox.querySelector("input[data-qty='" + row.id + "']");
-        var qty = Number(qtyInput && qtyInput.value) || 99;
-        row.qty = Math.max(1, Math.min(99, Math.floor(qty)));
+        var qty = Number(qtyInput && qtyInput.value) || 1;
+        row.qty = Math.max(1, Math.min(row.remaining, Math.floor(qty)));
         return true;
       });
-    }
-    function filterText(value) {
-      return String(value == null ? "" : value).toLowerCase().replace(/\s+/g, "");
-    }
-    function rowMatchesFilter(row) {
-      var query = filterText(filterInput.value);
-      if (!query) return true;
-      return filterText([
-        row.name,
-        row.category,
-        row.rewards,
-        row.id,
-        row.payId,
-        row.priceText
-      ].join(" ")).indexOf(query) >= 0;
-    }
-    function applyFilter() {
-      var query = filterText(filterInput.value);
-      var visibleCount = 0;
-      var visibleBuyable = 0;
-      var visibleCategories = {};
-      rows.forEach(function(row) {
-        var visible = rowMatchesFilter(row);
-        var label = listBox.querySelector("label[data-gp-row='" + row.id + "']");
-        if (label) label.style.display = visible ? "flex" : "none";
-        if (!visible) return;
-        visibleCount++;
-        if (row.remaining > 0) visibleBuyable++;
-        visibleCategories[row.category] = true;
-      });
-      Array.prototype.forEach.call(
-        listBox.querySelectorAll("[data-gp-category]"),
-        function(node) {
-          node.style.display =
-            visibleCategories[node.getAttribute("data-gp-category")] ? "block" : "none";
-        }
-      );
-      var empty = listBox.querySelector("#gp_empty");
-      if (empty) empty.style.display = visibleCount ? "none" : "block";
-      st.textContent =
-        (query ? "过滤" + visibleCount + "/" + rows.length + " 个礼包" :
-          "共识别 " + rows.length + " 个礼包") +
-        "，其中可购买 " + visibleBuyable + " 个";
     }
     function render() {
       var html = "", lastCategory = "";
       rows.forEach(function(row) {
         if (row.category !== lastCategory) {
           lastCategory = row.category;
-          html += "<div data-gp-category='" + row.category +
-            "' style='margin:8px 1px 4px;color:#ffd67d;font-weight:bold'>" +
-            row.category + "</div>";
+          html += "<div style='margin:8px 1px 4px;color:#ffd67d;font-weight:bold'>" + row.category + "</div>";
         }
         var disabled = row.remaining <= 0;
         var status = disabled ? "已限购" : ("剩余 " + row.remaining);
         html +=
-          "<label data-gp-row='" + row.id +
-          "' style='display:flex;align-items:center;gap:6px;padding:6px;margin:3px 0;border:1px solid #354231;border-radius:7px;background:" +
+          "<label style='display:flex;align-items:center;gap:6px;padding:6px;margin:3px 0;border:1px solid #354231;border-radius:7px;background:" +
           (disabled ? "#232720" : "#1b251a") + ";color:" + (disabled ? "#777f70" : "#e6e0cf") + "'>" +
             "<input type='checkbox' data-gift='" + row.id + "' " + (disabled ? "disabled" : "") + ">" +
             "<div style='flex:1;min-width:0'>" +
@@ -4868,75 +4785,27 @@
             "</div>" +
             "<div style='width:90px;text-align:right;color:" + (row.isPaid ? "#ffbd7c" : "#a8d98d") + "'>" + row.priceText + "</div>" +
             "<div style='width:62px;text-align:right;color:#8fb4ff'>" + status + "</div>" +
-            "<input data-qty='" + row.id + "' type='number' min='1' max='99' value='99' title='默认尝试99份，失败后自动回退1份' " +
+            "<input data-qty='" + row.id + "' type='number' min='1' max='" + Math.max(1, row.remaining) + "' value='1' " +
               (disabled ? "disabled" : "") + " style='width:42px;padding:2px;background:#111811;color:#e6e0cf;border:1px solid #465141;border-radius:4px'>" +
           "</label>";
       });
-      listBox.innerHTML = html +
-        "<div id='gp_empty' style='display:none;padding:12px;color:#9b9f91'>没有匹配的礼包</div>";
-      if (!rows.length) {
-        listBox.innerHTML = "<div id='gp_empty' style='display:block;padding:12px;color:#9b9f91'>没有读取到礼包</div>";
-      }
-      applyFilter();
+      listBox.innerHTML = html || "<div style='padding:12px;color:#9b9f91'>没有读取到礼包</div>";
+      st.textContent = "共识别 " + rows.length + " 个礼包，其中可购买 " +
+        rows.filter(function(row){ return row.remaining > 0; }).length + " 个";
     }
     function refresh() {
       rows = collectGifts();
       render();
     }
     async function wait(ms) { return new Promise(function(resolve){ setTimeout(resolve, ms); }); }
-    async function waitBoughtCount(row, before, timeoutMs) {
+    async function waitBought(row, before, timeoutMs) {
       var end = Date.now() + timeoutMs;
       while (Date.now() < end) {
-        if (STOP.gift) return -1;
+        if (STOP.gift) return false;
         await wait(500);
-        var current = boughtCount(row.id, row.payId);
-        if (current > before) return current;
+        if (boughtCount(row.id, row.payId) > before) return true;
       }
-      return -1;
-    }
-    async function buyPaidRowUntilTarget(row, target, index, total) {
-      var bought = 0;
-      var chunk = Math.min(99, Math.max(1, target));
-      while (bought < target && !STOP.gift) {
-        var before = boughtCount(row.id, row.payId);
-        st.textContent =
-          "付费礼包 " + (index + 1) + "/" + total + "：" + row.name +
-          "，目标 " + target + " 份，本次提交 " + chunk + " 份";
-        g.RechargeModel.sendRecharge(row.payId, chunk);
-        var current = await waitBoughtCount(
-          row,
-          before,
-          chunk > 1 ? 12000 : 60000
-        );
-        if (STOP.gift) return { ok: false, bought: bought, stopped: true };
-        if (current <= before) {
-          if (chunk > 1) {
-            uiLog(
-              row.name + " 批量" + chunk + "份未生效，自动回退为1份继续",
-              "warn"
-            );
-            chunk = 1;
-            continue;
-          }
-          return {
-            ok: false,
-            bought: bought,
-            reason: "1份购买也未检测到到账"
-          };
-        }
-        var gained = Math.max(1, current - before);
-        bought += gained;
-        var left = target - bought;
-        if (left <= 0) break;
-        chunk = Math.min(99, left, gained);
-        addUiMetric(
-          "giftBuy",
-          gained,
-          "购买礼包：" + row.name + " ×" + gained,
-          "success"
-        );
-      }
-      return { ok: bought >= target, bought: bought };
+      return false;
     }
     async function buySelected() {
       if (running) return;
@@ -4955,14 +4824,12 @@
         "付费礼包 " + paidRows.length + " 种，合计约 ¥" + paidTotal.toFixed(2) + "\n" +
         "可一键领取礼包 " + freeRows.length + " 种\n" +
         "需广告/特殊条件礼包 " + skippedRows.length + " 种（跳过）\n\n" +
-        "付费礼包默认先尝试99份，批量失败会自动回退1份并持续购买到目标数量。\n" +
-        "确定开始吗？";
+        "付费礼包仍需逐笔完成游戏支付确认。确定开始吗？";
       if (!window.confirm(message)) return;
 
       running = true;
       STOP.gift = false;
-      var purchasedKinds = 0;
-      var purchasedUnits = 0;
+      var purchased = 0;
       try {
         var batchRows = coinRows.concat(freeRows);
         if (batchRows.length) {
@@ -4979,7 +4846,7 @@
             }
           }
           await wait(1600);
-          purchasedKinds += batchRows.length;
+          purchased += batchRows.length;
         }
         for (var pi = 0; pi < paidRows.length; pi++) {
           var row = paidRows[pi];
@@ -4988,27 +4855,23 @@
             st.textContent = "无法调用付费接口，第 " + (pi + 1) + " 个礼包未购买：" + row.name;
             break;
           }
-          var result = await buyPaidRowUntilTarget(
-            row,
-            row.qty,
-            pi,
-            paidRows.length
-          );
-          if (!result.ok) {
+          var before = boughtCount(row.id, row.payId);
+          st.textContent = "付费礼包 " + (pi + 1) + "/" + paidRows.length + "：" + row.name +
+            " ×" + row.qty + "，请在支付窗口确认";
+          recharge.sendRecharge(row.payId, row.qty);
+          var ok = await waitBought(row, before, 60000);
+          if (!ok) {
             st.textContent = STOP.gift
               ? "批量购买已停止"
-              : "付费礼包购买暂停：" + row.name + "，已到账 " +
-                result.bought + "/" + row.qty + " 份。剩余付费礼包未发起";
+              : "未检测到支付完成，已暂停：" + row.name + "。剩余付费礼包未发起";
             refresh();
             return;
           }
-          purchasedKinds++;
-          purchasedUnits += result.bought;
+          purchased++;
           refresh();
         }
         refresh();
-        st.textContent = "批量购买完成：已处理 " + purchasedKinds + " 种礼包" +
-          (purchasedUnits ? "，付费到账 " + purchasedUnits + " 份" : "") +
+        st.textContent = "批量购买完成：已处理 " + purchased + " 种礼包" +
           (skippedRows.length ? "；跳过 " + skippedRows.length + " 个需广告/特殊条件礼包" : "");
       } catch (e) {
         st.textContent = "批量购买出错：" + (e && e.message || e);
@@ -5019,19 +4882,11 @@
 
     box.querySelector("#gp_close").onclick = function(){ STOP.gift = true; if (box.parentNode) box.parentNode.removeChild(box); };
     box.querySelector("#gp_refresh").onclick = function(){ if (!running) refresh(); };
-    filterInput.addEventListener("input", applyFilter);
-    box.querySelector("#gp_clear_filter").onclick = function() {
-      filterInput.value = "";
-      applyFilter();
-      filterInput.focus();
-    };
     box.querySelector("#gp_all").onclick = function() {
-      rows.forEach(function(row) {
-        if (!rowMatchesFilter(row)) return;
-        var input = listBox.querySelector("input[data-gift='" + row.id + "']");
-        if (input && !input.disabled) input.checked = true;
+      Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) {
+        if (!input.disabled) input.checked = true;
       });
-      st.textContent = "已选择 " + selectedRows().length + " 种礼包（当前过滤结果）";
+      st.textContent = "已选择 " + selectedRows().length + " 种可购买礼包";
     };
     box.querySelector("#gp_none").onclick = function() {
       Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) { input.checked = false; });
@@ -6215,9 +6070,6 @@
     { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
       { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" }
     ] },
-    { name: "礼包", icon: "礼", color: "#ff9fc8", note: "扫描全部礼包 · 过滤后批量购买", buttons: [
-      { key: "gift", text: "扫描全部礼包并购买", note: "含秘境寻宝礼包 · 尝试99份 · 失败自动回退1份" }
-    ] },
     { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
       { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" }
     ] }
@@ -6311,10 +6163,6 @@
           st.textContent = secretBudgetText();
         } else if (item.key === "secret648Gift") {
           openSecret648GiftPanel();
-        } else if (item.key === "gift") {
-          try { openGiftPanel(); } catch(e) {
-            st.textContent = "礼包面板出错：" + (e && e.message || e);
-          }
         } else if (item.key === "chestAutoEquip") {
           chestAutoEquip = !chestAutoEquip;
           item.text = chestUpgradeText();
