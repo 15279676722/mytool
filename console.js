@@ -4870,7 +4870,7 @@
         "<button type='button' id='er_close' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
-        "从第1条补到10条，只保留彩星（5星及以上）结果；非彩星会自动返洗后继续。" +
+        "从第1条补到10条，只保留超凡对应的5星结果；其他星级会自动返洗后继续。" +
       "</div>" +
       "<div style='margin:7px 0'><span style='color:#cfc7b2'>选择战魂</span>" +
         "<select id='er_hero' style='width:100%;margin-top:4px;padding:7px;background:#111a13;" +
@@ -4904,7 +4904,7 @@
     var status = box.querySelector("#er_st");
     var running = false;
     var runToken = 0;
-    var COLOR_STAR = 5;
+    var SUPER_STAR = 5;
     if (wearing) heroSelect.value = String(wearing.uid);
 
     function currentHero() {
@@ -4921,7 +4921,7 @@
       });
       attrBox.innerHTML = rows.length
         ? rows.map(function(attr, index) {
-            var color = Number(attr.starLv) >= COLOR_STAR ? "#ff8fb7" : "#9aa5a0";
+            var color = Number(attr.starLv) === SUPER_STAR ? "#ff8fb7" : "#9aa5a0";
             return "<div style='display:flex;gap:7px;padding:4px 2px;border-bottom:" +
               "1px solid #26352b'><span style='width:32px;color:#8fa99a'>" +
               (attr.serverAttrIndex != null ? attr.serverAttrIndex : index) +
@@ -4982,16 +4982,14 @@
         renderHero();
         if (attrs.length >= maxLevel) {
           var low = attrs.filter(function(attr) {
-            return Number(attr.starLv) < COLOR_STAR;
+            return Number(attr.starLv) !== SUPER_STAR;
           });
           if (!low.length) {
             status.textContent = "完成：战魂已达到 " + attrs.length +
-              " 条彩星（最低 " + Math.min.apply(null, attrs.map(function(attr) {
-                return Number(attr.starLv) || 0;
-              })) + " 星）";
+              " 条超凡5星";
             uiLog("战魂洗练完成：" + einherjarAttrName(
               attrs[0] && attrs[0].mainAttrList && attrs[0].mainAttrList[0].type
-            ) + "，共" + attrs.length + "条彩星", "success");
+            ) + "，共" + attrs.length + "条超凡5星", "success");
             break;
           }
           var lockedLow = low.filter(function(attr) { return attr.isLock; });
@@ -5007,7 +5005,7 @@
           if (!running || token !== runToken) break;
           hero = model.getHero(uid);
           low = (hero.attrLocal || []).filter(function(attr) {
-            return Number(attr.starLv) < COLOR_STAR && !attr.isLock;
+            return Number(attr.starLv) !== SUPER_STAR && !attr.isLock;
           });
           if (!low.length) {
             status.textContent = "存在无法解锁的非彩星属性，请手动处理";
@@ -5015,7 +5013,7 @@
           }
           var costMap = rollbackCostMap(hero, low);
           var beforeBack = hero.attrLocal.length;
-          status.textContent = "返洗 " + low.length + " 条非彩星结果";
+          status.textContent = "返洗 " + low.length + " 条非超凡5星结果";
           model.requestBackRefining(uid, costMap);
           var removed = await einherjarWaitFor(function() {
             var next = model.getHero(uid);
@@ -5046,7 +5044,7 @@
         }
         var addedAttr = model.getHero(uid).attrLocal[beforeCount];
         rounds++;
-        if (addedAttr && Number(addedAttr.starLv) >= COLOR_STAR && !addedAttr.isLock) {
+        if (addedAttr && Number(addedAttr.starLv) === SUPER_STAR && !addedAttr.isLock) {
           model.clickChangeRefiningLock(uid, addedAttr.serverAttrIndex);
           await einherjarWaitFor(function() {
             var row = (model.getHero(uid).attrLocal || []).filter(function(attr) {
@@ -5060,8 +5058,8 @@
         status.textContent = "已完成 " + rounds + " 次，当前 " +
           model.getHero(uid).attrLocal.length + "/" + maxLevel +
           " 条，保留 " + model.getHero(uid).attrLocal.filter(function(attr) {
-            return Number(attr.starLv) >= COLOR_STAR;
-          }).length + " 条彩星";
+            return Number(attr.starLv) === SUPER_STAR;
+          }).length + " 条超凡5星";
         renderHero();
         await new Promise(function(resolve) { setTimeout(resolve, 160); });
       }
@@ -5096,7 +5094,8 @@
     var heroes = model.getHeroList ? model.getHeroList() : [];
     var eligibleHeroes = heroes.filter(function(hero) {
       return (hero.attrLocal || []).some(function(attr) {
-        return !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+        return Number(attr.starLv) === 5 &&
+          !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
       });
     });
     if (!eligibleHeroes.length) {
@@ -5206,7 +5205,8 @@
       var hero = selectedHero();
       if (!hero) return [];
       return (hero.attrLocal || []).filter(function(attr) {
-        return !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+        return Number(attr.starLv) === 5 &&
+          !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
       });
     }
     function refreshAttrs() {
@@ -5278,7 +5278,9 @@
       var hero = selectedHero();
       var index = Number(attrSelect.value);
       var condition = conditionFromUi();
-      if (!hero || !model.getRefineResetState(hero.uid, index)) {
+      var selectedState = hero &&
+        model.getRefineResetState(hero.uid, index);
+      if (!hero || !selectedState || Number(selectedState.attr.starLv) !== 5) {
         status.textContent = "请选择可洗练的彩星属性";
         return;
       }
