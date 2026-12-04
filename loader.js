@@ -9,6 +9,8 @@
         'https://raw.githack.com/15279676722/mytool/master/feature_control.js',
         'https://cdn.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js'
     ];
+    const commitFeedUrl =
+        'https://gh-proxy.com/https://github.com/15279676722/mytool/commits/master.atom';
     const stamp = '?t=' + Date.now();
     const runtimeToken = 'yd-20261204-7f1c9e3b6a2d4f50-b1e7a934';
     function loadFromVersion(path) {
@@ -64,7 +66,12 @@
                     console.warn('[loader] 开关文件地址失败:', url, error);
                     return null;
                 })
-            )
+            ).concat([
+                loadLatestControlFromCommit().catch((error) => {
+                    console.warn('[loader] 最新提交开关读取失败:', error);
+                    return null;
+                })
+            ])
         ).then((items) => {
             const valid = items.filter(Boolean);
             if (!valid.length) throw new Error('所有开关文件地址均读取失败');
@@ -73,6 +80,28 @@
             );
             return valid[0];
         });
+    }
+    function loadLatestControlFromCommit() {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        return fetch(commitFeedUrl + stamp, {
+            cache: 'no-store',
+            mode: 'cors',
+            signal: controller.signal
+        }).then((response) => {
+            if (!response.ok) {
+                throw new Error('commit feed HTTP ' + response.status);
+            }
+            return response.text();
+        }).then((feed) => {
+            const match = /Commit\/([0-9a-f]{40})/.exec(feed);
+            if (!match) throw new Error('最新 commit SHA 解析失败');
+            const url =
+                'https://gh-proxy.com/https://raw.githubusercontent.com/' +
+                '15279676722/mytool/' + match[1] +
+                '/feature_control.js';
+            return loadControlUrl(url, -1);
+        }).finally(() => clearTimeout(timer));
     }
     Promise.all([loadControl(), loadFromVersion('console.protected.js')])
         .then(([controlResult, code]) => {
