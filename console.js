@@ -27,6 +27,42 @@
   function featureControl() {
     return window.YDFeatureControl || null;
   }
+  function currentServerId() {
+    var info = window.UserInfo;
+    var value = info && info.ServerID;
+    var number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+  function allowedServerIds() {
+    var control = featureControl();
+    if (!control || !Array.isArray(control.allowedServerIds)) return [];
+    return control.allowedServerIds
+      .map(Number)
+      .filter(function(value) {
+        return Number.isFinite(value) && value > 0;
+      });
+  }
+  function serverAllowed() {
+    var serverId = currentServerId();
+    var allowed = allowedServerIds();
+    return serverId > 0 && allowed.indexOf(serverId) >= 0;
+  }
+  function denyServerAccess() {
+    var control = featureControl();
+    var serverId = currentServerId();
+    var allowed = allowedServerIds();
+    var message = control && control.serverDeniedMessage ||
+      "当前账号所在区服未获授权";
+    var detail = "（当前区服：" +
+      (serverId > 0 ? serverId + "区" : "未读取") +
+      "；允许区服：" +
+      (allowed.length
+        ? allowed.join("、") + "区"
+        : "未配置") + "）";
+    if (st) st.textContent = message + detail;
+    uiLog(message + detail, "error", "error");
+    return false;
+  }
   function featureState(actionKey) {
     var control = featureControl();
     var featureId = FEATURE_KEYS[actionKey] || actionKey;
@@ -58,6 +94,7 @@
     return false;
   }
   function featureAllowed(actionKey) {
+    if (!serverAllowed()) return denyServerAccess();
     var state = featureState(actionKey);
     if (!state.enabled) return denyFeature(actionKey);
     return true;
@@ -68,6 +105,7 @@
       denyFeature("global");
       return false;
     }
+    if (!serverAllowed()) return denyServerAccess();
     return true;
   }
   var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
