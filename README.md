@@ -7,13 +7,13 @@
 在目标网页按 F12 打开控制台,粘贴下面这行回车:
 
 ```js
-fetch('https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/loader.js?t=' + Date.now()).then(r=>r.text()).then(eval)
+fetch('https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/loader.js?t=' + Date.now()).then(r=>r.text()).then(eval)
 ```
 
 注册登录与起号使用独立脚本：
 
 ```js
-fetch('https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/starter_loader.js?t=' + Date.now()).then(r=>r.text()).then(eval)
+fetch('https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/starter_loader.js?t=' + Date.now()).then(r=>r.text()).then(eval)
 ```
 
 首次粘贴时 Chrome 会要求输入 `allow pasting`,照做即可。
