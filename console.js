@@ -4694,6 +4694,7 @@
     };
     timesInput.addEventListener("input", updateTotal);
     buyButton.onclick = async function() {
+      if (!featureAllowed("secret648Gift")) return;
       if (running || requestSent) return;
       var checked = box.querySelector("input[name='yd_secret_648']:checked");
       if (!checked) {
@@ -5211,6 +5212,7 @@
     }
 
     async function run() {
+      if (!featureAllowed("einherjarRefine")) return;
       if (running) return;
       var hero = currentHero();
       if (!hero) return;
@@ -5574,6 +5576,7 @@
         "，主词条" + (result.mainOk ? "达标" : "未达标") + "</div>";
     }
     async function start() {
+      if (!featureAllowed("einherjarColorRefine")) return;
       if (running) return;
       var hero = selectedHero();
       var index = Number(attrSelect.value);
@@ -6669,6 +6672,7 @@
       return { ok: false, main: fixedMain };
     }
     async function start() {
+      if (!featureAllowed("artifactCompose")) return;
       if (running) return;
       var attrType = currentType();
       var selectedSuperUid = Number(superMainSelect.value) || 0;
@@ -7193,6 +7197,7 @@
       }, Infinity);
     }
     async function start() {
+      if (!featureAllowed("meritShop")) return;
       if (running) return;
       var rows = selectedRows();
       if (!rows.length) {
@@ -7509,6 +7514,7 @@
       return false;
     }
     async function buySelected() {
+      if (!featureAllowed("giftPanel")) return;
       if (running) return;
       var chosen = selectedRows();
       if (!chosen.length) { st.textContent = "请先勾选要购买的礼包"; return; }
@@ -7842,6 +7848,7 @@
 
   async function runSelected(){
     if (running || !cur || !__consoleAllowed()) return;
+    if (!featureAllowed("soulEvolve")) return;
     if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) { st.textContent = "品质不足"; return; }
     var startCard = model.getSoulCardByUid(cur.uid);
     if (!startCard) { st.textContent = "读不到卡"; return; }
@@ -8415,6 +8422,7 @@
 
   async function runBaseAwake(){
     if (running || !cur) return;
+    if (!featureAllowed("soulRefine")) return;
     running = true;
     var sels = body.querySelectorAll("select");
     var tb = Number(sels[0].value), ta = Number(sels[1].value);
@@ -8499,6 +8507,7 @@
 
   async function runDivine(){
     if (running || !cur || !cur.hasDivine) return;
+    if (!featureAllowed("soulRefine")) return;
     running = true;
     var divSel = body.querySelector("#sk_divmin");
     var minCount = divSel ? Number(divSel.value) : 3;
