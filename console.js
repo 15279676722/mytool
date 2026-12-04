@@ -8026,7 +8026,7 @@
       }
     }
 
-    // 再按顺序锁上面所有红色目标词条，每出现一条就锁一条。
+    // 再锁上面第一条红色目标词条，作为下面红锁之后的第5条。
     for (var bi = 0; bi < baseSource.length; bi++) {
       var baseAttr = baseSource[bi];
       if (
@@ -8036,6 +8036,7 @@
         isTop(baseAttr.type, baseAttr.value, 0)
       ) {
         addBase(bi);
+        break;
       }
     }
 
@@ -8243,7 +8244,7 @@
       hasDivine: !!entry.divineEntryBase,
       baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
     cardSel.value = String(uid);
-    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（下面红锁优先，再锁上面所有红锁，剩余只按属性补上面）</div>" +
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（先锁下面红锁，再锁上面第一条红锁，补满只按属性）</div>" +
       "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
       selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
       "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
