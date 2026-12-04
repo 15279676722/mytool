@@ -3,8 +3,8 @@
 (function () {
     const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@af024ac9fdbfe2cd75738468e7efbec6806a9ec7';
     const controlUrls = [
-        'https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/feature_control.js',
         'https://raw.githack.com/15279676722/mytool/master/feature_control.js',
+        'https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/feature_control.js',
         'https://cdn.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js'
     ];
     const stamp = '?t=' + Date.now();
