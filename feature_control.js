@@ -64,7 +64,7 @@
       // 神器锻造并自动分解
       artifactForge: true,
       // 神器自动合成
-      artifactCompose: true,
+      artifactCompose: false,
 
       // ---------- 福利和商店 ----------
       // 扫描并购买礼包
