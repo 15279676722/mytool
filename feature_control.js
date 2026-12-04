@@ -25,7 +25,7 @@
     allowedServerIds: [9],
 
     // 区服不匹配时显示的提示文字。
-    serverDeniedMessage: "当前账号所在区服未获授权，请联系qq2043037864",
+    serverDeniedMessage: "当前账号所在区服未获授权，请联系qq2043037865",
 
     features: {
       // ---------- 秘境寻宝 ----------
