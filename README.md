@@ -7,7 +7,7 @@
 在目标网页按 F12 打开控制台,粘贴下面这行回车:
 
 ```js
-fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@dc08568/loader.js').then(r=>r.text()).then(eval)
+fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@eafd45f/loader.js').then(r=>r.text()).then(eval)
 ```
 
 注册登录与起号使用独立脚本：
@@ -18,7 +18,9 @@ fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@065d21a/starter_loader.js'
 
 首次粘贴时 Chrome 会要求输入 `allow pasting`,照做即可。
 
-`loader.js` 会先从 GitHub 原始文件地址读取 `master` 的 `feature_control.js`,再加载固定版本的 `console.js`。
+`loader.js` 会先从 GitHub 原始文件地址读取 `master` 的 `feature_control.js`,再加载固定版本的混淆运行包 `console.protected.js`。
+
+公开仓库只发布混淆后的运行包。源码文件仅保留在本地，不进入当前公开版本。
 
 功能开关位于 `feature_control.js`:
 
@@ -37,5 +39,5 @@ jsDelivr 默认缓存 12 小时。`loader.js` 里已加时间戳,但 `loader.js`
 ```
 https://purge.jsdelivr.net/gh/15279676722/mytool@master/loader.js
 https://purge.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js
-https://purge.jsdelivr.net/gh/15279676722/mytool@master/console.js
+https://purge.jsdelivr.net/gh/15279676722/mytool@master/console.protected.js
 ```
