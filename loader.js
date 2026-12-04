@@ -2,7 +2,7 @@
 
 (function () {
     const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@3b57f38f017928a71c8205d73f0761a7d5ab6002';
-    const controlUrl = 'https://raw.githubusercontent.com/15279676722/mytool/master/feature_control.js';
+    const controlUrl = 'https://github.com/15279676722/mytool/raw/refs/heads/master/feature_control.js';
     const stamp = '?t=' + Date.now();
     function loadFromVersion(path) {
         return fetch(base + '/' + path + stamp).then((response) => {
