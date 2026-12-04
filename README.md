@@ -7,7 +7,20 @@
 在目标网页按 F12 打开控制台,粘贴下面这行回车:
 
 ```js
-fetch('https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/loader.js?t=' + Date.now()).then(r=>r.text()).then(eval)
+(async () => {
+  const prefix = 'https://gh-proxy.com/https://';
+  const feed = await fetch(
+    prefix + 'github.com/15279676722/mytool/commits/master.atom?t=' + Date.now(),
+    { cache: 'no-store' }
+  ).then(r => r.text());
+  const sha = /Commit\/([0-9a-f]{40})/.exec(feed)[1];
+  const code = await fetch(
+    prefix + 'raw.githubusercontent.com/15279676722/mytool/' + sha +
+      '/loader.js?t=' + Date.now(),
+    { cache: 'no-store' }
+  ).then(r => r.text());
+  eval(code);
+})();
 ```
 
 注册登录与起号使用独立脚本：
