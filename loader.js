@@ -2,14 +2,21 @@
 
 (function () {
     const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@88a34d8dc7a7200ea36b8497b8ef667e8f3ea717';
+    const controlUrl = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js';
     const stamp = '?t=' + Date.now();
-    function load(path) {
+    function loadFromVersion(path) {
         return fetch(base + '/' + path + stamp).then((response) => {
             if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
             return response.text();
         });
     }
-    Promise.all([load('feature_control.js'), load('console.js')])
+    function loadControl() {
+        return fetch(controlUrl + stamp).then((response) => {
+            if (!response.ok) throw new Error('feature_control.js HTTP ' + response.status);
+            return response.text();
+        });
+    }
+    Promise.all([loadControl(), loadFromVersion('console.js')])
         .then(([control, code]) => {
             eval(control);
             eval(code);
