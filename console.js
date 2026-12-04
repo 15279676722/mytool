@@ -1,7 +1,75 @@
 (function(){
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
-  var __consoleDeadline = new Date(2026, 11, 6, 23, 59, 59, 999).getTime();
-  function __consoleAllowed() { return Date.now() <= __consoleDeadline; }
+  var FEATURE_KEYS = {
+    norm: "normalDice",
+    gold: "goldDice",
+    claim: "secretClaim",
+    secretClaim: "secretClaim",
+    secretPurchase: "secretPurchase",
+    secret648Gift: "secret648Gift",
+    soul: "soulRefine",
+    soulEvolve: "soulEvolve",
+    einherjarRefine: "einherjarRefine",
+    einherjarColorRefine: "einherjarColorRefine",
+    chest: "chestOpen",
+    chestSpeed: "chestSpeed",
+    chestReplaceThreshold: "chestReplaceThreshold",
+    chestPriorityConfig: "chestPriorityConfig",
+    equipRefineRecycle: "equipRefineRecycle",
+    equipRefine: "equipRefine",
+    equipRefineLimit: "equipRefineLimit",
+    artifact: "artifactForge",
+    artifactCompose: "artifactCompose",
+    giftPanel: "giftPanel",
+    redeemCodes: "redeemCodes",
+    meritShop: "meritShop"
+  };
+  function featureControl() {
+    return window.YDFeatureControl || null;
+  }
+  function featureState(actionKey) {
+    var control = featureControl();
+    var featureId = FEATURE_KEYS[actionKey] || actionKey;
+    return {
+      id: featureId,
+      enabled: !!(
+        control &&
+        control.enabled === true &&
+        control.features &&
+        control.features[featureId] === true
+      ),
+      control: control
+    };
+  }
+  function denyFeature(actionKey) {
+    var state = featureState(actionKey);
+    var control = state.control;
+    var message = !control
+      ? "功能控制文件未加载，已拒绝执行"
+      : (state.enabled
+        ? ""
+        : (control.deniedMessage || "该功能已失效，请联系管理员"));
+    if (st) st.textContent = message;
+    uiLog(
+      message + "（" + (NAME[actionKey] || state.id) + "）",
+      "error",
+      "error"
+    );
+    return false;
+  }
+  function featureAllowed(actionKey) {
+    var state = featureState(actionKey);
+    if (!state.enabled) return denyFeature(actionKey);
+    return true;
+  }
+  function __consoleAllowed() {
+    var control = featureControl();
+    if (!control || control.enabled !== true) {
+      denyFeature("global");
+      return false;
+    }
+    return true;
+  }
   var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
   var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 80;
@@ -836,6 +904,7 @@
   }
 
   function openSecretPurchasePanel() {
+    if (!featureAllowed("secretPurchase")) return;
     var old = document.getElementById("yd_secret_purchase_panel");
     if (old) old.remove();
     var box = document.createElement("div");
@@ -4483,6 +4552,7 @@
   }
 
   function openSecret648GiftPanel() {
+    if (!featureAllowed("secret648Gift")) return;
     var existing = document.getElementById("yd_secret_648_panel");
     if (existing) existing.remove();
     var rows = collectSecret648GiftRows();
@@ -4973,6 +5043,7 @@
   }
 
   function openEinherjarRefinePanel() {
+    if (!featureAllowed("einherjarRefine")) return;
     var G = window.GameGlobalYDXZ;
     var model = G && G.EinherjarModel;
     if (!model || !model.einherjarInfo) {
@@ -5264,6 +5335,7 @@
   }
 
   function openEinherjarColorRefinePanel() {
+    if (!featureAllowed("einherjarColorRefine")) return;
     var G = window.GameGlobalYDXZ;
     var model = G && G.EinherjarModel;
     if (!model || !model.einherjarInfo) {
@@ -5599,6 +5671,7 @@
   }
 
   function openArtifactComposePanel() {
+    if (!featureAllowed("artifactCompose")) return;
     var G = window.GameGlobalYDXZ;
     var model = G && G.ArtifactModel;
     if (!model || typeof model.getAllArtifact !== "function") {
@@ -6855,6 +6928,7 @@
   }
 
   function openMeritShopPanel() {
+    if (!featureAllowed("meritShop")) return;
     var old = document.getElementById("yd_merit_shop_panel");
     if (old) old.remove();
     var g = window.GameGlobalYDXZ;
@@ -7277,6 +7351,7 @@
   }
 
   function openGiftPanel() {
+    if (!featureAllowed("giftPanel")) return;
     var g = window.GameGlobalYDXZ;
     if (!g) { alert("游戏未加载"); return; }
     var cfg = g.Config || {};
@@ -7523,6 +7598,7 @@
   }
 
   function openSoulEvolvePanel() {
+    if (!featureAllowed("soulEvolve")) return;
   var g = window.GameGlobalYDXZ;
   if (!g) { alert("游戏未加载"); return; }
   var cfg = g.Config, model = g.SoulCardModel, util = window.OpenBoxUtil;
@@ -7882,6 +7958,7 @@
   }
 
   function openSoulPanel() {
+    if (!featureAllowed("soulRefine")) return;
 
   var g = window.GameGlobalYDXZ;
   if (!g) { alert("游戏未加载"); return; }
@@ -8807,12 +8884,18 @@
       var button = document.createElement("button");
       button.type = "button";
       if (item.key) button.setAttribute("data-action-key", item.key);
+      var controlled = featureState(item.key);
       var taskRunning = !!ACTIVE[item.key];
       var taskStopping = !!STOP[item.key];
-      var actionText = taskRunning
+      var actionText = !controlled.enabled && !taskRunning
+        ? "【已失效】" + item.text
+        : taskRunning
         ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
         : item.text;
       button.style.cssText = actionStyle(taskRunning, taskStopping);
+      if (!controlled.enabled && !taskRunning) {
+        button.style.opacity = "0.48";
+      }
       button.innerHTML =
         "<div style='font-weight:bold;color:" +
         (taskRunning ? "#ffe0d7" : "#ffe3a0") + "'>" + actionText + "</div>" +
@@ -8832,6 +8915,7 @@
           renderConsole();
           return;
         }
+        if (!featureAllowed(item.key)) return;
         if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
@@ -8930,6 +9014,7 @@
   }
   function ensureAutoClaim() {
     if (!secretClaimRewards || ACTIVE.claim) return;
+    if (!featureAllowed("secretClaim")) return;
     ACTIVE.claim = true;
     STOP.claim = false;
     uiLog("自动领取奖励已随任务启动", "info");
@@ -8943,6 +9028,7 @@
   }
   function start(kind) {
     if (!__consoleAllowed()) return;
+    if (!featureAllowed(kind)) return;
     if (ACTIVE[kind]) { st.textContent = NAME[kind] + " 已在运行"; return; }
     if (
       (kind === "equipRefine" && ACTIVE.chest) ||
