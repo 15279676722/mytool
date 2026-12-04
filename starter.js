@@ -91,6 +91,139 @@
     return null;
   }
 
+  function walkGameDisplays(callback, node) {
+    var egret = window.egret;
+    var target = node;
+    if (!target && egret && egret.MainContext && egret.MainContext.instance) {
+      target = egret.MainContext.instance.stage;
+    }
+    if (!target) return null;
+    try {
+      var matched = callback(target);
+      if (matched) return matched;
+    } catch (e) {}
+    var children = target.$children || target.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var found = walkGameDisplays(callback, children[i]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function registrationFieldKeys(display) {
+    var result = [];
+    if (!display) return result;
+    try {
+      Object.keys(display).forEach(function (key) {
+        if (!/(account|password|pwd|invite|agent|recommend)/i.test(key)) return;
+        var value;
+        try { value = display[key]; } catch (e) { return; }
+        if (!value || typeof value !== "object") return;
+        if (
+          "text" in value ||
+          (value.input && "text" in value.input)
+        ) {
+          result.push(key);
+        }
+      });
+    } catch (e) {}
+    return result;
+  }
+
+  function isTextInputDisplay(display) {
+    if (!display || typeof display !== "object") return false;
+    try {
+      return "text" in display ||
+        !!(display.input && "text" in display.input);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function findRegistrationDisplay() {
+    return walkGameDisplays(function (display) {
+      var name = String(display.name || "");
+      var keys = registrationFieldKeys(display);
+      var hasAccount = keys.some(function (key) {
+        return /(account|user|loginname)/i.test(key) &&
+          !/(password|pwd|invite)/i.test(key);
+      });
+      var passwords = keys.filter(function (key) {
+        return /(password|pwd)/i.test(key);
+      });
+      var hasInvite = keys.some(function (key) {
+        return /(invite|agent|recommend)/i.test(key);
+      });
+      if (/regist|register|注册/i.test(name) && keys.length >= 2) return display;
+      if (hasAccount && passwords.length >= 1 && hasInvite) return display;
+      if (hasAccount && passwords.length >= 2) return display;
+      return null;
+    });
+  }
+
+  function setInputDisplay(display, value) {
+    if (!display || value == null) return false;
+    try {
+      if ("text" in display) {
+        display.text = String(value);
+        return true;
+      }
+      if (display.input && "text" in display.input) {
+        display.input.text = String(value);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function fillRegistrationDisplay(display, account, password, inviteCode) {
+    var directKeys = Object.keys(display);
+    var inputKeys = directKeys.filter(function (key) {
+      try { return isTextInputDisplay(display[key]); }
+      catch (e) { return false; }
+    });
+    function matching(regex, rejectRegex) {
+      return inputKeys.filter(function (key) {
+        if (!regex.test(key)) return false;
+        return !rejectRegex || !rejectRegex.test(key);
+      });
+    }
+    var inviteKeys = matching(/(invite|agent|recommend|invitation)/i);
+    var passwordKeys = matching(/(password|pwd)/i);
+    var confirmKeys = passwordKeys.filter(function (key) {
+      return /(confirm|repeat|again|password2|pwd2)/i.test(key);
+    });
+    var normalPasswordKeys = passwordKeys.filter(function (key) {
+      return confirmKeys.indexOf(key) === -1;
+    });
+    var accountKeys = matching(
+      /(account|user|loginname)/i,
+      /(password|pwd|invite|agent|recommend)/i
+    );
+    var filled = [];
+    function fillKeys(keys, value) {
+      keys.forEach(function (key) {
+        if (setInputDisplay(display[key], value)) filled.push(key);
+      });
+    }
+    fillKeys(accountKeys, account);
+    fillKeys(normalPasswordKeys, password);
+    fillKeys(confirmKeys, password);
+    fillKeys(inviteKeys, inviteCode || "");
+    var buttonKey = directKeys.find(function (key) {
+      return /(btn|button)/i.test(key) &&
+        /(confirm|regist|register|submit|sure)/i.test(key) &&
+        display[key] && typeof display[key] === "object";
+    }) || directKeys.find(function (key) {
+      return /(confirm|regist|register|submit|sure)/i.test(key) &&
+        display[key] && typeof display[key] === "object";
+    });
+    return {
+      filled: filled,
+      button: buttonKey
+    };
+  }
+
   function waitFor(test, timeoutMs, onPoll) {
     var end = Date.now() + timeoutMs;
     return new Promise(function (resolve) {
@@ -153,7 +286,7 @@
   async function registerViaGameUi(
     account, password, inviteCode, allowExisting, token
   ) {
-    var registerUI = findGameDisplay("RegistUI");
+    var registerUI = findRegistrationDisplay();
     if (!registerUI) {
       var loginToken = findGameDisplay("LoginToken");
       if (!loginToken || typeof loginToken.onRegClick !== "function") {
@@ -180,7 +313,7 @@
       );
       await Promise.resolve(loginToken.onRegClick());
       registerUI = await waitFor(function () {
-        return findGameDisplay("RegistUI");
+        return findRegistrationDisplay();
       }, 30000, function () {
         ensureRunning(token);
       });
@@ -189,18 +322,19 @@
     if (!registerUI) {
       throw new Error("游戏注册页未打开，可能仍在等待确认新账号");
     }
-    registerUI.textAccount.text = account;
-    registerUI.textPassword.text = password;
+    var filled = fillRegistrationDisplay(
+      registerUI, account, password, inviteCode
+    );
     applyInviteBinding(inviteCode);
     setStatus("游戏注册页已填写，正在提交注册...", "success");
     if (typeof registerUI.onRegistClick === "function") {
       await Promise.resolve(registerUI.onRegistClick());
     } else {
-      dispatchGameTap(registerUI.btn_login);
+      dispatchGameTap(filled.button && registerUI[filled.button]);
     }
     await sleep(1200);
     ensureRunning(token);
-    if (allowExisting && findGameDisplay("RegistUI")) {
+    if (allowExisting && findRegistrationDisplay()) {
       try { registerUI.CloseSelf(); } catch (e) {}
       var accountLogin = await waitFor(function () {
         return findGameDisplay("LoginToken");
