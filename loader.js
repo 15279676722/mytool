@@ -16,6 +16,23 @@
             return response.text();
         });
     }
+    function closePreviousConsole() {
+        const closeButton = document.getElementById('yd_close');
+        if (closeButton) closeButton.click();
+        [
+            'yd_console_box',
+            'yd_soul_panel',
+            'yd_soul_evolve_panel',
+            'yd_einherjar_refine_panel',
+            'yd_einherjar_color_panel',
+            'yd_artifact_compose_panel',
+            'yd_merit_shop_panel',
+            'yd_gift_panel',
+            'yd_secret_648_panel',
+            'yd_secret_purchase_panel'
+        ].forEach((id) => document.getElementById(id)?.remove());
+        return new Promise((resolve) => setTimeout(resolve, 80));
+    }
     function parseControlVersion(code) {
         const match = /controlVersion\s*:\s*(\d+)/.exec(code);
         return match ? Number(match[1]) : 0;
@@ -61,15 +78,29 @@
             eval(controlResult.code);
             window.__YD_CONTROL_SOURCE__ = controlResult.url;
             window.__YD_CONTROL_VERSION__ = controlResult.version;
-            window.__YD_PROTECTED_RUNTIME__ = {
-                token: runtimeToken,
-                issuedAt: Date.now()
-            };
-            try {
-                eval(code);
-            } finally {
-                delete window.__YD_PROTECTED_RUNTIME__;
-            }
+            return closePreviousConsole().then(() => {
+                window.__YD_PROTECTED_RUNTIME__ = {
+                    token: runtimeToken,
+                    issuedAt: Date.now()
+                };
+                try {
+                    eval(code);
+                } finally {
+                    delete window.__YD_PROTECTED_RUNTIME__;
+                }
+                const versionInfo = {
+                    runtimeBuild: window.__YD_RUNTIME_BUILD__ || '未知',
+                    controlVersion:
+                        window.YDFeatureControl &&
+                        window.YDFeatureControl.controlVersion || '旧缓存',
+                    controlSource: controlResult.url,
+                    serverId: Number(
+                        window.UserInfo && window.UserInfo.ServerID || 0
+                    ) || '未读取'
+                };
+                window.__YD_LOADER_VERSION_INFO__ = versionInfo;
+                console.log('[YD] 已加载版本', versionInfo);
+            });
         })
         .catch((e) => console.error('[loader] 加载失败:', e));
 })();
