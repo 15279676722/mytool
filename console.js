@@ -1,0 +1,9227 @@
+(function(){
+  if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
+  var FEATURE_KEYS = {
+    norm: "normalDice",
+    gold: "goldDice",
+    claim: "secretClaim",
+    secretClaim: "secretClaim",
+    secretPurchase: "secretPurchase",
+    secret648Gift: "secret648Gift",
+    soul: "soulRefine",
+    soulEvolve: "soulEvolve",
+    einherjarRefine: "einherjarRefine",
+    einherjarColorRefine: "einherjarColorRefine",
+    chest: "chestOpen",
+    chestSpeed: "chestSpeed",
+    chestReplaceThreshold: "chestReplaceThreshold",
+    chestPriorityConfig: "chestPriorityConfig",
+    equipRefineRecycle: "equipRefineRecycle",
+    equipRefine: "equipRefine",
+    equipRefineLimit: "equipRefineLimit",
+    artifact: "artifactForge",
+    artifactCompose: "artifactCompose",
+    giftPanel: "giftPanel",
+    redeemCodes: "redeemCodes",
+    meritShop: "meritShop"
+  };
+  function featureControl() {
+    return window.YDFeatureControl || null;
+  }
+  function currentServerId() {
+    var info = window.UserInfo;
+    var value = info && info.ServerID;
+    var number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+  function allowedServerIds() {
+    var control = featureControl();
+    if (!control || !Array.isArray(control.allowedServerIds)) return [];
+    return control.allowedServerIds
+      .map(Number)
+      .filter(function(value) {
+        return Number.isFinite(value) && value > 0;
+      });
+  }
+  function serverAllowed() {
+    var serverId = currentServerId();
+    var allowed = allowedServerIds();
+    return serverId > 0 && allowed.indexOf(serverId) >= 0;
+  }
+  function denyServerAccess() {
+    var control = featureControl();
+    var serverId = currentServerId();
+    var allowed = allowedServerIds();
+    var message = control && control.serverDeniedMessage ||
+      "当前账号所在区服未获授权";
+    var detail = "（当前区服：" +
+      (serverId > 0 ? serverId + "区" : "未读取") +
+      "；允许区服：" +
+      (allowed.length
+        ? allowed.join("、") + "区"
+        : "未配置") + "）";
+    if (st) st.textContent = message + detail;
+    uiLog(message + detail, "error", "error");
+    return false;
+  }
+  function featureState(actionKey) {
+    var control = featureControl();
+    var featureId = FEATURE_KEYS[actionKey] || actionKey;
+    return {
+      id: featureId,
+      enabled: !!(
+        control &&
+        control.enabled === true &&
+        control.features &&
+        control.features[featureId] === true
+      ),
+      control: control
+    };
+  }
+  function denyFeature(actionKey) {
+    var state = featureState(actionKey);
+    var control = state.control;
+    var message = !control
+      ? "功能控制文件未加载，已拒绝执行"
+      : (state.enabled
+        ? ""
+        : (control.deniedMessage || "该功能已失效，请联系管理员"));
+    if (st) st.textContent = message;
+    uiLog(
+      message + "（" + (NAME[actionKey] || state.id) + "）",
+      "error",
+      "error"
+    );
+    return false;
+  }
+  function featureAllowed(actionKey) {
+    if (!serverAllowed()) return denyServerAccess();
+    var state = featureState(actionKey);
+    if (!state.enabled) return denyFeature(actionKey);
+    return true;
+  }
+  function __consoleAllowed() {
+    var control = featureControl();
+    if (!control || control.enabled !== true) {
+      denyFeature("global");
+      return false;
+    }
+    if (!serverAllowed()) return denyServerAccess();
+    return true;
+  }
+  var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
+  var UI_LOG_LIMIT = 80;
+  var UI_LOG_RECORD_LIMIT = 2500;
+  var UI_RECORD_LIMIT = 20000;
+  var UI_LOGS = [];
+  var UI_LOG_RECORDS = [];
+  var UI_CLICK_RECORDS = [];
+  var UI_OPERATION_RECORDS = [];
+  var UI_REFINE_DETAILS = [];
+  var UI_OPERATION_EVENT_COUNT = 0;
+  var UI_SESSION_STARTED_AT = Date.now();
+  var UI_REPORT_MERGE_EVERY = {
+    chestOpen: 100,
+    chestSell: 100,
+    soulRefine: 100,
+    soulEvolve: 100
+  };
+  var UI_LOG_FILTER_KEY = "yd_ui_log_filters_v1";
+  var UI_LOG_FILTERS = {
+    normal: true,
+    rateLimit: true,
+    error: true
+  };
+  var uiLogRenderPending = false;
+  var uiStatsRenderPending = false;
+  try {
+    var savedLogFilters = JSON.parse(
+      window.localStorage.getItem(UI_LOG_FILTER_KEY) || "{}"
+    );
+    ["normal", "rateLimit", "error"].forEach(function (type) {
+      if (typeof savedLogFilters[type] === "boolean") {
+        UI_LOG_FILTERS[type] = savedLogFilters[type];
+      }
+    });
+  } catch (e) {}
+  var UI_METRICS = {
+    chestOpen: { label: "开箱", unit: "个", color: "#8fc6ff" },
+    chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
+    equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
+    equipRefine: { label: "装备精炼", unit: "次", color: "#ffd27a" },
+    einherjarRefine: { label: "战魂洗练", unit: "次", color: "#ff9fc8" },
+    giftBuy: { label: "购买礼包", unit: "个", color: "#ff9fc8" },
+    artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
+    artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
+    artifactCompose: { label: "神器合成", unit: "次", color: "#ff9fc8" },
+    normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
+    goldDraw: { label: "黄金骰子", unit: "次", color: "#f2ca52" },
+    claimReward: { label: "领取奖励", unit: "次", color: "#8fe3b3" },
+    redeemCode: { label: "兑换码", unit: "个", color: "#ffd27a" },
+    diceBought: { label: "补购骰子", unit: "颗", color: "#a8d98f" },
+    soulRefine: { label: "魂卡洗练", unit: "次", color: "#c6a8ff" },
+    soulEvolve: { label: "魂卡淬炼", unit: "次", color: "#a890ff" },
+    rateLimit: { label: "限频", unit: "次", color: "#ff9f5a" },
+    error: { label: "异常", unit: "次", color: "#ff6b6b" }
+  };
+  var UI_STATS = {};
+  Object.keys(UI_METRICS).forEach(function (key) { UI_STATS[key] = 0; });
+
+  function uiNow() {
+    var date = new Date();
+    return [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map(function (part) { return String(part).padStart(2, "0"); })
+      .join(":");
+  }
+
+  function uiDurationText() {
+    var seconds = Math.max(
+      0,
+      Math.floor((Date.now() - UI_SESSION_STARTED_AT) / 1000)
+    );
+    var minutes = Math.floor(seconds / 60);
+    seconds %= 60;
+    return minutes ? minutes + "分" + seconds + "秒" : seconds + "秒";
+  }
+
+  function pushBounded(list, item, limit) {
+    list.push(item);
+    if (list.length > (limit || UI_RECORD_LIMIT)) list.shift();
+  }
+
+  function scheduleUiLogRender() {
+    if (uiLogRenderPending) return;
+    uiLogRenderPending = true;
+    setTimeout(function() {
+      uiLogRenderPending = false;
+      renderUiLog();
+    }, 40);
+  }
+
+  function scheduleUiStatsRender() {
+    if (uiStatsRenderPending) return;
+    uiStatsRenderPending = true;
+    setTimeout(function() {
+      uiStatsRenderPending = false;
+      renderUiStats();
+    }, 120);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+    try {
+      return String(
+        error && (
+          error.message ||
+          error.error ||
+          error.reason ||
+          JSON.stringify(error)
+        ) || error
+      );
+    } catch (e) {
+      return String(error);
+    }
+  }
+
+  function installPetDragGuard() {
+    var petModel = window.GameGlobalYDXZ && window.GameGlobalYDXZ.PetModel;
+    if (!petModel || typeof petModel.checkCompOrUpgrade !== "function" ||
+      petModel.__ydPetDragGuard) {
+      return false;
+    }
+    var original = petModel.checkCompOrUpgrade;
+    petModel.checkCompOrUpgrade = function(mainUid, materialUid) {
+      try {
+        if (
+          typeof this.getPetByUid === "function" &&
+          (
+            !this.getPetByUid(mainUid) ||
+            !this.getPetByUid(materialUid)
+          )
+        ) {
+          return 0;
+        }
+        var result = original.apply(this, arguments);
+        return result === undefined ? 0 : result;
+      } catch (error) {
+        console.warn("[跃动助手] 已忽略失效魔兽拖拽条目", error);
+        return 0;
+      }
+    };
+    petModel.__ydPetDragGuard = true;
+    return true;
+  }
+
+  function recordUiClick(button) {
+    if (!button) return;
+    var text = String(button.innerText || button.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+    pushBounded(UI_CLICK_RECORDS, {
+      time: uiNow(),
+      text: text || "(无文字按钮)",
+      id: button.id || "",
+      tag: button.tagName || "BUTTON"
+    });
+    renderUiStats();
+  }
+
+  function uiLogType(level, type) {
+    if (type) return type;
+    return level === "error" ? "error" : "normal";
+  }
+
+  function pushUiLogEntry(message, level, type, segments) {
+    var entry = {
+      time: uiNow(),
+      message: String(message),
+      level: level || "info",
+      type: uiLogType(level, type)
+    };
+    if (segments && segments.length) {
+      entry.segments = segments.map(function(part) {
+        return {
+          text: String(part && part.text || ""),
+          color: part && part.color || "",
+          primary: !!(part && part.primary)
+        };
+      }).filter(function(part) {
+        return part.text.length > 0;
+      });
+    }
+    UI_LOGS.push(entry);
+    if (UI_LOGS.length > UI_LOG_LIMIT) UI_LOGS.shift();
+    pushBounded(UI_LOG_RECORDS, {
+      time: entry.time,
+      message: entry.message,
+      level: entry.level,
+      type: entry.type
+    }, UI_LOG_RECORD_LIMIT);
+    scheduleUiLogRender();
+    scheduleUiStatsRender();
+  }
+
+  function uiLog(message, level, type) {
+    pushUiLogEntry(message, level, type, null);
+  }
+
+  function uiLogRich(segments, level, type) {
+    var filtered = (segments || []).filter(function(part) {
+      return part && String(part.text || "").length > 0;
+    });
+    var normalized = [];
+    filtered.forEach(function(part) {
+      var previous = normalized[normalized.length - 1];
+      if (previous &&
+        !!previous.primary === !!part.primary &&
+        String(previous.color || "") === String(part.color || "")) {
+        previous.text += String(part.text || "");
+      } else {
+        normalized.push({
+          text: String(part.text || ""),
+          color: part.color || "",
+          primary: !!part.primary
+        });
+      }
+    });
+    var message = normalized.map(function(part) {
+      return String(part.text || "");
+    }).join("");
+    pushUiLogEntry(message, level, type, normalized);
+  }
+
+  function renderUiLog() {
+    var logBox = document.getElementById("yd_log");
+    if (!logBox) return;
+    var colors = {
+      info: "#9fd8ff",
+      success: "#a8d98f",
+      warn: "#ffd67d",
+      error: "#ff8f80"
+    };
+    var typeLabels = {
+      normal: "正常",
+      rateLimit: "限频",
+      error: "报错"
+    };
+    logBox.innerHTML = "";
+    var fragment = document.createDocumentFragment();
+    UI_LOGS.filter(function (entry) {
+      return UI_LOG_FILTERS[entry.type] !== false;
+    }).forEach(function (entry) {
+      var row = document.createElement("div");
+      row.style.cssText =
+        "display:flex;gap:5px;padding:3px 0;border-bottom:1px solid #263126;" +
+        "color:" + (colors[entry.level] || colors.info) +
+        ";font:11px/1.35 monospace;";
+      var time = document.createElement("span");
+      time.style.cssText = "color:#788575;flex:none";
+      time.textContent = entry.time;
+      var type = document.createElement("span");
+      type.style.cssText =
+        "flex:none;padding:0 3px;border-radius:3px;background:#263126;color:" +
+        (entry.type === "error" ? "#ff8f80" :
+          entry.type === "rateLimit" ? "#ffb86b" : "#9fd8ff");
+      type.textContent = typeLabels[entry.type] || "正常";
+      var message = document.createElement("span");
+      message.style.cssText = "min-width:0;word-break:break-all";
+      if (entry.segments && entry.segments.length) {
+        entry.segments.forEach(function(part) {
+          var segment = document.createElement("span");
+          segment.textContent = part.text;
+          if (part.primary) {
+            segment.setAttribute("data-artifact-main-attr", "1");
+            segment.style.color = "#ff6b6b";
+            segment.style.fontWeight = "bold";
+          } else if (part.color) {
+            segment.style.color = part.color;
+          }
+          message.appendChild(segment);
+        });
+      } else {
+        message.textContent = entry.message;
+      }
+      row.appendChild(time);
+      row.appendChild(type);
+      row.appendChild(message);
+      fragment.appendChild(row);
+    });
+    logBox.appendChild(fragment);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function renderUiStats() {
+    var statsBox = document.getElementById("yd_stats");
+    if (!statsBox) return;
+    var entries = Object.keys(UI_METRICS)
+      .map(function (key) {
+        return {
+          key: key,
+          value: Number(UI_STATS[key]) || 0,
+          meta: UI_METRICS[key]
+        };
+      })
+      .filter(function (entry) { return entry.value > 0; })
+      .sort(function (a, b) { return b.value - a.value; });
+
+    var summary =
+      "<div style='display:grid;grid-template-columns:1fr auto;gap:4px;" +
+      "margin-bottom:5px;color:#9b9f91;font-size:10px'>" +
+      "<span>本次打开辅助 · 用时 " + uiDurationText() + "</span>" +
+      "<span>点击 " + UI_CLICK_RECORDS.length + " · 操作 " +
+      UI_OPERATION_EVENT_COUNT + " · 限频 " +
+      (Number(UI_STATS.rateLimit) || 0) + "</span></div>";
+    if (!entries.length) {
+      statsBox.innerHTML = summary +
+        "<div style='color:#788575;font-size:10px'>等待操作数据...</div>";
+      return;
+    }
+
+    var max = Math.max.apply(
+      null,
+      entries.map(function (entry) { return entry.value; })
+    );
+    statsBox.innerHTML = summary +
+      entries.slice(0, 7).map(function (entry) {
+        var width = Math.max(3, Math.round(entry.value / max * 100));
+        return (
+          "<div style='display:grid;grid-template-columns:64px 1fr 66px;" +
+          "gap:5px;align-items:center;margin:3px 0;font-size:10px'>" +
+          "<span style='color:#c8c5b8'>" + entry.meta.label + "</span>" +
+          "<span style='height:7px;border-radius:4px;background:#222d23;" +
+          "overflow:hidden'><span style='display:block;width:" + width +
+          "%;height:100%;background:" + entry.meta.color + "'></span></span>" +
+          "<span style='text-align:right;color:" + entry.meta.color + "'>" +
+          entry.value + " " + entry.meta.unit + "</span></div>"
+        );
+      }).join("");
+  }
+
+  function addUiMetric(key, count, message, level) {
+    var amount = Number(count) || 0;
+    if (Object.prototype.hasOwnProperty.call(UI_STATS, key)) {
+      UI_STATS[key] += amount;
+    }
+    UI_OPERATION_EVENT_COUNT++;
+    pushBounded(UI_OPERATION_RECORDS, {
+      time: uiNow(),
+      key: key,
+      label: UI_METRICS[key] ? UI_METRICS[key].label : key,
+      count: amount,
+      message: message || "",
+      level: level || "info"
+    });
+    if (message) {
+      uiLog(
+        message,
+        level,
+        key === "rateLimit"
+          ? "rateLimit"
+          : key === "error"
+          ? "error"
+          : "normal"
+      );
+    }
+    scheduleUiStatsRender();
+  }
+
+  function resetUiSession() {
+    UI_LOGS = [];
+    UI_LOG_RECORDS = [];
+    UI_CLICK_RECORDS = [];
+    UI_OPERATION_RECORDS = [];
+    UI_REFINE_DETAILS = [];
+    UI_OPERATION_EVENT_COUNT = 0;
+    Object.keys(UI_STATS).forEach(function (key) { UI_STATS[key] = 0; });
+    UI_SESSION_STARTED_AT = Date.now();
+    var logBox = document.getElementById("yd_log");
+    if (logBox) logBox.innerHTML = "";
+    renderUiStats();
+  }
+
+  function renderStopSummary(prefix) {
+    var parts = Object.keys(UI_METRICS)
+      .map(function (key) {
+        return { meta: UI_METRICS[key], value: Number(UI_STATS[key]) || 0 };
+      })
+      .filter(function (entry) { return entry.value > 0; })
+      .map(function (entry) {
+        return entry.meta.label + entry.value + entry.meta.unit;
+      });
+    var text = (prefix || "停止汇总") + " · 本次已打开" +
+      uiDurationText() + " · 点击" + UI_CLICK_RECORDS.length +
+      "次 · 操作" + UI_OPERATION_EVENT_COUNT + "条" +
+      (parts.length ? " · " + parts.join(" · ") : " · 本次无已完成操作");
+    uiLog(text, "warn");
+    renderUiStats();
+    return text;
+  }
+
+  function reportOperationRecords() {
+    var output = [];
+    var pending = {};
+
+    function aggregate(key, bucket, remainder) {
+      var meta = UI_METRICS[key] || { label: key, unit: "" };
+      return {
+        time: bucket.startTime === bucket.endTime
+          ? bucket.startTime
+          : bucket.startTime + " - " + bucket.endTime,
+        label: meta.label + (remainder ? "（余量）" : "（合并）"),
+        count: bucket.count,
+        message:
+          "合并" + bucket.events + "条记录，共" + bucket.count +
+          meta.unit +
+          (bucket.lastMessage ? "；最后：" + bucket.lastMessage : "")
+      };
+    }
+
+    UI_OPERATION_RECORDS.forEach(function (record) {
+      var threshold = UI_REPORT_MERGE_EVERY[record.key];
+      if (!threshold) {
+        output.push(record);
+        return;
+      }
+      if (!pending[record.key]) {
+        pending[record.key] = {
+          count: 0,
+          events: 0,
+          startTime: record.time,
+          endTime: record.time,
+          lastMessage: ""
+        };
+      }
+      var bucket = pending[record.key];
+      bucket.count += record.count;
+      bucket.events++;
+      bucket.endTime = record.time;
+      bucket.lastMessage = record.message || bucket.lastMessage;
+      if (bucket.count >= threshold) {
+        output.push(aggregate(record.key, bucket, false));
+        delete pending[record.key];
+      }
+    });
+
+    Object.keys(pending).forEach(function (key) {
+      output.push(aggregate(key, pending[key], true));
+    });
+    return output;
+  }
+
+  function buildSessionReportHtml() {
+    var metrics = Object.keys(UI_METRICS).map(function (key) {
+      return {
+        label: UI_METRICS[key].label,
+        unit: UI_METRICS[key].unit,
+        value: Number(UI_STATS[key]) || 0
+      };
+    });
+    var metricRows = metrics.map(function (item) {
+      return "<tr><td>" + escapeHtml(item.label) + "</td><td>" +
+        item.value + " " + escapeHtml(item.unit) + "</td></tr>";
+    }).join("");
+    var clickRows = UI_CLICK_RECORDS.map(function (item, index) {
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.text) +
+        "</td><td>" + escapeHtml(item.id || "-") + "</td></tr>";
+    }).join("") || "<tr><td colspan='4'>暂无点击记录</td></tr>";
+    var operationRows = reportOperationRecords().map(function (item, index) {
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.label) +
+        "</td><td>" + item.count + "</td><td>" +
+        escapeHtml(item.message || "-") + "</td></tr>";
+    }).join("") || "<tr><td colspan='5'>暂无操作记录</td></tr>";
+    var refineRows = UI_REFINE_DETAILS.map(function (item, index) {
+      var current = "魂力：" + escapeHtml(item.baseCurrent) +
+        "<br>觉醒：" + escapeHtml(item.awakeCurrent) +
+        (item.divineCurrent !== "无"
+          ? "<br>天赐：" + escapeHtml(item.divineCurrent)
+          : "");
+      var washed = "魂力：" + escapeHtml(item.baseWashed) +
+        "<br>觉醒：" + escapeHtml(item.awakeWashed) +
+        (item.divineWashed !== "无"
+          ? "<br>天赐：" + escapeHtml(item.divineWashed)
+          : "");
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.mode) +
+        "</td><td>" + escapeHtml(item.round) + "</td><td>" +
+        escapeHtml(item.target) + "<br>" + escapeHtml(item.locks) +
+        "</td><td>" + current + "</td><td>" + washed + "</td></tr>";
+    }).join("") || "<tr><td colspan='7'>暂无洗练明细</td></tr>";
+    var logSections = [
+      { key: "normal", title: "正常日志" },
+      { key: "rateLimit", title: "限频日志" },
+      { key: "error", title: "报错日志" }
+    ].filter(function (section) {
+      return UI_LOG_FILTERS[section.key] !== false;
+    }).map(function (section) {
+      var rows = UI_LOG_RECORDS.filter(function (item) {
+        if ((item.type || "normal") !== section.key) return false;
+        if (section.key === "normal") {
+          return item.level !== "info" ||
+            /启动|结束|停止|汇总|就绪|材料不足|请求/.test(item.message);
+        }
+        return true;
+      });
+      var body = rows.map(function (item, index) {
+        return "<tr class='" + escapeHtml(item.level) + "'><td>" +
+          (index + 1) + "</td><td>" + escapeHtml(item.time) +
+          "</td><td>" + escapeHtml(item.level) + "</td><td>" +
+          escapeHtml(item.message) + "</td></tr>";
+      }).join("") || "<tr><td colspan='4'>暂无记录</td></tr>";
+      return "<h2>" + section.title + "（" + rows.length + "）</h2>" +
+        "<table><thead><tr><th>#</th><th>时间</th><th>级别</th>" +
+        "<th>内容</th></tr></thead><tbody>" + body + "</tbody></table>";
+    }).join("");
+    var generated = new Date().toLocaleString("zh-CN");
+    return (
+      "<!doctype html><html><head><meta charset='utf-8'>" +
+      "<title>跃动辅助本次记录</title><style>" +
+      "body{margin:20px;background:#111811;color:#e6e0cf;font:14px/1.5 sans-serif}" +
+      "h1{color:#ffe6a8}h2{margin-top:28px;color:#9fd8ff}" +
+      "table{border-collapse:collapse;width:100%;margin-top:8px}" +
+      "th,td{border:1px solid #354231;padding:6px 8px;text-align:left;vertical-align:top}" +
+      "th{background:#1e281d;color:#ffd67d}tr:nth-child(even){background:#172018}" +
+      ".warn td{color:#ffd67d}.error td{color:#ff8f80}.success td{color:#a8d98f}" +
+      ".cards{display:flex;gap:10px;flex-wrap:wrap}.card{padding:10px 14px;" +
+      "border:1px solid #465141;border-radius:8px;background:#1c261b}" +
+      "</style></head><body><h1>跃动辅助本次记录</h1>" +
+      "<div class='cards'><div class='card'>打开时间：" +
+      escapeHtml(new Date(UI_SESSION_STARTED_AT).toLocaleString("zh-CN")) +
+      "</div><div class='card'>运行时长：" + escapeHtml(uiDurationText()) +
+      "</div><div class='card'>点击总数：" + UI_CLICK_RECORDS.length +
+      "</div><div class='card'>操作记录：" + UI_OPERATION_EVENT_COUNT +
+      "</div><div class='card'>限频次数：" +
+      (Number(UI_STATS.rateLimit) || 0) +
+      "</div><div class='card'>洗练属性记录：" +
+      UI_REFINE_DETAILS.length + "</div></div>" +
+      "<h2>分类统计</h2><table><thead><tr><th>操作</th><th>数量</th></tr>" +
+      "</thead><tbody>" + metricRows + "</tbody></table>" +
+      "<h2>点击记录</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>按钮</th><th>ID</th></tr></thead><tbody>" + clickRows +
+      "</tbody></table>" +
+      "<h2>操作数据</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>类型</th><th>数量</th><th>说明</th></tr></thead><tbody>" +
+      operationRows + "</tbody></table>" +
+      "<p style='color:#9b9f91'>高频开箱、出售、洗练和淬炼按累计100个合并；" +
+      "不足100的余量保留在最后。</p>" +
+      "<h2>魂卡洗练明细</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>模式</th><th>次数</th><th>目标 / 锁定</th><th>洗练后属性</th>" +
+      "<th>本次洗出</th></tr></thead><tbody>" + refineRows +
+      "</tbody></table>" +
+      logSections + "<p style='color:#788575'>生成时间：" +
+      escapeHtml(generated) + "</p></body></html>"
+    );
+  }
+
+  function openSessionReport() {
+    var blob = new Blob(
+      [buildSessionReportHtml()],
+      { type: "text/html;charset=utf-8" }
+    );
+    var url = URL.createObjectURL(blob);
+    var opened = window.open(url, "_blank");
+    if (!opened) {
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = "跃动辅助记录_" +
+        new Date().toISOString().replace(/[:.]/g, "-") + ".html";
+      link.click();
+    }
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  function downloadSessionReport() {
+    var blob = new Blob(
+      [buildSessionReportHtml()],
+      { type: "text/html;charset=utf-8" }
+    );
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "跃动辅助记录_" +
+      new Date().toISOString().replace(/[:.]/g, "-") + ".html";
+    link.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  var CHEST_SPEEDS = [1, 2, 3, 5];
+  var CHEST_PROFILES = {
+    1: { factor: 1, sellBatch: 20 },
+    2: { factor: 1.2, sellBatch: 20 },
+    3: { factor: 1.4, sellBatch: 25 },
+    5: { factor: 1.5, sellBatch: 50 }
+  };
+  var CHEST_SPEED_KEY = "yd_chest_speed";
+  var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
+  var EQUIP_REFINE_KEY = "yd_equip_refine_v1";
+  var EQUIP_REFINE_STONE_ID = 14600000;
+  var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
+  var EQUIP_REFINE_LIMITS = [50, 100, 500, 1000, 0];
+  var EQUIP_REFINE_REQUEST_GAP_MS = 350;
+  var CHEST_PRIORITY_ATTRS = [
+    { type: 1, label: "速度" },
+    { type: 2, label: "生命" },
+    { type: 3, label: "攻击" },
+    { type: 4, label: "防御" }
+  ];
+  var CHEST_BASE_PRIORITY = [1, 3, 2, 4];
+  var chestSpeed = 1;
+  var chestReplaceThreshold = 0;
+  var chestLastResult = null;
+  var equipRefineLastResult = null;
+  var redeemLastResult = null;
+  var equipRefineRecycleMode = "auto";
+  var equipRefineMaxSteps = 0;
+  var equipRefineAdaptiveGapMs = EQUIP_REFINE_REQUEST_GAP_MS;
+  var REDEEM_CODES = [
+    { code: "JQYD111", label: "幻凯" },
+    { code: "JQYD222", label: "幻凯" },
+    { code: "JQYD333", label: "经验+钻石" },
+    { code: "JQYD444", label: "宝箱+加速劵+符文碎片" },
+    { code: "JQYD555", label: "钻石+战役挑战卡+驯兽鞭+4级宝石选择+史诗级魔兽蛋" },
+    { code: "JQYD666", label: "幻凯" },
+    { code: "JQYD777", label: "完美群雄随机包+传说炼魂果+高级寻宝令+完美魂卡随机包" },
+    { code: "JQYD888", label: "魔能矿+极品魔能矿+回溯石+保级花" },
+    { code: "JQYD999", label: "金币" },
+    { code: "JQYD123", label: "称号+幻凯+头像框（限时福利码）不朽嘴圣" },
+    { code: "JQYD124", label: "经验+宝箱+魂核+传说炼魂果+完美卡牌选择箱+高级寻宝令" },
+    { code: "JQYD125", label: "传说炼魂果+高级寻宝令+保级花" },
+    { code: "JQYD126", label: "经验+宝箱+魂核+传说炼魂果+高级寻宝令" },
+    { code: "JQYD127", label: "钻石" },
+    { code: "JQYDBCMM", label: "代金劵300万" },
+    { code: "JQYDBCM1", label: "至尊神石" },
+    { code: "JXLBM121", label: "代金卷" },
+    { code: "JQYD129", label: "跃动主宰（永久动态称号）" },
+    { code: "JQYD131", label: "多倍挑战" }
+  ];
+  try {
+    var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
+    if (CHEST_SPEEDS.indexOf(savedChestSpeed) >= 0) chestSpeed = savedChestSpeed;
+  } catch (e) {}
+  try {
+    var savedEquipRefine = JSON.parse(
+      window.localStorage.getItem(EQUIP_REFINE_KEY) || "{}"
+    );
+    if (
+      EQUIP_REFINE_RECYCLE_MODES.indexOf(
+        savedEquipRefine.recycleMode
+      ) >= 0
+    ) {
+      equipRefineRecycleMode = savedEquipRefine.recycleMode;
+    }
+    var savedEquipLimit = Number(savedEquipRefine.maxSteps);
+    if (EQUIP_REFINE_LIMITS.indexOf(savedEquipLimit) >= 0) {
+      equipRefineMaxSteps = savedEquipLimit;
+    }
+  } catch (e) {}
+  try {
+    var savedUpgrade = JSON.parse(
+      window.localStorage.getItem(CHEST_UPGRADE_KEY) || "{}"
+    );
+    var savedThreshold = Number(savedUpgrade.threshold);
+    if (!Number.isFinite(savedThreshold) && typeof savedUpgrade.autoEquip === "boolean") {
+      savedThreshold = savedUpgrade.autoEquip
+        ? Number(savedUpgrade.matchCount) || 0
+        : 0;
+    }
+    if (savedThreshold >= 0 && savedThreshold <= 4) {
+      chestReplaceThreshold = Math.floor(savedThreshold);
+    }
+    if (Array.isArray(savedUpgrade.priority)) {
+      var candidatePriority = savedUpgrade.priority.map(Number);
+      var validPriority = candidatePriority.length === 4 &&
+        [1, 2, 3, 4].every(function(type) {
+          return candidatePriority.indexOf(type) >= 0;
+        });
+      if (validPriority) CHEST_BASE_PRIORITY = candidatePriority;
+    }
+  } catch (e) {}
+
+  function chestProfile() {
+    return CHEST_PROFILES[chestSpeed] || CHEST_PROFILES[1];
+  }
+
+  function setChestSpeed(value) {
+    if (CHEST_SPEEDS.indexOf(value) < 0) return;
+    chestSpeed = value;
+    try { window.localStorage.setItem(CHEST_SPEED_KEY, String(value)); } catch (e) {}
+  }
+
+  function chestDelay(ms) {
+    return Math.max(0, Math.round((Number(ms) || 0) / chestProfile().factor));
+  }
+
+  function chestSellBatchSize(baseSize) {
+    return Math.min(50, Math.max(Number(baseSize) || 1, chestProfile().sellBatch));
+  }
+
+  function chestSpeedText() {
+    return "开箱倍速：" + chestSpeed + "x（实际约" + chestProfile().factor + "x）";
+  }
+
+  function saveChestUpgradeSettings() {
+    try {
+      window.localStorage.setItem(
+        CHEST_UPGRADE_KEY,
+        JSON.stringify({
+          threshold: chestReplaceThreshold,
+          priority: CHEST_BASE_PRIORITY.slice()
+        })
+      );
+    } catch (e) {}
+  }
+
+  function chestUpgradeText() {
+    return chestReplaceThreshold
+      ? "替换更优装备：" + chestReplaceThreshold + "条"
+      : "替换更优装备：关";
+  }
+
+  function saveEquipRefineSettings() {
+    try {
+      window.localStorage.setItem(
+        EQUIP_REFINE_KEY,
+        JSON.stringify({
+          recycleMode: equipRefineRecycleMode,
+          maxSteps: equipRefineMaxSteps
+        })
+      );
+    } catch (e) {}
+  }
+
+  function equipRefineRecycleText() {
+    var labels = {
+      auto: "优先分解",
+      sell: "仅出售",
+      decompose: "仅分解"
+    };
+    return "装备回收：" + (labels[equipRefineRecycleMode] || "优先分解");
+  }
+
+  function equipRefineLimitText() {
+    return "本次强化上限：" +
+      (equipRefineMaxSteps ? equipRefineMaxSteps + "次" : "全部");
+  }
+
+  function cycleEquipRefineRecycleMode() {
+    var index = EQUIP_REFINE_RECYCLE_MODES.indexOf(equipRefineRecycleMode);
+    equipRefineRecycleMode =
+      EQUIP_REFINE_RECYCLE_MODES[
+        (index + 1) % EQUIP_REFINE_RECYCLE_MODES.length
+      ];
+    saveEquipRefineSettings();
+  }
+
+  function cycleEquipRefineLimit() {
+    var index = EQUIP_REFINE_LIMITS.indexOf(equipRefineMaxSteps);
+    equipRefineMaxSteps =
+      EQUIP_REFINE_LIMITS[
+        (index + 1) % EQUIP_REFINE_LIMITS.length
+      ];
+    saveEquipRefineSettings();
+  }
+
+  var SECRET_SETTINGS_KEY = "yd_secret_settings_v1";
+  var SECRET_DIAMOND_BUDGETS = [
+    500000,
+    1000000,
+    5000000,
+    10000000,
+    50000000,
+    500000000
+  ];
+  var secretClaimRewards = true;
+  var secretAutoPurchase = true;
+  var secretDiamondBudget = 5000000;
+  try {
+    var savedSecret = JSON.parse(
+      window.localStorage.getItem(SECRET_SETTINGS_KEY) || "{}"
+    );
+    if (typeof savedSecret.autoPurchase === "boolean") {
+      secretAutoPurchase = savedSecret.autoPurchase;
+    }
+    if (typeof savedSecret.claimRewards === "boolean") {
+      secretClaimRewards = savedSecret.claimRewards;
+    }
+    var savedBudget = Number(savedSecret.diamondBudget);
+    if (SECRET_DIAMOND_BUDGETS.indexOf(savedBudget) >= 0) {
+      secretDiamondBudget = savedBudget;
+    }
+  } catch (e) {}
+
+  function saveSecretSettings() {
+    try {
+      window.localStorage.setItem(
+        SECRET_SETTINGS_KEY,
+        JSON.stringify({
+          claimRewards: secretClaimRewards,
+          autoPurchase: secretAutoPurchase,
+          diamondBudget: secretDiamondBudget
+        })
+      );
+    } catch (e) {}
+  }
+
+  function secretCompactNumber(value) {
+    var number = Number(value) || 0;
+    if (number >= 100000000) return (number / 100000000) + "亿";
+    if (number >= 10000) return (number / 10000) + "万";
+    return String(number);
+  }
+
+  function secretBudgetText() {
+    return "本次钻石消耗上限：" + secretCompactNumber(secretDiamondBudget);
+  }
+
+  function secretClaimText() {
+    return "自动领取奖励：" + (secretClaimRewards ? "开" : "关");
+  }
+
+  function secretPurchaseText() {
+    return "自动补购与钻石上限：" +
+      (secretAutoPurchase ? "开" : "关") + " · " +
+      secretCompactNumber(secretDiamondBudget) +
+      "（约" + Math.max(1, Math.floor(secretDiamondBudget / 500)) + "轮）";
+  }
+
+  function cycleSecretBudget() {
+    var index = SECRET_DIAMOND_BUDGETS.indexOf(secretDiamondBudget);
+    secretDiamondBudget =
+      SECRET_DIAMOND_BUDGETS[(index + 1) % SECRET_DIAMOND_BUDGETS.length];
+    saveSecretSettings();
+  }
+
+  function openSecretPurchasePanel() {
+    if (!featureAllowed("secretPurchase")) return;
+    var old = document.getElementById("yd_secret_purchase_panel");
+    if (old) old.remove();
+    var box = document.createElement("div");
+    box.id = "yd_secret_purchase_panel";
+    box.style.cssText =
+      "position:fixed;top:84px;right:20px;z-index:2147483600;width:330px;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(20,30,22,.99);color:#eee6d2;font:13px/1.5 sans-serif;" +
+      "box-shadow:0 10px 34px #000c";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:17px'>自动补购与钻石上限</b>" +
+        "<button type='button' id='yd_sp_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<label style='display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px;" +
+      "border:1px solid #415347;border-radius:7px;background:#1a281d'>" +
+        "<input id='yd_sp_auto' type='checkbox' style='width:16px;height:16px'>" +
+        "<span>骰子不足时自动补购</span>" +
+      "</label>" +
+      "<div style='margin:9px 0 5px;color:#cfc7b2'>本次钻石消耗上限</div>" +
+      "<select id='yd_sp_budget' style='width:100%;box-sizing:border-box;padding:8px;" +
+      "border:1px solid #5d755f;border-radius:7px;background:#111a13;color:#f2ead4'>" +
+        SECRET_DIAMOND_BUDGETS.map(function(value) {
+          return "<option value='" + value + "'" +
+            (value === secretDiamondBudget ? " selected" : "") + ">" +
+            secretCompactNumber(value) + " 钻石（约 " +
+            Math.max(1, Math.floor(value / 500)) + " 轮十连）</option>";
+        }).join("") +
+      "</select>" +
+      "<div id='yd_sp_hint' style='margin:8px 0;color:#8fa99a;font-size:10px'>" +
+        "自动补购开启时，普通十连的最大轮数按“上限 ÷ 500 钻石/轮”计算。</div>" +
+      "<button id='yd_sp_save' type='button' style='width:100%;padding:9px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+      "color:#eaffed;font-weight:bold'>保存设置</button>";
+    document.body.appendChild(box);
+    var autoInput = box.querySelector("#yd_sp_auto");
+    var budgetInput = box.querySelector("#yd_sp_budget");
+    autoInput.checked = secretAutoPurchase;
+    box.querySelector("#yd_sp_close").onclick = function() {
+      box.remove();
+    };
+    box.querySelector("#yd_sp_save").onclick = function() {
+      secretAutoPurchase = !!autoInput.checked;
+      secretDiamondBudget = Number(budgetInput.value) || 5000000;
+      saveSecretSettings();
+      box.remove();
+      FEATURES.some(function(feature) {
+        return feature.buttons.some(function(item) {
+          if (item.key !== "secretPurchase") return false;
+          item.text = secretPurchaseText();
+          return true;
+        });
+      });
+      uiLog(secretPurchaseText(), "info");
+      renderConsole();
+    };
+  }
+
+  function chestPriorityAttr(type) {
+    for (var i = 0; i < CHEST_PRIORITY_ATTRS.length; i++) {
+      if (CHEST_PRIORITY_ATTRS[i].type === Number(type)) {
+        return CHEST_PRIORITY_ATTRS[i];
+      }
+    }
+    return { type: Number(type), label: "属性" + type };
+  }
+
+  function chestPriorityText(slot) {
+    return "优先" + (slot + 1) + "：" +
+      chestPriorityAttr(CHEST_BASE_PRIORITY[slot]).label;
+  }
+
+  function chestPrioritySummaryText() {
+    return "属性优先级：" + CHEST_BASE_PRIORITY.map(function(type) {
+      return chestPriorityAttr(type).label;
+    }).join(" > ");
+  }
+
+  function moveChestPriority(slot, delta) {
+    var target = slot + delta;
+    if (target < 0 || target >= CHEST_BASE_PRIORITY.length) return false;
+    var value = CHEST_BASE_PRIORITY[slot];
+    CHEST_BASE_PRIORITY[slot] = CHEST_BASE_PRIORITY[target];
+    CHEST_BASE_PRIORITY[target] = value;
+    saveChestUpgradeSettings();
+    return true;
+  }
+
+  async function runChest() {
+  chestLastResult = null;
+  const chestRunStartedAt = Date.now();
+
+  // ============================================================
+  //                     可调参数
+  //        以下时间单位全部为毫秒，1000 = 1秒
+  // ============================================================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 100,
+
+    // 每批优先尝试开启的宝箱数量
+    boxesPerBatch: 50,
+
+    // 每次出售请求最多提交多少件装备（倍速会放大，最高50件）
+    sellBatchSize: 20,
+
+    // 每批“开箱并出售”全部完成后，再等待多久开始下一批
+    batchGapMs: 50,
+
+    // 每次出售请求完成后等待多久，再提交下一批出售
+    waitAfterSellMs: 50,
+
+    // 服务端拒绝当前开箱数量后，降低数量重试前等待多久
+    serverRejectRetryDelayMs: 250,
+
+    // 开箱后等待装备列表同步的最长时间
+    openListSyncTimeoutMs: 6000,
+
+    // 等待装备列表同步时的轮询间隔
+    openListPollMs: 80,
+
+    // 服务器拒绝开箱数量时，依次尝试的较小数量
+    fallbackCounts: [20, 15, 10, 5, 1],
+
+    // 如果连续成功，批次间隔每次恢复多少毫秒
+    adaptiveGapRecoveryMs: 5,
+
+    // 触发一次限频后，批次间隔增加多少毫秒
+    adaptiveGapIncreaseMs: 50,
+
+    // 限频后批次间隔最大可以增加到多少毫秒
+    maxAdaptiveBatchGapMs: 500,
+
+    // 单次请求超过多久视为超时
+    requestTimeoutMs: 15000,
+
+    // 同一次操作遇到限频时最多重试几次
+    maxRateLimitRetries: 6,
+
+    // 首次限频等待时间，后续按2倍递增
+    rateLimitBaseCooldownMs: 2000,
+
+    // 单次限频最长等待时间
+    rateLimitMaxCooldownMs: 60000,
+
+    // 限频等待附加的随机抖动上限，避免同时撞频率限制
+    rateLimitJitterMs: 300,
+
+    // 是否遵守游戏当前宝箱阶级的单次开箱上限
+    respectChestCapacity: true,
+
+    // 数量被拒绝时，是否自动尝试 fallbackCounts
+    fallbackWhenRejected: true,
+
+    // 是否直接出售脚本开始前已有的未处理装备
+    sellExistingEquipment: true,
+
+    // 是否自动关闭开箱奖励弹窗
+    closeRewardPopups: true,
+
+    // 出售类型：0=出售，1=分解
+    sellType: 0
+  };
+  // ============================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const model = G.OpenBoxModel;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  const BOX_ITEM_ID = 10400000;
+
+  let adaptiveBatchGapMs = CONFIG.batchGapMs;
+  let rateLimitCount = 0;
+  let openedBoxes = 0;
+  let equippedUpgrades = 0;
+  let soldEquipment = 0;
+  let completedBatches = 0;
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+    const jitterMs = Math.floor(
+      Math.random() * CONFIG.rateLimitJitterMs
+    );
+
+    // 游戏 RPC 已缓存服务端冷却时间；按剩余时间等待，避免固定多等1秒。
+    if (serverWaitMs > 0) {
+      return Math.min(
+        CONFIG.rateLimitMaxCooldownMs,
+        serverWaitMs + 100 + jitterMs
+      );
+    }
+
+    const fallbackWaitMs =
+      CONFIG.rateLimitBaseCooldownMs *
+      Math.pow(2, attempt - 1);
+
+    const limitedWaitMs = Math.min(
+      CONFIG.rateLimitMaxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return limitedWaitMs + jitterMs;
+  }
+
+  function increaseBatchGapAfterLimit() {
+    adaptiveBatchGapMs = Math.min(
+      CONFIG.maxAdaptiveBatchGapMs,
+      adaptiveBatchGapMs + CONFIG.adaptiveGapIncreaseMs
+    );
+
+    console.warn(
+      `检测到限频，后续批次间隔调整为${adaptiveBatchGapMs}ms`
+    );
+  }
+
+  function recoverBatchGapAfterSuccess() {
+    adaptiveBatchGapMs = Math.max(
+      CONFIG.batchGapMs,
+      adaptiveBatchGapMs - CONFIG.adaptiveGapRecoveryMs
+    );
+  }
+
+  function closeRewardPopups() {
+    if (!CONFIG.closeRewardPopups) return;
+
+    try {
+      G.ViewManager.closeEasy("OpenBoxCommonGetRewardWin");
+    } catch (error) {
+      console.warn("关闭奖励弹窗失败:", error);
+    }
+  }
+
+  function getBoxStock() {
+    return Number(
+      model.getItemCountById(BOX_ITEM_ID)
+    ) || 0;
+  }
+
+  function getValidOpenList() {
+    return (model.getOpenList() || []).filter(
+      item => item && Number.isFinite(Number(item.uid))
+    );
+  }
+
+  async function sendRpc(tag, payload, label) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            model.Rpc(tag, payload, resolve, reject);
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          addUiMetric(
+            "rateLimit",
+            1,
+            `${label}触发限频，等待${waitMs}ms后重试`,
+            "warn"
+          );
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          increaseBatchGapAfterLimit();
+          await sleep(waitMs);
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (isRateLimited(error)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(error, attempt);
+
+          addUiMetric(
+            "rateLimit",
+            1,
+            `${label}触发限频，等待${waitMs}ms后重试`,
+            "warn"
+          );
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`,
+            error
+          );
+
+          increaseBatchGapAfterLimit();
+          await sleep(waitMs);
+          continue;
+        }
+
+        // 开箱或出售超时后不自动重发，避免重复操作
+        throw error;
+      }
+    }
+
+    throw new Error(
+      `${label}连续触发限频，达到最大重试次数`
+    );
+  }
+
+  async function waitForOpenEquipment(stockBefore) {
+    const startedAt = Date.now();
+
+    while (
+      Date.now() - startedAt <
+      CONFIG.openListSyncTimeoutMs
+    ) {
+      const list = getValidOpenList();
+      if (list.length > 0) return list;
+
+      if (getBoxStock() < stockBefore) {
+        await sleep(chestDelay(CONFIG.openListPollMs));
+        continue;
+      }
+
+      await sleep(chestDelay(CONFIG.openListPollMs));
+    }
+
+    return getValidOpenList();
+  }
+
+  function equipmentAttrName(type) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    try {
+      return window.OpenBoxUtil.ConvertLanguageToText(attr && attr.name) ||
+        ("属性" + type);
+    } catch (_) {
+      return "属性" + type;
+    }
+  }
+
+  function equipmentAttrValue(type, value) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    if (attr && Number(attr.type) === 2) {
+      return (Number(value || 0) / 100).toFixed(2) + "%";
+    }
+    return String(Number(value || 0));
+  }
+
+  function equipmentAttrs(attrs) {
+    var result = {};
+    (attrs || []).forEach(function(attr) {
+      var type = Number(attr && attr.type);
+      if (type) result[type] = Number(attr.value) || 0;
+    });
+    return result;
+  }
+
+  function compareEquipmentToWorn(item) {
+    var itemCfg = G.Config.KnightsItemConfig &&
+      G.Config.KnightsItemConfig[item.id] || {};
+    var part = Number(itemCfg.subtype) || Number(item.type) || 0;
+    if (!part || !Array.isArray(item.attrs)) return null;
+    var current = typeof model.getEquipByPart === "function"
+      ? model.getEquipByPart(part)
+      : null;
+    var nextValues = equipmentAttrs(item.attrs);
+    var currentValues = equipmentAttrs(current && current.attrs);
+    var fixed = CHEST_BASE_PRIORITY.map(function(type) {
+      var nextValue = Number(nextValues[type]) || 0;
+      var currentValue = Number(currentValues[type]) || 0;
+      return {
+        type: type,
+        current: currentValue,
+        next: nextValue,
+        better: nextValue > currentValue
+      };
+    });
+    var fixedWins = fixed.filter(function(row) {
+      return row.better;
+    }).length;
+    var requiredRows = fixed.slice(0, chestReplaceThreshold);
+    var priorityWins = requiredRows.filter(function(row) {
+      return row.better;
+    }).length;
+    var baseTypes = { 1: true, 2: true, 3: true, 4: true };
+    var specialTypes = {};
+    Object.keys(nextValues).concat(Object.keys(currentValues)).forEach(
+      function(type) {
+        var numberType = Number(type);
+        if (numberType && !baseTypes[numberType]) {
+          specialTypes[numberType] = true;
+        }
+      }
+    );
+    var special = Object.keys(specialTypes).map(function(type) {
+      var numberType = Number(type);
+      return {
+        type: numberType,
+        current: Number(currentValues[numberType]) || 0,
+        next: Number(nextValues[numberType]) || 0
+      };
+    });
+    var specialBetter = special.filter(function(row) {
+      return row.next > row.current;
+    }).length;
+    var specialWorse = special.filter(function(row) {
+      return row.next < row.current;
+    }).length;
+    var fixedText = fixed.map(function(row) {
+      var arrow = row.next > row.current ? "↑" :
+        row.next < row.current ? "↓" : "=";
+      return equipmentAttrName(row.type) + " " +
+        equipmentAttrValue(row.type, row.current) + "→" +
+        equipmentAttrValue(row.type, row.next) + arrow;
+    }).join(" ");
+    var specialText = special
+      .filter(function(row) {
+        return row.next !== row.current;
+      })
+      .slice(0, 6)
+      .map(function(row) {
+        var arrow = row.next > row.current ? "↑" : "↓";
+        return equipmentAttrName(row.type) + " " +
+          equipmentAttrValue(row.type, row.current) + "→" +
+          equipmentAttrValue(row.type, row.next) + arrow;
+      }).join(" ");
+    return {
+      part: part,
+      current: current,
+      fixedWins: fixedWins,
+      priorityWins: priorityWins,
+      fixedText: fixedText,
+      specialBetter: specialBetter,
+      specialWorse: specialWorse,
+      specialText: specialText,
+      replace: !current || (
+        chestReplaceThreshold > 0 &&
+        priorityWins === chestReplaceThreshold
+      )
+    };
+  }
+
+  async function equipBetterEquipment(candidates) {
+    if (chestReplaceThreshold <= 0) return 0;
+    var replaced = 0;
+    for (var i = 0; i < candidates.length; i++) {
+      var item = candidates[i];
+      if (!item || !Number(item.uid)) continue;
+      var stillOpen = getValidOpenList().some(function(openItem) {
+        return Number(openItem.uid) === Number(item.uid);
+      });
+      if (!stillOpen) continue;
+      var comparison = compareEquipmentToWorn(item);
+      if (!comparison) continue;
+      var compareText =
+        "P" + comparison.part + " 前" + chestReplaceThreshold + "项 " +
+        comparison.priorityWins + "/" +
+        chestReplaceThreshold + (comparison.current ? "" : "（原装备为空）") +
+        " | " + comparison.fixedText +
+        (comparison.specialText
+          ? " | 特殊↑" + comparison.specialBetter +
+            "↓" + comparison.specialWorse + " " + comparison.specialText
+          : "");
+      if (!comparison.replace) {
+        uiLog("装备保留：" + compareText, "info");
+        continue;
+      }
+      try {
+        var reply = await sendRpc(
+          10001,
+          { uid: Number(item.uid) },
+          "替换装备P" + comparison.part
+        );
+        if (
+          reply &&
+          reply.result !== undefined &&
+          Number(reply.result) !== 0
+        ) {
+          throw new Error(JSON.stringify(reply));
+        }
+        if (typeof model.updateEquipByPart === "function") {
+          model.updateEquipByPart(comparison.part, item);
+        }
+        var list = model.getOpenList();
+        for (var li = list.length - 1; li >= 0; li--) {
+          if (Number(list[li].uid) === Number(item.uid)) {
+            list.splice(li, 1);
+            break;
+          }
+        }
+        replaced++;
+        addUiMetric(
+          "equipUpgrade",
+          1,
+          "装备替换：" + compareText,
+          "success"
+        );
+      } catch (error) {
+        addUiMetric(
+          "error",
+          1,
+          "装备替换失败 P" + comparison.part + "：" + getErrorMessage(error),
+          "error"
+        );
+      }
+    }
+    return replaced;
+  }
+
+  async function sellAllCurrentEquipment() {
+    while (true) {
+      const list = getValidOpenList();
+      if (list.length === 0) return;
+
+      const batch = list.slice(0, chestSellBatchSize(CONFIG.sellBatchSize));
+
+      const uids = batch
+        .map(item => Number(item.uid))
+        .filter(uid => Number.isFinite(uid) && uid > 0);
+
+      if (uids.length === 0) {
+        throw new Error("装备UID无效，无法出售");
+      }
+
+      const reply = await sendRpc(
+        10002,
+        {
+          uids,
+          type: CONFIG.sellType,
+          decomposes: []
+        },
+        "出售装备"
+      );
+
+      console.log("出售返回:", reply);
+
+      if (
+        !reply ||
+        !Array.isArray(reply.uids) ||
+        Number(reply.result) !== 0
+      ) {
+        throw new Error(
+          `出售未完整成功: ${JSON.stringify(reply)}`
+        );
+      }
+
+      const confirmed = new Set(
+        reply.uids.map(uid => Number(uid))
+      );
+
+      if (confirmed.size !== uids.length) {
+        throw new Error(
+          `出售数量不一致：提交${uids.length}件，` +
+          `确认${confirmed.size}件`
+        );
+      }
+
+      const currentList = model.getOpenList();
+
+      for (let i = currentList.length - 1; i >= 0; i--) {
+        if (confirmed.has(Number(currentList[i].uid))) {
+          currentList.splice(i, 1);
+        }
+      }
+
+      soldEquipment += confirmed.size;
+
+      console.log(
+        `出售完成：本批${confirmed.size}件，` +
+        `累计${soldEquipment}件`
+      );
+      addUiMetric(
+        "chestSell",
+        confirmed.size,
+        `出售装备 ${confirmed.size} 件，累计 ${soldEquipment} 件`,
+        "success"
+      );
+
+      closeRewardPopups();
+
+      // 每次出售完成后等待
+      await sleep(chestDelay(CONFIG.waitAfterSellMs));
+    }
+  }
+
+  function buildCandidateCounts(
+    requestedCount,
+    chestCapacity
+  ) {
+    const candidates = [];
+
+    const primaryCount = CONFIG.respectChestCapacity
+      ? Math.min(requestedCount, chestCapacity)
+      : requestedCount;
+
+    candidates.push(primaryCount);
+
+    if (CONFIG.fallbackWhenRejected) {
+      [
+        Math.min(requestedCount, chestCapacity),
+        ...CONFIG.fallbackCounts
+      ].forEach(count => {
+        if (
+          Number.isInteger(count) &&
+          count > 0 &&
+          count <= requestedCount &&
+          !candidates.includes(count)
+        ) {
+          candidates.push(count);
+        }
+      });
+    }
+
+    return candidates;
+  }
+
+  async function tryOpenBoxes(
+    requestedCount,
+    chestCapacity
+  ) {
+    const candidates = buildCandidateCounts(
+      requestedCount,
+      chestCapacity
+    );
+
+    for (const count of candidates) {
+      const stockBefore = getBoxStock();
+      const listCountBefore = getValidOpenList().length;
+
+      console.log(
+        `尝试开启${count}个宝箱，` +
+        `当前库存${stockBefore}个`
+      );
+
+      const reply = await sendRpc(
+        10000,
+        {
+          count
+        },
+        `开启${count}个宝箱`
+      );
+
+      console.log("开箱返回:", reply);
+
+      if (
+        reply &&
+        Number(reply.result) === 0 &&
+        Array.isArray(reply.rewards)
+      ) {
+        addUiMetric(
+          "chestOpen",
+          count,
+          `开箱成功 ${count} 个，库存剩余 ${getBoxStock()} 个`,
+          "success"
+        );
+        return {
+          count,
+          reply
+        };
+      }
+
+      const stockChanged =
+        getBoxStock() < stockBefore;
+
+      const listChanged =
+        getValidOpenList().length > listCountBefore;
+
+      // 回包异常，但服务端已实际扣箱或新增装备
+      if (stockChanged || listChanged) {
+        console.warn(
+          "服务端返回异常结果，但库存或装备列表已经变化，" +
+          "按成功处理"
+        );
+
+        return {
+          count,
+          reply
+        };
+      }
+
+      const hasNextCandidate =
+        candidates.indexOf(count) < candidates.length - 1;
+
+      if (
+        reply &&
+        Number(reply.result) === 1 &&
+        hasNextCandidate
+      ) {
+        console.warn(
+          `服务端拒绝开启${count}个宝箱，` +
+          `准备尝试较小数量`
+        );
+
+        // 服务端拒绝后，降低数量前等待
+        await sleep(chestDelay(CONFIG.serverRejectRetryDelayMs));
+        continue;
+      }
+
+      throw new Error(
+        `开箱失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    throw new Error("所有候选开箱数量均被服务端拒绝");
+  }
+
+  const existingEquipment = getValidOpenList();
+  let startupEquipReplaced = 0;
+
+  if (existingEquipment.length > 0) {
+    if (chestReplaceThreshold > 0) {
+      uiLog(
+        "开始前比较 " + existingEquipment.length +
+        " 件已有装备，达标时先替换",
+        "info"
+      );
+      startupEquipReplaced = await equipBetterEquipment(existingEquipment);
+    }
+    if (!CONFIG.sellExistingEquipment) {
+      console.error(
+        `开始前已有${existingEquipment.length}件装备，` +
+        "当前参数禁止自动出售"
+      );
+      return;
+    }
+
+    console.warn(
+      `检测到${existingEquipment.length}件已有装备，` +
+      "先按要求直接出售"
+    );
+
+    try {
+      await sellAllCurrentEquipment();
+    } catch (error) {
+      console.error("出售已有装备失败，停止:", error);
+      return;
+    }
+  }
+
+  const initialStock = getBoxStock();
+  const tier = model.getBoxTier();
+  const chestCapacity =
+    Number(model.getChestCount(tier)) || 1;
+
+  console.log("开始连续开宝箱", {
+    宝箱数量: initialStock,
+    宝箱阶级: tier,
+    当前单次上限: chestCapacity,
+    每批期望数量: CONFIG.boxesPerBatch,
+    开箱档位: `${chestSpeed}x`,
+    实际倍率: `${chestProfile().factor}x`,
+    批次间隔: `${chestDelay(CONFIG.batchGapMs)}ms`,
+    出售间隔: `${chestDelay(CONFIG.waitAfterSellMs)}ms`,
+    出售批量: chestSellBatchSize(CONFIG.sellBatchSize),
+    启动前替换装备: startupEquipReplaced,
+    已有装备已处理: existingEquipment.length
+  });
+
+  if (initialStock <= 0) {
+    console.warn("当前没有宝箱");
+    return;
+  }
+
+  // 没有总批次上限，一直运行到宝箱库存为0
+  while (!STOP.chest) {
+    beginLoggedOperation();
+
+    const stockBefore = getBoxStock();
+
+    if (stockBefore <= 0) {
+      console.log("宝箱已经全部开完");
+      break;
+    }
+
+    try {
+      const requestedCount = Math.min(
+        CONFIG.boxesPerBatch,
+        stockBefore
+      );
+
+      const result = await tryOpenBoxes(
+        requestedCount,
+        chestCapacity
+      );
+
+      const equipment = await waitForOpenEquipment(
+        stockBefore
+      );
+
+      if (
+        getBoxStock() >= stockBefore &&
+        equipment.length === 0
+      ) {
+        throw new Error(
+          "宝箱库存和装备列表均未变化，停止以避免死循环"
+        );
+      }
+
+      openedBoxes += result.count;
+      completedBatches++;
+      equippedUpgrades += await equipBetterEquipment(equipment);
+
+      console.log(
+        `开箱完成：本批${result.count}个，` +
+        `累计${openedBoxes}个，` +
+        `本批开出装备${equipment.length}件`
+      );
+
+      closeRewardPopups();
+
+      // 每批开完立即出售
+      await sellAllCurrentEquipment();
+
+      if (getValidOpenList().length > 0) {
+        throw new Error("出售后仍有装备残留，停止");
+      }
+
+      recoverBatchGapAfterSuccess();
+
+      // 每批开箱并出售完成后等待
+      await sleep(chestDelay(adaptiveBatchGapMs));
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `第${completedBatches + 1}批异常：` + getErrorMessage(error),
+        "error"
+      );
+      console.error(
+        `第${completedBatches + 1}批异常，停止:`,
+        error
+      );
+      break;
+    }
+  }
+
+  try {
+    if (getValidOpenList().length > 0) {
+      console.warn("检测到残留装备，最后再出售一次");
+      await sellAllCurrentEquipment();
+    }
+  } catch (error) {
+    console.error("最后出售装备失败:", error);
+  }
+
+  console.log("开宝箱执行结束", {
+    本次开箱数量: openedBoxes,
+    完成批次: completedBatches,
+    出售装备数量: soldEquipment,
+    装备替换数量: equippedUpgrades,
+    宝箱剩余: getBoxStock(),
+    未处理装备: getValidOpenList().length,
+    累计限频: rateLimitCount,
+    开箱档位: `${chestSpeed}x`,
+    实际倍率: `${chestProfile().factor}x`,
+    最终批次间隔: `${chestDelay(adaptiveBatchGapMs)}ms`,
+    最终出售批量: chestSellBatchSize(CONFIG.sellBatchSize)
+  });
+  chestLastResult = {
+    openedBoxes,
+    completedBatches,
+    equippedUpgrades,
+    rateLimitCount,
+    speed: chestSpeed,
+    factor: chestProfile().factor,
+    elapsedMs: Date.now() - chestRunStartedAt
+  };
+
+  }
+
+  function equipPartName(part) {
+    var names = window.OpenBoxConst &&
+      window.OpenBoxConst.partChineseName;
+    return names && names[part] || ("部位" + part);
+  }
+
+  function getEquipmentRefinePlan() {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    var equipModel = g && g.EquipModel;
+    var cfg = g && g.Config;
+    if (!model || !equipModel || !cfg) {
+      throw new Error("装备数据尚未加载");
+    }
+    var refineTierKeys = Object.keys(
+      cfg.KnightsRefineConfig || {}
+    ).map(Number).filter(Number.isFinite).sort(function(a, b) {
+      return a - b;
+    });
+    var maxStar = refineTierKeys.length
+      ? refineTierKeys[refineTierKeys.length - 1]
+      : 0;
+    var stones = Number(
+      model.getItemCountById(EQUIP_REFINE_STONE_ID)
+    ) || 0;
+    var rows = [];
+    for (var part = 1; part <= 12; part++) {
+      var equip = model.getEquipByPart(part);
+      if (!equip) continue;
+      var itemCfg = cfg.KnightsItemConfig[equip.id] || {};
+      var eligible = false;
+      try {
+        eligible = !!equipModel.checkRefineOpenById(equip.id);
+      } catch (e) {}
+      var star = 0;
+      try {
+        star = Number(equipModel.getLvBySlot(part)) || 0;
+      } catch (e) {}
+      var tier = cfg.KnightsRefineConfig[star] || {};
+      var costs = (tier.cost || []).filter(function(cost) {
+        return cost && Number(cost.id) > 0 && Number(cost.count) > 0;
+      });
+      var row = {
+        part: part,
+        name: equipPartName(part),
+        uid: Number(equip.uid) || 0,
+        itemId: Number(equip.id) || 0,
+        quality: Number(itemCfg.quality) || 0,
+        star: star,
+        maxStar: maxStar,
+        eligible: eligible,
+        costs: costs,
+        affordable: false,
+        maxed: !eligible || !costs.length
+      };
+      if (eligible && costs.length) {
+        row.affordable = costs.every(function(cost) {
+          return (Number(model.getItemCountById(cost.id)) || 0) >=
+            Number(cost.count);
+        });
+      }
+      rows.push(row);
+    }
+    return {
+      stones: stones,
+      maxStar: maxStar,
+      rows: rows,
+      candidates: rows.filter(function(row) {
+        return !row.maxed;
+      }).sort(function(a, b) {
+        return a.star - b.star || a.part - b.part;
+      })
+    };
+  }
+
+  function equipRefineSleep(ms) {
+    return new Promise(function(resolve) {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  function closeEquipRefinePopups() {
+    try {
+      if (window.ViewManager && window.ViewManager.closeEasy) {
+        [
+          "OpenBoxGetEquipLayer",
+          "OpenBoxRewardLayer",
+          "CommonRewardLayer"
+        ].forEach(function(name) {
+          try { window.ViewManager.closeEasy(name); } catch (e) {}
+        });
+      }
+    } catch (e) {}
+  }
+
+  async function requestEquipRefine(type) {
+    var g = window.GameGlobalYDXZ;
+    for (var attempt = 1; attempt <= 6; attempt++) {
+      var reply;
+      try {
+        reply = await Promise.race([
+          new Promise(function(resolve, reject) {
+            g.EquipModel.Rpc(
+              10009,
+              { type: Number(type) },
+              resolve,
+              reject
+            );
+          }),
+          new Promise(function(_, reject) {
+            setTimeout(function() {
+              reject(new Error("精炼请求超时"));
+            }, 12000);
+          })
+        ]);
+      } catch (error) {
+        if (String(getErrorMessage(error)).indexOf("action_rate_limited") < 0) {
+          throw error;
+        }
+        reply = { error: "action_rate_limited" };
+      }
+      if (
+        reply &&
+        String(reply.error || reply.message || "").indexOf(
+          "action_rate_limited"
+        ) >= 0
+      ) {
+        equipRefineAdaptiveGapMs = Math.min(
+          1500,
+          Math.max(
+            EQUIP_REFINE_REQUEST_GAP_MS,
+            equipRefineAdaptiveGapMs + 120
+          )
+        );
+        var waitMs = Math.min(
+          60000,
+          Math.max(
+            equipRefineAdaptiveGapMs,
+            Number(reply.retryAfterMs) ||
+            Number(reply.data && reply.data.retryAfterMs) ||
+            EQUIP_REFINE_REQUEST_GAP_MS * Math.pow(2, attempt - 1)
+          )
+        );
+        addUiMetric(
+          "rateLimit",
+          1,
+          "装备精炼限频，后续间隔调整为" +
+            equipRefineAdaptiveGapMs + "ms" +
+            (
+              reply && (
+                Number(reply.retryAfterMs) ||
+                Number(reply.data && reply.data.retryAfterMs)
+              )
+                ? "（服务器冷却" +
+                  (
+                    Number(reply.retryAfterMs) ||
+                    Number(reply.data && reply.data.retryAfterMs)
+                  ) + "ms）"
+                : "（本地退避）"
+            ),
+          "warn"
+        );
+        await equipRefineSleep(waitMs);
+        continue;
+      }
+      return reply;
+    }
+    throw new Error("装备精炼连续限频");
+  }
+
+  async function refineEquipmentOnce(type) {
+    var g = window.GameGlobalYDXZ;
+    var beforeStar = Number(g.EquipModel.getLvBySlot(type)) || 0;
+    var beforeStone = Number(
+      g.OpenBoxModel.getItemCountById(EQUIP_REFINE_STONE_ID)
+    ) || 0;
+    var reply = await requestEquipRefine(type);
+    if (
+      !reply ||
+      (reply.result !== undefined && Number(reply.result) !== 0) ||
+      !reply.slot
+    ) {
+      throw new Error("精炼结果未确认，已停止以避免重复扣除");
+    }
+    if (typeof g.OpenBoxModel.updateEquipByPart === "function") {
+      g.OpenBoxModel.updateEquipByPart(type, reply.slot);
+    }
+    try {
+      g.MessageCenter.ins().dispatch(25);
+    } catch (e) {}
+    var end = Date.now() + 5000;
+    while (Date.now() < end && !STOP.equipRefine) {
+      var star = Number(g.EquipModel.getLvBySlot(type)) || 0;
+      var stones = Number(
+        g.OpenBoxModel.getItemCountById(EQUIP_REFINE_STONE_ID)
+      ) || 0;
+      if (star > beforeStar || stones < beforeStone) {
+        return {
+          starBefore: beforeStar,
+          starAfter: star,
+          stoneBefore: beforeStone,
+          stoneAfter: stones
+        };
+      }
+      await equipRefineSleep(120);
+    }
+    throw new Error("精炼状态未变化，请手动核对；不会自动重发");
+  }
+
+  function equipmentRecycleType(model) {
+    if (equipRefineRecycleMode === "sell") return 0;
+    var ready = false;
+    try {
+      ready = model.isSystemOpen(8, false) &&
+        !model.checkElfResolutionTimeLimit() &&
+        Number(model.getSurplusElfResolutionCount()) > 0;
+    } catch (e) {}
+    if (equipRefineRecycleMode === "decompose" && !ready) {
+      throw new Error("分解未解锁或今日分解额度已满");
+    }
+    return ready ? 1 : 0;
+  }
+
+  async function recycleEquipmentForRefine() {
+    var g = window.GameGlobalYDXZ;
+    var model = g.OpenBoxModel;
+    var total = 0;
+    while (!STOP.equipRefine) {
+      var list = (model.getOpenList() || []).filter(function(item) {
+        return item && Number.isFinite(Number(item.uid));
+      });
+      if (!list.length) return total;
+      if (list.some(function(item) {
+        try {
+          return window.EquipmentCraft &&
+            window.EquipmentCraft.protectedEquip &&
+            window.EquipmentCraft.protectedEquip(item);
+        } catch (e) {
+          return false;
+        }
+      })) {
+        throw new Error("存在洗炼/强化保护装备，请先手动核对");
+      }
+      var type = equipmentRecycleType(model);
+      var limit = chestSellBatchSize(20);
+      if (type === 1) {
+        try {
+          limit = Math.min(
+            limit,
+            20,
+            Number(model.getSurplusElfResolutionCount()) || 0
+          );
+        } catch (e) {
+          limit = Math.min(limit, 20);
+        }
+      }
+      if (limit <= 0) return total;
+      var uids = list.slice(0, limit).map(function(item) {
+        return Number(item.uid);
+      });
+      var reply = await Promise.race([
+        new Promise(function(resolve, reject) {
+          model.Rpc(
+            10002,
+            { uids: uids, type: type, decomposes: [] },
+            resolve,
+            reject
+          );
+        }),
+        new Promise(function(_, reject) {
+          setTimeout(function() {
+            reject(new Error("装备回收请求超时"));
+          }, 12000);
+        })
+      ]);
+      if (
+        !reply ||
+        Number(reply.result) !== 0 ||
+        !Array.isArray(reply.uids) ||
+        !reply.uids.length
+      ) {
+        throw new Error(
+          (type === 1 ? "分解" : "出售") + "装备结果未确认"
+        );
+      }
+      var confirmed = new Set(reply.uids.map(Number));
+      var open = model.getOpenList();
+      for (var i = open.length - 1; i >= 0; i--) {
+        if (confirmed.has(Number(open[i].uid))) open.splice(i, 1);
+      }
+      try {
+        g.MessageCenter.ins().dispatch(23, type, reply.items || []);
+        g.MessageCenter.ins().dispatch(16);
+        g.MessageCenter.ins().dispatch(18);
+      } catch (e) {}
+      total += reply.uids.length;
+      addUiMetric(
+        "chestSell",
+        reply.uids.length,
+        (type === 1 ? "分解装备 " : "出售装备 ") +
+          reply.uids.length + " 件",
+        "success"
+      );
+      await equipRefineSleep(chestDelay(60));
+    }
+    return total;
+  }
+
+  async function runEquipRefine() {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || !g.EquipModel) {
+      throw new Error("装备数据尚未加载");
+    }
+    var refined = 0;
+    var stonesSpent = 0;
+    var recycled = 0;
+    var maxSteps = Number(equipRefineMaxSteps) || 0;
+    equipRefineLastResult = null;
+    uiLog(
+      "一键精炼开始：最低星级优先，神石不保留",
+      "info"
+    );
+    if ((model.getOpenList() || []).length > 0) {
+      recycled = await recycleEquipmentForRefine();
+    }
+    while (!STOP.equipRefine) {
+      if (maxSteps > 0 && refined >= maxSteps) {
+        uiLog("达到本次强化上限 " + maxSteps + " 次", "info");
+        break;
+      }
+      var plan = getEquipmentRefinePlan();
+      if (!plan.candidates.length) {
+        uiLog("没有可继续精炼的已穿戴装备", "warn");
+        break;
+      }
+      var affordable = plan.candidates.filter(function(row) {
+        return row.affordable;
+      });
+      if (affordable.length) {
+        var row = affordable[0];
+        var result = await refineEquipmentOnce(row.part);
+        refined++;
+        stonesSpent += Math.max(
+          0,
+          result.stoneBefore - result.stoneAfter
+        );
+        addUiMetric(
+          "equipRefine",
+          1,
+          row.name + " 精炼 " + result.starBefore + "→" +
+            (result.starAfter || result.starBefore),
+          "success"
+        );
+        if (refined % 10 === 0 || maxSteps > 0) {
+          uiLog(
+            "装备精炼 " + refined + " 次，最低星级优先",
+            "info"
+          );
+        }
+        await equipRefineSleep(equipRefineAdaptiveGapMs);
+        continue;
+      }
+      var otherMissing = false;
+      plan.candidates[0].costs.forEach(function(cost) {
+        if (
+          Number(cost.id) !== EQUIP_REFINE_STONE_ID &&
+          (Number(model.getItemCountById(cost.id)) || 0) <
+            Number(cost.count)
+        ) {
+          otherMissing = true;
+        }
+      });
+      if (otherMissing) {
+        uiLog("精炼缺少至尊神石以外的材料，停止", "warn");
+        break;
+      }
+      uiLog(
+        "至尊神石不足，剩余 " + plan.stones,
+        "warn"
+      );
+      break;
+    }
+    var finalPlan = getEquipmentRefinePlan();
+    equipRefineLastResult = {
+      refined,
+      recycled,
+      stonesSpent,
+      stonesLeft: finalPlan.stones
+    };
+    uiLog(
+      "装备精炼结束：精炼 " + refined + " 次 · 回收 " +
+      recycled + " 件 · 消耗神石 " +
+      stonesSpent + " · 剩余 " + finalPlan.stones,
+      "success"
+    );
+    st.textContent =
+      "精炼结束：精炼" + refined + "次 · 神石剩余" +
+      finalPlan.stones;
+    renderStopSummary("一键精炼汇总");
+  }
+
+  function redeemCodeResultText(result) {
+    var messageIds = {
+      1: 888102010048,
+      2: 888102010049,
+      3: 888102010054
+    };
+    try {
+      if (window.CC && window.CC.ConvertLanguageToText) {
+        var translated = window.CC.ConvertLanguageToText(messageIds[result]);
+        if (translated && String(translated) !== String(messageIds[result])) {
+          return String(translated);
+        }
+      }
+    } catch (e) {}
+    if (result === 2) return "该兑换码已经领取过";
+    if (result === 3) return "兑换码已失效或已过期";
+    return "兑换码无效或当前不可用";
+  }
+
+  function rewardSummaryText(rewards) {
+    return (rewards || []).map(function(reward) {
+      var cfg = window.GameGlobalYDXZ &&
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[reward.id];
+      var name = "道具" + reward.id;
+      try {
+        if (cfg) {
+          name = window.OpenBoxUtil.ConvertLanguageToText(cfg.name);
+        }
+      } catch (e) {}
+      return name + "×" + (reward.count || reward.num || 0);
+    }).join("、");
+  }
+
+  async function requestRedeemCode(code) {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.FuliModel || typeof g.FuliModel.Rpc !== "function") {
+      throw new Error("兑换码接口尚未加载");
+    }
+    for (var attempt = 1; attempt <= 6; attempt++) {
+      var reply;
+      try {
+        reply = await Promise.race([
+          new Promise(function(resolve, reject) {
+            g.FuliModel.Rpc(
+              10080,
+              { redeemcode: code },
+              resolve,
+              reject
+            );
+          }),
+          new Promise(function(_, reject) {
+            setTimeout(function() {
+              reject(new Error("兑换码请求超时"));
+            }, 12000);
+          })
+        ]);
+      } catch (error) {
+        if (
+          String(getErrorMessage(error)).indexOf("action_rate_limited") < 0
+        ) {
+          throw error;
+        }
+        reply = { error: "action_rate_limited" };
+      }
+      if (
+        reply &&
+        String(reply.error || reply.message || "").indexOf(
+          "action_rate_limited"
+        ) >= 0
+      ) {
+        var waitMs = Math.min(
+          60000,
+          Math.max(
+            1000,
+            Number(reply.retryAfterMs) ||
+            Number(reply.data && reply.data.retryAfterMs) ||
+            1000 * Math.pow(2, attempt - 1)
+          )
+        );
+        addUiMetric("rateLimit", 1, "兑换码领取限频", "warn");
+        await equipRefineSleep(waitMs);
+        continue;
+      }
+      return reply;
+    }
+    throw new Error("兑换码领取连续限频");
+  }
+
+  async function runRedeemCodes() {
+    var g = window.GameGlobalYDXZ;
+    var success = 0;
+    var failed = 0;
+    redeemLastResult = null;
+    uiLog("开始按顺序领取 " + REDEEM_CODES.length + " 个兑换码", "info");
+    for (var i = 0; i < REDEEM_CODES.length && !STOP.redeemCodes; i++) {
+      var item = REDEEM_CODES[i];
+      st.textContent =
+        "兑换码 " + (i + 1) + "/" + REDEEM_CODES.length +
+        "：" + item.code;
+      var reply;
+      try {
+        reply = await requestRedeemCode(item.code);
+      } catch (error) {
+        failed++;
+        uiLog(
+          item.code + "（" + item.label + "）请求失败：" +
+          getErrorMessage(error),
+          "error",
+          "error"
+        );
+        await equipRefineSleep(900);
+        continue;
+      }
+      if (reply && Number(reply.result) === 0) {
+        success++;
+        var rewards = rewardSummaryText(reply.rewards);
+        var voucher = Number(reply.voucherAmount) || 0;
+        if (voucher > 0) {
+          rewards += (rewards ? "、" : "") + "代金券×" + voucher;
+          try {
+            g.MessageCenter.ins().dispatch(
+              "VOUCHER_BALANCE_UPDATE",
+              { force: true }
+            );
+          } catch (e) {}
+        }
+        addUiMetric(
+          "redeemCode",
+          1,
+          item.code + " 领取成功" +
+            (rewards ? "：" + rewards : ""),
+          "success"
+        );
+        uiLog(
+          item.code + "（" + item.label + "）领取成功" +
+            (rewards ? "：" + rewards : ""),
+          "success"
+        );
+      } else {
+        failed++;
+        var resultCode = reply ? Number(reply.result) : -1;
+        var reason = resultCode >= 1 && resultCode <= 3
+          ? redeemCodeResultText(resultCode)
+          : String(
+              reply && (reply.message || reply.error) ||
+              "服务器未返回有效结果"
+            );
+        uiLog(
+          item.code + "（" + item.label + "）：" + reason,
+          resultCode === 2 ? "warn" : "error",
+          resultCode === 2 ? "normal" : "error"
+        );
+        if (resultCode !== 2) {
+          addUiMetric(
+            "error",
+            1,
+            item.code + " 兑换失败：" + reason,
+            "error"
+          );
+        }
+      }
+      await equipRefineSleep(900);
+    }
+    uiLog(
+      "兑换码领取结束：成功 " + success + " 个，失败/已领取 " +
+      failed + " 个",
+      "success"
+    );
+    redeemLastResult = { success, failed };
+    st.textContent =
+      "兑换码领取结束：成功" + success +
+      "个，失败/已领取" + failed + "个";
+  }
+
+  async function runArtifact() {
+
+  // ============================================================
+  //                     可调参数
+  //        以下时间单位全部为毫秒，1000 = 1秒
+  // ============================================================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    // 0 = 不限制次数，一直锻造到材料不足
+    // 大于0时，只执行指定次数
+    maxRuns: 0,
+
+    // 是否勾选游戏中的“升级锻造”
+    // false = 普通锻造
+    // true  = 使用升级材料进行升级锻造
+    upgradeArtifact: false,
+
+    // 每完成一次“锻造并分解”后等待的时间
+    gapMs: 50,
+
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 100,
+
+    // 单次请求最长等待时间
+    requestTimeoutMs: 15000,
+
+    // 遇到限频后的最大重试次数
+    maxRateLimitRetries: 6,
+
+    // 首次限频等待时间，后续按2倍递增
+    rateLimitBaseCooldownMs: 2000,
+
+    // 单次限频最长等待时间
+    rateLimitMaxCooldownMs: 60000,
+
+    // 限频等待附加的随机抖动上限
+    rateLimitJitterMs: 300,
+
+    // 冒烟测试模式
+    // true 时只锻造1次并分解，不会持续运行
+    dryRunOnce: false
+  };
+  // ============================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const artifactModel = G.ArtifactModel;
+  const itemModel = G.OpenBoxModel;
+  const messageCenter = G.MessageCenter;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  const UPGRADE_ITEM_ID = 12800000;
+
+  let completedRuns = 0;
+  let rateLimitCount = 0;
+  let totalSellRewards = [];
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+
+    const fallbackWaitMs =
+      CONFIG.rateLimitBaseCooldownMs *
+      Math.pow(2, attempt - 1);
+
+    const limitedWaitMs = Math.min(
+      CONFIG.rateLimitMaxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return limitedWaitMs +
+      Math.floor(Math.random() * CONFIG.rateLimitJitterMs);
+  }
+
+  async function sendRpc(tag, payload, label) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            artifactModel.Rpc(tag, payload, resolve, reject);
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          await sleep(waitMs);
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (!isRateLimited(error)) {
+          throw error;
+        }
+
+        rateLimitCount++;
+        const waitMs = rateLimitWaitMs(error, attempt);
+
+        console.warn(
+          `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+          `等待${waitMs}ms后重试`,
+          error
+        );
+
+        await sleep(waitMs);
+      }
+    }
+
+    throw new Error(
+      `${label}连续限频，达到最大重试次数`
+    );
+  }
+
+  function closeForgeTip() {
+    try {
+      G.ViewManager.closeEasy("ArtifactMakeRewardTip");
+    } catch (_) {}
+  }
+
+  function syncForgeResult(reply, upgrade) {
+    const artifact = reply?.artifact;
+
+    if (
+      !artifact ||
+      !Number.isFinite(Number(artifact.uid)) ||
+      !Number.isFinite(Number(artifact.id))
+    ) {
+      throw new Error(
+        `锻造返回中没有有效神器: ${JSON.stringify(reply)}`
+      );
+    }
+
+    const info = artifactModel._info;
+    const artifactData = info?.artifactData;
+
+    if (!artifactData || !Array.isArray(artifactData.artifacts)) {
+      throw new Error("神器数据尚未加载，无法同步锻造结果");
+    }
+
+    if (Number(reply.level) >= 0) {
+      artifactData.level = Number(reply.level);
+    }
+
+    if (Number(reply.exp) >= 0) {
+      artifactData.exp = Number(reply.exp);
+    } else {
+      artifactData.exp +=
+        Number(
+          G.Config.KnightsArtifactBaseConfig.forgeExp
+        ) || 0;
+    }
+
+    if (
+      Array.isArray(reply.newMinerals) &&
+      reply.newMinerals.length > 0
+    ) {
+      artifactModel.unlockNewMineHoleInfos(reply.newMinerals);
+    }
+
+    const existing = artifactModel.getArtifact(
+      Number(artifact.uid)
+    );
+
+    if (!existing) {
+      artifactData.artifacts.push(artifact);
+    }
+
+    try {
+      messageCenter.dispatch(175);
+    } catch (error) {
+      console.warn("刷新锻造界面失败:", error);
+    }
+
+    closeForgeTip();
+
+    console.log("锻造成功:", {
+      uid: artifact.uid,
+      id: artifact.id,
+      upgrade
+    });
+
+    return artifact;
+  }
+
+  async function forgeOnce() {
+    if (!artifactModel.checkData()) {
+      throw new Error("神器数据尚未加载");
+    }
+
+    if (artifactModel.checkArtifactIsFull()) {
+      throw new Error("神器背包已满，无法继续锻造");
+    }
+
+    if (!artifactModel.checkMaterialEnough()) {
+      throw new Error("锻造材料不足");
+    }
+
+    if (CONFIG.upgradeArtifact) {
+      const needCount =
+        Number(artifactModel.getUpgradeItemNeedCount()) || 0;
+
+      if (
+        !itemModel.checkItemEnough(
+          UPGRADE_ITEM_ID,
+          needCount,
+          false
+        )
+      ) {
+        throw new Error("升级锻造材料不足");
+      }
+    }
+
+    const reply = await sendRpc(
+      10903,
+      {
+        upgrade: Boolean(CONFIG.upgradeArtifact)
+      },
+      "神器锻造"
+    );
+
+    console.log("锻造返回:", reply);
+
+    if (
+      !reply ||
+      (reply.result && Number(reply.result) !== 0)
+    ) {
+      throw new Error(
+        `锻造失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    return syncForgeResult(
+      reply,
+      Boolean(CONFIG.upgradeArtifact)
+    );
+  }
+
+  function removeLocalArtifact(uid) {
+    const artifacts = artifactModel.getAllArtifact();
+    const targetUid = Number(uid);
+
+    for (let i = artifacts.length - 1; i >= 0; i--) {
+      if (Number(artifacts[i].uid) === targetUid) {
+        artifacts.splice(i, 1);
+      }
+    }
+
+    try {
+      messageCenter.dispatch(177);
+    } catch (error) {
+      console.warn("刷新神器列表失败:", error);
+    }
+  }
+
+  async function decomposeArtifact(artifact) {
+    const uid = Number(artifact.uid);
+
+    if (!Number.isFinite(uid) || uid <= 0) {
+      throw new Error("神器UID无效，无法分解");
+    }
+
+    const reply = await sendRpc(
+      10905,
+      {
+        uids: [uid]
+      },
+      "神器分解"
+    );
+
+    console.log("分解返回:", reply);
+
+    if (
+      !reply ||
+      (
+        reply.result !== undefined &&
+        Number(reply.result) !== 0
+      ) ||
+      !Array.isArray(reply.rewards)
+    ) {
+      throw new Error(
+        `神器分解失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    removeLocalArtifact(uid);
+
+    totalSellRewards.push(...reply.rewards);
+
+    console.log(
+      `神器已分解：uid=${uid}，` +
+      `奖励${reply.rewards.length}项`
+    );
+
+    return reply;
+  }
+
+  const initialArtifactCount =
+    artifactModel.getAllArtifact().length;
+  const initialInventoryMax =
+    artifactModel.getArtifactInventoryMax();
+  const initialMakeLevel =
+    artifactModel.getMakeLv();
+
+  console.log("开始自动锻造并分解神器", {
+    锻造等级: initialMakeLevel,
+    已有神器: initialArtifactCount,
+    神器容量: initialInventoryMax,
+    锻造模式: CONFIG.upgradeArtifact
+      ? "升级锻造"
+      : "普通锻造",
+    最大次数: CONFIG.maxRuns === 0
+      ? "直到材料耗尽"
+      : CONFIG.maxRuns,
+    间隔: `${CONFIG.gapMs}ms`
+  });
+
+  while (!STOP.artifact) {
+    beginLoggedOperation();
+
+    if (
+      CONFIG.dryRunOnce &&
+      completedRuns >= 1
+    ) {
+      console.log("冒烟测试完成，停止");
+      break;
+    }
+
+    if (
+      CONFIG.maxRuns > 0 &&
+      completedRuns >= CONFIG.maxRuns
+    ) {
+      console.log(`已达到最大次数${CONFIG.maxRuns}，停止`);
+      break;
+    }
+
+    try {
+      console.log(
+        `第${completedRuns + 1}次锻造开始`
+      );
+
+      const artifact = await forgeOnce();
+      await decomposeArtifact(artifact);
+
+      completedRuns++;
+      addUiMetric(
+        "artifactForge",
+        1,
+        `神器锻造成功，累计 ${completedRuns} 次`,
+        "success"
+      );
+      addUiMetric(
+        "artifactDecompose",
+        1,
+        `神器分解完成，累计 ${completedRuns} 件`,
+        "success"
+      );
+
+      if (
+        completedRuns === 1 ||
+        completedRuns % CONFIG.logEvery === 0
+      ) {
+        console.log("当前累计", {
+          完成次数: completedRuns,
+          剩余材料足够:
+            artifactModel.checkMaterialEnough(),
+          神器数量:
+            artifactModel.getAllArtifact().length,
+          累计限频: rateLimitCount
+        });
+      }
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `第${completedRuns + 1}次锻造或分解失败：` +
+        getErrorMessage(error),
+        "error"
+      );
+      console.error(
+        `第${completedRuns + 1}次锻造或分解失败，停止:`,
+        error
+      );
+      break;
+    }
+
+    await sleep(CONFIG.gapMs);
+  }
+
+  const rewardSummary = {};
+
+  for (const reward of totalSellRewards) {
+    const id = Number(reward?.id);
+    const count = Number(reward?.count ?? reward?.num) || 0;
+
+    if (!Number.isFinite(id) || id <= 0) continue;
+
+    rewardSummary[id] =
+      (rewardSummary[id] || 0) + count;
+  }
+
+  console.log("自动锻造执行结束", {
+    完成次数: completedRuns,
+    剩余神器:
+      artifactModel.getAllArtifact().length,
+    剩余材料足够:
+      artifactModel.checkMaterialEnough(),
+    累计限频: rateLimitCount,
+    分解奖励汇总: rewardSummary
+  });
+
+  }
+  async function runNormDice() {
+
+  // ==================== 可调参数 ====================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    maxRounds: Math.max(
+      1,
+      Math.floor(secretDiamondBudget / (50 * 10))
+    ),                               // 由本次钻石上限决定，每轮约500钻石
+    drawCount: 10,                   // 每次抽取数量
+    gapMs: 100,                      // 正常请求间隔
+    maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
+
+    autoClaimRewards: secretClaimRewards, // 开关开启时并行领取
+    autoPurchase: secretAutoPurchase, // 骰子不足时是否自动购买
+    purchaseBatch: 9999,             // 每次尝试购买9999颗
+    maxDiamondSpend: secretDiamondBudget, // 本次最多消耗钻石
+    expectedDicePrice: 50,           // 每颗骰子预期50钻石
+
+    maxRateLimitRetries: 6,          // 单次操作最多重试次数
+    requestTimeoutMs: 12000,         // 单次请求超时
+    baseCooldownMs: 2000,            // 首次限频等待
+    maxCooldownMs: 60000,            // 单次最大冷却时间
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 100
+  };
+  // ===================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const activityModel = G.OpenBoxActivityModel;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const getActivity = () => activityModel.GetActivityDataByType(36);
+
+  let activity = getActivity();
+
+  if (!activity) {
+    console.error("未找到秘境寻宝活动，请先进入秘境寻宝页面");
+    return;
+  }
+
+  let spentDiamonds = 0;
+  let purchasedDice = 0;
+  let adaptiveGapMs = CONFIG.gapMs;
+  let consecutiveSuccess = 0;
+  let rateLimitCount = 0;
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function isTimeout(value) {
+    const text = getErrorMessage(value).toLowerCase();
+
+    return (
+      text.includes("request_timeout") ||
+      text.includes("socket_unavailable") ||
+      text.includes("timeout") ||
+      text.includes("timed out")
+    );
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function makeSnapshot() {
+    const current = getActivity();
+    const costItem = current?.getBaseConfig()?.cost;
+    const claimed = Array.isArray(current?.recordList)
+      ? current.recordList.map(Number).sort((a, b) => a - b).join(",")
+      : "";
+
+    return {
+      score: Number(current?.score) || 0,
+      diceCount:
+        costItem
+          ? Number(G.OpenBoxModel.getItemCountById(costItem.id)) || 0
+          : 0,
+      claimed
+    };
+  }
+
+  function stateChanged(before, after) {
+    return (
+      after.score !== before.score ||
+      after.diceCount !== before.diceCount ||
+      after.claimed !== before.claimed
+    );
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+    const fallbackWaitMs =
+      CONFIG.baseCooldownMs * Math.pow(2, attempt - 1);
+
+    const waitMs = Math.min(
+      CONFIG.maxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return waitMs + Math.floor(Math.random() * 300);
+  }
+
+  function increaseGapAfterLimit() {
+    adaptiveGapMs = Math.min(
+      CONFIG.maxAdaptiveGapMs,
+      adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25))
+    );
+
+    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms`);
+  }
+
+  function reduceGapAfterSuccess() {
+    consecutiveSuccess++;
+
+    if (consecutiveSuccess >= 50) {
+      consecutiveSuccess = 0;
+      adaptiveGapMs = Math.max(
+        CONFIG.gapMs,
+        adaptiveGapMs - 10
+      );
+    }
+  }
+
+  function closePopups() {
+    const view = G.ViewManager;
+
+    view.closeEasy("OpenBoxCommonGetRewardWin");
+
+    setTimeout(() => {
+      try {
+        view.closeEasy("PleasanceGuessPanel");
+        view.closeEasy("PleasanceGuessResultPanel");
+        view.closeEasy("PleasanceGuessRewardPanel");
+      } catch (error) {
+        console.warn("关闭猜数弹窗失败:", error);
+      }
+    }, 0);
+  }
+
+  async function sendActivityRequest(
+    module,
+    index,
+    label,
+    checkStateAfterTimeout
+  ) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      activity = getActivity() || activity;
+      const before = makeSnapshot();
+
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            activityModel.sendActivityReward(
+              activity.id,
+              module,
+              index,
+              0,
+              resolve,
+              reject
+            );
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (isRateLimited(error)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(error, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`,
+            error
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        if (checkStateAfterTimeout && isTimeout(error)) {
+          console.error(
+            `${label}请求超时，等待状态同步，不立即重发`
+          );
+
+          await sleep(2500);
+          const after = makeSnapshot();
+
+          if (stateChanged(before, after)) {
+            console.warn(`${label}超时后状态发生变化，认定已执行`);
+            return {
+              result: 0,
+              message: "confirmed_by_state_after_timeout",
+              before,
+              after
+            };
+          }
+
+          throw new Error(
+            `${label}超时且状态没有变化，停止以避免重复操作`
+          );
+        }
+
+        throw error;
+      }
+    }
+
+    return {
+      result: -1,
+      error: "rate_limited_retry_exhausted"
+    };
+  }
+
+  async function claimFreeDice() {
+    if (!CONFIG.autoClaimRewards) return;
+    if (typeof activity.getPoolSaveDiceCount !== "function") return;
+    if (activity.getPoolSaveDiceCount() <= 0) return;
+
+    console.log("领取已恢复的免费骰子");
+
+    const reply = await sendActivityRequest(
+      5,
+      0,
+      "领取免费骰子",
+      false
+    );
+
+    console.log("免费骰子领取结果:", reply);
+    await sleep(150);
+  }
+
+  async function claimMilestoneRewards() {
+    if (!CONFIG.autoClaimRewards) return;
+
+    for (let count = 0; count < 100; count++) {
+      activity = getActivity() || activity;
+
+      const nextStep = activity.getFirstUnclaimedBoxStep();
+      const score = Number(activity.getStep()) || 0;
+
+      // 当前没有达到下一档奖励
+      if (nextStep > score) break;
+
+      console.log(`领取寻宝进度奖励，档位：${nextStep}`);
+
+      let reply = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          reply = await sendActivityRequest(
+            2,
+            nextStep,
+            `领取${nextStep}档奖励`,
+            false
+          );
+        } catch (error) {
+          console.warn(
+            `领取${nextStep}档奖励暂时异常（${attempt}/4）`,
+            error
+          );
+          await sleep(400 * attempt);
+          continue;
+        }
+        if (
+          reply &&
+          (
+            reply.result === 0 ||
+            reply.message === "pleasance_milestone_already_claimed"
+          )
+        ) {
+          break;
+        }
+        console.warn(
+          `领取${nextStep}档奖励未成功，等待状态同步（${attempt}/4）`,
+          reply
+        );
+        await sleep(400 * attempt);
+      }
+
+      console.log("进度奖励领取结果:", reply);
+
+      if (
+        !reply ||
+        (
+          reply.result !== 0 &&
+          reply.message !== "pleasance_milestone_already_claimed"
+        )
+      ) {
+        console.warn("进度奖励暂时未领取成功，稍后继续检查");
+        await sleep(2000);
+        continue;
+      }
+
+      const waitEnd = Date.now() + 2500;
+      let advanced = false;
+      while (Date.now() < waitEnd && !STOP.claim) {
+        await sleep(120);
+        activity = getActivity() || activity;
+        if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        console.warn("领奖状态仍在同步，稍后继续检查");
+        await sleep(500);
+        break;
+      }
+    }
+  }
+
+  async function claimAllAvailableRewards() {
+    if (!CONFIG.autoClaimRewards) return;
+    if (ACTIVE.claim) return;
+
+    await claimFreeDice();
+    await claimMilestoneRewards();
+
+    // 进度宝箱也可能触发奖励弹窗
+    await closePopups();
+  }
+
+  async function buyDice(requestedCount) {
+    if (!CONFIG.autoPurchase) {
+      console.warn("自动购买骰子已关闭");
+      return false;
+    }
+
+    const base = activity.getBaseConfig();
+    const shopId = base.shop;
+    const goods = G.Config.KnightsShopGoodsConfig?.[shopId];
+    const unitPrice = Number(goods?.costCount?.[0]);
+
+    // 仅允许普通钻石兑换骰子
+    if (
+      !goods ||
+      Number(goods.payId) > 0 ||
+      !Array.isArray(goods.costId) ||
+      goods.costId.length !== 1 ||
+      Number(goods.costId[0]) !== 10300000 ||
+      Number(goods.showAwardType) !== Number(base.cost.id) ||
+      Number(goods.count) !== 1
+    ) {
+      console.error("购买配置不是钻石兑换骰子，停止补购", {
+        shopId,
+        goods
+      });
+      return false;
+    }
+
+    if (unitPrice !== CONFIG.expectedDicePrice) {
+      console.error(
+        `骰子当前价格是${unitPrice}钻，` +
+        `不是预期的${CONFIG.expectedDicePrice}钻`
+      );
+      return false;
+    }
+
+    const remainingBudget =
+      CONFIG.maxDiamondSpend - spentDiamonds;
+
+    const diamonds =
+      Number(G.OpenBoxModel.getItemCountById(10300000)) || 0;
+
+    let remainingShopLimit = Number.POSITIVE_INFINITY;
+
+    if (Number(goods.limit) > 0) {
+      const records =
+        G.OpenBoxModel.info?.rechargeinfo?.records || [];
+
+      const record = records.find(
+        row => Number(row.id) === Number(shopId)
+      );
+
+      const alreadyBought = Number(record?.count) || 0;
+
+      remainingShopLimit = Math.max(
+        0,
+        Number(goods.limit) - alreadyBought
+      );
+    }
+
+    const affordableCount = Math.floor(
+      Math.min(remainingBudget, diamonds) / unitPrice
+    );
+
+    const purchaseCount = Math.min(
+      requestedCount,
+      affordableCount,
+      remainingShopLimit
+    );
+
+    if (!Number.isInteger(purchaseCount) || purchaseCount <= 0) {
+      console.error("钻石、预算或商店限购不足，停止补购", {
+        剩余预算: remainingBudget,
+        当前钻石: diamonds,
+        剩余商店限购: remainingShopLimit
+      });
+      return false;
+    }
+
+    const totalCost = purchaseCount * unitPrice;
+
+    console.log(
+      `补购${purchaseCount}颗骰子，消耗${totalCost}钻石`
+    );
+
+    const reply = await new Promise((resolve, reject) => {
+      G.OpenBoxModel.Rpc(
+        10020,
+        {
+          index: shopId,
+          count: purchaseCount
+        },
+        resolve,
+        reject
+      );
+    });
+
+    console.log("购买返回:", reply);
+
+    if (!reply || reply.result !== 0) {
+      console.error("购买骰子失败:", reply);
+      return false;
+    }
+
+    const granted = (reply.items || []).reduce((sum, item) => {
+      return sum + (
+        item && Number(item.id) === Number(base.cost.id)
+          ? Number(item.count) || 0
+          : 0
+      );
+    }, 0);
+
+    if (granted !== purchaseCount) {
+      console.error(
+        `购买结果异常：到账${granted}颗，预期${purchaseCount}颗`
+      );
+      return false;
+    }
+
+    spentDiamonds += totalCost;
+    purchasedDice += purchaseCount;
+
+    G.OpenBoxModel.recordGoodsId?.(
+      shopId,
+      purchaseCount
+    );
+    addUiMetric(
+      "diceBought",
+      purchaseCount,
+      `补购骰子 ${purchaseCount} 颗，消耗 ${totalCost} 钻石`,
+      "success"
+    );
+
+    console.log(
+      `补购成功：累计${purchasedDice}颗，` +
+      `累计消耗${spentDiamonds}钻石`
+    );
+
+    return true;
+  }
+
+  console.log("开始普通骰子十连", {
+    活动ID: activity.id,
+    是否领取奖励: CONFIG.autoClaimRewards,
+    是否自动购买: CONFIG.autoPurchase,
+    钻石预算: CONFIG.maxDiamondSpend,
+    初始间隔: `${adaptiveGapMs}ms`
+  });
+
+  closePopups();
+  await claimAllAvailableRewards();
+
+  for (let i = 1; i <= CONFIG.maxRounds; i++) {
+    beginLoggedOperation();
+
+    if (STOP.norm) {
+      console.warn(`已手动停止，在第${i}轮之前`);
+      break;
+    }
+
+    activity = getActivity() || activity;
+
+    const base = activity.getBaseConfig();
+    const costItem = base.cost;
+    const required =
+      (Number(costItem.count) || 1) * CONFIG.drawCount;
+
+    let currentDice =
+      Number(G.OpenBoxModel.getItemCountById(costItem.id)) || 0;
+
+    if (currentDice < required) {
+      console.warn(
+        `骰子不足：需要${required}颗，当前${currentDice}颗`
+      );
+
+      if (!(await buyDice(CONFIG.purchaseBatch))) {
+        console.error("无法补购骰子，停止");
+        break;
+      }
+
+      await sleep(300);
+
+      currentDice =
+        Number(G.OpenBoxModel.getItemCountById(costItem.id)) || 0;
+
+      if (currentDice < required) {
+        console.error("补购后骰子仍然不足，停止");
+        break;
+      }
+    }
+
+    try {
+      const reply = await sendActivityRequest(
+        0,
+        CONFIG.drawCount,
+        "普通十连",
+        true
+      );
+
+      reduceGapAfterSuccess();
+
+      if (
+        i === 1 ||
+        i % CONFIG.logEvery === 0 ||
+        adaptiveGapMs !== CONFIG.gapMs
+      ) {
+        console.log(
+          `第${i}/${CONFIG.maxRounds}次十连`,
+          {
+            result: reply?.result,
+            message: reply?.message,
+            当前间隔: `${adaptiveGapMs}ms`,
+            累计限频: rateLimitCount
+          }
+        );
+      }
+
+      if (!reply || reply.result !== 0) {
+        addUiMetric(
+          "error",
+          1,
+          `普通十连第${i}次失败：` + getErrorMessage(reply),
+          "error"
+        );
+        console.error("十连失败，停止:", reply);
+        break;
+      }
+
+      addUiMetric(
+        "normalDraw",
+        1,
+        `普通十连完成第 ${i} 次`,
+        "success"
+      );
+      closePopups();
+      await claimAllAvailableRewards();
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `普通十连第${i}次异常：` + getErrorMessage(error),
+        "error"
+      );
+      console.error(`第${i}次十连异常，停止:`, error);
+      break;
+    }
+
+    await sleep(adaptiveGapMs);
+  }
+
+  const latest = getActivity();
+
+  console.log("普通骰子执行结束", {
+    当前步数: latest?.score,
+    购买骰子: purchasedDice,
+    消耗钻石: spentDiamonds,
+    剩余预算: CONFIG.maxDiamondSpend - spentDiamonds,
+    累计限频: rateLimitCount,
+    最终间隔: `${adaptiveGapMs}ms`
+  });
+
+  }
+  async function runGoldDice() {
+
+  // ==================== 可调参数 ====================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    maxRuns: 0,                      // 0 = 不限制，黄金骰子耗尽后停止
+    goldPoint: 6,                    // 固定指定6点
+    gapMs: 100,                      // 正常请求间隔
+    maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
+
+    autoClaimRewards: secretClaimRewards, // 开关开启时自动领取
+
+    maxRateLimitRetries: 6,          // 单次操作最多重试次数
+    requestTimeoutMs: 12000,         // 单次请求超时
+    baseCooldownMs: 2000,            // 首次限频等待
+    maxCooldownMs: 60000,            // 单次最大冷却时间
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 1
+  };
+  // ===================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const activityModel = G.OpenBoxActivityModel;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const getActivity = () => activityModel.GetActivityDataByType(36);
+
+  let activity = getActivity();
+
+  if (!activity) {
+    console.error("未找到秘境寻宝活动，请先进入秘境寻宝页面");
+    return;
+  }
+
+  let adaptiveGapMs = CONFIG.gapMs;
+  let consecutiveSuccess = 0;
+  let rateLimitCount = 0;
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function isTimeout(value) {
+    const text = getErrorMessage(value).toLowerCase();
+
+    return (
+      text.includes("request_timeout") ||
+      text.includes("socket_unavailable") ||
+      text.includes("timeout") ||
+      text.includes("timed out")
+    );
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function makeSnapshot() {
+    const current = getActivity();
+    const goldItem = current?.getBaseConfig()?.optionalItem;
+    const claimed = Array.isArray(current?.recordList)
+      ? current.recordList.map(Number).sort((a, b) => a - b).join(",")
+      : "";
+
+    return {
+      score: Number(current?.score) || 0,
+      goldCount:
+        goldItem
+          ? Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0
+          : 0,
+      claimed
+    };
+  }
+
+  function stateChanged(before, after) {
+    return (
+      after.score !== before.score ||
+      after.goldCount !== before.goldCount ||
+      after.claimed !== before.claimed
+    );
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+    const fallbackWaitMs =
+      CONFIG.baseCooldownMs * Math.pow(2, attempt - 1);
+
+    const waitMs = Math.min(
+      CONFIG.maxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return waitMs + Math.floor(Math.random() * 300);
+  }
+
+  function increaseGapAfterLimit() {
+    adaptiveGapMs = Math.min(
+      CONFIG.maxAdaptiveGapMs,
+      adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25))
+    );
+
+    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms`);
+  }
+
+  function reduceGapAfterSuccess() {
+    consecutiveSuccess++;
+
+    if (consecutiveSuccess >= 50) {
+      consecutiveSuccess = 0;
+      adaptiveGapMs = Math.max(
+        CONFIG.gapMs,
+        adaptiveGapMs - 10
+      );
+    }
+  }
+
+  function closePopups() {
+    const view = G.ViewManager;
+
+    view.closeEasy("OpenBoxCommonGetRewardWin");
+
+    setTimeout(() => {
+      try {
+        view.closeEasy("PleasanceGuessPanel");
+        view.closeEasy("PleasanceGuessResultPanel");
+        view.closeEasy("PleasanceGuessRewardPanel");
+      } catch (error) {
+        console.warn("关闭猜数弹窗失败:", error);
+      }
+    }, 0);
+  }
+
+  async function sendActivityRequest(
+    module,
+    index,
+    label,
+    checkStateAfterTimeout
+  ) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      activity = getActivity() || activity;
+      const before = makeSnapshot();
+
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            activityModel.sendActivityReward(
+              activity.id,
+              module,
+              index,
+              0,
+              resolve,
+              reject
+            );
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (isRateLimited(error)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(error, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`,
+            error
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        if (checkStateAfterTimeout && isTimeout(error)) {
+          console.error(
+            `${label}请求超时，等待状态同步，不立即重发`
+          );
+
+          await sleep(2500);
+          const after = makeSnapshot();
+
+          if (stateChanged(before, after)) {
+            console.warn(`${label}超时后状态发生变化，认定已执行`);
+            return {
+              result: 0,
+              message: "confirmed_by_state_after_timeout",
+              before,
+              after
+            };
+          }
+
+          throw new Error(
+            `${label}超时且状态没有变化，停止以避免重复操作`
+          );
+        }
+
+        throw error;
+      }
+    }
+
+    return {
+      result: -1,
+      error: "rate_limited_retry_exhausted"
+    };
+  }
+
+  async function claimMilestoneRewards() {
+    if (!CONFIG.autoClaimRewards) return;
+
+    for (let count = 0; count < 100; count++) {
+      activity = getActivity() || activity;
+
+      const nextStep = activity.getFirstUnclaimedBoxStep();
+      const score = Number(activity.getStep()) || 0;
+
+      if (nextStep > score) break;
+
+      console.log(`领取寻宝进度奖励，档位：${nextStep}`);
+
+      let reply = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          reply = await sendActivityRequest(
+            2,
+            nextStep,
+            `领取${nextStep}档奖励`,
+            false
+          );
+        } catch (error) {
+          console.warn(
+            `领取${nextStep}档奖励暂时异常（${attempt}/4）`,
+            error
+          );
+          await sleep(400 * attempt);
+          continue;
+        }
+        if (
+          reply &&
+          (
+            reply.result === 0 ||
+            reply.message === "pleasance_milestone_already_claimed"
+          )
+        ) {
+          break;
+        }
+        console.warn(
+          `领取${nextStep}档奖励未成功，等待状态同步（${attempt}/4）`,
+          reply
+        );
+        await sleep(400 * attempt);
+      }
+
+      console.log("进度奖励领取结果:", reply);
+
+      if (
+        !reply ||
+        (
+          reply.result !== 0 &&
+          reply.message !== "pleasance_milestone_already_claimed"
+        )
+      ) {
+        console.warn("进度奖励暂时未领取成功，稍后继续检查");
+        await sleep(2000);
+        continue;
+      }
+
+      const waitEnd = Date.now() + 2500;
+      let advanced = false;
+      while (Date.now() < waitEnd && !STOP.claim) {
+        await sleep(120);
+        activity = getActivity() || activity;
+        if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        console.warn("领奖状态仍在同步，稍后继续检查");
+        await sleep(500);
+        break;
+      }
+    }
+
+    await closePopups();
+  }
+
+  const initialConfig = activity.getBaseConfig();
+  const initialGoldItem = initialConfig.optionalItem;
+  const initialGoldCount =
+    initialGoldItem
+      ? Number(G.OpenBoxModel.getItemCountById(initialGoldItem.id)) || 0
+      : 0;
+
+  console.log("开始黄金骰子固定6点", {
+    活动ID: activity.id,
+    是否领取奖励: CONFIG.autoClaimRewards,
+    黄金骰子ID: initialGoldItem?.id,
+    当前数量: initialGoldCount,
+    初始间隔: `${adaptiveGapMs}ms`
+  });
+
+  closePopups();
+  if (!ACTIVE.claim) await claimMilestoneRewards();
+
+  for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; i++) {
+    beginLoggedOperation();
+
+    if (STOP.gold) {
+      console.warn(`已手动停止，在第${i}次之前`);
+      break;
+    }
+
+    activity = getActivity() || activity;
+
+    const base = activity.getBaseConfig();
+    const goldItem = base.optionalItem;
+
+    if (!goldItem || !goldItem.id) {
+      console.error("活动配置中没有黄金骰子");
+      break;
+    }
+
+    const consumePerUse = Number(goldItem.count) || 1;
+    const goldCount =
+      Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
+
+    if (goldCount < consumePerUse) {
+      console.warn(
+        `黄金骰子不足：每次需要${consumePerUse}个，` +
+        `当前${goldCount}个`
+      );
+      break;
+    }
+
+    try {
+      const reply = await sendActivityRequest(
+        1,
+        CONFIG.goldPoint,
+        "黄金骰子",
+        true
+      );
+
+      reduceGapAfterSuccess();
+
+      if (
+        i === 1 ||
+        i % CONFIG.logEvery === 0 ||
+        adaptiveGapMs !== CONFIG.gapMs
+      ) {
+        console.log(
+          `第${i}次黄金骰子（不限次数）：` +
+          `${CONFIG.goldPoint}点`,
+          {
+            result: reply?.result,
+            message: reply?.message,
+            当前间隔: `${adaptiveGapMs}ms`,
+            累计限频: rateLimitCount
+          }
+        );
+      }
+
+      if (!reply || reply.result !== 0) {
+        addUiMetric(
+          "error",
+          1,
+          `黄金骰子第${i}次失败：` + getErrorMessage(reply),
+          "error"
+        );
+        console.error("黄金骰子请求失败，停止:", reply);
+        break;
+      }
+
+      addUiMetric(
+        "goldDraw",
+        1,
+        `黄金骰子完成第 ${i} 次`,
+        "success"
+      );
+      closePopups();
+      if (!ACTIVE.claim) await claimMilestoneRewards();
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `黄金骰子第${i}次异常：` + getErrorMessage(error),
+        "error"
+      );
+      console.error(`第${i}次黄金骰子异常，停止:`, error);
+      break;
+    }
+
+    await sleep(adaptiveGapMs);
+  }
+
+  const latest = getActivity();
+  const finalGoldItem = latest?.getBaseConfig()?.optionalItem;
+  const finalGoldCount =
+    finalGoldItem
+      ? Number(G.OpenBoxModel.getItemCountById(finalGoldItem.id)) || 0
+      : 0;
+
+  console.log("黄金骰子执行结束", {
+    当前步数: latest?.score,
+    黄金骰子剩余: finalGoldCount,
+    累计限频: rateLimitCount,
+    最终间隔: `${adaptiveGapMs}ms`
+  });
+
+  }
+
+  async function runClaimRewards() {
+    const G = window.GameGlobalYDXZ;
+    const activityModel = G && G.OpenBoxActivityModel;
+    if (!activityModel) throw new Error("秘境寻宝数据未加载");
+    const sleepClaim = function(ms) {
+      return new Promise(function(resolve) { setTimeout(resolve, ms); });
+    };
+    const activityId = function() {
+      var current = activityModel.GetActivityDataByType(36);
+      if (!current) throw new Error("请先进入秘境寻宝页面");
+      return current;
+    };
+    async function requestReward(module, index, label) {
+      for (var attempt = 1; attempt <= 6; attempt++) {
+        var current = activityId();
+        var reply;
+        try {
+          reply = await Promise.race([
+            new Promise(function(resolve, reject) {
+              activityModel.sendActivityReward(
+                current.id, module, index, 0, resolve, reject
+              );
+            }),
+            new Promise(function(_, reject) {
+              setTimeout(function() {
+                reject(new Error(label + "请求超时"));
+              }, 12000);
+            })
+          ]);
+        } catch (error) {
+          var errorText = String(
+            error && (error.message || error.error || error.reason) || error
+          );
+          if (errorText.indexOf("action_rate_limited") < 0) throw error;
+          reply = { error: "action_rate_limited" };
+        }
+        if (
+          reply &&
+          String(reply.error || reply.message || "").indexOf(
+            "action_rate_limited"
+          ) >= 0
+        ) {
+          var retryAfter = Math.min(
+            60000,
+            Math.max(
+              1000,
+              Number(reply.retryAfterMs) ||
+              Number(reply.data && reply.data.retryAfterMs) ||
+              1000 * Math.pow(2, attempt - 1)
+            )
+          );
+          addUiMetric(
+            "rateLimit",
+            1,
+            label + "限频，等待" + retryAfter + "ms",
+            "warn"
+          );
+          await sleepClaim(retryAfter);
+          continue;
+        }
+        return reply;
+      }
+      throw new Error("领取奖励连续限频");
+    }
+
+    var activity = activityId();
+    var claimed = 0;
+    do {
+      try {
+        activity = activityId();
+        if (
+          typeof activity.getPoolSaveDiceCount === "function" &&
+          activity.getPoolSaveDiceCount() > 0 &&
+          !STOP.claim
+        ) {
+          try {
+            var freeReply = await requestReward(5, 0, "领取免费骰子");
+            if (freeReply && freeReply.result === 0) {
+              claimed++;
+              addUiMetric("claimReward", 1, "领取免费骰子", "success");
+            }
+          } catch (freeError) {
+            if (STOP.claim) break;
+            uiLog(
+              "免费骰子暂时未领取，继续领取进度奖励：" + getErrorMessage(freeError),
+              "warn"
+            );
+          }
+          await sleepClaim(150);
+        }
+
+        for (var count = 0; count < 100 && !STOP.claim; count++) {
+          activity = activityModel.GetActivityDataByType(36) || activity;
+          var nextStep = activity.getFirstUnclaimedBoxStep();
+          var score = Number(activity.getStep()) || 0;
+          if (nextStep > score) break;
+          var reply = null;
+          for (var attempt = 1; attempt <= 4; attempt++) {
+            try {
+              reply = await requestReward(
+                2,
+                nextStep,
+                "领取" + nextStep + "档奖励"
+              );
+            } catch (claimError) {
+              if (STOP.claim) break;
+              uiLog(
+                "领取" + nextStep + "档奖励暂时异常（" +
+                attempt + "/4）：" + getErrorMessage(claimError),
+                "warn"
+              );
+              await sleepClaim(500 * attempt);
+              continue;
+            }
+            if (
+              reply &&
+              (
+                reply.result === 0 ||
+                reply.message === "pleasance_milestone_already_claimed"
+              )
+            ) {
+              break;
+            }
+            uiLog(
+              "领取" + nextStep + "档奖励暂未成功，等待同步后重试（" +
+              attempt + "/4）",
+              "warn"
+            );
+            await sleepClaim(500 * attempt);
+          }
+          if (STOP.claim) break;
+          if (
+            !reply ||
+            (
+              reply.result !== 0 &&
+              reply.message !== "pleasance_milestone_already_claimed"
+            )
+          ) {
+            uiLog("奖励状态暂未确认，稍后自动继续检查", "warn");
+            await sleepClaim(1200);
+            continue;
+          }
+          if (reply.result === 0) {
+            claimed++;
+            addUiMetric(
+              "claimReward",
+              1,
+              "领取秘境进度奖励 " + nextStep + " 档",
+              "success"
+            );
+          }
+          var waitEnd = Date.now() + 2500;
+          var advanced = false;
+          while (Date.now() < waitEnd && !STOP.claim) {
+            await sleepClaim(120);
+            activity = activityModel.GetActivityDataByType(36) || activity;
+            if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+              advanced = true;
+              break;
+            }
+          }
+          if (!advanced) {
+            uiLog("领奖状态仍在同步，稍后继续检查", "warn");
+            await sleepClaim(500);
+            break;
+          }
+        }
+      } catch (error) {
+        if (STOP.claim) break;
+        uiLog(
+          "秘境界面领奖暂时异常，稍后自动继续：" + getErrorMessage(error),
+          "warn"
+        );
+        await sleepClaim(1500);
+      }
+      if (!secretClaimRewards || STOP.claim) break;
+      await sleepClaim(1200);
+    } while (!STOP.claim && secretClaimRewards);
+    uiLog("秘境奖励领取结束，本次共处理 " + claimed + " 项", "success");
+  }
+
+  function collectSecret648GiftRows() {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.Config) return [];
+    var cfg = g.Config;
+    var activity = null;
+    try {
+      activity = g.OpenBoxActivityModel.GetActivityDataByType(36);
+    } catch (e) {}
+    if (!activity) return [];
+    var goodsRows = cfg.KnightsShopGoodsConfig || {};
+    var packageRows = cfg.KnightsPackageConfig || {};
+    var payRows = cfg.PayItemsConfig || {};
+    var lootRows = cfg.KnightsLootConfig || {};
+    var shopRows =
+      cfg.KnightsActivityType36ShopConfig &&
+      cfg.KnightsActivityType36ShopConfig[activity.id] || {};
+    var base = {};
+    try {
+      base = activity.getBaseConfig() || {};
+    } catch (e) {}
+    var diceId = Number(base.cost && base.cost.id) || 14800000;
+    function text(id) {
+      try { return String(window.OpenBoxUtil.ConvertLanguageToText(id)); }
+      catch (e) { return String(id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? text(item.name) : ("道具" + id);
+    }
+    var result = [];
+    var seen = {};
+    Object.keys(shopRows).forEach(function(key) {
+      var shopRow = shopRows[key] || {};
+      var id = Number(shopRow.shopId);
+      if (!id || seen[id]) return;
+      var goods = goodsRows[id];
+      var pack = packageRows[id] || {};
+      if (!goods || Number(goods.switch) === 0) return;
+      if (goods.costId && goods.costId.length) return;
+      var payId = Number(goods.payId) || id;
+      var pay = payRows[payId] || {};
+      if (Number(pay.cash) !== 648) return;
+      var bought = 0;
+      try {
+        bought = Math.max(
+          Number(g.OpenBoxModel.getBuyItemCount(id)) || 0,
+          Number(g.OpenBoxModel.getBuyItemCount(payId)) || 0
+        );
+      } catch (e) {}
+      try {
+        bought = Math.max(
+          bought,
+          Number(activity.buyRecords && activity.buyRecords[id]) || 0
+        );
+        if (typeof activity.getBuyCount === "function") {
+          bought = Math.max(bought, Number(activity.getBuyCount(id)) || 0);
+        }
+      } catch (e) {}
+      var limit = Number(shopRow.limit);
+      if (!Number.isFinite(limit)) limit = Number(goods.limit);
+      if (!Number.isFinite(limit) || limit < 0) limit = 99;
+      var remaining = Math.max(0, limit - bought);
+      if (remaining <= 0) return;
+      var rewards = [];
+      var itemIds = pack.item || [];
+      var itemCounts = pack.count || [];
+      for (var i = 0; i < itemIds.length && i < 4; i++) {
+        rewards.push(itemName(itemIds[i]) + "×" + (itemCounts[i] || 0));
+      }
+      var diceAmount = 0;
+      var lootIds = goods.lootId || [];
+      for (var li = 0; li < lootIds.length; li++) {
+        var loot = lootRows[lootIds[li]];
+        if (!loot) continue;
+        var lootItems = loot.randomItemId || [];
+        var lootCounts = loot.randomItemNum || [];
+        var probabilities = loot.randomItemProbability || [];
+        for (var ii = 0; ii < lootItems.length; ii++) {
+          if (
+            Number(lootItems[ii]) === diceId &&
+            Number(probabilities[ii]) === 1
+          ) {
+            diceAmount += Number(lootCounts[ii]) || 0;
+          }
+        }
+      }
+      if (!diceAmount) {
+        for (var pi = 0; pi < itemIds.length; pi++) {
+          if (Number(itemIds[pi]) === diceId) {
+            diceAmount += Number(itemCounts[pi]) || 0;
+          }
+        }
+      }
+      seen[id] = true;
+      result.push({
+        id: id,
+        shopId: id,
+        payId: payId,
+        cash: Number(pay.cash) || 0,
+        name: pay.nameCN || text(pack.itemDesc && pack.itemDesc[0]) ||
+          ("648档礼包 " + id),
+        rewards: rewards.join(" · "),
+        remaining: remaining,
+        limit: limit,
+        diceAmount: diceAmount
+      });
+    });
+    return result;
+  }
+
+  function openSecret648GiftPanel() {
+    if (!featureAllowed("secret648Gift")) return;
+    var existing = document.getElementById("yd_secret_648_panel");
+    if (existing) existing.remove();
+    var rows = collectSecret648GiftRows();
+    if (!rows.length) {
+      uiLog("没有找到可购买的648档秘境礼包", "warn");
+      st.textContent = "没有找到可购买的648档礼包";
+      return;
+    }
+    var useVoucher = !!(
+      window.VOUCHER_API &&
+      window.fetch &&
+      window.UserInfo &&
+      window.UserInfo.openId &&
+      window.UserInfo.ServerID &&
+      window.GameGlobalYDXZ.actorModel &&
+      window.GameGlobalYDXZ.actorModel.actorID &&
+      window.GameGlobalYDXZ.RechargeModel &&
+      typeof window.GameGlobalYDXZ.RechargeModel.applyVoucherPayResult ===
+        "function"
+    );
+    var receiptKey =
+      "yd_secret_648_receipt:" +
+      String(window.UserInfo && window.UserInfo.ServerID || "") + ":" +
+      String(
+        window.GameGlobalYDXZ.actorModel &&
+        window.GameGlobalYDXZ.actorModel.actorID || ""
+      );
+
+    var box = document.createElement("div");
+    box.id = "yd_secret_648_panel";
+    box.style.cssText =
+      "position:fixed;top:70px;right:16px;z-index:2147483600;width:390px;" +
+      "max-width:calc(100vw - 24px);max-height:80vh;overflow:auto;box-sizing:border-box;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(18,29,22,.99);color:#e6e0cf;font:13px sans-serif;" +
+      "box-shadow:0 10px 36px #000c";
+    box.innerHTML =
+      "<div id='yd_secret_648_drag' style='display:flex;justify-content:space-between;" +
+      "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>秘境648档礼包</b>" +
+        "<button id='yd_secret_648_close' type='button' style='padding:5px 10px;" +
+        "border:1px solid #9b5c50;border-radius:6px;background:#4a251c;color:#ffd2c4'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3bf;font-size:11px;margin-bottom:8px'>" +
+      "仅扫描当前秘境活动的 648 档礼包；支付方式：" +
+      (useVoucher ? "代金券直购，可连续自动购买" : "游戏支付窗口，每轮仍需平台确认") + "。</div>" +
+      "<div style='display:grid;gap:6px;margin-bottom:10px'>" +
+      rows.map(function(row) {
+        return (
+          "<label style='display:grid;grid-template-columns:18px 1fr 64px;gap:7px;" +
+          "align-items:center;padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "<input type='radio' name='yd_secret_648' data-pay-id='" + row.payId +
+          "' data-row-id='" + row.id + "'>" +
+          "<span><b style='color:#ffd2df'>" + row.name + "</b><br>" +
+          "<small style='color:#93a39a'>" +
+          (row.diceAmount ? "骰子×" + row.diceAmount + " · " : "") +
+          row.rewards + "</small></span>" +
+          "<span style='text-align:right;color:#ffbd7c'>" +
+          (useVoucher ? "648券" : "游戏支付") + "<br>剩余" +
+          row.remaining + "</span></label>"
+        );
+      }).join("") +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px'>" +
+        "<div style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "每轮数量<br><b style='color:#ffe6a8;font-size:16px'>99 份</b></div>" +
+        "<label style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
+          "购买次数<br><input id='yd_secret_648_times' type='number' min='1' max='99' value='10' " +
+          "style='width:76px;margin-top:3px;padding:4px;border:1px solid #617967;" +
+          "border-radius:5px;background:#0f1711;color:#fff'></label>" +
+      "</div>" +
+      "<div id='yd_secret_648_total' style='margin-bottom:8px;color:#ffbd7c'>" +
+        "预计消耗 648 × 99 × 10 = 641520 代金券</div>" +
+      "<button id='yd_secret_648_buy' type='button' style='display:block;width:100%;" +
+      "padding:10px;border:1px solid #8ecf9b;border-radius:8px;" +
+      "background:#28653e;color:#eaffed;font-size:15px;font-weight:bold'>" +
+      (useVoucher ? "自动购买 10 次 × 99 份" : "连续打开 10 次游戏支付") + "</button>" +
+      "<button id='yd_secret_648_clear_receipt' type='button' style='display:none;" +
+      "width:100%;margin-top:7px;padding:8px;border:1px solid #9b5c50;" +
+      "border-radius:7px;background:#3d2922;color:#ffd2c4'>已核对，清除待确认记录</button>";
+    document.body.appendChild(box);
+
+    var running = false;
+    var requestSent = false;
+    var buyButton = box.querySelector("#yd_secret_648_buy");
+    var timesInput = box.querySelector("#yd_secret_648_times");
+    var totalText = box.querySelector("#yd_secret_648_total");
+    var clearReceiptButton = box.querySelector("#yd_secret_648_clear_receipt");
+    function readTimes() {
+      return Math.max(1, Math.min(99, Math.floor(Number(timesInput.value) || 1)));
+    }
+    function idleButtonText() {
+      var times = readTimes();
+      return useVoucher
+        ? "自动购买 " + times + " 次 × 99 份"
+        : "连续打开 " + times + " 次游戏支付";
+    }
+    function updateTotal() {
+      var times = readTimes();
+      var unit = useVoucher ? "代金券" : "元游戏支付价格";
+      totalText.textContent =
+        "预计消耗 648 × 99 × " + times + " = " +
+        (648 * 99 * times).toLocaleString() + " " + unit;
+      if (!requestSent) buyButton.textContent = idleButtonText();
+    }
+    function readReceipt() {
+      try {
+        return JSON.parse(window.localStorage.getItem(receiptKey) || "null");
+      } catch (e) {
+        return null;
+      }
+    }
+    function clearReceipt() {
+      try { window.localStorage.removeItem(receiptKey); } catch (e) {}
+    }
+    function lockForReceipt() {
+      requestSent = true;
+      buyButton.disabled = true;
+      buyButton.style.opacity = ".6";
+      buyButton.textContent = "请核对，本次未重试";
+      clearReceiptButton.style.display = "block";
+    }
+    if (readReceipt()) lockForReceipt();
+    box.querySelector("#yd_secret_648_close").onclick = function() {
+      running = false;
+      if (box.parentNode) box.parentNode.removeChild(box);
+    };
+    clearReceiptButton.onclick = function() {
+      if (
+        typeof window.confirm !== "function" ||
+        !window.confirm("确认已经核对过上一笔648礼包的余额和到账情况？")
+      ) return;
+      clearReceipt();
+      requestSent = false;
+      clearReceiptButton.style.display = "none";
+      buyButton.disabled = false;
+      buyButton.style.opacity = "1";
+      buyButton.textContent = idleButtonText();
+    };
+    timesInput.addEventListener("input", updateTotal);
+    buyButton.onclick = async function() {
+      if (!featureAllowed("secret648Gift")) return;
+      if (running || requestSent) return;
+      var checked = box.querySelector("input[name='yd_secret_648']:checked");
+      if (!checked) {
+        uiLog("请先选择一个648档礼包", "warn");
+        return;
+      }
+      var row = rows.find(function(item) {
+        return Number(item.payId) === Number(checked.getAttribute("data-pay-id"));
+      });
+      if (!row) return;
+      var G = window.GameGlobalYDXZ;
+      var recharge = G && G.RechargeModel;
+      if (!useVoucher && (!recharge || typeof recharge.sendRecharge !== "function")) {
+        uiLog("支付接口未就绪，未发起购买", "error");
+        return;
+      }
+      var times = readTimes();
+      var quantityPerPurchase = 99;
+      running = true;
+      requestSent = true;
+      buyButton.disabled = true;
+      buyButton.style.opacity = ".6";
+      buyButton.textContent = "等待支付结果...";
+      if (useVoucher) {
+        var playerId = String(G.actorModel.actorID);
+        var serverId = window.UserInfo.ServerID;
+        var completedTimes = 0;
+        try {
+          window.localStorage.setItem(receiptKey, JSON.stringify({
+            playerId: playerId,
+            serverId: serverId,
+            payId: row.payId,
+            countPerPurchase: quantityPerPurchase,
+            totalTimes: times,
+            completedTimes: completedTimes,
+            cost: 648,
+            time: Date.now()
+          }));
+        } catch (e) {
+          running = false;
+          requestSent = false;
+          buyButton.disabled = false;
+          buyButton.style.opacity = "1";
+          buyButton.textContent = idleButtonText();
+          uiLog("无法保存购买核对记录，本次未购买", "error");
+          return;
+        }
+        clearReceiptButton.style.display = "block";
+        uiLog(
+          "开始自动购买秘境648礼包：" + row.name +
+          "，每次" + quantityPerPurchase + "份，共" + times + "次",
+          "info"
+        );
+        for (var turn = 1; turn <= times; turn++) {
+          buyButton.textContent =
+            "自动购买中 " + turn + "/" + times + "（每次99份）";
+          var controller = window.AbortController
+            ? new window.AbortController()
+            : null;
+          var timeoutId = null;
+          try {
+            var response = await Promise.race([
+              window.fetch(window.VOUCHER_API, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "pay",
+                  key: window.VOUCHER_KEY || "",
+                  username: window.UserInfo.openId,
+                  playerId: playerId,
+                  payId: row.payId,
+                  count: quantityPerPurchase,
+                  serverId: serverId
+                }),
+                signal: controller ? controller.signal : undefined
+              }),
+              new Promise(function(_, reject) {
+                timeoutId = setTimeout(function() {
+                  if (controller) controller.abort();
+                  reject(new Error("第" + turn + "次购买请求超时"));
+                }, 30000);
+              })
+            ]);
+            var reply = await response.json();
+            if (!reply || !reply.ok) {
+              var failure = reply && reply.data || {};
+              var need = Number(failure.need) || 0;
+              var balance = failure.balance;
+              var insufficient =
+                (need > 0 && balance !== null &&
+                  Number.isFinite(Number(balance)) &&
+                  Number(balance) < need) ||
+                /余额不足/.test(String(reply && reply.msg || ""));
+              if (completedTimes === 0 && insufficient) {
+                clearReceipt();
+                clearReceiptButton.style.display = "none";
+                requestSent = false;
+                buyButton.disabled = false;
+                buyButton.style.opacity = "1";
+                buyButton.textContent = idleButtonText();
+              } else {
+                lockForReceipt();
+              }
+              uiLog(
+                "秘境648礼包第" + turn + "/" + times + "次未完成：" +
+                String(reply && reply.msg || "接口未返回成功") +
+                "；已完成 " + completedTimes + " 次",
+                insufficient ? "warn" : "error"
+              );
+              running = false;
+              return;
+            }
+            var paid = reply.data || {};
+            if (
+              Number(paid.payId) !== Number(row.payId) ||
+              Number(paid.count) !== quantityPerPurchase ||
+              (
+                Number(paid.cost) !== 648 &&
+                Number(paid.cost) !== 648 * quantityPerPurchase
+              ) ||
+              String(paid.playerId) !== playerId
+            ) {
+              throw new Error("购买回执校验失败");
+            }
+            recharge.applyVoucherPayResult(
+              paid,
+              row.payId,
+              quantityPerPurchase
+            );
+            completedTimes++;
+            window.localStorage.setItem(receiptKey, JSON.stringify({
+              playerId: playerId,
+              serverId: serverId,
+              payId: row.payId,
+              countPerPurchase: quantityPerPurchase,
+              totalTimes: times,
+              completedTimes: completedTimes,
+              cost: 648,
+              time: Date.now()
+            }));
+            addUiMetric(
+              "giftBuy",
+              quantityPerPurchase,
+              "购买秘境648礼包：" + row.name +
+                "，第" + completedTimes + "/" + times + "次",
+              "success"
+            );
+          } catch (e) {
+            running = false;
+            lockForReceipt();
+            uiLog(
+              "秘境648礼包第" + turn + "/" + times + "次异常：" +
+              getErrorMessage(e) + "；已完成 " + completedTimes +
+              "次，已保留核对记录且不自动重试",
+              "error"
+            );
+            return;
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+          }
+          await new Promise(function(resolve) { setTimeout(resolve, 180); });
+        }
+        clearReceipt();
+        running = false;
+        if (box.parentNode) box.parentNode.removeChild(box);
+        uiLog(
+          "秘境648礼包自动购买完成：" + row.name +
+          "，共" + completedTimes + "次 ×99份",
+          "success"
+        );
+        return;
+      }
+      var model = G.OpenBoxModel;
+      for (var payTurn = 1; payTurn <= times; payTurn++) {
+        var before = 0;
+        try {
+          before = Number(model.getBuyItemCount(row.payId)) || 0;
+        } catch (e) {}
+        buyButton.textContent =
+          "游戏支付 " + payTurn + "/" + times + "（每次99份）";
+        uiLog(
+          "发起秘境648礼包游戏支付：" + row.name +
+          "，第" + payTurn + "/" + times + "次 ×99份",
+          "info"
+        );
+        recharge.sendRecharge(row.payId, quantityPerPurchase);
+        var end = Date.now() + 60000;
+        var current = before;
+        while (Date.now() < end && running) {
+          await new Promise(function(resolve) { setTimeout(resolve, 700); });
+          try {
+            current = Number(model.getBuyItemCount(row.payId)) || 0;
+          } catch (e) {}
+          if (current > before) break;
+        }
+        if (current <= before) {
+          addUiMetric(
+            "error",
+            1,
+            "秘境648礼包第" + payTurn + "次未检测到支付完成：" + row.name,
+            "error"
+          );
+          lockForReceipt();
+          running = false;
+          return;
+        }
+        addUiMetric(
+          "giftBuy",
+          Math.max(1, current - before),
+          "购买秘境648礼包：" + row.name +
+            "，第" + payTurn + "/" + times + "次",
+          "success"
+        );
+      }
+      clearReceipt();
+      running = false;
+      if (box.parentNode) box.parentNode.removeChild(box);
+    };
+
+    var drag = false, dragX = 0, dragY = 0;
+    var dragHandle = box.querySelector("#yd_secret_648_drag");
+    dragHandle.addEventListener("mousedown", function(event) {
+      var rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = event.clientX - rect.left;
+      dragY = event.clientY - rect.top;
+    });
+    dragHandle.addEventListener("touchstart", function(event) {
+      var point = event.touches[0], rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = point.clientX - rect.left;
+      dragY = point.clientY - rect.top;
+    }, { passive: true });
+    function move(event) {
+      if (!drag) return;
+      var point = event.touches ? event.touches[0] : event;
+      box.style.left = Math.max(
+        6,
+        Math.min(window.innerWidth - box.offsetWidth - 6, point.clientX - dragX)
+      ) + "px";
+      box.style.top = Math.max(
+        6,
+        Math.min(window.innerHeight - 60, point.clientY - dragY)
+      ) + "px";
+      box.style.right = "auto";
+      if (event.cancelable) event.preventDefault();
+    }
+    function end() {
+      drag = false;
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", end);
+      document.removeEventListener("touchmove", move);
+      document.removeEventListener("touchend", end);
+    }
+    dragHandle.addEventListener("mousedown", function() {
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", end);
+    });
+    dragHandle.addEventListener("touchstart", function() {
+      document.addEventListener("touchmove", move, { passive: false });
+      document.addEventListener("touchend", end);
+    }, { passive: true });
+  }
+
+  function findOpenSoulNode(skinNames) {
+    var stage = null;
+    try {
+      stage = window.egret && window.egret.MainContext &&
+        window.egret.MainContext.instance &&
+        window.egret.MainContext.instance.stage;
+    } catch (e) {}
+    if (!stage) return 0;
+
+    var found = null;
+    var wanted = {};
+    skinNames.forEach(function(name){ wanted[name] = true; });
+    function visit(node) {
+      if (!node || found) return;
+      try {
+        if (wanted[node.skinName]) {
+          found = node;
+          return;
+        }
+      } catch (e) {}
+      for (var i = 0; i < (node.numChildren || 0); i++) visit(node.getChildAt(i));
+    }
+    visit(stage);
+    return found;
+  }
+
+  function findOpenSoulUid(skinNames) {
+    var found = findOpenSoulNode(skinNames);
+    return found ? Number(found._uid || found.cardUid || 0) : 0;
+  }
+
+  function einherjarAttributeConfig(type) {
+    var g = window.GameGlobalYDXZ;
+    return g && g.Config && g.Config.KnightsAttributeConfig &&
+      g.Config.KnightsAttributeConfig[type] || null;
+  }
+
+  function einherjarAttrName(type) {
+    var attr = einherjarAttributeConfig(type);
+    if (!attr) return "属性" + type;
+    try {
+      return String(window.OpenBoxUtil.ConvertLanguageToText(attr.name));
+    } catch (e) {
+      return attr.name == null ? ("属性" + type) : String(attr.name);
+    }
+  }
+
+  function einherjarAttrValue(type, value) {
+    var attr = einherjarAttributeConfig(type);
+    return attr && Number(attr.type) === 2
+      ? (Number(value || 0) / 100).toFixed(2) + "%"
+      : String(Number(value || 0));
+  }
+
+  function einherjarAttrText(attr) {
+    if (!attr) return "";
+    return einherjarAttrName(attr.type) + " +" +
+      einherjarAttrValue(attr.type, attr.value);
+  }
+
+  function einherjarWaitFor(test, timeoutMs) {
+    var end = Date.now() + (timeoutMs || 5000);
+    return new Promise(function(resolve) {
+      function check() {
+        var value = false;
+        try { value = test(); } catch (e) {}
+        if (value || Date.now() >= end) {
+          resolve(!!value);
+          return;
+        }
+        setTimeout(check, 120);
+      }
+      check();
+    });
+  }
+
+  function einherjarPanelStyle() {
+    return "position:fixed;top:42px;right:12px;z-index:2147483600;width:400px;" +
+      "max-width:calc(100vw - 20px);max-height:90vh;overflow:auto;box-sizing:border-box;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(19,29,24,.99);color:#e8e1d0;font:13px/1.45 sans-serif;" +
+      "box-shadow:0 10px 36px #000c";
+  }
+
+  function openEinherjarRefinePanel() {
+    if (!featureAllowed("einherjarRefine")) return;
+    var G = window.GameGlobalYDXZ;
+    var model = G && G.EinherjarModel;
+    if (!model || !model.einherjarInfo) {
+      uiLog("战魂数据未加载，请先进入战魂页面", "warn");
+      st.textContent = "请先进入战魂页面";
+      return;
+    }
+    var old = document.getElementById("yd_einherjar_refine_panel");
+    if (old) old.remove();
+    var heroes = model.getHeroList ? model.getHeroList() : [];
+    if (!heroes.length) {
+      uiLog("没有读取到战魂", "warn");
+      st.textContent = "没有读取到战魂";
+      return;
+    }
+    var wearing = model.getWearingEinherjarInfo
+      ? model.getWearingEinherjarInfo()
+      : null;
+    var starSettingKey = "yd_einherjar_star_lock_v1";
+    var savedStarSetting = {};
+    try {
+      savedStarSetting = JSON.parse(
+        window.localStorage.getItem(starSettingKey) || "{}"
+      );
+    } catch (e) {}
+    var starThreshold = Number(savedStarSetting.starThreshold);
+    if (starThreshold !== 7 && starThreshold !== 8) starThreshold = 7;
+    var box = document.createElement("div");
+    box.id = "yd_einherjar_refine_panel";
+    box.style.cssText = einherjarPanelStyle();
+    box.style.height = "min(760px,92vh)";
+    box.style.display = "flex";
+    box.style.flexDirection = "column";
+    box.style.overflow = "hidden";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>战魂洗练</b>" +
+        "<button type='button' id='er_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
+        "从第1条补到10条；选择红星及以上会保留7、8星，选择彩星及以上只保留8星。" +
+      "</div>" +
+      "<div id='er_star_config' style='display:flex;gap:10px;align-items:center;margin:6px 0;padding:8px;" +
+      "border:1px solid #40584a;border-radius:7px;background:#18261c'>" +
+        "<span style='color:#cfc7b2'>锁定星级</span>" +
+        "<select id='er_star_threshold' style='flex:1;padding:6px;background:#111a13;" +
+        "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+          "<option value='7'" + (starThreshold === 7 ? " selected" : "") +
+          ">红星及以上（7、8星）</option>" +
+          "<option value='8'" + (starThreshold === 8 ? " selected" : "") +
+          ">彩星及以上（仅8星）</option>" +
+        "</select>" +
+      "</div>" +
+      "<div style='margin:7px 0'><span style='color:#cfc7b2'>选择战魂</span>" +
+        "<select id='er_hero' style='width:100%;margin-top:4px;padding:7px;background:#111a13;" +
+        "border:1px solid #587064;border-radius:7px;color:#f2ead4'>" +
+        heroes.map(function(hero) {
+          var cfg = G.Config.EinherjarConfig[hero.id] || {};
+          var name = String(
+            window.OpenBoxUtil.ConvertText ? window.OpenBoxUtil.ConvertText(cfg.name) :
+            (window.OpenBoxUtil.ConvertLanguageToText(cfg.name) || hero.id)
+          );
+          return "<option value='" + hero.uid + "'>" + name +
+            " · 品质" + hero.quality + " · " +
+            (hero.attrLocal || []).length + "/" + hero.refineMaxLevel +
+            (wearing && wearing.uid === hero.uid ? " · 已穿戴" : "") +
+            "</option>";
+        }).join("") +
+      "</select></div>" +
+      "<div id='er_attrs' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
+      "border-radius:8px;background:#131d16;min-height:42px'></div>" +
+      "<div id='er_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='er_start' type='button' style='flex:1;padding:9px;border:1px solid #8ecf9b;" +
+        "border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>开始洗练</button>" +
+        "<button id='er_stop' type='button' style='flex:1;padding:9px;border:1px solid #c87555;" +
+        "border-radius:8px;background:#4a251c;color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var heroSelect = box.querySelector("#er_hero");
+    var starThresholdSelect = box.querySelector("#er_star_threshold");
+    var attrBox = box.querySelector("#er_attrs");
+    var status = box.querySelector("#er_st");
+    attrBox.style.flex = "1";
+    attrBox.style.minHeight = "0";
+    attrBox.style.overflowY = "auto";
+    var running = false;
+    var runToken = 0;
+    function saveStarSetting() {
+      starThreshold = Number(starThresholdSelect.value) === 8 ? 8 : 7;
+      try {
+        window.localStorage.setItem(starSettingKey, JSON.stringify({
+          starThreshold: starThreshold
+        }));
+      } catch (e) {}
+      renderHero();
+    }
+    function isAllowedStar(attr) {
+      var star = Number(attr && attr.starLv);
+      return star >= starThreshold;
+    }
+    function starLabel(star) {
+      star = Number(star);
+      return star === 7 ? "红星" : (star === 8 ? "彩星" : star + "星");
+    }
+    if (wearing) heroSelect.value = String(wearing.uid);
+
+    function currentHero() {
+      return model.getHero ? model.getHero(Number(heroSelect.value)) : null;
+    }
+    function renderHero() {
+      var hero = currentHero();
+      if (!hero) {
+        attrBox.textContent = "没有选择战魂";
+        return;
+      }
+      var rows = (hero.attrLocal || []).slice().sort(function(a, b) {
+        return Number(a.serverAttrIndex) - Number(b.serverAttrIndex);
+      });
+      attrBox.innerHTML = rows.length
+        ? rows.map(function(attr, index) {
+            var star = Number(attr.starLv);
+            var color = star === 8 ? "#ff8fb7" :
+              (star === 7 ? "#ff6f61" : "#9aa5a0");
+            return "<div style='display:flex;gap:7px;padding:4px 2px;border-bottom:" +
+              "1px solid #26352b;white-space:nowrap;min-width:0'><span style='width:32px;" +
+              "color:#8fa99a'>" +
+              (attr.serverAttrIndex != null ? attr.serverAttrIndex : index) +
+              "</span><span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis'>" + einherjarAttrText(
+                attr.mainAttrList && attr.mainAttrList[0]
+              ) + "</span><span style='color:" + color + "'>" +
+              starLabel(attr.starLv) + (attr.isLock ? " · 锁" : "") + "</span></div>";
+          }).join("")
+        : "<span style='color:#8fa99a'>暂无属性，将从第1条开始洗练</span>";
+    }
+    function itemCount(id) {
+      try {
+        return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function hasCost(cost) {
+      return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 &&
+        itemCount(cost.id) >= Number(cost.count);
+    }
+    function refineCost(hero) {
+      try {
+        return G.Config.EinherjarRefineConfig[(hero.attrLocal || []).length]
+          [hero.quality].refineCost[0];
+      } catch (e) {
+        return null;
+      }
+    }
+    function rollbackCostMap(hero, attrs) {
+      var map = {};
+      attrs.forEach(function(attr) {
+        var config = G.Config.EinherjarRefineStarConfig[attr.starLv] &&
+          G.Config.EinherjarRefineStarConfig[attr.starLv][hero.quality];
+        var normalCost = config && config.rollBackCost && config.rollBackCost[0];
+        map[attr.serverAttrIndex] = hasCost(normalCost) ? 0 : 1;
+      });
+      return map;
+    }
+
+    async function run() {
+      if (!featureAllowed("einherjarRefine")) return;
+      if (running) return;
+      var hero = currentHero();
+      if (!hero) return;
+      running = true;
+      var token = ++runToken;
+      var uid = Number(hero.uid);
+      var rounds = 0;
+      status.textContent = "开始洗练，只保留彩星结果";
+      while (running && token === runToken) {
+        hero = model.getHero(uid);
+        if (!hero) {
+          status.textContent = "战魂数据已丢失，停止";
+          break;
+        }
+        var attrs = hero.attrLocal || [];
+        var maxLevel = Number(hero.refineMaxLevel) || 10;
+        renderHero();
+        if (attrs.length >= maxLevel) {
+          var low = attrs.filter(function(attr) {
+            return !isAllowedStar(attr);
+          });
+          if (!low.length) {
+            status.textContent = "完成：战魂已达到 " + attrs.length +
+              " 条目标星（红星 " + attrs.filter(function(attr) {
+                return Number(attr.starLv) === 7;
+              }).length + "，彩星 " + attrs.filter(function(attr) {
+                return Number(attr.starLv) === 8;
+              }).length + "）";
+            uiLog("战魂洗练完成：" + einherjarAttrName(
+              attrs[0] && attrs[0].mainAttrList && attrs[0].mainAttrList[0].type
+            ) + "，共" + attrs.length + "条目标星", "success");
+            break;
+          }
+          var lockedLow = low.filter(function(attr) { return attr.isLock; });
+          for (var li = 0; li < lockedLow.length && running; li++) {
+            model.clickChangeRefiningLock(uid, lockedLow[li].serverAttrIndex);
+            await einherjarWaitFor(function() {
+              var row = (model.getHero(uid).attrLocal || []).filter(function(attr) {
+                return Number(attr.serverAttrIndex) === Number(lockedLow[li].serverAttrIndex);
+              })[0];
+              return row && !row.isLock;
+            }, 3000);
+          }
+          if (!running || token !== runToken) break;
+          hero = model.getHero(uid);
+          low = (hero.attrLocal || []).filter(function(attr) {
+            return !isAllowedStar(attr) && !attr.isLock;
+          });
+          if (!low.length) {
+            status.textContent = "存在无法解锁的非彩星属性，请手动处理";
+            break;
+          }
+          var costMap = rollbackCostMap(hero, low);
+          var beforeBack = hero.attrLocal.length;
+          status.textContent = "返洗 " + low.length + " 条非目标星结果";
+          model.requestBackRefining(uid, costMap);
+          var removed = await einherjarWaitFor(function() {
+            var next = model.getHero(uid);
+            return next && next.attrLocal.length < beforeBack;
+          }, 8000);
+          if (!removed) {
+            status.textContent = "返洗未完成，已停止，请检查材料或网络";
+            break;
+          }
+          continue;
+        }
+        var cost = refineCost(hero);
+        if (!hasCost(cost)) {
+          status.textContent = "洗练材料不足，已停止";
+          uiLog("战魂洗练材料不足，已停止", "error");
+          break;
+        }
+        var beforeCount = hero.attrLocal.length;
+        status.textContent = "正在洗第 " + (beforeCount + 1) + "/" + maxLevel + " 条";
+        model.requestRefining(uid);
+        var added = await einherjarWaitFor(function() {
+          var next = model.getHero(uid);
+          return next && next.attrLocal.length > beforeCount;
+        }, 8000);
+        if (!added) {
+          status.textContent = "新增属性未返回，已停止";
+          break;
+        }
+        var addedAttr = model.getHero(uid).attrLocal[beforeCount];
+        rounds++;
+        if (addedAttr && isAllowedStar(addedAttr) && !addedAttr.isLock) {
+          model.clickChangeRefiningLock(uid, addedAttr.serverAttrIndex);
+          await einherjarWaitFor(function() {
+            var row = (model.getHero(uid).attrLocal || []).filter(function(attr) {
+              return Number(attr.serverAttrIndex) === Number(addedAttr.serverAttrIndex);
+            })[0];
+            return row && row.isLock;
+          }, 3000);
+        }
+        addUiMetric("einherjarRefine", 1,
+          rounds % 10 === 0 ? "战魂洗练累计 " + rounds + " 次" : "", "info");
+        status.textContent = "已完成 " + rounds + " 次，当前 " +
+          model.getHero(uid).attrLocal.length + "/" + maxLevel +
+          " 条，保留 " + model.getHero(uid).attrLocal.filter(function(attr) {
+            return isAllowedStar(attr);
+          }).length + " 条目标星";
+        renderHero();
+        await new Promise(function(resolve) { setTimeout(resolve, 160); });
+      }
+      running = false;
+      renderHero();
+    }
+    starThresholdSelect.addEventListener("change", saveStarSetting);
+    heroSelect.addEventListener("change", renderHero);
+    box.querySelector("#er_start").onclick = function() { run(); };
+    box.querySelector("#er_stop").onclick = function() {
+      runToken++;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#er_close").onclick = function() {
+      runToken++;
+      running = false;
+      box.remove();
+    };
+    renderHero();
+  }
+
+  function openEinherjarColorRefinePanel() {
+    if (!featureAllowed("einherjarColorRefine")) return;
+    var G = window.GameGlobalYDXZ;
+    var model = G && G.EinherjarModel;
+    if (!model || !model.einherjarInfo) {
+      uiLog("战魂数据未加载，请先进入战魂页面", "warn");
+      st.textContent = "请先进入战魂页面";
+      return;
+    }
+    var old = document.getElementById("yd_einherjar_color_panel");
+    if (old) old.remove();
+    var heroes = model.getHeroList ? model.getHeroList() : [];
+    var eligibleHeroes = heroes.filter(function(hero) {
+      return (hero.attrLocal || []).some(function(attr) {
+        return Number(attr.starLv) === 8 &&
+          !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+      });
+    });
+    if (!eligibleHeroes.length) {
+      uiLog("没有可进行彩星洗练的战魂", "warn");
+      st.textContent = "没有可进行彩星洗练的战魂";
+      return;
+    }
+    var settingKey = "yd_einherjar_color_refine_v1";
+    var saved = {};
+    try { saved = JSON.parse(window.localStorage.getItem(settingKey) || "{}"); } catch (e) {}
+    function buildAttributePool(group) {
+      var pool = G.Config.EinherjarRefineValueConfig &&
+        G.Config.EinherjarRefineValueConfig[group] || {};
+      var result = Object.keys(pool).map(function(type) {
+        var cfg = G.Config.KnightsAttributeConfig &&
+          G.Config.KnightsAttributeConfig[type];
+        return cfg && cfg.name
+          ? { type: Number(type), name: einherjarAttrName(Number(type)), cfg: cfg }
+          : null;
+      }).filter(Boolean);
+      result.sort(function(a, b) {
+        return Number(a.cfg.showOrder || 0) - Number(b.cfg.showOrder || 0) ||
+          a.type - b.type;
+      });
+      return result;
+    }
+    var mainAttrs = buildAttributePool(1);
+    var subAttrs = buildAttributePool(2);
+    if (!mainAttrs.length) {
+      mainAttrs = buildAttributePool(2);
+    }
+    if (!subAttrs.length) {
+      subAttrs = mainAttrs.slice();
+    }
+    var attrs = subAttrs.slice();
+    attrs.sort(function(a, b) {
+      return Number(a.cfg.showGroup || 99) - Number(b.cfg.showGroup || 99) ||
+        Number(a.cfg.showOrder || 0) - Number(b.cfg.showOrder || 0) ||
+        a.type - b.type;
+    });
+    function hasType(list, type) {
+      return list.some(function(attr) { return attr.type === Number(type); });
+    }
+    var initialHero = eligibleHeroes.find(function(hero) {
+      return Number(hero.uid) === Number(saved.heroUid);
+    }) || eligibleHeroes[0];
+    var initialAttrs = (initialHero.attrLocal || []).filter(function(attr) {
+      return Number(attr.starLv) === 8 &&
+        !!model.getRefineResetState(initialHero.uid, attr.serverAttrIndex);
+    });
+    var initialAttr = initialAttrs[0];
+    var initialMain = initialAttr &&
+      initialAttr.mainAttrList && initialAttr.mainAttrList[0];
+    var initialSubs = initialAttr && initialAttr.subAttrList || [];
+    var defaultMainType = hasType(mainAttrs, saved.mainType)
+      ? Number(saved.mainType)
+      : (initialMain && hasType(mainAttrs, initialMain.type)
+        ? Number(initialMain.type)
+        : mainAttrs[0] && mainAttrs[0].type);
+    var defaultSubTypes = [0, 1, 2].map(function(index) {
+      var savedType = saved.subTypes && saved.subTypes[index];
+      if (hasType(subAttrs, savedType)) return Number(savedType);
+      var row = initialSubs[index];
+      if (row && hasType(subAttrs, row.type)) return Number(row.type);
+      return subAttrs[index] && subAttrs[index].type;
+    });
+    function options(list, selected) {
+      return list.map(function(attr) {
+        var unit = Number(attr.cfg.type) === 2 ? "百分比" : "固定值";
+        return "<option value='" + attr.type + "'" +
+          (Number(selected) === attr.type ? " selected" : "") + ">" +
+          attr.name + "（" + unit + "）</option>";
+      }).join("");
+    }
+    var box = document.createElement("div");
+    box.id = "yd_einherjar_color_panel";
+    box.style.cssText = einherjarPanelStyle();
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>彩星洗练</b>" +
+        "<button type='button' id='ec_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
+        "反复重洗一条彩星属性；主词条类型和数值达标，且总匹配词条数达到要求时保留。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:90px 1fr;gap:7px;align-items:center'>" +
+        "<span>战魂</span><select id='ec_hero' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        eligibleHeroes.map(function(hero) {
+          var cfg = G.Config.EinherjarConfig[hero.id] || {};
+          var name;
+          try { name = window.OpenBoxUtil.ConvertLanguageToText(cfg.name); }
+          catch (e) { name = hero.id; }
+          return "<option value='" + hero.uid + "'>" + name + " · " + hero.quality + "品质</option>";
+        }).join("") +
+        "</select>" +
+        "<span>彩星属性</span><select id='ec_attr' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'></select>" +
+        "<span>主词条</span><select id='ec_main' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(mainAttrs, defaultMainType) + "</select>" +
+        "<span>副词条 1</span><select id='ec_sub1' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(subAttrs, defaultSubTypes[0]) + "</select>" +
+        "<span>副词条 2</span><select id='ec_sub2' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(subAttrs, defaultSubTypes[1]) + "</select>" +
+        "<span>副词条 3</span><select id='ec_sub3' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        options(subAttrs, defaultSubTypes[2]) + "</select>" +
+        "<span>满足词条数</span><select id='ec_keepcount' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        [1,2,3,4].map(function(n) {
+          return "<option value='" + n + "'" + (Number(saved.keepCount) === n ? " selected" : "") + ">" + n + " 条</option>";
+        }).join("") + "</select>" +
+        "<span>主词最低值</span><select id='ec_minmain' style='padding:6px;background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        [9.5,9.6,9.7,9.8,9.9,9.99].map(function(n) {
+          return "<option value='" + n + "'" + (Number(saved.minMain) === n ? " selected" : "") + ">" +
+            n.toFixed(n === 9.99 ? 2 : 1) + "%（" +
+            "大于等于）</option>";
+        }).join("") + "</select>" +
+      "</div>" +
+      "<div id='ec_current' style='margin:9px 0;padding:8px;border:1px solid #354231;border-radius:8px;background:#131d16'></div>" +
+      "<div id='ec_st' style='margin:8px 0;padding:7px;border:1px solid #354231;border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='ec_start' type='button' style='flex:1;padding:9px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>开始彩星洗练</button>" +
+        "<button id='ec_stop' type='button' style='flex:1;padding:9px;border:1px solid #c87555;border-radius:8px;background:#4a251c;color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var heroSelect = box.querySelector("#ec_hero");
+    var attrSelect = box.querySelector("#ec_attr");
+    var mainSelect = box.querySelector("#ec_main");
+    var subSelects = [
+      box.querySelector("#ec_sub1"),
+      box.querySelector("#ec_sub2"),
+      box.querySelector("#ec_sub3")
+    ];
+    var keepCountSelect = box.querySelector("#ec_keepcount");
+    var minMainSelect = box.querySelector("#ec_minmain");
+    var currentBox = box.querySelector("#ec_current");
+    var status = box.querySelector("#ec_st");
+    var running = false;
+    var token = 0;
+    function itemCount(id) {
+      try {
+        return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function hasCost(cost) {
+      return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 &&
+        itemCount(cost.id) >= Number(cost.count);
+    }
+    function selectedHero() {
+      return model.getHero(Number(heroSelect.value));
+    }
+    function eligibleAttrs() {
+      var hero = selectedHero();
+      if (!hero) return [];
+      return (hero.attrLocal || []).filter(function(attr) {
+        return Number(attr.starLv) === 8 &&
+          !!model.getRefineResetState(hero.uid, attr.serverAttrIndex);
+      });
+    }
+    function refreshAttrs() {
+      var rows = eligibleAttrs();
+      attrSelect.innerHTML = rows.map(function(attr) {
+        return "<option value='" + attr.serverAttrIndex + "'>" +
+          (attr.serverAttrIndex + 1) + " · " +
+          einherjarAttrText(attr.mainAttrList && attr.mainAttrList[0]) +
+          " · " + (Number(attr.starLv) === 8 ? "彩星" : attr.starLv + "星") +
+          "</option>";
+      }).join("");
+      refreshCurrent();
+    }
+    function selectedAttrState() {
+      var hero = selectedHero();
+      var index = Number(attrSelect.value);
+      return hero ? model.getRefineResetState(hero.uid, index) : null;
+    }
+    function conditionFromUi() {
+      var mainType = Number(mainSelect.value);
+      var subTypes = subSelects.map(function(select) { return Number(select.value); });
+      var keepCount = Number(keepCountSelect.value);
+      var minMain = Number(minMainSelect.value);
+      return {
+        mainType: mainType,
+        subTypes: subTypes,
+        desired: [mainType].concat(subTypes),
+        keepCount: keepCount,
+        minMain: minMain,
+        minMainRaw: Math.round(minMain * 100)
+      };
+    }
+    function evaluate(attr, condition) {
+      var main = attr && attr.mainAttrList && attr.mainAttrList[0];
+      var all = attr ? [main].concat(attr.subAttrList || []) : [];
+      var desired = {};
+      condition.desired.forEach(function(type) { if (type) desired[type] = true; });
+      var matchCount = all.filter(function(row) {
+        return row && desired[Number(row.type)];
+      }).length;
+      var mainOk = !!main &&
+        Number(main.type) === condition.mainType &&
+        Number(main.value) >= condition.minMainRaw;
+      return {
+        main: main,
+        matchCount: matchCount,
+        mainOk: mainOk,
+        kept: mainOk && matchCount >= condition.keepCount
+      };
+    }
+    function refreshCurrent() {
+      var state = selectedAttrState();
+      if (!state) {
+        currentBox.textContent = "当前没有可重洗的彩星属性";
+        return;
+      }
+      var result = evaluate(state.attr, conditionFromUi());
+      currentBox.innerHTML =
+        "<div><b style='color:#ffd9e6'>" + einherjarAttrText(result.main) +
+        "</b> · " + (Number(state.attr.starLv) === 8 ? "彩星" : state.attr.starLv + "星") + "</div>" +
+        "<div style='color:#9fb3a7;margin-top:4px'>" +
+        (state.attr.subAttrList || []).map(einherjarAttrText).join(" · ") +
+        "</div><div style='margin-top:5px;color:" +
+        (result.kept ? "#76e59c" : "#ffbd7c") + "'>匹配 " +
+        result.matchCount + "/" + (conditionFromUi().keepCount) +
+        "，主词条" + (result.mainOk ? "达标" : "未达标") + "</div>";
+    }
+    async function start() {
+      if (!featureAllowed("einherjarColorRefine")) return;
+      if (running) return;
+      var hero = selectedHero();
+      var index = Number(attrSelect.value);
+      var condition = conditionFromUi();
+      var selectedState = hero &&
+        model.getRefineResetState(hero.uid, index);
+      if (!hero || !selectedState || Number(selectedState.attr.starLv) !== 8) {
+        status.textContent = "请选择可洗练的彩星属性";
+        return;
+      }
+      running = true;
+      var runToken = ++token;
+      var rounds = 0;
+      try {
+        window.localStorage.setItem(settingKey, JSON.stringify({
+          heroUid: Number(hero.uid),
+          mainType: condition.mainType,
+          subTypes: condition.subTypes,
+          keepCount: condition.keepCount,
+          minMain: condition.minMain
+        }));
+      } catch (e) {}
+      uiLog("彩星洗练开始：" + condition.mainType + "，目标" +
+        condition.keepCount + "条，最低" + condition.minMain.toFixed(1) + "%", "info");
+      while (running && runToken === token) {
+        var state = model.getRefineResetState(hero.uid, index);
+        if (!state) {
+          status.textContent = "属性已不可洗练，停止";
+          break;
+        }
+        if (!hasCost(state.cost)) {
+          status.textContent = "洗练材料不足，已停止";
+          uiLog("彩星洗练材料不足，已停止", "error");
+          break;
+        }
+        var expected = model.refineResetFingerprint(state.attr);
+        status.textContent = "正在彩星洗练第 " + (rounds + 1) + " 次";
+        var response = await Promise.race([
+          new Promise(function(resolve) {
+            model.requestRefiningReset(hero.uid, index, expected, resolve);
+          }),
+          new Promise(function(resolve) {
+            setTimeout(function() { resolve({ result: 1, reason: "洗练请求超时" }); }, 15000);
+          })
+        ]);
+        if (response && response.result !== undefined && Number(response.result) !== 0) {
+          status.textContent = "彩星洗练失败：" + (response.reason || response.message || "请求失败");
+          break;
+        }
+        var nextState = model.getRefineResetState(hero.uid, index);
+        if (!nextState || !nextState.attr) {
+          status.textContent = "洗练结果读取失败，停止";
+          break;
+        }
+        rounds++;
+        var result = evaluate(nextState.attr, condition);
+        status.textContent = "第 " + rounds + " 次：匹配 " + result.matchCount +
+          " 条，主词条 " + einherjarAttrValue(result.main && result.main.type, result.main && result.main.value) +
+          (result.kept ? "，已保留" : "，继续洗练");
+        refreshCurrent();
+        addUiMetric("einherjarRefine", 1,
+          rounds % 10 === 0 ? "彩星洗练累计 " + rounds + " 次" : "", "info");
+        if (result.kept) {
+          uiLog("彩星洗练完成：第" + rounds + "次命中，匹配" +
+            result.matchCount + "条", "success");
+          break;
+        }
+        if (rounds >= 100000) {
+          status.textContent = "达到10万次上限，停止";
+          break;
+        }
+        await new Promise(function(resolve) { setTimeout(resolve, 160); });
+      }
+      running = false;
+      refreshCurrent();
+    }
+    heroSelect.addEventListener("change", refreshAttrs);
+    attrSelect.addEventListener("change", refreshCurrent);
+    [mainSelect, keepCountSelect, minMainSelect].concat(subSelects).forEach(function(select) {
+      select.addEventListener("change", refreshCurrent);
+    });
+    box.querySelector("#ec_start").onclick = start;
+    box.querySelector("#ec_stop").onclick = function() {
+      token++;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#ec_close").onclick = function() {
+      token++;
+      running = false;
+      box.remove();
+    };
+    if (saved.heroUid) heroSelect.value = String(saved.heroUid);
+    refreshAttrs();
+  }
+
+  function openArtifactComposePanel() {
+    if (!featureAllowed("artifactCompose")) return;
+    var G = window.GameGlobalYDXZ;
+    var model = G && G.ArtifactModel;
+    if (!model || typeof model.getAllArtifact !== "function") {
+      uiLog("神器数据未加载，请先进入神器页面", "warn");
+      st.textContent = "请先进入神器页面";
+      return;
+    }
+    var old = document.getElementById("yd_artifact_compose_panel");
+    if (old) old.remove();
+    var settingKey = "yd_artifact_compose_settings_v1";
+    var saved = {};
+    try {
+      saved = JSON.parse(window.localStorage.getItem(settingKey) || "{}");
+    } catch (e) {}
+    var QUALITY = {
+      6: "传说",
+      7: "完美",
+      8: "超凡"
+    };
+    function artifactList(quality) {
+      return (model.getAllArtifact(false) || []).filter(function(artifact) {
+        var config = G.Config.KnightsArtifactConfig &&
+          G.Config.KnightsArtifactConfig[artifact.id];
+        return artifact && !artifact.lock && config &&
+          Number(config.quality) === Number(quality);
+      });
+    }
+    function attrValue(attr) {
+      return attr ? Number(attr.value) || 0 : 0;
+    }
+    function targetScore(artifact, attrType) {
+      var rows = (artifact.attrs || []).filter(function(attr) {
+        return Number(attr.type) === Number(attrType);
+      });
+      return {
+        count: rows.length,
+        value: rows.reduce(function(sum, attr) {
+          return sum + attrValue(attr);
+        }, 0)
+      };
+    }
+    function superOptionText(artifact, attrType) {
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      return artifactName(artifact) + " · Lv." + (config.lv || 1) +
+        " · " + einherjarAttrName(attrType) + "总和" + score.value +
+        "（" + score.count + "条） · #" + artifact.uid;
+    }
+    function scoreCompare(a, b, attrType) {
+      var sa = targetScore(a, attrType);
+      var sb = targetScore(b, attrType);
+      return sb.value - sa.value || sa.count - sb.count ||
+        Number(a.uid) - Number(b.uid);
+    }
+    function scoreCompareForRight(a, b, attrType) {
+      var sa = targetScore(a, attrType);
+      var sb = targetScore(b, attrType);
+      return sa.value - sb.value || sa.count - sb.count ||
+        Number(a.uid) - Number(b.uid);
+    }
+    function artifactQuality(artifact) {
+      var config = artifact && G.Config.KnightsArtifactConfig &&
+        G.Config.KnightsArtifactConfig[artifact.id];
+      return Number(config && config.quality) || 0;
+    }
+    function composeResultCompare(a, b, attrType) {
+      var sa = targetScore(a, attrType);
+      var sb = targetScore(b, attrType);
+      return sb.value - sa.value ||
+        artifactQuality(b) - artifactQuality(a) ||
+        sa.count - sb.count ||
+        Number(a.uid) - Number(b.uid);
+    }
+    function artifactSkillKey(artifact) {
+      return (artifact.skills || []).map(function(skill) {
+        return {
+          id: Number(skill && skill.id) || 0,
+          value: Number(skill && skill.value) || 0,
+          lv: Number(skill && (skill.lv || skill.level)) || 0
+        };
+      }).sort(function(a, b) {
+        return a.id - b.id || a.value - b.value || a.lv - b.lv;
+      }).map(function(skill) {
+        return skill.id + ":" + skill.value + ":" + skill.lv;
+      }).join(",");
+    }
+    function findCurrentArtifact(artifact, excludeUid) {
+      if (!artifact) return null;
+      var rows = model.getAllArtifact(false) || [];
+      return rows.find(function(row) {
+        return Number(row.uid) === Number(artifact.uid) &&
+          Number(row.uid) !== Number(excludeUid || 0);
+      }) || null;
+    }
+    function findChosenArtifact(expected, beforeUids, attrType) {
+      var rows = model.getAllArtifact(false) || [];
+      var exact = rows.find(function(row) {
+        return Number(row.uid) === Number(expected.uid);
+      });
+      if (exact) return exact;
+      var added = rows.filter(function(row) {
+        return !beforeUids[Number(row.uid)];
+      });
+      var pool = added.filter(function(row) {
+        return Number(row.id) === Number(expected.id);
+      });
+      if (!pool.length && added.length === 1) pool = added;
+      if (!pool.length) return null;
+      pool.sort(function(a, b) {
+        return composeResultCompare(a, b, attrType);
+      });
+      return pool[0];
+    }
+    function findReplacementMain(reference, attrType, excludeUid) {
+      var quality = artifactQuality(reference);
+      var pool = artifactList(quality).filter(function(artifact) {
+        return Number(artifact.uid) !== Number(excludeUid || 0);
+      });
+      if (!pool.length) return null;
+      var sameId = pool.filter(function(artifact) {
+        return Number(artifact.id) === Number(reference.id);
+      });
+      (sameId.length ? sameId : pool).sort(function(a, b) {
+        return scoreCompare(a, b, attrType);
+      });
+      return (sameId.length ? sameId : pool)[0];
+    }
+    function findReplacementSub(reference, attrType, mainUid) {
+      return artifactList(artifactQuality(reference)).filter(function(artifact) {
+        return Number(artifact.uid) !== Number(mainUid);
+      }).sort(function(a, b) {
+        return scoreCompareForRight(a, b, attrType);
+      })[0] || null;
+    }
+    function attrLabel(attr) {
+      return einherjarAttrName(attr.type) + " +" +
+        einherjarAttrValue(attr.type, attr.value);
+    }
+    function textOf(id) {
+      try {
+        return String(window.OpenBoxUtil.ConvertLanguageToText(id));
+      } catch (e) {
+        return String(id == null ? "" : id);
+      }
+    }
+    function artifactName(artifact) {
+      var item = G.Config.KnightsItemConfig &&
+        G.Config.KnightsItemConfig[artifact.id];
+      return item && item.name ? textOf(item.name) : ("神器 #" + artifact.uid);
+    }
+    function artifactSkillNames(artifact) {
+      return artifactSkillRows(artifact).map(function(skill) {
+        return skill.name + "（数值" + skill.value + "）";
+      });
+    }
+    function artifactSkillRows(artifact) {
+      return (artifact.skills || []).map(function(skill) {
+        var config = G.Config.KnightsArtifactSkill &&
+          G.Config.KnightsArtifactSkill[skill.id];
+        var name = config && config.name ? textOf(config.name) : ("词条" + skill.id);
+        return {
+          name: name,
+          value: Number(skill.value) || 0
+        };
+      });
+    }
+    function artifactSkillHtml(artifact) {
+      var rows = artifactSkillRows(artifact);
+      if (!rows.length) {
+        return "<div style='min-height:20px;color:#7f8b91'>无词条</div>";
+      }
+      return rows.map(function(skill, index) {
+        return "<div class='ac-skill-row' style='display:grid;grid-template-columns:minmax(0,1fr) auto;" +
+          "gap:5px;align-items:start;min-height:20px;padding:2px 0;color:#e3c4df;" +
+          "white-space:normal;overflow-wrap:anywhere'>" +
+          "<span class='ac-skill-name' style='min-width:0'>" + (index + 1) + ". " +
+          skill.name + "</span>" +
+          "<b class='ac-skill-value' style='color:#ffcfde;white-space:nowrap'>" +
+          skill.value + "</b></div>";
+      }).join("");
+    }
+    function artifactBaseAttrs(artifact) {
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      return (config.type || []).map(function(type, index) {
+        return {
+          type: type,
+          value: (config.value || [])[index] || 0
+        };
+      });
+    }
+    function artifactAttributeLinesHtml(attributes, primaryType) {
+      if (!attributes || !attributes.length) {
+        return "<div class='ac-attribute-line' style='color:#7f8b91'>无</div>";
+      }
+      return attributes.map(function(attr) {
+        var primary = primaryType != null &&
+          Number(attr.type) === Number(primaryType);
+        return "<div class='ac-attribute-line" + (primary ? " ac-primary" : "") +
+          "' style='padding:2px 0;color:" +
+          (primary ? "#ff6b6b" : "#aebac5") + ";white-space:normal;" +
+          "overflow-wrap:anywhere'>" + attrLabel(attr) + "</div>";
+      }).join("");
+    }
+    function artifactCardHtml(artifact, label) {
+      if (!artifact) return "";
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var quality = Number(config.quality) || 0;
+      var type = currentType();
+      var score = targetScore(artifact, type);
+      return "<div style='min-width:0;flex:1 1 160px;padding:7px;border:2px solid #8b7448;" +
+        "border-radius:8px;background:linear-gradient(180deg,#2d3442,#171c25);" +
+        "box-shadow:inset 0 1px 0 #ffffff1a;box-sizing:border-box;overflow:visible'>" +
+        "<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'>" +
+          "<b style='color:#ffd77d'>" + label + "</b>" +
+          "<span style='color:#c9bda0;font-size:10px'>#" + artifact.uid + "</span>" +
+        "</div>" +
+        "<div style='margin-top:4px;color:#f3ead7;font-weight:bold'>" +
+          artifactName(artifact) + "</div>" +
+        "<div style='color:#8fc6ff;font-size:10px'><b class='ac-quality-label'>" +
+          "品阶：" + QUALITY[quality] + "（" + quality + "）</b> · Lv." +
+          (config.lv || 1) + "</div>" +
+        "<div style='margin:5px 0;padding:4px 6px;border:1px solid #87653f;" +
+        "border-radius:5px;background:#5a351f;color:#ff6b6b;white-space:normal;" +
+        "overflow-wrap:anywhere'>" +
+          "<b class='ac-primary'>" + einherjarAttrName(type) + "总和：" +
+          score.value + "（" + score.count + "条）</b></div>" +
+        "<div style='font-size:10px;line-height:1.45'>" +
+          "<div style='color:#8fc6ff;font-weight:bold;margin-top:3px'>基础属性</div>" +
+          artifactAttributeLinesHtml(artifactBaseAttrs(artifact), null) +
+          "<div style='color:#8fc6ff;font-weight:bold;margin-top:5px'>特殊属性</div>" +
+          artifactAttributeLinesHtml(artifact.attrs || [], type) +
+        "</div>" +
+        "<div style='color:#d9a7d2;font-size:10px;line-height:1.5;margin-top:3px'>" +
+          "<b>词条</b>" + artifactSkillHtml(artifact) +
+        "</div></div>";
+    }
+    function artifactSummaryHtml(artifact) {
+      var type = currentType();
+      var score = targetScore(artifact, type);
+      var skills = artifactSkillRows(artifact).map(function(skill, index) {
+        return (index + 1) + "." + skill.name + "(" + skill.value + ")";
+      });
+      return "<div style='padding:6px;margin:4px 0;border:1px solid #3c4b55;" +
+        "border-radius:7px;background:#1a232b'>" +
+        "<div style='display:flex;justify-content:space-between;gap:8px'>" +
+          "<b style='color:#eedbb5'>" + artifactName(artifact) + "</b>" +
+          "<span style='color:#ffbd7c'>" + einherjarAttrName(type) +
+          "总和" + score.value + "（" + score.count + "条）</span>" +
+        "</div>" +
+        "<div style='color:#9fb0bb;font-size:10px;margin-top:3px'>#" +
+          artifact.uid + " · " + (artifact.attrs || []).map(attrLabel).join(" · ") +
+        "</div><div style='color:#d49bcf;font-size:10px;margin-top:2px'>词条：" +
+          (skills.length ? skills.join(" · ") : "无") + "</div></div>";
+    }
+    function artifactLogText(artifact, attrType) {
+      if (!artifact) return "无";
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      var attrs = (artifact.attrs || []).map(attrLabel).join("、") || "无";
+      var skills = artifactSkillNames(artifact);
+      return artifactName(artifact) + " #" + artifact.uid +
+        "（" + (QUALITY[config.quality] || "品质" + config.quality) +
+        " Lv." + (config.lv || 1) + "）" +
+        "，目标" + einherjarAttrName(attrType) + "总和" + score.value +
+        "/" + score.count + "条，特殊[" + attrs + "]，词条[" +
+        (skills.length ? skills.join("、") : "无") + "]";
+    }
+    function artifactLogParts(artifact, label, attrType) {
+      if (!artifact) return [{ text: label + "：无" }];
+      var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+      var score = targetScore(artifact, attrType);
+      var parts = [{
+        text: label + "：" + artifactName(artifact) + " #" + artifact.uid +
+          "（品阶" + (QUALITY[config.quality] || "品质" + config.quality) +
+          "（" + config.quality + "）" +
+          " Lv." + (config.lv || 1) + "），全部特殊："
+      }];
+      var attrs = artifact.attrs || [];
+      if (!attrs.length) {
+        parts.push({ text: "无" });
+      } else {
+        attrs.forEach(function(attr, index) {
+          if (index > 0) parts.push({ text: "、" });
+          parts.push({
+            text: attrLabel(attr),
+            primary: Number(attr.type) === Number(attrType)
+          });
+        });
+      }
+      parts.push({
+        text: "；主属性" + einherjarAttrName(attrType) + "总和" +
+          score.value + "（" + score.count + "条）",
+        primary: true
+      });
+      var skills = artifactSkillNames(artifact);
+      parts.push({
+        text: "；词条[" + (skills.length ? skills.join("、") : "无") + "]"
+      });
+      return parts;
+    }
+    var allUsable = (model.getAllArtifact(false) || []).filter(function(artifact) {
+      var config = G.Config.KnightsArtifactConfig &&
+        G.Config.KnightsArtifactConfig[artifact.id];
+      return artifact && config && Number(config.quality) >= 6;
+    });
+    var attrTypes = {};
+    allUsable.forEach(function(artifact) {
+      (artifact.attrs || []).forEach(function(attr) {
+        if (attr && attr.type) attrTypes[Number(attr.type)] = true;
+      });
+    });
+    var availableTypes = Object.keys(attrTypes).map(Number);
+    if (!availableTypes.length) {
+      uiLog("没有读取到可用于合成比较的神器特殊属性", "warn");
+      st.textContent = "没有读取到神器特殊属性";
+      return;
+    }
+    availableTypes.sort(function(a, b) { return a - b; });
+    var defaultType = availableTypes.indexOf(Number(saved.attrType)) >= 0
+      ? Number(saved.attrType)
+      : availableTypes[0];
+    var superOptions = artifactList(8).sort(function(a, b) {
+      return scoreCompare(a, b, defaultType);
+    });
+    var defaultSuperUid = superOptions.some(function(artifact) {
+      return Number(artifact.uid) === Number(saved.superUid);
+    }) ? Number(saved.superUid) : 0;
+    var defaultUseChaos = saved.useChaos !== false;
+    var defaultUseStone = saved.useStone !== false;
+    var defaultAutoForge = saved.autoForge === true;
+    var defaultKeepLegend = saved.keepLegend !== false;
+    var defaultDelayMs = Number(saved.delayMs);
+    if ([500, 1500, 2500, 4000, 6000].indexOf(defaultDelayMs) < 0) {
+      defaultDelayMs = 2500;
+    }
+    var box = document.createElement("div");
+    box.id = "yd_artifact_compose_panel";
+    box.style.cssText = einherjarPanelStyle();
+    box.style.width = "min(860px,calc(100vw - 16px))";
+    box.style.height = "auto";
+    box.style.maxHeight = "calc(100vh - 16px)";
+    box.style.display = "flex";
+    box.style.flexDirection = "column";
+    box.style.overflowY = "auto";
+    box.style.overflowX = "hidden";
+    box.innerHTML =
+      "<div id='ac_drag' style='display:flex;justify-content:space-between;align-items:center;" +
+      "cursor:move;user-select:none'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>神器自动合成</b>" +
+        "<button type='button' id='ac_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin:6px 0 10px'>" +
+        "未指定时只做传说/完美升阶；指定主神器后，即使没有新超凡，也会继续用它处理库存中的其他超凡。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;padding:9px;" +
+      "border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
+        "<span>主属性</span><select id='ac_attr' style='padding:7px;background:#111a13;" +
+        "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        availableTypes.map(function(type) {
+          return "<option value='" + type + "'" +
+            (type === defaultType ? " selected" : "") + ">" +
+            einherjarAttrName(type) + "</option>";
+        }).join("") + "</select>" +
+        "<span>超凡主神器</span><select id='ac_supermain' style='padding:7px;background:#111a13;" +
+        "color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        "<option value='0'" + (defaultSuperUid === 0 ? " selected" : "") +
+        ">不指定（只升阶，不重洗超凡）</option>" +
+        superOptions.map(function(artifact) {
+          return "<option value='" + artifact.uid + "'" +
+            (Number(artifact.uid) === defaultSuperUid ? " selected" : "") + ">" +
+            superOptionText(artifact, defaultType) + "</option>";
+        }).join("") + "</select>" +
+      "</div>" +
+      "<div style='display:flex;gap:16px;margin:8px 0;padding:8px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c;align-items:center;flex-wrap:wrap'>" +
+        "<label><input id='ac_use_chaos' type='checkbox' " +
+        (defaultUseChaos ? "checked" : "") + "> 使用混沌火焰</label>" +
+        "<label><input id='ac_use_stone' type='checkbox' " +
+        (defaultUseStone ? "checked" : "") + "> 使用百炼石</label>" +
+        "<button id='ac_forge_toggle' type='button' data-enabled='" +
+        (defaultAutoForge ? "1" : "0") + "' style='padding:5px 9px;" +
+        "border:1px solid #8ea27c;border-radius:6px;background:" +
+        (defaultAutoForge ? "#315a34" : "#293029") + ";color:#e6f3df'>打造神器：" +
+        (defaultAutoForge ? "开启" : "关闭") + "</button>" +
+        "<label><input id='ac_keep_legend' type='checkbox' " +
+        (defaultKeepLegend ? "checked" : "") + "> 保留黄色（传说+完美）</label>" +
+        "<span style='color:#cfc7b2'>间隔</span>" +
+        "<select id='ac_delay' style='padding:5px;background:#111a13;color:#f2ead4;" +
+        "border:1px solid #587064;border-radius:6px'>" +
+        [500,1500,2500,4000,6000].map(function(ms) {
+          return "<option value='" + ms + "'" +
+            (defaultDelayMs === ms ? " selected" : "") + ">" +
+            (ms / 1000).toFixed(1) + " 秒</option>";
+        }).join("") + "</select>" +
+      "</div>" +
+      "<div id='ac_preview' style='margin:8px 0;padding:8px;border:1px solid #7f6b45;" +
+      "border-radius:8px;background:linear-gradient(180deg,#232936,#161b23);" +
+      "flex:0 0 auto;overflow:visible'></div>" +
+      "<div id='ac_summary' style='margin:8px 0;padding:8px;border:1px solid #354231;" +
+      "border-radius:8px;background:#131d16;flex:0 1 170px;min-height:74px;" +
+      "overflow:auto'></div>" +
+      "<div id='ac_st' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:42px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='ac_start' type='button' style='flex:1;padding:9px;border:1px solid #8ecf9b;" +
+        "border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>开始自动合成</button>" +
+        "<button id='ac_stop' type='button' style='flex:1;padding:9px;border:1px solid #c87555;" +
+        "border-radius:8px;background:#4a251c;color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var attrSelect = box.querySelector("#ac_attr");
+    var superMainSelect = box.querySelector("#ac_supermain");
+    var useChaosInput = box.querySelector("#ac_use_chaos");
+    var useStoneInput = box.querySelector("#ac_use_stone");
+    var forgeToggle = box.querySelector("#ac_forge_toggle");
+    var keepLegendInput = box.querySelector("#ac_keep_legend");
+    var delaySelect = box.querySelector("#ac_delay");
+    var previewBox = box.querySelector("#ac_preview");
+    var summaryBox = box.querySelector("#ac_summary");
+    var status = box.querySelector("#ac_st");
+    var running = false;
+    var runToken = 0;
+    var summaryRenderPending = false;
+    var previewState = {
+      left: null,
+      right: null,
+      candidates: [],
+      chosenUid: 0,
+      chosenArtifact: null,
+      chosenIndex: -1
+    };
+    function currentType() {
+      return Number(attrSelect.value);
+    }
+    function composeDelayMs() {
+      return Math.max(500, Number(delaySelect.value) || 2500);
+    }
+    function composeCancelled() {
+      return !running || !ACTIVE.artifactCompose || STOP.artifactCompose;
+    }
+    function autoForgeEnabled() {
+      return forgeToggle.getAttribute("data-enabled") === "1";
+    }
+    function renderAutoForgeToggle() {
+      var enabled = autoForgeEnabled();
+      forgeToggle.textContent = "打造神器：" + (enabled ? "开启" : "关闭");
+      forgeToggle.style.background = enabled ? "#315a34" : "#293029";
+      forgeToggle.style.borderColor = enabled ? "#9ed79f" : "#8ea27c";
+      keepLegendInput.disabled = !enabled;
+      keepLegendInput.parentNode.style.opacity = enabled ? "1" : "0.55";
+    }
+    function closeArtifactForgeTip() {
+      try {
+        G.ViewManager.closeEasy("ArtifactMakeRewardTip");
+      } catch (e) {}
+    }
+    function composeArtifactRpc(tag, payload, label) {
+      return new Promise(function(resolve, reject) {
+        var timer = setTimeout(function() {
+          reject(new Error(label + "请求超时"));
+        }, 20000);
+        function finishError(error) {
+          clearTimeout(timer);
+          reject(error);
+        }
+        try {
+          model.Rpc(tag, payload, function(reply) {
+            clearTimeout(timer);
+            resolve(reply);
+          }, finishError);
+        } catch (e) {
+          finishError(e);
+        }
+      });
+    }
+    function addForgedArtifactLocally(artifact, reply) {
+      var uid = Number(artifact.uid);
+      var exists = false;
+      try {
+        exists = !!model.getArtifact(uid);
+      } catch (e) {}
+      if (!exists) {
+        try {
+          exists = (model.getAllArtifact(false) || []).some(function(row) {
+            return Number(row.uid) === uid;
+          });
+        } catch (e) {}
+      }
+      try {
+        var data = model._info && model._info.artifactData;
+        if (data && Array.isArray(data.artifacts)) {
+          if (Number(reply.level) >= 0) data.level = Number(reply.level);
+          if (Number(reply.exp) >= 0) data.exp = Number(reply.exp);
+          if (!exists) data.artifacts.push(artifact);
+        }
+      } catch (e) {}
+      try {
+        G.MessageCenter.dispatch(175);
+      } catch (e) {}
+      closeArtifactForgeTip();
+    }
+    function removeArtifactLocally(uid) {
+      var targetUid = Number(uid);
+      try {
+        var list = model.getAllArtifact();
+        for (var i = list.length - 1; i >= 0; i--) {
+          if (Number(list[i].uid) === targetUid) list.splice(i, 1);
+        }
+      } catch (e) {}
+      try {
+        var data = model._info && model._info.artifactData;
+        if (data && Array.isArray(data.artifacts)) {
+          for (var j = data.artifacts.length - 1; j >= 0; j--) {
+            if (Number(data.artifacts[j].uid) === targetUid) {
+              data.artifacts.splice(j, 1);
+            }
+          }
+        }
+      } catch (e) {}
+      try {
+        G.MessageCenter.dispatch(177);
+      } catch (e) {}
+    }
+    async function decomposeForCompose(artifact) {
+      var reply = await composeArtifactRpc(
+        10905,
+        { uids: [Number(artifact.uid)] },
+        "神器分解"
+      );
+      if (!reply || (reply.result !== undefined && Number(reply.result) !== 0)) {
+        throw new Error("神器分解失败：" + JSON.stringify(reply || {}));
+      }
+      removeArtifactLocally(artifact.uid);
+      addUiMetric("artifactDecompose", 1, "", "success");
+    }
+    function shouldKeepForgedArtifact(artifact, keepLegend) {
+      var config = G.Config.KnightsArtifactConfig &&
+        G.Config.KnightsArtifactConfig[artifact.id];
+      var quality = Number(config && config.quality) || 0;
+      return quality >= 7 || (keepLegend && quality === 6);
+    }
+    async function sellForgeTrashIfFull(keepLegend) {
+      if (!model.checkArtifactIsFull()) return true;
+      var rows = (model.getAllArtifact(false) || []).filter(function(artifact) {
+        return artifact && !artifact.lock &&
+          !shouldKeepForgedArtifact(artifact, keepLegend);
+      }).sort(function(a, b) {
+        var ca = G.Config.KnightsArtifactConfig[a.id] || {};
+        var cb = G.Config.KnightsArtifactConfig[b.id] || {};
+        return (Number(ca.quality) || 0) - (Number(cb.quality) || 0);
+      });
+      for (var i = 0; i < rows.length && model.checkArtifactIsFull(); i++) {
+        await decomposeForCompose(rows[i]);
+      }
+      return !model.checkArtifactIsFull();
+    }
+    async function forgeForCompose(keepLegend) {
+      try {
+        if (!model.checkData()) return { ok: false, reason: "神器数据尚未加载" };
+        if (!model.checkMaterialEnough()) {
+          return { ok: false, reason: "锻造材料不足" };
+        }
+        if (model.checkArtifactIsFull()) {
+          var freed = await sellForgeTrashIfFull(keepLegend);
+          if (!freed) return { ok: false, reason: "神器背包已满且没有可出售神器" };
+        }
+        var reply = await composeArtifactRpc(10903, { upgrade: false }, "神器锻造");
+        var artifact = reply && reply.artifact;
+        if (!artifact || !Number(artifact.uid) || !Number(artifact.id) ||
+          (reply.result !== undefined && Number(reply.result) !== 0)) {
+          return {
+            ok: false,
+            reason: "锻造返回中没有有效神器：" + JSON.stringify(reply || {})
+          };
+        }
+        addForgedArtifactLocally(artifact, reply);
+        addUiMetric("artifactForge", 1, "", "success");
+        var config = G.Config.KnightsArtifactConfig[artifact.id] || {};
+        var quality = Number(config.quality) || 0;
+        var qualityName = QUALITY[quality] || ("品质" + quality);
+        if (shouldKeepForgedArtifact(artifact, keepLegend)) {
+          uiLog("自动打造补货：保留" + qualityName + "神器 #" + artifact.uid, "success");
+          return { ok: true, kept: true, quality: quality, artifact: artifact };
+        }
+        await decomposeForCompose(artifact);
+        uiLog(
+          "自动打造补货：" + qualityName + "神器 #" + artifact.uid +
+          "不符合保留条件，已出售/分解",
+          "info"
+        );
+        return { ok: true, kept: false, quality: quality, artifact: artifact };
+      } catch (e) {
+        return { ok: false, reason: getErrorMessage(e) };
+      }
+    }
+    function setComposeActive(active) {
+      if (!active && !box.isConnected) return;
+      ACTIVE.artifactCompose = !!active;
+      if (active) STOP.artifactCompose = false;
+      refreshStatus();
+      renderConsole();
+    }
+    function waitComposeDelay(ms) {
+      return new Promise(function(resolve) {
+        var end = Date.now() + ms;
+        function check() {
+          if (composeCancelled() || Date.now() >= end) {
+            resolve();
+          } else {
+            setTimeout(check, 100);
+          }
+        }
+        check();
+      });
+    }
+    function setPreview(left, right, candidates, chosen, chosenIndex) {
+      previewState = {
+        left: left || null,
+        right: right || null,
+        candidates: candidates || [],
+        chosenUid: chosen ? Number(chosen.uid) : 0,
+        chosenArtifact: chosen || null,
+        chosenIndex: chosenIndex == null ? -1 : Number(chosenIndex)
+      };
+      renderPreview();
+    }
+    function renderPreview() {
+      var left = previewState.left;
+      var right = previewState.right;
+      var candidates = previewState.candidates.slice(0, 3);
+      var chosenIndex = previewState.chosenIndex;
+      var chosenCandidate = previewState.chosenArtifact;
+      if (!chosenCandidate && previewState.chosenUid) {
+        chosenIndex = previewState.candidates.findIndex(function(candidate) {
+          return Number(candidate.uid) === previewState.chosenUid;
+        });
+        chosenCandidate = previewState.candidates[chosenIndex] || null;
+      }
+      var composed = candidates.length > 0;
+      var slots = composed
+        ? [left, candidates[1] || null, candidates[2] || null]
+        : [left, right, null];
+      var labels = composed
+        ? ["1 · 结果1 · 左神器", "2 · 结果2", "3 · 结果3"]
+        : ["1 · 左神器", "2 · 右神器", "3 · 合成后显示结果3"];
+      var chosenSlot = 0;
+      if (composed && chosenCandidate && chosenIndex >= 0 && chosenIndex < 3) {
+        slots[chosenIndex] = chosenCandidate;
+        chosenSlot = chosenIndex + 1;
+      }
+      var keepText = chosenCandidate
+        ? "保留结果：结果 " + chosenSlot +
+          " · " + artifactName(chosenCandidate) + " · #" + chosenCandidate.uid
+        : "保留结果：待生成";
+      var slotsHtml = slots.map(function(artifact, index) {
+        var slot = index + 1;
+        var chosen = chosenSlot === slot;
+        var label = labels[index] + (chosen ? " · 保留" : "");
+        if (!artifact) {
+          return "<div data-ac-slot='" + slot + "' style='min-width:0;min-height:232px;" +
+            "display:flex;align-items:center;justify-content:center;padding:8px;" +
+            "box-sizing:border-box;border:1px dashed #4d5862;border-radius:8px;" +
+            "color:#6f7980;background:#151a20;text-align:center'>" +
+            label + " · 空</div>";
+        }
+        return "<div data-ac-slot='" + slot + "' style='min-width:0;min-height:232px;" +
+          "padding:" + (chosen ? "3px" : "0") + ";box-sizing:border-box;" +
+          "border-radius:10px;" +
+          (chosen ? "box-shadow:0 0 0 3px #77df9a;" : "") + "'>" +
+          artifactCardHtml(artifact, label) + "</div>";
+      }).join("");
+      previewBox.innerHTML =
+        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;" +
+        "color:#9fb0bb;font-size:10px'>" +
+          "<span style='font-weight:bold'>" +
+          (composed ? "合成后：左神器 + 结果2 + 结果3" : "准备合成：左神器 + 右神器 + 空框") +
+          "<br><span style='font-weight:normal;color:#8fa5b4'>" +
+          "保留排序：主属性总和最高 → 品阶最高 → 词条数最少</span>" +
+          "</span>" +
+          "<b style='min-width:0;text-align:right;color:" +
+          (chosenCandidate ? "#a8f4bd" : "#7f8b91") + ";overflow-wrap:anywhere'>" +
+          keepText + "</b>" +
+        "</div>" +
+        "<div id='ac_results' style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+        "gap:7px;margin-top:5px;align-items:stretch'>" + slotsHtml + "</div>";
+    }
+    function refreshSuperOptions(forceUid) {
+      var selectedUid = Number(forceUid || superMainSelect.value) || 0;
+      var type = currentType();
+      var options = artifactList(8).sort(function(a, b) {
+        return scoreCompare(a, b, type);
+      });
+      if (!options.some(function(artifact) {
+        return Number(artifact.uid) === selectedUid;
+      })) selectedUid = 0;
+      superMainSelect.innerHTML =
+        "<option value='0'" + (selectedUid === 0 ? " selected" : "") +
+        ">不指定（只升阶，不重洗超凡）</option>" +
+        options.map(function(artifact) {
+          return "<option value='" + artifact.uid + "'" +
+            (Number(artifact.uid) === selectedUid ? " selected" : "") + ">" +
+            superOptionText(artifact, type) + "</option>";
+        }).join("");
+    }
+    function renderSummary() {
+      var type = currentType();
+      var html = "";
+      [6,7,8].forEach(function(quality) {
+        var list = artifactList(quality).sort(function(a, b) {
+          return scoreCompare(a, b, type);
+        });
+        html += "<div style='display:flex;justify-content:space-between;margin:5px 0;" +
+          "color:#ffd67d;font-weight:bold'><span>" + QUALITY[quality] +
+          "（品质" + quality + "）</span><span>" + list.length + " 把</span></div>";
+        list.slice(0, 5).forEach(function(artifact) {
+          var score = targetScore(artifact, type);
+          html += artifactSummaryHtml(artifact);
+        });
+      });
+      var locked = (model.getAllArtifact(false) || []).filter(function(artifact) {
+        return artifact.lock;
+      }).length;
+      summaryBox.innerHTML = html +
+        "<div style='margin-top:7px;color:#8fa99a'>已锁定并排除：" + locked + " 把</div>";
+    }
+    function scheduleSummaryRender() {
+      if (summaryRenderPending) return;
+      summaryRenderPending = true;
+      setTimeout(function() {
+        summaryRenderPending = false;
+        renderSummary();
+      }, 250);
+    }
+    function itemCount(id) {
+      try {
+        return Number(G.OpenBoxModel.getItemCountById(id)) || 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    function chooseBestComposeResult(composeList, attrType, preserveSkillsArtifact) {
+      if (!composeList || !composeList.length) return -1;
+      var eligible = composeList.map(function(artifact, index) {
+        return { artifact: artifact, index: index };
+      });
+      if (preserveSkillsArtifact) {
+        var expectedSkills = artifactSkillKey(preserveSkillsArtifact);
+        eligible = eligible.filter(function(row) {
+          return artifactSkillKey(row.artifact) === expectedSkills;
+        });
+        if (!eligible.length) {
+          var originalIndex = composeList.findIndex(function(artifact) {
+            return Number(artifact.uid) === Number(preserveSkillsArtifact.uid);
+          });
+          return originalIndex >= 0 ? originalIndex : 0;
+        }
+      }
+      var best = eligible[0].index;
+      for (var i = 1; i < eligible.length; i++) {
+        var row = eligible[i];
+        if (composeResultCompare(row.artifact, composeList[best], attrType) < 0) {
+          best = row.index;
+        }
+      }
+      return best;
+    }
+    function composeOnce(main, sub, attrType, useChaos, useStone, preserveSkills) {
+      var requestedMainUid = Number(main.uid);
+      var requestedSubUid = Number(sub.uid);
+      var currentMain = findCurrentArtifact(main);
+      if (!currentMain) {
+        currentMain = findReplacementMain(main, attrType, sub.uid);
+      }
+      var currentSub = findCurrentArtifact(sub, currentMain && currentMain.uid);
+      if (!currentSub && currentMain) {
+        currentSub = findReplacementSub(sub, attrType, currentMain.uid);
+      }
+      if (!currentMain || !currentSub) {
+        return Promise.resolve({
+          ok: false,
+          reason: "没有足够的未锁定神器可自动补齐左右位置"
+        });
+      }
+      main = currentMain;
+      sub = currentSub;
+      if (Number(main.uid) !== requestedMainUid ||
+        Number(sub.uid) !== requestedSubUid) {
+        setPreview(main, sub, [], null);
+        uiLog(
+          "检测到神器 UID/库存变化，已自动替换为左 #" + main.uid +
+          "、右 #" + sub.uid + " 并继续合成",
+          "warn"
+        );
+        if (preserveSkills && artifactQuality(main) === 8) {
+          refreshSuperOptions(main.uid);
+        }
+      }
+      var mainConfig = G.Config.KnightsArtifactConfig[main.id];
+      var composeConfig = G.Config.KnightsArtifactComposeConfig &&
+        G.Config.KnightsArtifactComposeConfig[mainConfig.quality];
+      var advanced = composeConfig && composeConfig.advancedMaterial;
+      var catalyst = composeConfig && composeConfig.catalyst;
+      if (useChaos && (!advanced ||
+        itemCount(advanced.id) < Number(advanced.count))) {
+        return Promise.resolve({ ok: false, reason: "混沌火焰不足" });
+      }
+      if (useStone && (!catalyst ||
+        itemCount(catalyst.id) < Number(catalyst.count))) {
+        return Promise.resolve({ ok: false, reason: "百炼石不足" });
+      }
+      uiLogRich(artifactLogParts(main, "合成前 1（左）", attrType), "info");
+      uiLogRich(artifactLogParts(sub, "合成前 2（右）", attrType), "info");
+      uiLog(
+        "合成选项：混沌火焰=" + (useChaos ? "开" : "关") +
+        "，百炼石=" + (useStone ? "开" : "关"),
+        "info"
+      );
+      return new Promise(function(resolve) {
+        var settled = false;
+        var timer = setTimeout(function() {
+          if (settled) return;
+          settled = true;
+          resolve({ ok: false, reason: "合成请求超时" });
+        }, 20000);
+        function finish(result) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        }
+        try {
+          model.SendComposeArtifactReq(
+            main.uid,
+            sub.uid,
+            useChaos,
+            useStone,
+            function(response) {
+              var list = response && response.composeList ||
+                model.composeList || [];
+              if (!list.length) {
+                finish({ ok: false, reason: "合成后没有候选神器" });
+                return;
+              }
+              list.forEach(function(artifact, index) {
+                uiLogRich(
+                  artifactLogParts(artifact, "合成后 " + (index + 1), attrType),
+                  "info"
+                );
+              });
+              var bestIndex = chooseBestComposeResult(
+                list,
+                attrType,
+                preserveSkills ? main : null
+              );
+              try {
+                var preserveSuffix = preserveSkills
+                  ? (
+                    artifactSkillKey(list[bestIndex]) === artifactSkillKey(main)
+                      ? "；已校验4词条与主神器一致"
+                      : "；无相同4词条候选，保留原主神器"
+                  )
+                  : "";
+                uiLogRich(
+                  artifactLogParts(
+                    list[bestIndex],
+                    "选择保留结果 " + (bestIndex + 1),
+                    attrType
+                  ).concat([{
+                    text: preserveSuffix
+                  }]),
+                  "success"
+                );
+                var beforeChooseUids = {};
+                (model.getAllArtifact(false) || []).forEach(function(artifact) {
+                  beforeChooseUids[Number(artifact.uid)] = true;
+                });
+                model.SendChooseArtifactReq(bestIndex);
+              } catch (e) {
+                finish({ ok: false, reason: getErrorMessage(e) });
+                return;
+              }
+              einherjarWaitFor(function() {
+                return !model.composeList &&
+                  !!findChosenArtifact(
+                    list[bestIndex],
+                    beforeChooseUids,
+                    attrType
+                  );
+              }, 8000).then(function(selected) {
+                var actualChosen = findChosenArtifact(
+                  list[bestIndex],
+                  beforeChooseUids,
+                  attrType
+                );
+                if (selected && actualChosen &&
+                  Number(actualChosen.uid) !== Number(list[bestIndex].uid)) {
+                  uiLog(
+                    "实际保留 UID 已更新：#" + list[bestIndex].uid +
+                    " → #" + actualChosen.uid + "，下一轮自动使用新 UID",
+                    "success"
+                  );
+                }
+                finish(selected && actualChosen
+                  ? {
+                    ok: true,
+                    chosen: actualChosen,
+                    chosenIndex: bestIndex,
+                    candidates: list
+                  }
+                  : { ok: false, reason: "选择合成结果后未找到实际保留的神器" });
+              });
+            }
+          );
+        } catch (e) {
+          finish({ ok: false, reason: getErrorMessage(e) });
+        }
+      });
+    }
+    async function runSuperStage(
+      fixedMain,
+      attrType,
+      useChaos,
+      useStone,
+      initialRight
+    ) {
+      var nextRight = initialRight || null;
+      while (!composeCancelled()) {
+        var currentFixedMain = findCurrentArtifact(fixedMain) ||
+          findReplacementMain(fixedMain, attrType, nextRight && nextRight.uid);
+        if (!currentFixedMain) {
+          status.textContent = "超凡主神器已变化，但库存中没有可继续使用的超凡神器";
+          uiLog(status.textContent, "warn");
+          return { ok: false, main: fixedMain };
+        }
+        if (Number(currentFixedMain.uid) !== Number(fixedMain.uid)) {
+          uiLog(
+            "超凡主神器 UID 已变化，自动切换为 #" + currentFixedMain.uid,
+            "warn"
+          );
+          fixedMain = currentFixedMain;
+          refreshSuperOptions(fixedMain.uid);
+        }
+        var right = nextRight;
+        nextRight = null;
+        if (right && Number(right.uid) === Number(fixedMain.uid)) right = null;
+        if (!right) {
+          var supers = artifactList(8).filter(function(artifact) {
+            return Number(artifact.uid) !== Number(fixedMain.uid);
+          }).sort(function(a, b) {
+            return scoreCompareForRight(a, b, attrType);
+          });
+          right = supers[0] || null;
+        }
+        if (!right) {
+          status.textContent = "超凡特殊属性处理完成：没有其他未锁定超凡神器";
+          setPreview(fixedMain, null, [], null);
+          uiLog(status.textContent, "success");
+          return { ok: true, main: fixedMain };
+        }
+        var previousMain = fixedMain;
+        setPreview(fixedMain, right, [], null);
+        status.textContent = "重洗超凡特殊属性：主 #" + fixedMain.uid +
+          " / 副 #" + right.uid;
+        var superResult = await composeOnce(
+          fixedMain,
+          right,
+          attrType,
+          useChaos,
+          useStone,
+          true
+        );
+        if (!superResult.ok) {
+          status.textContent = "合成停止：" + superResult.reason;
+          uiLog(status.textContent, "error");
+          return { ok: false, main: fixedMain };
+        }
+        fixedMain = superResult.chosen;
+        setPreview(
+          previousMain,
+          right,
+          superResult.candidates,
+          fixedMain,
+          superResult.chosenIndex
+        );
+        refreshSuperOptions(fixedMain.uid);
+        addUiMetric(
+          "artifactCompose",
+          1,
+          "超凡特殊属性重洗：保留 #" + fixedMain.uid,
+          "success"
+        );
+        scheduleSummaryRender();
+        await waitComposeDelay(composeDelayMs());
+      }
+      return { ok: false, main: fixedMain };
+    }
+    async function start() {
+      if (!featureAllowed("artifactCompose")) return;
+      if (running) return;
+      var attrType = currentType();
+      var selectedSuperUid = Number(superMainSelect.value) || 0;
+      var useChaos = !!useChaosInput.checked;
+      var useStone = !!useStoneInput.checked;
+      var autoForge = autoForgeEnabled();
+      var keepLegend = !!keepLegendInput.checked;
+      if (autoForge && typeof model.Rpc !== "function") {
+        status.textContent = "当前页面不支持自动打造补货";
+        return;
+      }
+      running = true;
+      setComposeActive(true);
+      var token = ++runToken;
+      var totalComposes = 0;
+      try {
+        window.localStorage.setItem(settingKey, JSON.stringify({
+          attrType: attrType,
+          superUid: selectedSuperUid,
+          useChaos: useChaos,
+          useStone: useStone,
+          delayMs: composeDelayMs(),
+          autoForge: autoForge,
+          keepLegend: keepLegend
+        }));
+      } catch (e) {}
+
+      var selectedSuperMain = null;
+      if (selectedSuperUid) {
+        selectedSuperMain = (model.getAllArtifact(false) || []).find(function(artifact) {
+          return Number(artifact.uid) === selectedSuperUid;
+        });
+        if (!selectedSuperMain || selectedSuperMain.lock) {
+          status.textContent = "指定的超凡主神器不可用";
+          running = false;
+          setComposeActive(false);
+          return;
+        }
+        setPreview(selectedSuperMain, null, [], null);
+      }
+
+      var stopMessage = "";
+      while (!composeCancelled() && token === runToken) {
+        var quality = artifactList(6).length >= 2
+          ? 6
+          : (artifactList(7).length >= 2 ? 7 : 0);
+        if (!quality) {
+          if (selectedSuperMain) {
+            var otherSupers = artifactList(8).filter(function(artifact) {
+              return Number(artifact.uid) !== Number(selectedSuperMain.uid);
+            });
+            if (otherSupers.length) {
+              status.textContent = "继续使用预设超凡主神器处理其他未锁定超凡神器";
+              refreshSuperOptions(selectedSuperMain.uid);
+              var superStage = await runSuperStage(
+                selectedSuperMain,
+                attrType,
+                useChaos,
+                useStone,
+                null
+              );
+              if (!superStage.ok) {
+                stopMessage = status.textContent;
+                break;
+              }
+              selectedSuperMain = superStage.main;
+              selectedSuperUid = Number(selectedSuperMain.uid);
+              if (!autoForgeEnabled()) {
+                stopMessage = "超凡特殊属性处理完成";
+                break;
+              }
+              continue;
+            }
+          }
+          if (!autoForgeEnabled()) {
+            stopMessage = "停止：没有符合条件、可继续合成的完美神器";
+            break;
+          }
+          status.textContent = "神器资源不足，正在自动打造补货";
+          var supply = await forgeForCompose(!!keepLegendInput.checked);
+          if (!supply.ok) {
+            stopMessage = "自动打造停止：" + supply.reason;
+            break;
+          }
+          await waitComposeDelay(500);
+          continue;
+        }
+
+        var list = artifactList(quality).sort(function(a, b) {
+          return scoreCompare(a, b, attrType);
+        });
+        if (list.length < 2) continue;
+        var main = list[0];
+        var sub = list.slice(1).sort(function(a, b) {
+          return scoreCompareForRight(a, b, attrType);
+        })[0];
+        setPreview(main, sub, [], null);
+        status.textContent = "合成 " + QUALITY[quality] + "：左 #" +
+          main.uid + "（总和" + targetScore(main, attrType).value + "） / 右 #" +
+          sub.uid + "（总和" + targetScore(sub, attrType).value + "）";
+        var result = await composeOnce(
+          main,
+          sub,
+          attrType,
+          useChaos,
+          useStone,
+          false
+        );
+        if (!result.ok) {
+          stopMessage = "合成停止：" + result.reason;
+          break;
+        }
+        totalComposes++;
+        addUiMetric("artifactCompose", 1,
+          "神器合成：" + QUALITY[quality] + "，保留 #" + result.chosen.uid,
+          "success");
+        setPreview(
+          main,
+          sub,
+          result.candidates,
+          result.chosen,
+          result.chosenIndex
+        );
+        scheduleSummaryRender();
+        var chosenConfig = G.Config.KnightsArtifactConfig[result.chosen.id];
+        if (chosenConfig && Number(chosenConfig.quality) === 8) {
+          setPreview(
+            main,
+            sub,
+            result.candidates,
+            result.chosen,
+            result.chosenIndex
+          );
+          if (selectedSuperMain) {
+            status.textContent = "已合成超凡：预设主神器放左，新超凡放右";
+            uiLog(status.textContent, "success");
+            refreshSuperOptions(selectedSuperMain.uid);
+            var immediateSuper = await runSuperStage(
+              selectedSuperMain,
+              attrType,
+              useChaos,
+              useStone,
+              result.chosen
+            );
+            if (!immediateSuper.ok) {
+              stopMessage = status.textContent;
+              break;
+            }
+            selectedSuperMain = immediateSuper.main;
+            selectedSuperUid = Number(selectedSuperMain.uid);
+            if (!autoForgeEnabled()) {
+              stopMessage = "超凡特殊属性处理完成";
+              break;
+            }
+            continue;
+          }
+          status.textContent = "已合成超凡，保留结果并继续处理剩余完美神器";
+          uiLog(status.textContent, "success");
+        }
+        await waitComposeDelay(composeDelayMs());
+      }
+      if (token !== runToken) return;
+      if (composeCancelled()) {
+        running = false;
+        setComposeActive(false);
+        renderSummary();
+        return;
+      }
+      if (stopMessage) {
+        status.textContent = stopMessage;
+        uiLog(stopMessage, /停止/.test(stopMessage) ? "warn" : "success");
+      }
+      running = false;
+      setComposeActive(false);
+      renderSummary();
+    }
+    attrSelect.addEventListener("change", function() {
+      refreshSuperOptions();
+      renderSummary();
+      renderPreview();
+    });
+    superMainSelect.addEventListener("change", function() {
+      setPreview(null, null, [], null);
+      renderSummary();
+    });
+    forgeToggle.addEventListener("click", function() {
+      forgeToggle.setAttribute(
+        "data-enabled",
+        autoForgeEnabled() ? "0" : "1"
+      );
+      renderAutoForgeToggle();
+      status.textContent = autoForgeEnabled()
+        ? "自动打造补货已开启；合成缺资源时会先打造再继续"
+        : "自动打造补货已关闭；合成缺少资源时会停止";
+    });
+    keepLegendInput.addEventListener("change", function() {
+      status.textContent = keepLegendInput.checked
+        ? "打造补货会保留传说和完美神器"
+        : "打造补货只保留完美神器，其他神器会出售/分解";
+    });
+    box.querySelector("#ac_start").onclick = start;
+    box.querySelector("#ac_stop").onclick = function() {
+      runToken++;
+      running = false;
+      STOP.artifactCompose = true;
+      setComposeActive(false);
+      status.textContent = "已停止（当前合成请求返回后退出）";
+    };
+    box.querySelector("#ac_close").onclick = function() {
+      runToken++;
+      running = false;
+      STOP.artifactCompose = true;
+      setComposeActive(false);
+      box.remove();
+    };
+    var dragHandle = box.querySelector("#ac_drag");
+    var dragging = false, dragX = 0, dragY = 0;
+    function beginDrag(event) {
+      if (event.target.closest && event.target.closest("button")) return;
+      var point = event.touches ? event.touches[0] : event;
+      var rect = box.getBoundingClientRect();
+      dragging = true;
+      dragX = point.clientX - rect.left;
+      dragY = point.clientY - rect.top;
+      document.addEventListener("mousemove", movePanel);
+      document.addEventListener("mouseup", endDrag);
+      document.addEventListener("touchmove", movePanel, { passive: false });
+      document.addEventListener("touchend", endDrag);
+      if (event.cancelable) event.preventDefault();
+    }
+    function movePanel(event) {
+      if (!dragging) return;
+      var point = event.touches ? event.touches[0] : event;
+      box.style.left = Math.max(
+        4,
+        Math.min(window.innerWidth - box.offsetWidth - 4, point.clientX - dragX)
+      ) + "px";
+      box.style.top = Math.max(
+        4,
+        Math.min(window.innerHeight - 60, point.clientY - dragY)
+      ) + "px";
+      box.style.right = "auto";
+      if (event.cancelable) event.preventDefault();
+    }
+    function endDrag() {
+      dragging = false;
+      document.removeEventListener("mousemove", movePanel);
+      document.removeEventListener("mouseup", endDrag);
+      document.removeEventListener("touchmove", movePanel);
+      document.removeEventListener("touchend", endDrag);
+    }
+    dragHandle.addEventListener("mousedown", beginDrag);
+    dragHandle.addEventListener("touchstart", beginDrag, { passive: false });
+    renderAutoForgeToggle();
+    renderSummary();
+    renderPreview();
+  }
+
+  function openMeritShopPanel() {
+    if (!featureAllowed("meritShop")) return;
+    var old = document.getElementById("yd_merit_shop_panel");
+    if (old) old.remove();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    var cfg = g && g.Config;
+    if (!model || !cfg) {
+      alert("游戏未加载");
+      return;
+    }
+    function text(id) {
+      try { return String(window.OpenBoxUtil.ConvertLanguageToText(id)); }
+      catch (e) { return String(id == null ? "" : id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? text(item.name) : ("道具" + id);
+    }
+    function rewardName(goods) {
+      var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[goods.id];
+      if (pack && pack.item && pack.item.length) {
+        return pack.item.map(function(id, index) {
+          return itemName(id) + "×" + (Number(pack.count && pack.count[index]) || 0);
+        }).join(" · ");
+      }
+      if (Number(goods.showAwardType) > 0) return itemName(goods.showAwardType);
+      return "商品 #" + goods.id;
+    }
+    function goodsCosts(goods) {
+      return (goods.costId || []).map(function(id, index) {
+        return {
+          id: Number(id),
+          name: itemName(Number(id)),
+          count: Number(goods.costCount && goods.costCount[index]) || 0
+        };
+      }).filter(function(cost) {
+        return cost.id > 0 && cost.count > 0;
+      });
+    }
+    function shopRowsForType(type) {
+      var result = [];
+      var seen = {};
+      (type.shopList || []).forEach(function(shopId) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        if (!shop) return;
+        (shop.goods || []).forEach(function(goodsId, index) {
+          var id = Number(goodsId);
+          if (!id || seen[id]) return;
+          var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
+          if (!goods || Number(goods.switch) === 0) return;
+          var costs = goodsCosts(goods);
+          if (!costs.length || Number(goods.payId) > 0) return;
+          try {
+            if (typeof model.isOpenGoods === "function" && !model.isOpenGoods(id)) {
+              return;
+            }
+          } catch (e) {}
+          var limit = Number(goods.limit);
+          var bought = 0;
+          try { bought = Number(model.getBuyItemCount(id)) || 0; } catch (e) {}
+          seen[id] = true;
+          result.push({
+            goodsId: id,
+            shopId: Number(shop.id),
+            order: Number(shop.order && shop.order[index]) || index + 1,
+            name: rewardName(goods),
+            goodsCount: Math.max(1, Number(goods.count) || 1),
+            costs: costs,
+            limit: Number.isFinite(limit) ? limit : -1,
+            bought: bought,
+            limitReset: Number(goods.limitReset)
+          });
+        });
+      });
+      return result.sort(function(a, b) {
+        return a.shopId - b.shopId || a.order - b.order || a.goodsId - b.goodsId;
+      });
+    }
+    var groups = Object.keys(cfg.KnightsShopTypeConfig || {}).map(function(key) {
+      var type = cfg.KnightsShopTypeConfig[key] || {};
+      var rows = shopRowsForType(type);
+      if (!rows.length) return null;
+      var typeName = text(type.tabName);
+      var shopNames = (type.shopList || []).map(function(shopId) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        return shop ? text(shop.name) : "";
+      });
+      var currencyNames = (type.moneyType || []).map(function(id) {
+        return itemName(Number(id));
+      });
+      return {
+        id: Number(type.id),
+        name: typeName,
+        rows: rows,
+        searchText: [typeName].concat(shopNames, currencyNames).join(" ")
+      };
+    }).filter(Boolean);
+    var meritGroups = groups.filter(function(group) {
+      return /功勋|军功|战功|荣耀|荣誉/.test(group.searchText);
+    });
+    var visibleGroups = meritGroups.length ? meritGroups : groups;
+    if (!visibleGroups.length) {
+      uiLog("没有读取到可购买的非付费商店", "warn");
+      st.textContent = "没有读取到功勋商店商品";
+      return;
+    }
+    var selectedGroup = visibleGroups[0];
+    var running = false;
+    var runToken = 0;
+    var settingKey = "yd_merit_shop_settings_v1";
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(settingKey) || "{}"); } catch (e) {}
+    var savedGroup = visibleGroups.find(function(group) {
+      return Number(group.id) === Number(saved.shopType);
+    });
+    if (savedGroup) selectedGroup = savedGroup;
+    var targetInputValue = Math.max(
+      1,
+      Math.min(1000000, Math.floor(Number(saved.target) || 1000000))
+    );
+
+    var box = document.createElement("div");
+    box.id = "yd_merit_shop_panel";
+    box.style.cssText =
+      "position:fixed;top:44px;right:12px;z-index:2147483600;" +
+      "width:min(660px,calc(100vw - 16px));max-height:calc(100vh - 56px);" +
+      "overflow:auto;box-sizing:border-box;padding:12px;border:2px solid #d7b46a;" +
+      "border-radius:12px;background:rgba(18,27,22,.99);color:#e8e1d0;" +
+      "font:13px/1.4 sans-serif;box-shadow:0 10px 36px #000c";
+    box.innerHTML =
+      "<div id='ms_drag' style='display:flex;justify-content:space-between;" +
+      "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:18px'>功勋商店自动购买</b>" +
+        "<button id='ms_close' type='button' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9fb3a7;font-size:11px;margin-bottom:8px'>" +
+        "直接调用商店购买接口，不逐次弹出确认。每批最多 999 个。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:82px 1fr 100px 1fr;" +
+      "gap:7px;align-items:center;padding:8px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c;margin-bottom:8px'>" +
+        "<span>商店</span><select id='ms_group' style='padding:6px;" +
+        "background:#111a13;color:#f2ead4;border:1px solid #587064;border-radius:6px'>" +
+        visibleGroups.map(function(group) {
+          return "<option value='" + group.id + "'" +
+            (group.id === selectedGroup.id ? " selected" : "") + ">" +
+            escapeHtml(group.name || ("商店" + group.id)) + "</option>";
+        }).join("") + "</select>" +
+        "<span>每件目标</span><input id='ms_target' type='number' min='1' " +
+        "max='1000000' step='999' value='" + targetInputValue + "' " +
+        "style='width:100%;padding:6px;box-sizing:border-box;background:#111a13;" +
+        "color:#fff;border:1px solid #587064;border-radius:6px'>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin-bottom:8px'>" +
+        "<button id='ms_select_all' type='button' style='flex:1'>全选</button>" +
+        "<button id='ms_select_none' type='button' style='flex:1'>全不选</button>" +
+      "</div>" +
+      "<div id='ms_rows' style='max-height:45vh;overflow:auto;border:1px solid #40584a;" +
+      "border-radius:8px;background:#131d16;padding:7px'></div>" +
+      "<div id='ms_status' style='margin:8px 0;padding:7px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:40px'>就绪</div>" +
+      "<div style='display:flex;gap:8px'>" +
+        "<button id='ms_start' type='button' style='flex:1;padding:9px;" +
+        "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+        "color:#eaffed;font-weight:bold'>开始自动购买</button>" +
+        "<button id='ms_stop' type='button' style='flex:1;padding:9px;" +
+        "border:1px solid #c87555;border-radius:8px;background:#4a251c;" +
+        "color:#ffd2b7'>停止</button>" +
+      "</div>";
+    document.body.appendChild(box);
+    var groupSelect = box.querySelector("#ms_group");
+    var targetInput = box.querySelector("#ms_target");
+    var rowsBox = box.querySelector("#ms_rows");
+    var status = box.querySelector("#ms_status");
+    var startButton = box.querySelector("#ms_start");
+    var stopButton = box.querySelector("#ms_stop");
+
+    function readTarget() {
+      return Math.max(1, Math.min(1000000,
+        Math.floor(Number(targetInput.value) || 1000000)));
+    }
+    function saveSettings() {
+      try {
+        localStorage.setItem(settingKey, JSON.stringify({
+          shopType: Number(groupSelect.value),
+          target: readTarget()
+        }));
+      } catch (e) {}
+    }
+    function selectedGroupValue() {
+      return visibleGroups.find(function(group) {
+        return Number(group.id) === Number(groupSelect.value);
+      }) || visibleGroups[0];
+    }
+    function remainingLimit(row) {
+      try { row.bought = Number(model.getBuyItemCount(row.goodsId)) || 0; }
+      catch (e) {}
+      if (row.limit < 0) return Infinity;
+      return Math.max(0, row.limit - row.bought);
+    }
+    function renderRows() {
+      var group = selectedGroupValue();
+      rowsBox.innerHTML = group.rows.map(function(row) {
+        var remaining = remainingLimit(row);
+        var limitText = row.limit < 0
+          ? "不限购"
+          : "剩余 " + remaining.toLocaleString() + " / 上限 " +
+            row.limit.toLocaleString();
+        return "<label style='display:grid;grid-template-columns:20px 1fr auto;" +
+          "gap:8px;align-items:center;padding:7px;margin-bottom:6px;" +
+          "border:1px solid #3f5147;border-radius:7px;background:#1a2720'>" +
+          "<input type='checkbox' class='ms-good-check' data-goods-id='" +
+          row.goodsId + "' checked>" +
+          "<span style='min-width:0'><b style='color:#ffe6a8'>" +
+          escapeHtml(row.name) + "</b><br><small style='color:#93a39a'>" +
+          escapeHtml(row.costs.map(function(cost) {
+            return cost.name + "×" + cost.count;
+          }).join(" + ")) + " · " + limitText + "</small></span>" +
+          "<span style='text-align:right;color:#8fc6ff'>每批≤999</span></label>";
+      }).join("");
+      saveSettings();
+    }
+    function selectedRows() {
+      var group = selectedGroupValue();
+      var ids = {};
+      Array.prototype.forEach.call(
+        rowsBox.querySelectorAll(".ms-good-check:checked"),
+        function(input) { ids[Number(input.getAttribute("data-goods-id"))] = true; }
+      );
+      return group.rows.filter(function(row) { return ids[row.goodsId]; });
+    }
+    function sleep(ms) {
+      return new Promise(function(resolve) {
+        var end = Date.now() + ms;
+        function check() {
+          if (STOP.gift || !running || Date.now() >= end) resolve();
+          else setTimeout(check, 50);
+        }
+        check();
+      });
+    }
+    function buyBatch(goodsId, count) {
+      return new Promise(function(resolve, reject) {
+        var timer = setTimeout(function() {
+          reject(new Error("购买请求超时，结果未确认"));
+        }, 20000);
+        try {
+          model.Rpc(10020, { index: goodsId, count: count },
+            function(reply) { clearTimeout(timer); resolve(reply); },
+            function(error) { clearTimeout(timer); reject(error); });
+        } catch (e) {
+          clearTimeout(timer);
+          reject(e);
+        }
+      });
+    }
+    function affordableCount(row) {
+      return row.costs.reduce(function(result, cost) {
+        var balance = 0;
+        try { balance = Number(model.getItemCountById(cost.id)) || 0; }
+        catch (e) {}
+        return Math.min(result, Math.floor(balance / cost.count));
+      }, Infinity);
+    }
+    async function start() {
+      if (!featureAllowed("meritShop")) return;
+      if (running) return;
+      var rows = selectedRows();
+      if (!rows.length) {
+        status.textContent = "请至少勾选一种商品";
+        return;
+      }
+      running = true;
+      STOP.gift = false;
+      var token = ++runToken;
+      var target = readTarget();
+      var grandTotal = 0;
+      var lastSkip = "";
+      var lastError = "";
+      saveSettings();
+      startButton.textContent = "停止自动购买";
+      startButton.style.background = "#752f29";
+      startButton.style.borderColor = "#e07368";
+      uiLog(
+        "开始自动购买功勋商店：" + selectedGroupValue().name +
+        "，每件目标 " + target + "，每批最多999",
+        "info"
+      );
+      for (var ri = 0; ri < rows.length && running &&
+        !STOP.gift && token === runToken; ri++) {
+        var row = rows[ri];
+        var purchased = 0;
+        while (running && !STOP.gift && token === runToken) {
+          var remainLimit = remainingLimit(row);
+          var remainTarget = Math.max(0, target - purchased);
+          var affordable = affordableCount(row);
+          var quantity = Math.min(999, remainLimit, remainTarget, affordable);
+          if (quantity <= 0) {
+            status.textContent = row.name + "跳过：剩余限购 " +
+              (remainLimit === Infinity ? "不限" : remainLimit) +
+              "，余额可买 " + (affordable === Infinity ? "不限" : affordable) +
+              "，目标剩余 " + remainTarget;
+            lastSkip = status.textContent;
+            uiLog(status.textContent, "warn");
+            break;
+          }
+          status.textContent = "正在购买 " + row.name + "：本商品已买 " +
+            purchased + " / " + target + "，本批 " + quantity;
+          var reply = null;
+          try {
+            reply = await buyBatch(row.goodsId, quantity);
+          } catch (e) {
+            status.textContent = "购买停止：" + getErrorMessage(e);
+            lastError = status.textContent;
+            uiLog(status.textContent, "error");
+            running = false;
+            break;
+          }
+          if (!reply || Number(reply.result) !== 0) {
+            var message = reply && (reply.message || reply.reason) ||
+              JSON.stringify(reply || {});
+            status.textContent = "商品 " + row.name + " 停止：" + message;
+            uiLog(status.textContent, "warn");
+            break;
+          }
+          try { model.recordGoodsId?.(row.goodsId, quantity); } catch (e) {}
+          purchased += quantity;
+          grandTotal += quantity;
+          addUiMetric(
+            "giftBuy",
+            quantity,
+            purchased === quantity || purchased % 9990 === 0
+              ? "功勋商店购买：" + row.name + "，累计 " + purchased
+              : "",
+            "success"
+          );
+          await sleep(90);
+        }
+      }
+      if (token !== runToken) return;
+      running = false;
+      startButton.textContent = "开始自动购买";
+      startButton.style.background = "#28653e";
+      startButton.style.borderColor = "#8ecf9b";
+      renderRows();
+      if (STOP.gift) {
+        status.textContent = "已停止，本次共购买 " + grandTotal;
+      } else if (lastError) {
+        status.textContent = lastError;
+      } else if (!grandTotal && lastSkip) {
+        status.textContent = "未购买：" + lastSkip;
+      } else {
+        status.textContent = "自动购买完成，本次共购买 " + grandTotal;
+        uiLog(status.textContent, "success");
+      }
+    }
+    groupSelect.addEventListener("change", function() {
+      renderRows();
+      status.textContent = "已切换：" + selectedGroupValue().name;
+    });
+    targetInput.addEventListener("change", saveSettings);
+    box.querySelector("#ms_select_all").onclick = function() {
+      Array.prototype.forEach.call(rowsBox.querySelectorAll(
+        ".ms-good-check"
+      ), function(input) { input.checked = true; });
+    };
+    box.querySelector("#ms_select_none").onclick = function() {
+      Array.prototype.forEach.call(rowsBox.querySelectorAll(
+        ".ms-good-check"
+      ), function(input) { input.checked = false; });
+    };
+    startButton.onclick = function() {
+      if (running) {
+        runToken++;
+        STOP.gift = true;
+        running = false;
+        status.textContent = "正在停止...";
+        return;
+      }
+      start().catch(function(error) {
+        running = false;
+        STOP.gift = true;
+        status.textContent = "自动购买异常：" + getErrorMessage(error);
+        uiLog(status.textContent, "error");
+      });
+    };
+    stopButton.onclick = function() {
+      runToken++;
+      STOP.gift = true;
+      running = false;
+      status.textContent = "已停止";
+    };
+    box.querySelector("#ms_close").onclick = function() {
+      runToken++;
+      STOP.gift = true;
+      running = false;
+      box.remove();
+    };
+    var drag = false, dragX = 0, dragY = 0;
+    var dragHandle = box.querySelector("#ms_drag");
+    dragHandle.addEventListener("mousedown", function(event) {
+      if (event.target.closest("button")) return;
+      var rect = box.getBoundingClientRect();
+      drag = true;
+      dragX = event.clientX - rect.left;
+      dragY = event.clientY - rect.top;
+    });
+    document.addEventListener("mousemove", function(event) {
+      if (!drag) return;
+      box.style.left = Math.max(4, Math.min(
+        window.innerWidth - box.offsetWidth - 4,
+        event.clientX - dragX
+      )) + "px";
+      box.style.top = Math.max(4, Math.min(
+        window.innerHeight - 60,
+        event.clientY - dragY
+      )) + "px";
+      box.style.right = "auto";
+    });
+    document.addEventListener("mouseup", function() { drag = false; });
+    renderRows();
+  }
+
+  function openGiftPanel() {
+    if (!featureAllowed("giftPanel")) return;
+    var g = window.GameGlobalYDXZ;
+    if (!g) { alert("游戏未加载"); return; }
+    var cfg = g.Config || {};
+    var util = window.OpenBoxUtil;
+    var shopNames = {
+      41: "每日礼包",
+      42: "战魂礼包",
+      43: "群雄礼包",
+      44: "魂卡礼包",
+      45: "战宠礼包",
+      46: "魔兽礼包",
+      47: "秘宝礼包",
+      48: "套装礼包",
+      49: "幻铠礼包"
+    };
+    var rows = [];
+    var running = false;
+
+    function T(id) {
+      try { return util.ConvertLanguageToText(id); } catch (e) { return id == null ? "" : String(id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? T(item.name) : ("道具" + id);
+    }
+    function boughtCount(id, payId) {
+      var model = g.OpenBoxModel;
+      var a = 0, b = 0;
+      try { a = Number(model.getBuyItemCount(id)) || 0; } catch (e) {}
+      try { b = payId ? Number(model.getBuyItemCount(payId)) || 0 : 0; } catch (e) {}
+      return Math.max(a, b);
+    }
+    function collectGifts() {
+      var result = [];
+      for (var shopId = 41; shopId <= 49; shopId++) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        if (!shop || !Array.isArray(shop.goods)) continue;
+        for (var i = 0; i < shop.goods.length; i++) {
+          var id = Number(shop.goods[i]);
+          var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
+          var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[id];
+          if (!goods || !pack) continue;
+          if (Number(pack.OpenDay) > 0) continue;
+          var pay = cfg.PayItemsConfig && cfg.PayItemsConfig[goods.payId];
+          var bought = boughtCount(id, goods.payId);
+          var limit = Number(goods.limit);
+          if (!Number.isFinite(limit) || limit < 0) limit = 99;
+          var remaining = Math.max(0, Math.min(99, limit - bought));
+          var costId = goods.costId && goods.costId.length ? goods.costId[0] : 0;
+          var costCount = goods.costCount && goods.costCount.length ? Number(goods.costCount[0]) || 0 : 0;
+          var isPaid = !costCount && Number(goods.payId) > 0;
+          var superDay = 0;
+          try { superDay = Number(g.OpenBoxModel.getMonthCardSuperDay()) || 0; } catch (e) {}
+          var canClaimFree = !isPaid && costCount <= 0 && superDay > 0;
+          var name = pay && pay.nameCN ? String(pay.nameCN) : "";
+          if (!name && pack.itemDesc && pack.itemDesc.length) name = T(pack.itemDesc[0]);
+          if (!name) name = "礼包 " + id;
+          var rewards = [];
+          for (var ri = 0; ri < (pack.item || []).length && ri < 4; ri++) {
+            rewards.push(itemName(pack.item[ri]) + "×" + (pack.count[ri] || 0));
+          }
+          var priceText = "免费/条件领取";
+          if (isPaid) priceText = "¥" + (Number(pay && pay.cash || 0) / 10).toFixed(1);
+          else if (costCount > 0) priceText = itemName(costId) + "×" + costCount;
+          result.push({
+            id: id,
+            shopId: shopId,
+            category: shopNames[shopId] || T(shop.name),
+            name: name,
+            rewards: rewards.join(" · "),
+            priceText: priceText,
+            isPaid: isPaid,
+            payId: Number(goods.payId) || 0,
+            costId: costId,
+            costCount: costCount,
+            bought: bought,
+            limit: limit,
+            remaining: remaining,
+            canClaimFree: canClaimFree
+          });
+        }
+      }
+      return result;
+    }
+
+    var box = document.createElement("div");
+    box.style.cssText = "position:fixed;top:34px;right:10px;z-index:1000001;background:#151d16;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.4 sans-serif;width:min(520px,calc(100vw - 20px));max-height:92vh;overflow:auto;box-shadow:0 8px 34px #000b";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<div><div style='font-size:17px;font-weight:bold;color:#ffe6a8'>礼包清单与批量购买</div>" +
+        "<div style='font-size:10px;color:#9b9f91'>勾选不同礼包后可一次提交；付费礼包仍需逐笔完成支付确认</div></div>" +
+        "<button id='gp_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<div id='gp_st' style='margin:7px 0;padding:6px 8px;background:#1e281d;border:1px solid #354231;border-radius:6px;color:#9fd8ff'>正在读取礼包...</div>" +
+      "<div style='display:flex;gap:5px;margin:6px 0'>" +
+        "<button id='gp_all' style='flex:1'>全选可购买</button>" +
+        "<button id='gp_none' style='flex:1'>全不选</button>" +
+        "<button id='gp_refresh' style='flex:1'>刷新列表</button>" +
+      "</div>" +
+      "<div id='gp_list' style='max-height:58vh;overflow:auto;padding:2px'></div>" +
+      "<button id='gp_buy' style='display:block;width:100%;margin-top:8px;padding:9px;border:1px solid #c8a35a;border-radius:7px;background:#60451f;color:#ffe3a0;font-weight:bold'>批量购买已勾选礼包</button>";
+    document.body.appendChild(box);
+
+    var listBox = box.querySelector("#gp_list");
+    var st = box.querySelector("#gp_st");
+    function selectedRows() {
+      return rows.filter(function(row) {
+        var input = listBox.querySelector("input[data-gift='" + row.id + "']");
+        if (!input || !input.checked) return false;
+        var qtyInput = listBox.querySelector("input[data-qty='" + row.id + "']");
+        var qty = Number(qtyInput && qtyInput.value) || 1;
+        row.qty = Math.max(1, Math.min(row.remaining, Math.floor(qty)));
+        return true;
+      });
+    }
+    function render() {
+      var html = "", lastCategory = "";
+      rows.forEach(function(row) {
+        if (row.category !== lastCategory) {
+          lastCategory = row.category;
+          html += "<div style='margin:8px 1px 4px;color:#ffd67d;font-weight:bold'>" + row.category + "</div>";
+        }
+        var disabled = row.remaining <= 0;
+        var status = disabled ? "已限购" : ("剩余 " + row.remaining);
+        html +=
+          "<label style='display:flex;align-items:center;gap:6px;padding:6px;margin:3px 0;border:1px solid #354231;border-radius:7px;background:" +
+          (disabled ? "#232720" : "#1b251a") + ";color:" + (disabled ? "#777f70" : "#e6e0cf") + "'>" +
+            "<input type='checkbox' data-gift='" + row.id + "' " + (disabled ? "disabled" : "") + ">" +
+            "<div style='flex:1;min-width:0'>" +
+              "<div style='font-weight:bold;color:" + (disabled ? "#777f70" : "#f0e8d3") + "'>" + row.name + "</div>" +
+              "<div style='font-size:10px;color:#8f9787;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + row.rewards + "</div>" +
+            "</div>" +
+            "<div style='width:90px;text-align:right;color:" + (row.isPaid ? "#ffbd7c" : "#a8d98d") + "'>" + row.priceText + "</div>" +
+            "<div style='width:62px;text-align:right;color:#8fb4ff'>" + status + "</div>" +
+            "<input data-qty='" + row.id + "' type='number' min='1' max='" + Math.max(1, row.remaining) + "' value='1' " +
+              (disabled ? "disabled" : "") + " style='width:42px;padding:2px;background:#111811;color:#e6e0cf;border:1px solid #465141;border-radius:4px'>" +
+          "</label>";
+      });
+      listBox.innerHTML = html || "<div style='padding:12px;color:#9b9f91'>没有读取到礼包</div>";
+      st.textContent = "共识别 " + rows.length + " 个礼包，其中可购买 " +
+        rows.filter(function(row){ return row.remaining > 0; }).length + " 个";
+    }
+    function refresh() {
+      rows = collectGifts();
+      render();
+    }
+    async function wait(ms) { return new Promise(function(resolve){ setTimeout(resolve, ms); }); }
+    async function waitBought(row, before, timeoutMs) {
+      var end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        if (STOP.gift) return false;
+        await wait(500);
+        if (boughtCount(row.id, row.payId) > before) return true;
+      }
+      return false;
+    }
+    async function buySelected() {
+      if (!featureAllowed("giftPanel")) return;
+      if (running) return;
+      var chosen = selectedRows();
+      if (!chosen.length) { st.textContent = "请先勾选要购买的礼包"; return; }
+
+      var coinRows = chosen.filter(function(row){ return !row.isPaid && row.costCount > 0; });
+      var paidRows = chosen.filter(function(row){ return row.isPaid; });
+      var freeRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && row.canClaimFree; });
+      var skippedRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && !row.canClaimFree; });
+      var paidTotal = paidRows.reduce(function(sum, row) {
+        return sum + (Number(g.Config.PayItemsConfig[row.payId] && g.Config.PayItemsConfig[row.payId].cash) || 0) * row.qty / 10;
+      }, 0);
+      var message = "将购买 " + chosen.length + " 种礼包：\n" +
+        "游戏货币礼包 " + coinRows.length + " 种\n" +
+        "付费礼包 " + paidRows.length + " 种，合计约 ¥" + paidTotal.toFixed(2) + "\n" +
+        "可一键领取礼包 " + freeRows.length + " 种\n" +
+        "需广告/特殊条件礼包 " + skippedRows.length + " 种（跳过）\n\n" +
+        "付费礼包仍需逐笔完成游戏支付确认。确定开始吗？";
+      if (!window.confirm(message)) return;
+
+      running = true;
+      STOP.gift = false;
+      var purchased = 0;
+      try {
+        var batchRows = coinRows.concat(freeRows);
+        if (batchRows.length) {
+          st.textContent = "正在提交 " + batchRows.length + " 种礼包...";
+          if (g.OpenBoxModel && typeof g.OpenBoxModel.sendBuyItemsRequest === "function") {
+            g.OpenBoxModel.sendBuyItemsRequest(
+              batchRows.map(function(row){ return row.id; }),
+              batchRows.map(function(row){ return row.qty; })
+            );
+          } else {
+            for (var ci = 0; ci < batchRows.length; ci++) {
+              g.OpenBoxModel.sendBuyItem(batchRows[ci].id, batchRows[ci].qty);
+              await wait(700);
+            }
+          }
+          await wait(1600);
+          purchased += batchRows.length;
+        }
+        for (var pi = 0; pi < paidRows.length; pi++) {
+          var row = paidRows[pi];
+          var recharge = g.RechargeModel;
+          if (!recharge || typeof recharge.sendRecharge !== "function") {
+            st.textContent = "无法调用付费接口，第 " + (pi + 1) + " 个礼包未购买：" + row.name;
+            break;
+          }
+          var before = boughtCount(row.id, row.payId);
+          st.textContent = "付费礼包 " + (pi + 1) + "/" + paidRows.length + "：" + row.name +
+            " ×" + row.qty + "，请在支付窗口确认";
+          recharge.sendRecharge(row.payId, row.qty);
+          var ok = await waitBought(row, before, 60000);
+          if (!ok) {
+            st.textContent = STOP.gift
+              ? "批量购买已停止"
+              : "未检测到支付完成，已暂停：" + row.name + "。剩余付费礼包未发起";
+            refresh();
+            return;
+          }
+          purchased++;
+          refresh();
+        }
+        refresh();
+        st.textContent = "批量购买完成：已处理 " + purchased + " 种礼包" +
+          (skippedRows.length ? "；跳过 " + skippedRows.length + " 个需广告/特殊条件礼包" : "");
+      } catch (e) {
+        st.textContent = "批量购买出错：" + (e && e.message || e);
+      } finally {
+        running = false;
+      }
+    }
+
+    box.querySelector("#gp_close").onclick = function(){ STOP.gift = true; if (box.parentNode) box.parentNode.removeChild(box); };
+    box.querySelector("#gp_refresh").onclick = function(){ if (!running) refresh(); };
+    box.querySelector("#gp_all").onclick = function() {
+      Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) {
+        if (!input.disabled) input.checked = true;
+      });
+      st.textContent = "已选择 " + selectedRows().length + " 种可购买礼包";
+    };
+    box.querySelector("#gp_none").onclick = function() {
+      Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) { input.checked = false; });
+      st.textContent = "已取消全部选择";
+    };
+    box.querySelector("#gp_buy").onclick = function(){ if (__consoleAllowed()) buySelected(); };
+    refresh();
+  }
+
+  function openSoulEvolvePanel() {
+    if (!featureAllowed("soulEvolve")) return;
+  var g = window.GameGlobalYDXZ;
+  if (!g) { alert("游戏未加载"); return; }
+  var cfg = g.Config, model = g.SoulCardModel, util = window.OpenBoxUtil;
+  function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
+  function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
+  function valueText(type, value){
+    return (Number(value || 0) / 100).toFixed(2) + "%";
+  }
+  var evolveTierColors = [
+    "#9aa7b2", "#39d778", "#3aa6ff", "#b45cff",
+    "#ff9f1c", "#ff4f5e", "#ffd84d"
+  ];
+  function attrTierIndex(type, value, line){
+    try {
+      var image = model.getSoulCardAttrTierImage(
+        Number(type), Number(value), Number(line)
+      );
+      var matched = /dian([1-7])/.exec(String(image || ""));
+      if (matched) return Number(matched[1]) - 1;
+    } catch (e) {}
+    try {
+      var table = cfg.SoulCardEntryColorConfig &&
+        cfg.SoulCardEntryColorConfig[Number(type)];
+      if (!table) return 0;
+      var keys = Object.keys(table).map(Number).sort(function(a,b){ return a-b; });
+      if (!keys.length) return 0;
+      var first = table[keys[0]], last = table[keys[keys.length - 1]];
+      var min = Number(line === 0 ? first.min : line === 1 ? first.awakeMin : first.divineMin);
+      var max = Number(line === 0 ? last.max : line === 1 ? last.awakeMax : last.divineMax);
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
+      var ratio = (Number(value) - min) / (max - min);
+      var thresholds = cfg.SoulCardBaseConfig &&
+        cfg.SoulCardBaseConfig.entryColor || [];
+      for (var i = thresholds.length - 1; i >= 0; i--) {
+        if (ratio >= Number(thresholds[i])) return i;
+      }
+    } catch (e) {}
+    return 0;
+  }
+  function attrColor(type, value, line){
+    return evolveTierColors[
+      Math.max(0, Math.min(
+        evolveTierColors.length - 1,
+        attrTierIndex(type, value, line)
+      ))
+    ];
+  }
+  function getEquippedCards(){
+    var base = model._baseInfo, result = [];
+    if (!base || !base.pages) return result;
+    var pageKeys = Object.keys(base.pages);
+    for (var ki = 0; ki < pageKeys.length; ki++) {
+      var pageKey = pageKeys[ki], page = base.pages[pageKey], equips = page && page.equips;
+      if (!equips) continue;
+      var slotKeys = Object.keys(equips);
+      for (var si = 0; si < slotKeys.length; si++) {
+        var uid = equips[slotKeys[si]];
+        if (!uid) continue;
+        var card = model.getSoulCardByUid(uid);
+        if (!card) continue;
+        var c2 = cfg.SoulCardConfig[card.id];
+        result.push({ page: Number(pageKey), uid: uid, id: card.id, name: T(c2 && c2.nameDesc), lv: card.lv || 0, star: card.starLv || 0 });
+      }
+    }
+    return result;
+  }
+
+  var equipped = getEquippedCards();
+  if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
+  var initialUid = findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
+  var autoLoadedCard = !!initialUid;
+  if (!initialUid) initialUid = equipped[0].uid;
+  var groups = { 1: [], 2: [], 3: [] };
+  equipped.forEach(function(c){
+    var cfg2 = cfg.SoulCardConfig[c.id];
+    var ct = cfg2 && cfg2.cardType;
+    if (groups[ct]) groups[ct].push(c);
+  });
+  var cardOpts = "";
+  [[1, "攻击"], [2, "防御"], [3, "特殊"]].forEach(function(gp){
+    if (!groups[gp[0]].length) return;
+    cardOpts += "<optgroup label='" + gp[1] + "（" + groups[gp[0]].length + "张）'>";
+    groups[gp[0]].forEach(function(c){
+      cardOpts += "<option value='" + c.uid + "'>" + c.name + " +" + c.lv + " " + ("★".repeat(Math.min(c.star,8))) + " (" + c.uid + ")</option>";
+    });
+    cardOpts += "</optgroup>";
+  });
+
+  var box = document.createElement("div");
+  box.id = "yd_soul_evolve_panel";
+  box.style.cssText = "position:fixed;top:35px;right:10px;z-index:999999;background:#142124;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.45 sans-serif;width:440px;max-height:92vh;overflow:auto;box-shadow:0 6px 30px #0008";
+  if (!document.getElementById("yd_soul_evolve_style")) {
+    var evolveStyle = document.createElement("style");
+    evolveStyle.id = "yd_soul_evolve_style";
+    evolveStyle.textContent =
+      "#yd_soul_evolve_panel .se-field{display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px;align-items:center;margin:6px 0;color:#d8d2c3}" +
+      "#yd_soul_evolve_panel select{width:100%;height:32px;box-sizing:border-box;padding:5px 30px 5px 10px;" +
+      "border:1px solid #587064;border-radius:7px;background-color:#1b2a25;" +
+      "background-image:linear-gradient(45deg,transparent 50%,#d9c77a 50%),linear-gradient(135deg,#d9c77a 50%,transparent 50%);" +
+      "background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px,5px 5px;" +
+      "background-repeat:no-repeat;color:#f3ead2;font:13px sans-serif;outline:none;color-scheme:dark;" +
+      "-webkit-appearance:none;appearance:none}" +
+      "#yd_soul_evolve_panel option{background:#1b2118;color:#f3ead2}" +
+      "#yd_soul_evolve_panel button{min-height:34px;padding:7px 15px;border:1px solid #7d6a43;" +
+      "border-radius:8px;cursor:pointer;background:linear-gradient(180deg,#4b3a1d,#2b2214);" +
+      "color:#ffe6a8;font:bold 13px sans-serif;text-shadow:0 1px 2px #000;" +
+      "box-shadow:inset 0 1px 0 #ffffff18,0 2px 5px #0008;transition:.12s}" +
+      "#yd_soul_evolve_panel button:hover{filter:brightness(1.15);transform:translateY(-1px)}" +
+      "#yd_soul_evolve_panel button:active{transform:translateY(1px)}" +
+      "#yd_soul_evolve_panel #se_go{min-width:158px;border-color:#7cf2a2;" +
+      "background:linear-gradient(180deg,#35d86f,#178743);color:#fff}" +
+      "#yd_soul_evolve_panel #se_stop{border-color:#e18e7c;" +
+      "background:linear-gradient(180deg,#7a3b30,#431f1a);color:#ffd6cb}" +
+      "#yd_soul_evolve_panel #se_close{border-color:#6c7467;" +
+      "background:linear-gradient(180deg,#343b32,#20251f);color:#ddd8ca}" +
+      "#yd_soul_evolve_panel .se-section{display:flex;align-items:center;gap:8px;margin:7px 2px 3px;" +
+      "color:#fff;font-weight:bold;text-shadow:0 1px 2px #000}" +
+      "#yd_soul_evolve_panel .se-section:before,#yd_soul_evolve_panel .se-section:after{content:'';" +
+      "height:1px;flex:1;background:#8ea6c9}" +
+      "#yd_soul_evolve_panel .se-row{display:grid;grid-template-columns:18px 14px 92px 68px 1fr 82px;" +
+      "gap:6px;align-items:center;margin:3px 0;padding:4px 6px;border:1px solid #405663;" +
+      "border-radius:6px;background:#1a2932;color:#e6e0cf;transition:.12s}" +
+      "#yd_soul_evolve_panel .se-row.selected{border-color:#698da1;background:#1d3541}" +
+      "#yd_soul_evolve_panel .se-row.is-max{border-color:#a99452;background:#293326}" +
+      "#yd_soul_evolve_panel .se-row input{width:14px;height:14px;margin:0;accent-color:#35d86f}" +
+      "#yd_soul_evolve_panel .se-dot{width:8px;height:8px;border-radius:50%;justify-self:center}" +
+      "#yd_soul_evolve_panel .se-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+      "#yd_soul_evolve_panel .se-value{color:#6cff62;font-weight:bold;text-align:right;white-space:nowrap}" +
+      "#yd_soul_evolve_panel .se-max{color:#9fb3bf;white-space:nowrap}" +
+      "#yd_soul_evolve_panel .se-progress{display:block;width:100%;min-width:60px;height:5px;" +
+      "border-radius:4px;overflow:hidden;background:#0f1c23}" +
+      "#yd_soul_evolve_panel .se-progress i{display:block;height:100%;border-radius:4px}";
+    document.head.appendChild(evolveStyle);
+  }
+  box.innerHTML =
+    "<div id='se_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin-bottom:6px'>魂卡淬炼</div>" +
+    "<div class='se-field'><span>选择魂卡</span><select id='se_card'>" + cardOpts + "</select></div>" +
+    "<div style='margin:4px 0;color:#aabac2'>默认全选；当前词条满值后自动淬炼下一条</div>" +
+    "<div id='se_list' style='max-height:390px;overflow:auto;background:#12232e;border:1px solid #527080;border-radius:7px;padding:5px'></div>" +
+    "<div style='display:flex;gap:8px;margin:8px 0'><button id='se_all'>全选</button><button id='se_none'>全不选</button><button id='se_go'>开始淬炼所选</button></div>" +
+    "<div id='se_st' style='margin:6px 0;color:#9fd8ff;min-height:34px'>就绪</div>" +
+    "<div style='display:flex;gap:8px'><button id='se_stop'>停止</button><button id='se_close'>关闭</button></div>";
+  document.body.appendChild(box);
+
+  var cardSel = box.querySelector("#se_card");
+  var listBox = box.querySelector("#se_list");
+  var st = box.querySelector("#se_st");
+  var running = false, cur = null, selected = {};
+
+  function slp(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function cardRows(card){
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var groups2 = [
+      { line: 0, prefix: "魂", attrs: card.baseAttr || [] },
+      { line: 1, prefix: "觉", attrs: card.awakeAttr || [] },
+      { line: 2, prefix: "天", attrs: card.divineAttr || [] }
+    ];
+    var rows = [];
+    groups2.forEach(function(group){
+      group.attrs.forEach(function(attr, index){
+        var key = group.line + ":" + index;
+        var max = Number(model.getEvolveMax(attr.type, cardCfg.quality, group.line)) || 0;
+        var isMax = !!model.getEvolveAttrIsMax(attr.type, cardCfg.quality, attr.value, group.line);
+        if (selected[key] === undefined) selected[key] = true;
+        rows.push({
+          key: key, line: group.line, index: index, prefix: group.prefix,
+          attr: attr, name: attrName(attr.type), max: max, isMax: isMax, selected: selected[key] !== false
+        });
+      });
+    });
+    return rows;
+  }
+
+  function renderRows(){
+    if (!cur) return;
+    var card = model.getSoulCardByUid(cur.uid);
+    if (!card) { listBox.textContent = "读不到卡"; return; }
+    var rows = cardRows(card);
+    var sectionNames = { 0: "魂力", 1: "觉醒魂力", 2: "天赐" };
+    var lastLine = -1;
+    listBox.innerHTML = rows.map(function(row){
+      var color = attrColor(row.attr.type, row.attr.value, row.line);
+      var ratio = row.max > 0
+        ? Math.max(0, Math.min(100, Number(row.attr.value) / row.max * 100))
+        : 0;
+      var section = row.line !== lastLine
+        ? "<div class='se-section'>" + sectionNames[row.line] + "</div>"
+        : "";
+      lastLine = row.line;
+      return section +
+        "<label class='se-row" + (row.selected ? " selected" : "") +
+        (row.isMax ? " is-max" : "") + "'>" +
+          "<input type='checkbox' data-key='" + row.key + "' " +
+            (row.selected ? "checked" : "") + " " + (row.isMax ? "disabled" : "") + ">" +
+          "<span class='se-dot' style='background:" + color + "'></span>" +
+          "<span class='se-name' style='color:" + color + "'>" + row.name + "</span>" +
+          "<span class='se-value'>" + valueText(row.attr.type, row.attr.value) + "</span>" +
+          "<span class='se-progress'><i style='width:" + ratio + "%;background:" + color + "'></i></span>" +
+          "<span class='se-max'>/ " + valueText(row.attr.type, row.max) +
+            (row.isMax ? " 已满" : "") + "</span>" +
+        "</label>";
+    }).join("");
+    Array.prototype.forEach.call(listBox.querySelectorAll("input[data-key]"), function(input){
+      input.onchange = function(){ selected[input.getAttribute("data-key")] = input.checked; renderRows(); };
+    });
+    st.textContent = "已选 " + rows.filter(function(row){ return row.selected; }).length + "/" + rows.length +
+      " 条，满值 " + rows.filter(function(row){ return row.isMax; }).length + " 条" + (running ? "，淬炼中..." : "");
+  }
+
+  function loadCard(uid, autoLoaded){
+    var card = model.getSoulCardByUid(uid);
+    if (!card) { st.textContent = "读不到卡"; return; }
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var qualityCfg = cfg.SoulCardQualityConfig[cardCfg.quality] || {};
+    cur = { uid: uid, id: card.id, name: T(cardCfg.nameDesc), quality: cardCfg.quality, qualityCfg: qualityCfg };
+    selected = {};
+    cardSel.value = String(uid);
+    renderRows();
+    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) st.textContent = "品质不足，完美及以上才能淬炼";
+    else st.textContent = (autoLoaded ? "已自动带入当前打开的魂卡：" : "已选择魂卡：") + cur.name;
+  }
+
+  function costState(){
+    var costs = cur && cur.qualityCfg && cur.qualityCfg.evolveCost;
+    var missing = [];
+    if (!costs || !costs.length) return { ok: false, missing: missing };
+    for (var i = 0; i < costs.length; i++) {
+      var need = Number(costs[i].count || 0);
+      var have = Number(g.OpenBoxModel.getItemCountById(costs[i].id) || 0);
+      if (have < need) missing.push({ id: costs[i].id, need: need, have: have });
+    }
+    return { ok: missing.length === 0, missing: missing };
+  }
+
+  function missingCostText(missing){
+    if (!missing.length) return "材料配置缺失";
+    return missing.map(function(item){
+      return "道具" + item.id + " 需要" + item.need + "，现有" + item.have;
+    }).join("；");
+  }
+
+  async function runSelected(){
+    if (running || !cur || !__consoleAllowed()) return;
+    if (!featureAllowed("soulEvolve")) return;
+    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) { st.textContent = "品质不足"; return; }
+    var startCard = model.getSoulCardByUid(cur.uid);
+    if (!startCard) { st.textContent = "读不到卡"; return; }
+    if ((startCard.baseQuenchAttr || []).length || (startCard.awakeQuenchAttr || []).length || (startCard.divineQuenchAttr || []).length) {
+      st.textContent = "请先处理洗练的保留/替换"; return;
+    }
+    var allRows = cardRows(startCard);
+    var selectedRows = allRows.filter(function(row){ return row.selected; });
+    var chosen = selectedRows.filter(function(row){ return !row.isMax; });
+    if (!selectedRows.length) { st.textContent = "未选择任何词条"; return; }
+    if (!chosen.length) { st.textContent = "所选词条均已满值，无需淬炼"; return; }
+    var cost = costState();
+    if (!cost.ok) {
+      st.textContent = "淬炼材料不足，无法开始：" + missingCostText(cost.missing);
+      return;
+    }
+
+    running = true;
+    uiLog("魂卡淬炼开始", "info");
+    var stopMessage = "";
+    for (var ci = 0; ci < chosen.length && running; ci++) {
+      var row = chosen[ci], guard = 0;
+      while (running) {
+        var card = model.getSoulCardByUid(cur.uid);
+        if (!card) { st.textContent = "魂卡数据丢失"; running = false; break; }
+        var attrs = row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr);
+        var attr = attrs && attrs[row.index];
+        if (!attr) { running = false; break; }
+        if (model.getEvolveAttrIsMax(attr.type, cur.quality, attr.value, row.line)) break;
+        cost = costState();
+        if (!cost.ok) {
+          stopMessage = "淬炼材料不足，已停止：" + missingCostText(cost.missing);
+          running = false;
+          break;
+        }
+        var before = Number(attr.value) || 0;
+        st.textContent = "正在淬炼 " + row.prefix + (row.index + 1) + " " + row.name + "，当前 " +
+          valueText(attr.type, before) + " / " + valueText(attr.type, row.max);
+        model.sendSoulCardEvolve(cur.uid, row.index, row.line);
+        addUiMetric(
+          "soulEvolve",
+          1,
+          UI_STATS.soulEvolve % 10 === 0
+            ? "魂卡淬炼累计 " + UI_STATS.soulEvolve + " 次"
+            : "",
+          "info"
+        );
+        var updated = false;
+        for (var wait = 0; wait < 24; wait++) {
+          await slp(100);
+          card = model.getSoulCardByUid(cur.uid);
+          attrs = card && (row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr));
+          attr = attrs && attrs[row.index];
+          if (attr && Number(attr.value) !== before) { updated = true; break; }
+        }
+        renderRows();
+        if (!updated) { st.textContent = "淬炼没有响应，已停止"; running = false; break; }
+        guard++;
+        if (guard >= 1000) { st.textContent = "单条达到1000次上限，停止"; running = false; break; }
+        await slp(90);
+      }
+    }
+    running = false;
+    renderRows();
+    st.textContent = stopMessage || "所选词条已全部淬炼满值";
+    renderStopSummary("魂卡淬炼结束");
+  }
+
+  cardSel.onchange = function(){ if (running) { st.textContent = "运行中不能换卡"; return; } loadCard(Number(cardSel.value)); };
+  box.querySelector("#se_all").onclick = function(){
+    if (running || !__consoleAllowed()) return;
+    cardRows(model.getSoulCardByUid(cur.uid)).forEach(function(row){ if (!row.isMax) selected[row.key] = true; });
+    renderRows();
+  };
+  box.querySelector("#se_none").onclick = function(){
+    if (running || !__consoleAllowed()) return;
+    cardRows(model.getSoulCardByUid(cur.uid)).forEach(function(row){ selected[row.key] = false; });
+    renderRows();
+  };
+  box.querySelector("#se_go").onclick = function(){ if (!__consoleAllowed()) return; runSelected(); };
+  box.querySelector("#se_stop").onclick = function(){ if (!__consoleAllowed()) return; running = false; st.textContent = "已停止"; renderStopSummary("魂卡淬炼停止"); };
+  box.querySelector("#se_close").onclick = function(){ if (!__consoleAllowed()) return; running = false; if (box.parentNode) box.parentNode.removeChild(box); };
+
+  var dragHeader = box.querySelector("#se_drag");
+  var dragging = false, dragX = 0, dragY = 0;
+  function moveBox(e) {
+    if (!dragging) return;
+    var point = e.touches ? e.touches[0] : e;
+    box.style.left = Math.max(0, Math.min(window.innerWidth - box.offsetWidth, point.clientX - dragX)) + "px";
+    box.style.top = Math.max(0, Math.min(window.innerHeight - 60, point.clientY - dragY)) + "px";
+    box.style.right = "auto";
+    if (e.cancelable) e.preventDefault();
+  }
+  function endDrag() {
+    dragging = false;
+    document.removeEventListener("mousemove", moveBox);
+    document.removeEventListener("mouseup", endDrag);
+    document.removeEventListener("touchmove", moveBox);
+    document.removeEventListener("touchend", endDrag);
+  }
+  dragHeader.addEventListener("mousedown", function(e){
+    var point = e.touches ? e.touches[0] : e, rect = box.getBoundingClientRect();
+    dragging = true; dragX = point.clientX - rect.left; dragY = point.clientY - rect.top;
+    document.addEventListener("mousemove", moveBox); document.addEventListener("mouseup", endDrag);
+  });
+  dragHeader.addEventListener("touchstart", function(e){
+    var point = e.touches ? e.touches[0] : e, rect = box.getBoundingClientRect();
+    dragging = true; dragX = point.clientX - rect.left; dragY = point.clientY - rect.top;
+    document.addEventListener("touchmove", moveBox, { passive: false }); document.addEventListener("touchend", endDrag);
+  }, { passive: false });
+
+  loadCard(initialUid, autoLoadedCard);
+  console.log("[魂卡淬炼] 镶嵌卡数量=" + equipped.length);
+  }
+
+  function openSoulPanel() {
+    if (!featureAllowed("soulRefine")) return;
+
+  var g = window.GameGlobalYDXZ;
+  if (!g) { alert("游戏未加载"); return; }
+  var cfg = g.Config, model = g.SoulCardModel, util = window.OpenBoxUtil;
+  function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
+  function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
+  function isTop(type, value, line){ try { return model.getIsTopAttrValue(type, value, line); } catch(e){ return false; } }
+  function attrValueText(value){
+    return (Number(value || 0) / 100).toFixed(2) + "%";
+  }
+  var ATTR_TIER_COLORS = [
+    "#9aa7b2",
+    "#39d778",
+    "#3aa6ff",
+    "#b45cff",
+    "#ff9f1c",
+    "#ff4f5e",
+    "#ffd84d"
+  ];
+
+  function attrTierIndex(type, value, line){
+    try {
+      if (typeof model.getSoulCardAttrTierImage === "function") {
+        var image = model.getSoulCardAttrTierImage(
+          Number(type),
+          Number(value),
+          Number(line)
+        );
+        var matched = /dian([1-7])/.exec(String(image || ""));
+        if (matched) return Number(matched[1]) - 1;
+      }
+    } catch (e) {}
+
+    try {
+      var table = cfg.SoulCardEntryColorConfig &&
+        cfg.SoulCardEntryColorConfig[Number(type)];
+      if (!table) return 0;
+      var keys = Object.keys(table).map(Number).sort(function(a, b){
+        return a - b;
+      });
+      if (!keys.length) return 0;
+      var first = table[keys[0]], last = table[keys[keys.length - 1]];
+      var min = Number(
+        line === 0 ? first.min : line === 1 ? first.awakeMin : first.divineMin
+      );
+      var max = Number(
+        line === 0 ? last.max : line === 1 ? last.awakeMax : last.divineMax
+      );
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+        return 0;
+      }
+      var ratio = (Number(value) - min) / (max - min);
+      var thresholds = cfg.SoulCardBaseConfig &&
+        cfg.SoulCardBaseConfig.entryColor || [];
+      for (var i = thresholds.length - 1; i >= 0; i--) {
+        if (ratio >= Number(thresholds[i])) return i;
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function attrColor(type, value, line){
+    return ATTR_TIER_COLORS[
+      Math.max(0, Math.min(
+        ATTR_TIER_COLORS.length - 1,
+        attrTierIndex(type, value, line)
+      ))
+    ];
+  }
+  function attrHtml(attr, line){
+    if (!attr) return "";
+    var color = attrColor(attr.type, attr.value, line);
+    return (
+      "<span style='color:" + color + "'>●</span> " +
+      "<span style='color:" + color + "'>" + attrName(attr.type) + "</span> " +
+      "<span style='color:#6cff62;font-weight:bold'>" +
+      attrValueText(attr.value) + "</span>"
+    );
+  }
+
+  function soulAttrText(attrs, line){
+    return (attrs || []).map(function(attr){
+      return attrName(attr.type) + " " + attrValueText(attr.value) +
+        (isTop(attr.type, attr.value, line) ? "★" : "");
+    }).join(" · ") || "无";
+  }
+
+  function recordSoulRefineDetail(mode, card, round, extra){
+    if (!card) return;
+    pushBounded(UI_REFINE_DETAILS, {
+      time: uiNow(),
+      mode: mode,
+      round: round,
+      card: cur ? cur.name : String(card.id || ""),
+      target: extra && extra.target || "",
+      locks: extra && extra.locks || "",
+      baseCurrent: soulAttrText(card.baseAttr, 0),
+      baseWashed: soulAttrText(card.baseQuenchAttr, 0),
+      awakeCurrent: soulAttrText(card.awakeAttr, 1),
+      awakeWashed: soulAttrText(card.awakeQuenchAttr, 1),
+      divineCurrent: soulAttrText(card.divineAttr, 2),
+      divineWashed: soulAttrText(card.divineQuenchAttr, 2)
+    });
+  }
+
+  function computeSoulRefineLocks(card, pendingBase, pendingAwake, baseTarget, awakeTarget, maxLock){
+    var baseLock = [];
+    var awakeLock = [];
+    var awakeSource = pendingAwake && pendingAwake.length
+      ? pendingAwake
+      : (card.awakeAttr || []);
+    var baseSource = pendingBase && pendingBase.length
+      ? pendingBase
+      : (card.baseAttr || []);
+    var baseLocked = {};
+    var awakeLocked = {};
+    function remaining() {
+      return Math.max(0, Number(maxLock || 0) - baseLock.length - awakeLock.length);
+    }
+    function addAwake(index) {
+      if (!awakeLocked[index] && remaining() > 0) {
+        awakeLocked[index] = true;
+        awakeLock.push(index);
+      }
+    }
+    function addBase(index) {
+      if (!baseLocked[index] && remaining() > 0) {
+        baseLocked[index] = true;
+        baseLock.push(index);
+      }
+    }
+
+    // 下面4条优先锁红色目标词条。
+    for (var i = 0; i < awakeSource.length; i++) {
+      var awakeAttr = awakeSource[i];
+      if (
+        awakeAttr &&
+        awakeAttr.type === awakeTarget &&
+        isTop(awakeAttr.type, awakeAttr.value, 1)
+      ) {
+        addAwake(i);
+      }
+    }
+
+    // 再锁上面第一条红色目标词条，作为下面红锁之后的第5条。
+    for (var bi = 0; bi < baseSource.length; bi++) {
+      var baseAttr = baseSource[bi];
+      if (
+        remaining() > 0 &&
+        baseAttr &&
+        baseAttr.type === baseTarget &&
+        isTop(baseAttr.type, baseAttr.value, 0)
+      ) {
+        addBase(bi);
+        break;
+      }
+    }
+
+    // 最后补上面非红目标词条；剩余名额不考虑颜色，只看属性类型。
+    for (var bf = 0; bf < baseSource.length; bf++) {
+      if (baseSource[bf] && baseSource[bf].type === baseTarget) {
+        addBase(bf);
+      }
+    }
+    for (var af = 0; af < awakeSource.length; af++) {
+      if (awakeSource[af] && awakeSource[af].type === awakeTarget) {
+        addAwake(af);
+      }
+    }
+    return { base: baseLock, awake: awakeLock };
+  }
+
+  function syncNativeSoulLocks(baseLocks, awakeLocks){
+    var nativePanel = findOpenSoulNode(["SoulCardQuenchingPanelSkin"]);
+    if (!nativePanel) return false;
+    baseLocks = baseLocks || [];
+    awakeLocks = awakeLocks || [];
+    nativePanel.baseAttrLockPos = {};
+    nativePanel.awakeAttrLosckPos = {};
+    baseLocks.forEach(function(index){
+      nativePanel.baseAttrLockPos[index] = true;
+    });
+    awakeLocks.forEach(function(index){
+      nativePanel.awakeAttrLosckPos[index] = true;
+    });
+    nativePanel.lockAttrCount = baseLocks.length + awakeLocks.length;
+    if (cur && cur.maxLock) nativePanel.maxLockAttrCount = cur.maxLock;
+    try {
+      if (typeof nativePanel.refreshUI === "function") {
+        nativePanel.refreshUI(cur && cur.uid, false);
+      } else if (typeof nativePanel.upDateInfoUI === "function") {
+        nativePanel.upDateInfoUI();
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function getEquippedCards(){
+    var base = model._baseInfo, result = [];
+    if (!base || !base.pages) return result;
+    var pageKeys = Object.keys(base.pages);
+    for (var ki = 0; ki < pageKeys.length; ki++) {
+      var pageKey = pageKeys[ki], page = base.pages[pageKey], equips = page && page.equips;
+      if (!equips) continue;
+      var slotKeys = Object.keys(equips);
+      for (var si = 0; si < slotKeys.length; si++) {
+        var uid = equips[slotKeys[si]];
+        if (!uid) continue;
+        var card = model.getSoulCardByUid(uid);
+        if (!card) continue;
+        var c2 = cfg.SoulCardConfig[card.id];
+        result.push({ page: Number(pageKey), uid: uid, id: card.id, name: T(c2 && c2.nameDesc), lv: card.lv || 0, star: card.starLv || 0 });
+      }
+    }
+    return result;
+  }
+  var equipped = getEquippedCards();
+  if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
+  var initialUid = findOpenSoulUid(["SoulCardQuenchingPanelSkin"]);
+  var autoLoadedCard = !!initialUid;
+  if (!initialUid) initialUid = equipped[0].uid;
+
+  var box = document.createElement("div");
+  box.id = "yd_soul_panel";
+  box.style.cssText = "position:fixed;top:40px;right:10px;z-index:999999;background:#1a2118;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.45 sans-serif;width:380px;max-height:88vh;overflow:auto;box-shadow:0 6px 30px #0008";
+  if (!document.getElementById("yd_soul_panel_style")) {
+    var soulStyle = document.createElement("style");
+    soulStyle.id = "yd_soul_panel_style";
+    soulStyle.textContent =
+      "#yd_soul_panel .yd-soul-field{display:grid;grid-template-columns:82px minmax(0,1fr);" +
+      "gap:8px;align-items:center;margin:6px 0;color:#d8d2c3}" +
+      "#yd_soul_panel .yd-soul-select{width:100%;min-width:0;height:32px;box-sizing:border-box;" +
+      "padding:5px 30px 5px 10px;border:1px solid #587064;border-radius:7px;" +
+      "background-color:#1b2a25;background-image:" +
+      "linear-gradient(45deg,transparent 50%,#d9c77a 50%)," +
+      "linear-gradient(135deg,#d9c77a 50%,transparent 50%);" +
+      "background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;" +
+      "background-size:5px 5px,5px 5px;background-repeat:no-repeat;" +
+      "color:#f3ead2;font:13px sans-serif;outline:none;color-scheme:dark;" +
+      "-webkit-appearance:none;appearance:none;box-shadow:inset 0 1px 0 #ffffff0d}" +
+      "#yd_soul_panel .yd-soul-select:hover{border-color:#c8a95d;background-color:#24382f}" +
+      "#yd_soul_panel .yd-soul-select:focus{border-color:#e0c06a;" +
+      "box-shadow:0 0 0 2px #e0c06a33}" +
+      "#yd_soul_panel .yd-soul-select option{background:#1b2118;color:#f3ead2}" +
+      "#yd_soul_panel .yd-soul-select-compact{width:92px}" +
+      "#yd_soul_panel button{min-height:34px;min-width:96px;padding:7px 16px;" +
+      "border:1px solid #7d6a43;border-radius:8px;cursor:pointer;" +
+      "background:linear-gradient(180deg,#4b3a1d,#2b2214);" +
+      "color:#ffe6a8;font:bold 13px sans-serif;text-shadow:0 1px 2px #000;" +
+      "box-shadow:inset 0 1px 0 #ffffff18,0 2px 5px #0008;transition:.12s}" +
+      "#yd_soul_panel button:hover{filter:brightness(1.15);transform:translateY(-1px)}" +
+      "#yd_soul_panel button:active{transform:translateY(1px);box-shadow:inset 0 2px 5px #0008}" +
+      "#yd_soul_panel button:disabled{opacity:.45;cursor:not-allowed;transform:none}" +
+      "#yd_soul_panel #sk_goBA,#yd_soul_panel #sk_goD{min-width:152px;" +
+      "border-color:#7cf2a2;background:linear-gradient(180deg,#35d86f,#178743);" +
+      "color:#fff;text-shadow:0 1px 2px #064c25}" +
+      "#yd_soul_panel #sk_stop{border-color:#e18e7c;" +
+      "background:linear-gradient(180deg,#7a3b30,#431f1a);color:#ffd6cb}" +
+      "#yd_soul_panel #sk_close{border-color:#6c7467;" +
+      "background:linear-gradient(180deg,#343b32,#20251f);color:#ddd8ca}";
+    document.head.appendChild(soulStyle);
+  }
+  var groups = { 1: [], 2: [], 3: [] };
+  equipped.forEach(function(c){
+    var cfg2 = cfg.SoulCardConfig[c.id];
+    var ct = cfg2 && cfg2.cardType;
+    if (groups[ct]) groups[ct].push(c);
+  });
+  var cardOpts = "";
+  [[1, "攻击"], [2, "防御"], [3, "特殊"]].forEach(function(g){
+    if (!groups[g[0]].length) return;
+    cardOpts += "<optgroup label='" + g[1] + "（" + groups[g[0]].length + "张）'>";
+    groups[g[0]].forEach(function(c){
+      cardOpts += "<option value='" + c.uid + "'>" + c.name + " +" + c.lv + " " + ("★".repeat(Math.min(c.star,8))) + " (" + c.uid + ")</option>";
+    });
+    cardOpts += "</optgroup>";
+  });
+  box.innerHTML =
+    "<div id='sk_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin:-2px 0 6px;padding:2px 0'>魂卡洗练</div>" +
+    "<div class='yd-soul-field'><span>选择魂卡</span><select id='sk_card' class='yd-soul-select'>" + cardOpts + "</select></div>" +
+    "<div id='sk_attrs' style='margin:4px 0;padding:5px;background:linear-gradient(180deg,rgba(24,43,58,.82),rgba(19,34,46,.9));border:1px solid rgba(154,187,211,.25);border-radius:7px'></div>" +
+    "<div id='sk_body'></div>" +
+    "<div id='sk_st' style='margin:6px 0;color:#9fd8ff;min-height:32px'>就绪</div>" +
+    "<button id='sk_stop'>停止</button> <button id='sk_close'>关闭</button>";
+  document.body.appendChild(box);
+
+  var body = box.querySelector("#sk_body");
+  var attrBox = box.querySelector("#sk_attrs");
+  var st = box.querySelector("#sk_st");
+  var cardSel = box.querySelector("#sk_card");
+  var running = false, cur = null;
+  var refineLocks = { base: [], awake: [] };
+
+  function slp(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function makeOptions(baseId){
+    if (!baseId) return [];
+    var vc = cfg.SoulCardEntryValueConfig[baseId];
+    return (vc && vc.entryAttr || []).map(function(a){ return { type: a.id, name: attrName(a.id) }; });
+  }
+  function selHtml(label, opts){
+    var s = "<div class='yd-soul-field'><span>" + label + "</span>" +
+      "<select class='yd-soul-select'>";
+    opts.forEach(function(o){ s += "<option value='" + o.type + "'>" + o.name + "</option>"; });
+    return s + "</select></div>";
+  }
+
+  var COL = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 3px;box-sizing:border-box";
+  function cell(txt, color){ return "<div style='" + COL + ";width:168px;color:" + color + "'>" + txt + "</div>"; }
+  function renderAttrs(){
+    if (!cur) return;
+    var c = model.getSoulCardByUid(cur.uid);
+    if (!c) { attrBox.textContent = "读不到卡"; return; }
+    function block(name, curArr, newArr, li, lockIndexes){
+      curArr = curArr || []; newArr = newArr || [];
+      lockIndexes = lockIndexes || [];
+      if (!curArr.length && !newArr.length) return "";
+      var html =
+        "<div style='margin-top:7px'>" +
+          "<div style='display:flex;align-items:center;gap:7px;margin:0 3px 4px;color:#fff;font-weight:bold;text-shadow:0 1px 2px #000'>" +
+            "<span style='flex:1;height:1px;background:linear-gradient(90deg,transparent,#8ea6c9)'></span>" +
+            "<span style='white-space:nowrap'>" + name + "</span>" +
+            "<span style='flex:1;height:1px;background:linear-gradient(90deg,#8ea6c9,transparent)'></span>" +
+          "</div>" +
+          "<div style='padding:3px 5px;background:rgba(31,48,60,.72);border:1px solid rgba(154,187,211,.22);border-radius:7px'>";
+      var n = Math.max(curArr.length, newArr.length);
+      for (var i = 0; i < n; i++) {
+        var a = curArr[i], b = newArr[i];
+        var lockMark = a && lockIndexes.indexOf(i) >= 0
+          ? "<span style='color:#d7e3e9;text-shadow:0 0 2px #000'>🔒</span>"
+          : "";
+        html +=
+          "<div style='display:grid;grid-template-columns:20px 1fr 20px 1fr;gap:4px;align-items:center;min-height:21px;border-bottom:1px solid rgba(154,187,211,.12)'>" +
+            "<div style='text-align:center'>" + lockMark + "</div>" +
+            "<div style='min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" +
+              (a ? attrHtml(a, li) : "") + "</div>" +
+            "<div style='color:#35f08b;font-weight:bold;text-align:center'>" +
+              (a || b ? "➜" : "") + "</div>" +
+            "<div style='min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" +
+              (b ? attrHtml(b, li) : "") + "</div>" +
+          "</div>";
+      }
+      return html + "</div></div>";
+    }
+    var html = block("魂力", c.baseAttr, c.baseQuenchAttr, 0, refineLocks.base)
+      + block("觉醒魂力", c.awakeAttr, c.awakeQuenchAttr, 1, refineLocks.awake)
+      + block("天赐", c.divineAttr, c.divineQuenchAttr, 2, []);
+    attrBox.innerHTML = html || "（无属性）";
+  }
+
+  function loadCard(uid, autoLoaded){
+    var card = model.getSoulCardByUid(uid);
+    if (!card) { st.textContent = "读不到卡"; return; }
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var entry = cfg.SoulCardEntryConfig[card.id] || {};
+    var qc = cfg.SoulCardQualityConfig[cardCfg.quality] || {};
+    refineLocks.base = [];
+    refineLocks.awake = [];
+    syncNativeSoulLocks([], []);
+    cur = { uid: uid, id: card.id, name: T(cardCfg.nameDesc), maxLock: Number(qc.entryLockCountLimit) || 0,
+      hasDivine: !!entry.divineEntryBase,
+      baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
+    cardSel.value = String(uid);
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（先锁下面红锁，再锁上面第一条红锁，补满只按属性）</div>" +
+      "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
+      selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
+      "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
+    if (cur.hasDivine) {
+      html += "<div style='margin-top:5px;color:#ffd27a'>— 天赐（无锁定，达到最少条数就替换） —</div>" +
+        selHtml("天赐目标", cur.divineOpts) +
+      "<div class='yd-soul-field'><span>最少条数</span><select id='sk_divmin' class='yd-soul-select yd-soul-select-compact'>" +
+        "<option value='1'>1条</option><option value='2'>2条</option><option value='3' selected>3条</option></select></div>" +
+        "<button id='sk_goD'>开始洗 天赐</button>";
+    }
+    body.innerHTML = html;
+    body.querySelector("#sk_goBA").onclick = runBaseAwake;
+    if (cur.hasDivine) body.querySelector("#sk_goD").onclick = runDivine;
+    renderAttrs();
+    st.textContent = (autoLoaded ? "已自动带入当前打开的魂卡：" : "已选择魂卡：") + cur.name + " (uid=" + uid + ")";
+  }
+
+  function normalizeCosts(value){
+    if (!value) return [];
+    if (Array.isArray(value)) {
+      return value.reduce(function(all, item){
+        return all.concat(normalizeCosts(item));
+      }, []);
+    }
+    if (typeof value === "object") {
+      var id = Number(value.id || value.costId) || 0;
+      var count = Number(value.count || value.costCount) || 0;
+      return id > 0 && count > 0 ? [{ id: id, count: count }] : [];
+    }
+    return [];
+  }
+
+  function soulQualityConfig(){
+    var cardCfg = cur && cfg.SoulCardConfig[cur.id];
+    return cardCfg && cfg.SoulCardQualityConfig[cardCfg.quality] || {};
+  }
+
+  function quenchCosts(divine, lockCount){
+    var quality = soulQualityConfig();
+    if (divine) return normalizeCosts(quality.divineRemodelCost);
+    var costs = [{
+      id: Number(cfg.SoulCardBaseConfig.remodelCostMaterial) || 0,
+      count: Number(quality.remodelCost) || 0
+    }];
+    if (lockCount > 0) {
+      costs = costs.concat(normalizeCosts(
+        quality.entryLockCost && quality.entryLockCost[lockCount - 1]
+      ));
+    }
+    return costs.filter(function(cost){ return cost.id > 0 && cost.count > 0; });
+  }
+
+  function missingQuenchCosts(costs){
+    return costs.filter(function(cost){
+      return (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0) < cost.count;
+    });
+  }
+
+  function missingQuenchText(costs){
+    if (!costs.length) return "材料配置缺失";
+    return costs.map(function(cost){
+      return "道具" + cost.id + " 需要" + cost.count + "，现有" +
+        (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0);
+    }).join("；");
+  }
+
+  function materialSnapshot(costs){
+    var snapshot = {};
+    costs.forEach(function(cost){
+      snapshot[cost.id] =
+        (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0);
+    });
+    return snapshot;
+  }
+
+  function materialConsumed(before, costs){
+    return costs.some(function(cost){
+      return (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0) <
+        (Number(before[cost.id]) || 0);
+    });
+  }
+
+  async function waitForMaterialConsumed(before, costs, timeoutMs){
+    var end = Date.now() + (timeoutMs || 2000);
+    while (Date.now() < end) {
+      if (materialConsumed(before, costs)) return true;
+      await slp(100);
+    }
+    return materialConsumed(before, costs);
+  }
+
+  async function runBaseAwake(){
+    if (running || !cur) return;
+    if (!featureAllowed("soulRefine")) return;
+    running = true;
+    var sels = body.querySelectorAll("select");
+    var tb = Number(sels[0].value), ta = Number(sels[1].value);
+    var baseLock = [], awakeLock = [], rounds = 0;
+    uiLog("魂卡魂力/觉醒洗练开始", "info");
+    while (running) {
+      var c = model.getSoulCardByUid(cur.uid);
+      var bq = c.baseQuenchAttr || [], aq = c.awakeQuenchAttr || [];
+      var awakeTotal = (c.awakeAttr || []).length;
+      var locks = computeSoulRefineLocks(c, bq, aq, tb, ta, cur.maxLock);
+      baseLock = locks.base;
+      awakeLock = locks.awake;
+      refineLocks.base = baseLock.slice();
+      refineLocks.awake = awakeLock.slice();
+      syncNativeSoulLocks(baseLock, awakeLock);
+      renderAttrs();
+      var costs = quenchCosts(false, baseLock.length + awakeLock.length);
+      var missing = missingQuenchCosts(costs);
+      if (missing.length) {
+        st.textContent = "洗练材料不足，已停止：" + missingQuenchText(missing);
+        uiLog(
+          "魂卡洗练材料不足，已停止：" + missingQuenchText(missing),
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      model.sendSoulCardQuenchSelect(cur.uid, 0, false);
+      await slp(300);
+      c = model.getSoulCardByUid(cur.uid);
+      var baseArr = c.baseAttr || [], awakeArr = c.awakeAttr || [];
+      var baseRight = baseArr.filter(function(a){ return a.type === tb; }).length;
+      var awakeRight = awakeArr.filter(function(a){ return a.type === ta; }).length;
+      renderAttrs();
+      if (baseRight === baseArr.length && awakeRight === awakeArr.length) {
+        refineLocks.base = [];
+        refineLocks.awake = [];
+        syncNativeSoulLocks([], []);
+        renderAttrs();
+        st.innerHTML = cur.name + " 魂力+觉醒 完成！共 " + rounds + " 次";
+        running = false; break;
+      }
+      var beforeMaterials = materialSnapshot(costs);
+      model.sendSoulCardQuench(cur.uid, false, baseLock.slice(), awakeLock.slice(), false);
+      if (!(await waitForMaterialConsumed(beforeMaterials, costs, 2200))) {
+        st.textContent = "洗练未扣除材料或请求失败，已停止";
+        uiLog(
+          "魂卡洗练请求未成功，未扣除材料，已停止",
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      await slp(100);
+      var afterCard = model.getSoulCardByUid(cur.uid);
+      recordSoulRefineDetail(
+        "魂力+觉醒",
+        afterCard,
+        rounds + 1,
+        {
+          target: attrName(tb) + " / " + attrName(ta),
+          locks: "魂力" + baseLock.length + " · 觉醒" + awakeLock.length
+        }
+      );
+      rounds++;
+      addUiMetric(
+        "soulRefine",
+        1,
+        UI_STATS.soulRefine % 10 === 0
+          ? "魂卡洗练累计 " + UI_STATS.soulRefine + " 次"
+          : "",
+        "info"
+      );
+      st.textContent = cur.name + " 第" + rounds + "次 | 优先锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + " | 类型对 魂" + baseRight + "/" + baseArr.length;
+      renderAttrs();
+      if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
+    }
+    renderStopSummary("魂卡魂力/觉醒结束");
+  }
+
+  async function runDivine(){
+    if (running || !cur || !cur.hasDivine) return;
+    if (!featureAllowed("soulRefine")) return;
+    running = true;
+    var divSel = body.querySelector("#sk_divmin");
+    var minCount = divSel ? Number(divSel.value) : 3;
+    var td = Number(body.querySelectorAll("select")[2].value);
+    var rounds = 0;
+    refineLocks.base = [];
+    refineLocks.awake = [];
+    syncNativeSoulLocks([], []);
+    uiLog("魂卡天赐洗练开始", "info");
+    while (running) {
+      var costs = quenchCosts(true, 0);
+      var missing = missingQuenchCosts(costs);
+      if (missing.length) {
+        st.textContent = "天赐洗练材料不足，已停止：" + missingQuenchText(missing);
+        uiLog(
+          "魂卡天赐洗练材料不足，已停止：" + missingQuenchText(missing),
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      var beforeMaterials = materialSnapshot(costs);
+      model.sendSoulCardDivine(cur.uid);
+      if (!(await waitForMaterialConsumed(beforeMaterials, costs, 2200))) {
+        st.textContent = "天赐洗练未扣除材料或请求失败，已停止";
+        uiLog(
+          "魂卡天赐洗练请求未成功，未扣除材料，已停止",
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      await slp(100);
+      var c = model.getSoulCardByUid(cur.uid);
+      recordSoulRefineDetail(
+        "天赐",
+        c,
+        rounds + 1,
+        {
+          target: attrName(td) + " ≥" + minCount,
+          locks: "无锁定"
+        }
+      );
+      var dq = c.divineQuenchAttr || [];
+      var okCount = dq.filter(function(a){ return a.type === td; }).length;
+      renderAttrs();
+      if (okCount >= minCount) {
+        model.sendSoulCardDivineSelect(cur.uid, 0);
+        await slp(200);
+        renderAttrs();
+        st.innerHTML = cur.name + " 天赐 达成！（目标 " + okCount + "/" + dq.length + "，要求≥" + minCount + "）共 " + rounds + " 次";
+        running = false; break;
+      } else {
+        model.sendSoulCardDivineSelect(cur.uid, -1);
+      }
+      rounds++;
+      addUiMetric(
+        "soulRefine",
+        1,
+        UI_STATS.soulRefine % 10 === 0
+          ? "魂卡天赐洗练累计 " + UI_STATS.soulRefine + " 次"
+          : "",
+        "info"
+      );
+      st.textContent = cur.name + " 天赐 第" + rounds + "次 | 目标 " + okCount + "/" + dq.length + "（需≥" + minCount + "，不判断颜色）";
+      await slp(300);
+      if (rounds >= 20000) { st.textContent = "达到20000次，停止"; running = false; break; }
+    }
+    renderStopSummary("魂卡天赐洗练结束");
+  }
+
+  cardSel.onchange = function(){ if (running) { st.textContent = "运行中不能换卡"; return; } loadCard(Number(cardSel.value)); };
+  box.querySelector("#sk_stop").onclick = function(){ running = false; st.textContent = "已停止"; renderStopSummary("魂卡洗练停止"); };
+  box.querySelector("#sk_close").onclick = function(){ running = false; if (box.parentNode) box.parentNode.removeChild(box); };
+
+  var skDragHeader = box.querySelector("#sk_drag");
+  var skDragging = false, skDragX = 0, skDragY = 0;
+  function skMoveBox(e){
+    if (!skDragging) return;
+    var point = e.touches ? e.touches[0] : e;
+    var width = box.offsetWidth || 380;
+    box.style.left = Math.max(
+      6,
+      Math.min(window.innerWidth - width - 6, point.clientX - skDragX)
+    ) + "px";
+    box.style.top = Math.max(
+      6,
+      Math.min(window.innerHeight - 60, point.clientY - skDragY)
+    ) + "px";
+    box.style.right = "auto";
+    if (e.cancelable) e.preventDefault();
+  }
+  function skEndDrag(){
+    skDragging = false;
+    document.removeEventListener("mousemove", skMoveBox);
+    document.removeEventListener("mouseup", skEndDrag);
+    document.removeEventListener("touchmove", skMoveBox);
+    document.removeEventListener("touchend", skEndDrag);
+  }
+  function skBeginDrag(e){
+    var point = e.touches ? e.touches[0] : e;
+    var rect = box.getBoundingClientRect();
+    skDragging = true;
+    skDragX = point.clientX - rect.left;
+    skDragY = point.clientY - rect.top;
+    document.addEventListener("mousemove", skMoveBox);
+    document.addEventListener("mouseup", skEndDrag);
+    document.addEventListener("touchmove", skMoveBox, { passive: false });
+    document.addEventListener("touchend", skEndDrag);
+    if (e.cancelable) e.preventDefault();
+  }
+  skDragHeader.addEventListener("mousedown", skBeginDrag);
+  skDragHeader.addEventListener("touchstart", skBeginDrag, { passive: false });
+
+  loadCard(initialUid, autoLoadedCard);
+  console.log("[魂卡洗练] 镶嵌卡数量=" + equipped.length);
+
+  }
+  var box = document.createElement("div");
+  box.id = "yd_console_box";
+  box.style.cssText = "position:fixed;top:46px;right:12px;z-index:999998;background:#151d16;color:#e6e0cf;padding:11px;border:2px solid #d7b46a;border-radius:12px;font:13px/1.4 sans-serif;width:304px;max-height:90vh;overflow:auto;box-shadow:0 8px 34px #000b";
+  box.innerHTML =
+    "<div id='yd_drag' style='display:flex;align-items:flex-start;cursor:move;user-select:none;margin:-3px -3px 7px;padding:3px;color:#ffe6a8'>" +
+      "<div style='flex:1'>" +
+        "<div style='font-size:17px;font-weight:bold'>跃动控制台</div>" +
+        "<div id='yd_version_line' style='font-size:9px;line-height:1.45;color:#9b9f91'>版本读取中...</div>" +
+      "</div>" +
+      "<button id='yd_settings_toggle' type='button' title='设置' style='width:30px;height:28px;padding:0;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:18px;line-height:24px'>⚙</button>" +
+    "</div>" +
+    "<div id='yd_settings_panel' style='display:none;position:absolute;right:8px;top:47px;width:226px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:20;box-sizing:border-box'>" +
+      "<div style='color:#ffe6a8;font-weight:bold;margin-bottom:7px'>日志与记录设置</div>" +
+      "<div id='yd_log_filters' style='display:flex;gap:10px;align-items:center;margin-bottom:8px;color:#c8c5b8;font-size:11px'>" +
+        "<span style='color:#788575'>日志：</span>" +
+        "<label><input type='checkbox' data-log-type='normal'> 正常</label>" +
+        "<label><input type='checkbox' data-log-type='rateLimit'> 限频</label>" +
+        "<label><input type='checkbox' data-log-type='error'> 报错</label>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:6px'>" +
+        "<button id='yd_open_report' type='button' style='padding:6px;border:1px solid #5f816d;border-radius:7px;background:#20352a;color:#b8f0c9;font-size:11px'>打开HTML</button>" +
+        "<button id='yd_download_report' type='button' style='padding:6px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#d8d2c3;font-size:11px'>下载HTML</button>" +
+      "</div>" +
+      "<div style='margin-top:6px;color:#788575;font-size:9px'>记录仅保存在当前页面内存；导出时才生成HTML文件。</div>" +
+      "<button id='yd_settings_close' type='button' style='width:100%;margin-top:8px;padding:5px;border:1px solid #465141;border-radius:6px;background:#222c21;color:#c8c5b8;font-size:11px'>关闭设置</button>" +
+    "</div>" +
+    "<div id='yd_priority_panel' style='display:none;position:absolute;left:8px;right:8px;top:54px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:21;box-sizing:border-box'>" +
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:7px'>" +
+        "<span style='color:#ffe6a8;font-weight:bold'>装备属性优先级</span>" +
+        "<button id='yd_priority_close' type='button' style='padding:3px 8px;border:1px solid #6b715f;border-radius:5px;background:#282d25;color:#d8d2c3'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9b9f91;font-size:10px;margin-bottom:7px'>上移/下移只交换相邻两项，数字越小优先级越高。</div>" +
+      "<div id='yd_priority_rows'></div>" +
+    "</div>" +
+    "<div id='yd_st' style='margin:5px 0 8px;padding:6px 8px;border:1px solid #354231;border-radius:7px;background:#1e281d;color:#9fd8ff;min-height:30px;box-sizing:border-box'>就绪（可并行；普通/黄金骰子互斥）</div>" +
+    "<div id='yd_content'></div>" +
+    "<div id='yd_stats' style='margin-top:8px;padding:7px 8px;border:1px solid #354231;border-radius:7px;background:#172018;color:#e6e0cf'></div>" +
+    "<div id='yd_log' style='margin-top:7px;padding:4px 8px;border:1px solid #354231;border-radius:7px;background:#111811;max-height:112px;overflow:auto'></div>" +
+    "<div style='display:flex;gap:6px;margin-top:8px'>" +
+      "<button id='yd_stop' style='flex:1;padding:7px 3px;border:1px solid #c87555;border-radius:7px;background:#4a251c;color:#ffd2b7;font-weight:bold'>全部停止</button>" +
+      "<button id='yd_close' style='flex:1;padding:7px 3px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#c8c5b8'>关闭面板</button>" +
+    "</div>";
+  document.body.appendChild(box);
+  var st = box.querySelector("#yd_st");
+  var content = box.querySelector("#yd_content");
+  var versionLine = box.querySelector("#yd_version_line");
+  var settingsToggle = box.querySelector("#yd_settings_toggle");
+  var settingsPanel = box.querySelector("#yd_settings_panel");
+  var priorityPanel = box.querySelector("#yd_priority_panel");
+  var priorityRows = box.querySelector("#yd_priority_rows");
+  function updateVersionLine() {
+    var control = featureControl();
+    var buildTime = window.__YD_RUNTIME_BUILD__ || "未知";
+    var controlVersion = control && control.controlVersion ||
+      window.__YD_CONTROL_VERSION__ || "旧缓存";
+    var source = String(window.__YD_CONTROL_SOURCE__ || "");
+    var sourceLabel = source.indexOf("ghfast.top") >= 0 ? "ghfast" :
+      source.indexOf("githack") >= 0 ? "githack" :
+      source.indexOf("raw.githubusercontent.com") >= 0 ? "GitHub raw" :
+      source.indexOf("jsdelivr") >= 0 ? "jsDelivr" : "未知";
+    var serverId = currentServerId();
+    versionLine.textContent =
+      "运行包：" + buildTime +
+      " · 配置：" + controlVersion +
+      " · 来源：" + sourceLabel +
+      " · 区服：" + (serverId ? serverId + "区" : "未读取");
+  }
+  versionLine.setAttribute("data-control-version",
+    String(featureControl() && featureControl().controlVersion || 0));
+  versionLine.setAttribute("data-runtime-build",
+    String(window.__YD_RUNTIME_BUILD__ || ""));
+  updateVersionLine();
+  setInterval(updateVersionLine, 1000);
+  function setSettingsVisible(visible) {
+    settingsPanel.style.display = visible ? "block" : "none";
+  }
+  settingsToggle.onclick = function (event) {
+    event.stopPropagation();
+    setPriorityPanelVisible(false);
+    setSettingsVisible(settingsPanel.style.display !== "block");
+  };
+  settingsToggle.addEventListener("mousedown", function (event) {
+    event.stopPropagation();
+  });
+  settingsToggle.addEventListener("touchstart", function (event) {
+    event.stopPropagation();
+  }, { passive: true });
+  box.querySelector("#yd_settings_close").onclick = function () {
+    setSettingsVisible(false);
+  };
+  function setPriorityPanelVisible(visible) {
+    priorityPanel.style.display = visible ? "block" : "none";
+  }
+  function renderPriorityPanel() {
+    priorityRows.innerHTML = CHEST_BASE_PRIORITY.map(function(type, index) {
+      var attr = chestPriorityAttr(type);
+      return (
+        "<div style='display:grid;grid-template-columns:24px 1fr 34px 34px;gap:5px;" +
+        "align-items:center;margin:4px 0;padding:5px;border:1px solid #465141;" +
+        "border-radius:6px;background:#1b251a'>" +
+        "<span style='color:#ffd67d;font-weight:bold;text-align:center'>" +
+        (index + 1) + "</span>" +
+        "<span style='color:#f0e8d3;font-weight:bold'>" + attr.label + "</span>" +
+        "<button type='button' data-priority-move='-1' data-priority-slot='" + index +
+        "' " + (index === 0 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↑</button>" +
+        "<button type='button' data-priority-move='1' data-priority-slot='" + index +
+        "' " + (index === CHEST_BASE_PRIORITY.length - 1 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↓</button>" +
+        "</div>"
+      );
+    }).join("");
+    Array.prototype.forEach.call(
+      priorityRows.querySelectorAll("button[data-priority-move]"),
+      function(button) {
+        button.onclick = function() {
+          var slot = Number(button.getAttribute("data-priority-slot"));
+          var delta = Number(button.getAttribute("data-priority-move"));
+          if (!moveChestPriority(slot, delta)) return;
+          var chestFeature = FEATURES.find(function(feature) {
+            return feature.name === "开箱";
+          });
+          if (chestFeature) {
+            var priorityAction = chestFeature.buttons.find(function(action) {
+              return action.key === "chestPriorityConfig";
+            });
+            if (priorityAction) priorityAction.text = chestPrioritySummaryText();
+          }
+          renderPriorityPanel();
+          renderConsole();
+          st.textContent = chestPrioritySummaryText();
+          uiLog(chestPrioritySummaryText(), "info");
+        };
+      }
+    );
+  }
+  box.querySelector("#yd_priority_close").onclick = function () {
+    setPriorityPanelVisible(false);
+  };
+  Array.prototype.forEach.call(
+    box.querySelectorAll("#yd_log_filters input[data-log-type]"),
+    function (input) {
+      var type = input.getAttribute("data-log-type");
+      input.checked = UI_LOG_FILTERS[type] !== false;
+      input.onchange = function () {
+        UI_LOG_FILTERS[type] = !!input.checked;
+        try {
+          window.localStorage.setItem(
+            UI_LOG_FILTER_KEY,
+            JSON.stringify(UI_LOG_FILTERS)
+          );
+        } catch (e) {}
+        renderUiLog();
+      };
+    }
+  );
+  resetUiSession();
+  uiLog("控制台就绪，等待操作", "info");
+  installPetDragGuard();
+  var petGuardAttempts = 0;
+  var petGuardTimer = setInterval(function() {
+    petGuardAttempts++;
+    if (installPetDragGuard() || petGuardAttempts >= 120) {
+      clearInterval(petGuardTimer);
+    }
+  }, 500);
+  document.addEventListener("click", function(event) {
+    var button = event.target && event.target.closest
+      ? event.target.closest("button")
+      : null;
+    if (!button) return;
+    if (
+      button.closest("#yd_console_box") ||
+      /^(yd_|sk_|se_)/.test(button.id || "")
+    ) {
+      recordUiClick(button);
+    }
+  }, true);
+  document.addEventListener("click", function (event) {
+    if (
+      settingsPanel.style.display === "block" &&
+      !settingsPanel.contains(event.target) &&
+      !settingsToggle.contains(event.target)
+    ) {
+      setSettingsVisible(false);
+    }
+  });
+  var NAME = { chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var STOP_LABELS = {
+    chest: "停止开箱",
+    artifact: "停止神器锻造",
+    artifactCompose: "停止神器合成",
+    norm: "停止普通骰子",
+    gold: "停止黄金骰子",
+    equipRefine: "停止一键精炼",
+    redeemCodes: "停止领取兑换码"
+  };
+  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
+  var FEATURES = [
+    { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
+      { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
+      { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
+      { key: "secretClaim", text: secretClaimText(), note: "与普通/黄金骰子并行领取免费骰子和进度奖励" },
+      { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
+      { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
+    ] },
+    { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "洗练属性 · 淬炼提升", buttons: [
+      { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
+      { key: "soulEvolve", text: "魂卡淬炼", note: "自动带入当前魂卡 · 批量提升" }
+    ] },
+    { name: "战魂", icon: "魂", color: "#ff9fc8", note: "彩星洗练 · 主副词条筛选", buttons: [
+      { key: "einherjarRefine", text: "战魂洗练", note: "从第1条补到10条 · 只保留彩星结果" },
+      { key: "einherjarColorRefine", text: "彩星洗练", note: "主词条数值 + 1-4条词条匹配" }
+    ] },
+    { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1/2/3/5倍", buttons: [
+      { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
+      { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
+      { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
+      { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
+      { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
+      { key: "equipRefine", text: "一键精炼", note: "最低精炼星级优先 · 神石全部用完" },
+      { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
+    ] },
+    { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
+      { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" },
+      { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" }
+    ] },
+    { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
+      { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" },
+      { key: "meritShop", text: "功勋商店自动购买", note: "整店商品 · 每批999 · 自动连续购买" }
+    ] }
+  ];
+  var activeFeature = -1;
+
+  function actionStyle(running, stopping) {
+    return "display:block;width:100%;margin:3px 0;padding:7px 9px;border:1px solid " +
+      (running ? (stopping ? "#f0b15e" : "#e07368") : "#4a5845") +
+      ";border-radius:7px;background:" +
+      (running ? (stopping ? "#6b4620" : "#752f29") : "#222c21") +
+      ";color:#f1ead8;text-align:left;font:12px sans-serif;box-sizing:border-box";
+  }
+
+  function renderConsole() {
+    content.innerHTML = "";
+    if (activeFeature < 0) {
+      FEATURES.forEach(function(feature, featureIndex) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.style.cssText = "display:flex;align-items:center;width:100%;margin:5px 0;padding:8px;border:1px solid #465141;border-radius:9px;background:#1c261b;color:#f1ead8;text-align:left;font:12px sans-serif;box-sizing:border-box";
+        button.innerHTML =
+          "<div style='width:38px;height:38px;line-height:38px;text-align:center;border:1px solid " +
+          feature.color + ";border-radius:9px;background:#273024;color:" + feature.color +
+          ";font-weight:bold;font-size:16px'>" + feature.icon + "</div>" +
+          "<div style='flex:1;margin-left:9px'>" +
+            "<div style='font-weight:bold;color:" + feature.color + ";font-size:14px'>" + feature.name + "</div>" +
+            "<div style='font-size:10px;color:#939b8b;margin-top:1px'>" + feature.note + "</div>" +
+          "</div>" +
+          "<div style='color:#8e9384;font-size:18px'>›</div>";
+        button.onclick = function() {
+          if (!__consoleAllowed()) return;
+          activeFeature = featureIndex;
+          renderConsole();
+        };
+        content.appendChild(button);
+      });
+      return;
+    }
+
+    var feature = FEATURES[activeFeature];
+    var head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;padding:5px 2px 7px;border-bottom:1px solid #354231";
+    head.innerHTML =
+      "<button id='yd_back' type='button' style='width:58px;padding:5px;border:1px solid #6f7668;border-radius:6px;background:#282d25;color:#d5d0c2'>‹ 返回</button>" +
+      "<div style='flex:1;margin-left:9px'>" +
+        "<div style='font-size:14px;font-weight:bold;color:" + feature.color + "'>" + feature.name + "</div>" +
+        "<div style='font-size:10px;color:#8e9384'>" + feature.buttons.length + " 个子功能</div>" +
+      "</div>";
+    content.appendChild(head);
+    head.querySelector("#yd_back").onclick = function() {
+      activeFeature = -1;
+      renderConsole();
+    };
+
+    feature.buttons.forEach(function(item) {
+      var button = document.createElement("button");
+      button.type = "button";
+      if (item.key) button.setAttribute("data-action-key", item.key);
+      var controlled = featureState(item.key);
+      var taskRunning = !!ACTIVE[item.key];
+      var taskStopping = !!STOP[item.key];
+      var actionText = !controlled.enabled && !taskRunning
+        ? "【已失效】" + item.text
+        : taskRunning
+        ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
+        : item.text;
+      button.style.cssText = actionStyle(taskRunning, taskStopping);
+      if (!controlled.enabled && !taskRunning) {
+        button.style.opacity = "0.48";
+      }
+      button.innerHTML =
+        "<div style='font-weight:bold;color:" +
+        (taskRunning ? "#ffe0d7" : "#ffe3a0") + "'>" + actionText + "</div>" +
+        "<div style='font-size:10px;color:#939b8b;margin-top:1px'>" + item.note + "</div>";
+      button.onclick = function() {
+        if (!__consoleAllowed()) return;
+        if (ACTIVE[item.key]) {
+          STOP[item.key] = true;
+          st.textContent = item.key === "chest"
+            ? "开箱正在停止：当前批装备出售完成后结束"
+            : "正在停止：" + NAME[item.key];
+          uiLog("请求停止：" + NAME[item.key], "warn");
+          if (item.key === "artifactCompose") {
+            var composePanel = document.getElementById("yd_artifact_compose_panel");
+            if (composePanel) composePanel.remove();
+          }
+          renderConsole();
+          return;
+        }
+        if (!featureAllowed(item.key)) return;
+        if (item.key === "soul") {
+          try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
+        } else if (item.key === "soulEvolve") {
+          try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
+        } else if (item.key === "einherjarRefine") {
+          try { openEinherjarRefinePanel(); } catch(e) { st.textContent = "战魂洗练出错：" + (e && e.message || e); }
+        } else if (item.key === "einherjarColorRefine") {
+          try { openEinherjarColorRefinePanel(); } catch(e) { st.textContent = "彩星洗练出错：" + (e && e.message || e); }
+        } else if (item.key === "secretClaim") {
+          secretClaimRewards = !secretClaimRewards;
+          item.text = secretClaimText();
+          var claimTitle = button.querySelector("div");
+          if (claimTitle) claimTitle.textContent = item.text;
+          saveSecretSettings();
+          if (secretClaimRewards) {
+            ensureAutoClaim();
+          } else {
+            STOP.claim = true;
+            ACTIVE.claim = false;
+            refreshStatus();
+          }
+          uiLog(secretClaimText(), "info");
+          st.textContent = secretClaimText();
+        } else if (item.key === "secretPurchase") {
+          openSecretPurchasePanel();
+        } else if (item.key === "secret648Gift") {
+          openSecret648GiftPanel();
+        } else if (item.key === "artifactCompose") {
+          try { openArtifactComposePanel(); } catch(e) {
+            st.textContent = "神器合成面板出错：" + (e && e.message || e);
+          }
+        } else if (item.key === "meritShop") {
+          try { openMeritShopPanel(); } catch(e) {
+            st.textContent = "功勋商店面板出错：" + (e && e.message || e);
+          }
+        } else if (item.key === "chestReplaceThreshold") {
+          chestReplaceThreshold = chestReplaceThreshold >= 4
+            ? 0
+            : chestReplaceThreshold + 1;
+          item.text = chestUpgradeText();
+          var equipTitle = button.querySelector("div");
+          if (equipTitle) equipTitle.textContent = item.text;
+          saveChestUpgradeSettings();
+          uiLog(
+            chestReplaceThreshold
+              ? "替换更优装备设为 " + chestReplaceThreshold + " 条"
+              : "替换更优装备已关闭",
+            "info"
+          );
+          st.textContent = chestUpgradeText();
+        } else if (item.key === "chestPriorityConfig") {
+          setSettingsVisible(false);
+          renderPriorityPanel();
+          setPriorityPanelVisible(true);
+          st.textContent = chestPrioritySummaryText();
+        } else if (item.key === "chestSpeed") {
+          var speedIndex = CHEST_SPEEDS.indexOf(chestSpeed);
+          setChestSpeed(CHEST_SPEEDS[(speedIndex + 1) % CHEST_SPEEDS.length]);
+          item.text = chestSpeedText();
+          var speedTitle = button.querySelector("div");
+          if (speedTitle) speedTitle.textContent = item.text;
+          refreshStatus();
+          st.textContent = "开箱倍速已设为 " + chestSpeed + "x" +
+            (ACTIVE.chest ? "，当前任务立即生效" : "");
+          uiLog(
+            "开箱倍速切换为 " + chestSpeed + "x（实际约" +
+            chestProfile().factor + "x）",
+            "info"
+          );
+        } else if (item.key === "equipRefineRecycle") {
+          cycleEquipRefineRecycleMode();
+          item.text = equipRefineRecycleText();
+          var recycleTitle = button.querySelector("div");
+          if (recycleTitle) recycleTitle.textContent = item.text;
+          st.textContent = item.text;
+        } else if (item.key === "equipRefineLimit") {
+          cycleEquipRefineLimit();
+          item.text = equipRefineLimitText();
+          var limitTitle = button.querySelector("div");
+          if (limitTitle) limitTitle.textContent = item.text;
+          st.textContent = item.text;
+        } else {
+          start(item.key);
+        }
+      };
+      content.appendChild(button);
+    });
+  }
+
+  function refreshStatus() {
+    var list = [];
+    for (var k in ACTIVE) {
+      if (ACTIVE[k]) list.push(k === "chest" ? NAME[k] + " " + chestSpeed + "x" : NAME[k]);
+    }
+    st.textContent = list.length ? ("运行中：" + list.join("、")) : "就绪（可并行；普通/黄金骰子互斥）";
+  }
+  function ensureAutoClaim() {
+    if (!secretClaimRewards || ACTIVE.claim) return;
+    if (!featureAllowed("secretClaim")) return;
+    ACTIVE.claim = true;
+    STOP.claim = false;
+    uiLog("自动领取奖励已随任务启动", "info");
+    refreshStatus();
+    Promise.resolve().then(runClaimRewards).catch(function(error) {
+      uiLog("自动领取奖励异常：" + getErrorMessage(error), "error");
+    }).finally(function() {
+      ACTIVE.claim = false;
+      refreshStatus();
+    });
+  }
+  function start(kind) {
+    if (!__consoleAllowed()) return;
+    if (!featureAllowed(kind)) return;
+    if (ACTIVE[kind]) { st.textContent = NAME[kind] + " 已在运行"; return; }
+    if (
+      (kind === "equipRefine" && ACTIVE.chest) ||
+      (kind === "chest" && ACTIVE.equipRefine)
+    ) {
+      st.textContent = "请先停止当前的开箱或一键精炼任务";
+      return;
+    }
+    if (kind === "norm" && ACTIVE.gold) { STOP.gold = true; }
+    if (kind === "gold" && ACTIVE.norm) { STOP.norm = true; }
+    if (kind === "norm" || kind === "gold") ensureAutoClaim();
+    ACTIVE[kind] = true; STOP[kind] = false; refreshStatus();
+    renderConsole();
+    uiLog("启动任务：" + NAME[kind], "info");
+    Promise.resolve().then(FN[kind]).then(function(){
+      ACTIVE[kind] = false;
+      STOP[kind] = true;
+      refreshStatus();
+      renderConsole();
+      uiLog("任务结束：" + NAME[kind], "success");
+      if (kind === "chest" && chestLastResult) {
+        const sec = Math.max(0.1, chestLastResult.elapsedMs / 1000).toFixed(1);
+        st.textContent =
+          "开箱结束：" + chestLastResult.completedBatches + "批 · " +
+          chestLastResult.speed + "档（约" + chestLastResult.factor + "x） · " +
+          "替换" + chestLastResult.equippedUpgrades + "件 · " +
+          "限频" + chestLastResult.rateLimitCount + "次 · 用时" + sec + "秒";
+      }
+      if (kind === "equipRefine" && equipRefineLastResult) {
+        st.textContent =
+          "一键精炼结束：精炼" + equipRefineLastResult.refined +
+          "次 · 回收" + equipRefineLastResult.recycled +
+          "件 · 消耗神石" + equipRefineLastResult.stonesSpent +
+          " · 剩余" + equipRefineLastResult.stonesLeft;
+      }
+      if (kind === "redeemCodes" && redeemLastResult) {
+        st.textContent =
+          "兑换码领取结束：成功" + redeemLastResult.success +
+          "个，失败/已领取" + redeemLastResult.failed + "个";
+      }
+      if (!Object.keys(ACTIVE).some(function (key) { return ACTIVE[key]; })) {
+        renderStopSummary("任务结束汇总");
+      }
+    }).catch(function(e){
+      ACTIVE[kind] = false;
+      STOP[kind] = true;
+      refreshStatus();
+      renderConsole();
+      st.textContent = NAME[kind] + " 出错：" + (e && e.message || e);
+      addUiMetric(
+        "error",
+        1,
+        NAME[kind] + "异常：" + (e && e.message || e),
+        "error"
+      );
+      if (!Object.keys(ACTIVE).some(function (key) { return ACTIVE[key]; })) {
+        renderStopSummary("任务异常停止汇总");
+      }
+    });
+  }
+  box.querySelector("#yd_stop").onclick = function(){
+    var activeBeforeStop = Object.keys(ACTIVE)
+      .filter(function (key) { return ACTIVE[key]; })
+      .map(function (key) { return NAME[key]; });
+    for (var k in STOP) STOP[k] = true;
+    var chestWasActive = ACTIVE.chest;
+    for (var activeKey in ACTIVE) {
+      if (activeKey !== "chest") ACTIVE[activeKey] = false;
+    }
+    uiLog(
+      activeBeforeStop.length
+        ? "请求停止：" + activeBeforeStop.join("、")
+        : "当前没有运行任务",
+      "warn"
+    );
+    if (chestWasActive) {
+      refreshStatus();
+      st.textContent = "开箱正在停止：当前批装备出售完成后结束";
+    } else {
+      ACTIVE.chest = false;
+      refreshStatus();
+      st.textContent = activeBeforeStop.length ? "已停止全部" : "当前没有运行任务";
+    }
+    renderStopSummary("停止汇总");
+    renderConsole();
+  };
+  box.querySelector("#yd_open_report").onclick = openSessionReport;
+  box.querySelector("#yd_download_report").onclick = downloadSessionReport;
+  box.querySelector("#yd_close").onclick = function(){ for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
+
+  var dragHeader = box.querySelector("#yd_drag");
+  var dragging = false, dragX = 0, dragY = 0;
+  function moveBox(e) {
+    if (!dragging) return;
+    var point = e.touches ? e.touches[0] : e;
+    box.style.left = Math.max(0, Math.min(window.innerWidth - box.offsetWidth, point.clientX - dragX)) + "px";
+    box.style.top = Math.max(0, Math.min(window.innerHeight - 60, point.clientY - dragY)) + "px";
+    box.style.right = "auto";
+    if (e.cancelable) e.preventDefault();
+  }
+  function endDrag() {
+    dragging = false;
+    document.removeEventListener("mousemove", moveBox);
+    document.removeEventListener("mouseup", endDrag);
+    document.removeEventListener("touchmove", moveBox);
+    document.removeEventListener("touchend", endDrag);
+  }
+  function beginDrag(e) {
+    var point = e.touches ? e.touches[0] : e;
+    var rect = box.getBoundingClientRect();
+    dragging = true;
+    dragX = point.clientX - rect.left;
+    dragY = point.clientY - rect.top;
+    document.addEventListener("mousemove", moveBox);
+    document.addEventListener("mouseup", endDrag);
+    document.addEventListener("touchmove", moveBox, { passive: false });
+    document.addEventListener("touchend", endDrag);
+    if (e.cancelable) e.preventDefault();
+  }
+  dragHeader.addEventListener("mousedown", beginDrag);
+  dragHeader.addEventListener("touchstart", beginDrag, { passive: false });
+
+  renderConsole();
+  console.log("[跃动控制台] 已加载（并行版）");
+})();
