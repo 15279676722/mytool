@@ -2,7 +2,7 @@
 
 (function () {
     const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@88a34d8dc7a7200ea36b8497b8ef667e8f3ea717';
-    const controlUrl = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js';
+    const controlUrl = 'https://raw.githubusercontent.com/15279676722/mytool/master/feature_control.js';
     const stamp = '?t=' + Date.now();
     function loadFromVersion(path) {
         return fetch(base + '/' + path + stamp).then((response) => {
@@ -11,9 +11,18 @@
         });
     }
     function loadControl() {
-        return fetch(controlUrl + stamp).then((response) => {
+        return fetch(controlUrl + stamp, { cache: 'no-store' }).then((response) => {
             if (!response.ok) throw new Error('feature_control.js HTTP ' + response.status);
             return response.text();
+        }).catch((error) => {
+            console.warn('[loader] GitHub 原始文件读取失败，尝试 jsDelivr:', error);
+            return fetch(
+                'https://cdn.jsdelivr.net/gh/15279676722/mytool@master/feature_control.js' + stamp,
+                { cache: 'no-store' }
+            ).then((response) => {
+                if (!response.ok) throw new Error('feature_control.js HTTP ' + response.status);
+                return response.text();
+            });
         });
     }
     Promise.all([loadControl(), loadFromVersion('console.js')])
