@@ -1,10 +1,12 @@
 // starter_loader.js —— 单独加载注册登录与起号脚本
 
 (function () {
+  const runtimeToken =
+    "yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c";
   const url =
     "https://cdn.jsdelivr.net/gh/15279676722/mytool@" +
-    "d8958c2d866b5f84f88b4b81fb946cd20f38ad9f" +
-    "/starter.js?t=" + Date.now();
+    "6d1bca68054597d602e717dce9e41cfdb90e36b1" +
+    "/starter.protected.js?t=" + Date.now();
 
   function removePreviousVersion() {
     const stopButton = document.getElementById("ys_start");
@@ -28,7 +30,15 @@
     })
     .then((code) => {
       removePreviousVersion();
-      eval(code);
+      window.__YD_PROTECTED_RUNTIME__ = {
+        token: runtimeToken,
+        issuedAt: Date.now()
+      };
+      try {
+        eval(code);
+      } finally {
+        delete window.__YD_PROTECTED_RUNTIME__;
+      }
     })
     .catch((error) =>
       console.error("[starter_loader] 加载失败:", error)
