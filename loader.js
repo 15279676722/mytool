@@ -3,6 +3,7 @@
 (function () {
     const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@f9d14b346f019d1699d97a4ebf9093d7d73b9e12';
     const controlUrls = [
+        'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/feature_control.js',
         'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/feature_control.js',
         'https://raw.githubusercontent.com/15279676722/mytool/refs/heads/master/feature_control.js',
         'https://raw.githack.com/15279676722/mytool/master/feature_control.js',
