@@ -1,9 +1,10 @@
 // loader.js —— 先加载功能控制文件，再加载 console.js
 
 (function () {
-    const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@3b57f38f017928a71c8205d73f0761a7d5ab6002';
+    const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@af024ac9fdbfe2cd75738468e7efbec6806a9ec7';
     const controlUrl = 'https://github.com/15279676722/mytool/raw/refs/heads/master/feature_control.js';
     const stamp = '?t=' + Date.now();
+    const runtimeToken = 'yd-20261204-7f1c9e3b6a2d4f50-b1e7a934';
     function loadFromVersion(path) {
         return fetch(base + '/' + path + stamp).then((response) => {
             if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
@@ -25,10 +26,18 @@
             });
         });
     }
-    Promise.all([loadControl(), loadFromVersion('console.js')])
+    Promise.all([loadControl(), loadFromVersion('console.protected.js')])
         .then(([control, code]) => {
             eval(control);
-            eval(code);
+            window.__YD_PROTECTED_RUNTIME__ = {
+                token: runtimeToken,
+                issuedAt: Date.now()
+            };
+            try {
+                eval(code);
+            } finally {
+                delete window.__YD_PROTECTED_RUNTIME__;
+            }
         })
         .catch((e) => console.error('[loader] 加载失败:', e));
 })();
