@@ -8026,28 +8026,28 @@
       }
     }
 
-    // 再锁上面第一条红色目标词条。
+    // 再按顺序锁上面所有红色目标词条，每出现一条就锁一条。
     for (var bi = 0; bi < baseSource.length; bi++) {
       var baseAttr = baseSource[bi];
       if (
+        remaining() > 0 &&
         baseAttr &&
         baseAttr.type === baseTarget &&
         isTop(baseAttr.type, baseAttr.value, 0)
       ) {
         addBase(bi);
-        break;
       }
     }
 
-    // 剩余锁定名额仍优先下面觉醒，只看属性类型；后续可通过淬炼变红。
-    for (var af = 0; af < awakeSource.length; af++) {
-      if (awakeSource[af] && awakeSource[af].type === awakeTarget) {
-        addAwake(af);
-      }
-    }
+    // 最后补上面非红目标词条；剩余名额不考虑颜色，只看属性类型。
     for (var bf = 0; bf < baseSource.length; bf++) {
       if (baseSource[bf] && baseSource[bf].type === baseTarget) {
         addBase(bf);
+      }
+    }
+    for (var af = 0; af < awakeSource.length; af++) {
+      if (awakeSource[af] && awakeSource[af].type === awakeTarget) {
+        addAwake(af);
       }
     }
     return { base: baseLock, awake: awakeLock };
@@ -8243,7 +8243,7 @@
       hasDivine: !!entry.divineEntryBase,
       baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
     cardSel.value = String(uid);
-    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（下面红锁优先，再上面红锁，剩余下面优先、只看属性）</div>" +
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（下面红锁优先，再锁上面所有红锁，剩余只按属性补上面）</div>" +
       "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
       selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
       "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
