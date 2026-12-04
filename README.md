@@ -7,7 +7,7 @@
 在目标网页按 F12 打开控制台,粘贴下面这行回车:
 
 ```js
-fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@7177fbd/loader.js').then(r=>r.text()).then(eval)
+fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@4f4703f/loader.js').then(r=>r.text()).then(eval)
 ```
 
 注册登录与起号使用独立脚本：
