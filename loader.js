@@ -1,12 +1,18 @@
-// loader.js —— 直接加载并运行 console.js
+// loader.js —— 先加载功能控制文件，再加载 console.js
 
 (function () {
-    const url = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@a7ee00cefb8d5a43e8745376f6d372e397c296b8/console.js?t=' + Date.now();
-    fetch(url)
-        .then((r) => {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.text();
+    const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@88a34d8dc7a7200ea36b8497b8ef667e8f3ea717';
+    const stamp = '?t=' + Date.now();
+    function load(path) {
+        return fetch(base + '/' + path + stamp).then((response) => {
+            if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
+            return response.text();
+        });
+    }
+    Promise.all([load('feature_control.js'), load('console.js')])
+        .then(([control, code]) => {
+            eval(control);
+            eval(code);
         })
-        .then((code) => eval(code))
         .catch((e) => console.error('[loader] 加载失败:', e));
 })();
