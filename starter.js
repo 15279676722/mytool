@@ -129,6 +129,96 @@
     return /已存在|已经存在|重复|exist|registered/i.test(String(text || ""));
   }
 
+  function dispatchGameTap(display) {
+    if (!display || !window.egret) return false;
+    try {
+      display.dispatchEvent(new window.egret.TouchEvent(
+        window.egret.TouchEvent.TOUCH_TAP
+      ));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyInviteBinding(inviteCode) {
+    if (!inviteCode || !window.UserInfo) return;
+    var numeric = Number(inviteCode);
+    try {
+      window.UserInfo.InviteUserID =
+        Number.isFinite(numeric) ? numeric : inviteCode;
+    } catch (e) {}
+  }
+
+  async function registerViaGameUi(
+    account, password, inviteCode, allowExisting, token
+  ) {
+    var registerUI = findGameDisplay("RegistUI");
+    if (!registerUI) {
+      var loginToken = findGameDisplay("LoginToken");
+      if (!loginToken || typeof loginToken.onRegClick !== "function") {
+        if (allowExisting) {
+          var loginForm = findGameDisplay("LoginToken");
+          if (loginForm) {
+            loginForm.textAccount.text = account;
+            loginForm.textPassword.text = password;
+            applyInviteBinding(inviteCode);
+            setStatus("账号接口不可用，正在通过登录页直接登录...", "warn");
+            if (typeof loginForm.onLoginClick === "function") {
+              await Promise.resolve(loginForm.onLoginClick());
+              return;
+            }
+          }
+        }
+        throw new Error(
+          "未找到游戏登录/注册页面，请停留在账号登录页后重试"
+        );
+      }
+      setStatus(
+        "正在打开游戏注册页；如出现‘确认新建账号’，请手动点确认",
+        "warn"
+      );
+      await Promise.resolve(loginToken.onRegClick());
+      registerUI = await waitFor(function () {
+        return findGameDisplay("RegistUI");
+      }, 30000, function () {
+        ensureRunning(token);
+      });
+    }
+    ensureRunning(token);
+    if (!registerUI) {
+      throw new Error("游戏注册页未打开，可能仍在等待确认新账号");
+    }
+    registerUI.textAccount.text = account;
+    registerUI.textPassword.text = password;
+    applyInviteBinding(inviteCode);
+    setStatus("游戏注册页已填写，正在提交注册...", "success");
+    if (typeof registerUI.onRegistClick === "function") {
+      await Promise.resolve(registerUI.onRegistClick());
+    } else {
+      dispatchGameTap(registerUI.btn_login);
+    }
+    await sleep(1200);
+    ensureRunning(token);
+    if (allowExisting && findGameDisplay("RegistUI")) {
+      try { registerUI.CloseSelf(); } catch (e) {}
+      var accountLogin = await waitFor(function () {
+        return findGameDisplay("LoginToken");
+      }, 5000, function () {
+        ensureRunning(token);
+      });
+      if (accountLogin) {
+        accountLogin.textAccount.text = account;
+        accountLogin.textPassword.text = password;
+        applyInviteBinding(inviteCode);
+        setStatus("注册页未完成，正在尝试直接登录已有账号...", "warn");
+        if (typeof accountLogin.onLoginClick === "function") {
+          await Promise.resolve(accountLogin.onLoginClick());
+        }
+      }
+    }
+  }
+
   async function registerAndLogin(account, password, inviteCode, allowExisting, token) {
     setStatus("正在查找游戏注册接口...");
     var AuthClass = await waitFor(function () {
@@ -137,7 +227,15 @@
     var auth = AuthClass && typeof AuthClass.getInst === "function"
       ? AuthClass.getInst() : null;
     if (!auth || typeof auth.RegisterAccount !== "function") {
-      throw new Error("未找到游戏注册接口，请刷新登录页");
+      setStatus("内部注册接口不可用，切换游戏注册页...", "warn");
+      await registerViaGameUi(
+        account,
+        password,
+        inviteCode,
+        allowExisting,
+        token
+      );
+      return;
     }
     ensureRunning(token);
     setStatus("正在注册账号 " + maskAccount(account) + "...");
