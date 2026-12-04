@@ -24,6 +24,7 @@ fetch('https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool/r
 
 功能开关位于 `feature_control.js`:
 
+- `controlVersion`:每次修改开关文件都必须递增，加载器会选择多个来源中版本号最大的文件。
 - `enabled: false`:全部功能失效。
 - `features` 中某一项为 `false`:只停止对应功能。
 - 缺少控制文件或控制参数不是严格的 `true`:拒绝执行,不会放行。
