@@ -1,7 +1,7 @@
 // loader.js —— 先加载功能控制文件，再加载 console.js
 
 (function () {
-    const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@ac58e7a7904e42d72e6d2a903682725338927c64';
+    const base = 'https://cdn.jsdelivr.net/gh/15279676722/mytool@3b57f38f017928a71c8205d73f0761a7d5ab6002';
     const controlUrl = 'https://raw.githubusercontent.com/15279676722/mytool/master/feature_control.js';
     const stamp = '?t=' + Date.now();
     function loadFromVersion(path) {
