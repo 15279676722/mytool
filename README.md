@@ -13,7 +13,7 @@ fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@e05d0bb/loader.js').then(r
 注册登录与起号使用独立脚本：
 
 ```js
-fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@e05d0bb/starter_loader.js').then(r=>r.text()).then(eval)
+fetch('https://cdn.jsdelivr.net/gh/15279676722/mytool@d43dbb7/starter_loader.js').then(r=>r.text()).then(eval)
 ```
 
 首次粘贴时 Chrome 会要求输入 `allow pasting`,照做即可。

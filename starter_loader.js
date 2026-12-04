@@ -3,7 +3,7 @@
 (function () {
   const url =
     "https://cdn.jsdelivr.net/gh/15279676722/mytool@" +
-    "e05d0bbffa7b170c620470d6e0f61bbb0074f8f4" +
+    "d43dbb7d38db7541a253da39da204e494ca33d02" +
     "/starter.js?t=" + Date.now();
   fetch(url)
     .then((response) => {
