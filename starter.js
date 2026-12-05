@@ -3193,13 +3193,463 @@
     return /宝石/.test(description);
   }
 
+// ===== 魔兽（战宠）主线：孵化 / 合成 / 出战 =====
+  function warcraftModel() {
+    var holders = [];
+    try { if (window.GameGlobalYDXZ) holders.push(window.GameGlobalYDXZ); } catch (e) {}
+    try { if (window.rf) holders.push(window.rf); } catch (e) {}
+    try { var resolved = resolveGameBinding("rf"); if (resolved) holders.push(resolved); } catch (e) {}
+    for (var i = 0; i < holders.length; i++) {
+      var holder = holders[i];
+      if (!holder) continue;
+      var model = holder.PetModel;
+      if (!model) continue;
+      if (typeof model.Rpc === "function" &&
+        typeof model.sendWarcraftSummonRequest === "function") return model;
+    }
+    return null;
+  }
+
+  function warcraftConfigTable() {
+    try { return window.GameGlobalYDXZ.Config.KnightsWarcraftConfig || {}; } catch (e) { return {}; }
+  }
+
+  function warcraftPetName(pet) {
+    var table = warcraftConfigTable();
+    var cfg = pet && table[pet.id];
+    var text = "";
+    try { text = translatedText(cfg && cfg.name, ""); } catch (e) {}
+    if (text && text !== String(cfg && cfg.name)) return text;
+    return "魔兽" + ((pet && pet.id) || "");
+  }
+
+  function warcraftTaskKind(config) {
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 101) return "hatch";
+    if (type === 102) return "compose";
+    if (type === 103) return "deploy";
+    if (type === 111) return "deploy";
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    if (/孵化|召唤/.test(desc)) return "hatch";
+    if (/合成|进阶/.test(desc)) return "compose";
+    if (/出战|上阵|助战/.test(desc)) return "deploy";
+    return "";
+  }
+
+  function isWarcraftTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 101 || type === 102 || type === 103 || type === 111) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /魔兽|战宠/.test(desc);
+  }
+
+  var warcraftTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    progressKey: "",
+    progressSince: 0,
+    stallKind: "",
+    eggBuys: 0,
+    deployFailAt: 0,
+    debugged: false,
+    pendingTag: 0,
+    pendingUntil: 0
+  };
+  var WAR_ACTION_INTERVAL = 1600;
+  var WAR_COMPOSE_QUALITY_CAP = 4;
+  var WAR_EGG_BUY_LIMIT = 5;
+  var WAR_DIAMOND_EGG_ID = 301000002;
+
+  function warcraftSlots(model) {
+    var list = [];
+    try { list = model.slotInfoList || []; } catch (e) {}
+    return Array.isArray(list) ? list : [];
+  }
+
+  function warcraftEmptySlot(model) {
+    var slots = warcraftSlots(model);
+    for (var i = 0; i < slots.length; i++) {
+      if (Number(slots[i].uid) < 0 && !slots[i].isSlotClose) return Number(slots[i].slot);
+    }
+    return -1;
+  }
+
+  function warcraftMainUid(model) {
+    try { return Number(model.petSlot && model.petSlot.uid) || 0; } catch (e) { return 0; }
+  }
+
+  function warcraftBagPets(model) {
+    var list = [];
+    try { list = model.petList || []; } catch (e) {}
+    if (!Array.isArray(list)) return [];
+    var table = warcraftConfigTable();
+    return list.filter(function (p) {
+      if (!p || Number(p.uid) <= 0 || p.lock) return false;
+      var cfg = table[p.id];
+      if (cfg && Number(cfg.type) === 2) return false;
+      return Number(p.slot) === -2 || p.inBag;
+    });
+  }
+
+  function warcraftEggInBag(model) {
+    var g = window.GameGlobalYDXZ;
+    var cfg = null;
+    try { cfg = g.Config.KnightsWarcraftEggConfig; } catch (e) {}
+    if (!cfg) return 0;
+    var keys = Object.keys(cfg);
+    for (var i = 0; i < keys.length; i++) {
+      var id = Number(keys[i]);
+      if (!(id > 0)) continue;
+      var count = 0;
+      try { count = Number(g.OpenBoxModel.getItemCountById(id)) || 0; } catch (e) {}
+      if (count > 0) return id;
+    }
+    return 0;
+  }
+
+  function warcraftRefreshSoon(token, delay) {
+    scheduleJewelRefresh(token, delay || 1400);
+  }
+
+  function warcraftInvokeWithCapture(model, expectedTag, invoke, onReply, token) {
+    if (warcraftTaskState.pendingTag &&
+      Date.now() < warcraftTaskState.pendingUntil) return false;
+    var original = model.Rpc;
+    var called = false;
+    warcraftTaskState.pendingTag = expectedTag;
+    warcraftTaskState.pendingUntil = Date.now() + 8000;
+    var restore = function () {
+      if (model.Rpc === wrapper) model.Rpc = original;
+    };
+    var wrapper = function (tag, data, callback) {
+      if (tag !== expectedTag) return original.apply(this, arguments);
+      called = true;
+      return original.call(this, tag, data, function (reply) {
+        restore();
+        warcraftTaskState.pendingTag = 0;
+        warcraftTaskState.pendingUntil = 0;
+        try { callback && callback(reply); } catch (e) {}
+        try { onReply && onReply(reply); } catch (e) {}
+        warcraftRefreshSoon(token, 1400);
+      });
+    };
+    model.Rpc = wrapper;
+    try {
+      invoke();
+    } catch (e) {
+      restore();
+      warcraftTaskState.pendingTag = 0;
+      warcraftTaskState.pendingUntil = 0;
+      addLog("魔兽请求异常：" + errorText(e), "error");
+      return false;
+    }
+    if (!called) {
+      restore();
+      warcraftTaskState.pendingTag = 0;
+      warcraftTaskState.pendingUntil = 0;
+      return false;
+    }
+    return true;
+  }
+
+  function warcraftHatchOnce(model, token) {
+    var eggId = warcraftEggInBag(model);
+    if (!eggId) return false;
+    return warcraftInvokeWithCapture(model, 11400, function () {
+      if (typeof model.sendWarcraftSummonRequest === "function") {
+        model.sendWarcraftSummonRequest(eggId);
+      } else {
+        model.Rpc(11400, { itemId: eggId });
+      }
+      addLog("孵化魔兽：使用背包里的魔兽蛋 " + eggId);
+    }, function (reply) {
+      if (!reply || !reply.warcraft) {
+        addLog("孵化魔兽失败" +
+          (reply && reply.result !== undefined ?
+            "（结果码 " + reply.result + "）" : "：服务器未返回魔兽"), "warn");
+      } else {
+        addLog("已孵化魔兽：" + warcraftPetName(reply.warcraft), "success");
+      }
+    }, token);
+  }
+
+  function warcraftBuyEgg(model, token) {
+    var g = window.GameGlobalYDXZ;
+    var eggId = WAR_DIAMOND_EGG_ID;
+    var cost = null;
+    try { cost = g.Config.KnightsWarcraftEggConfig[eggId].diamondCost; } catch (e) {}
+    if (!cost) return false;
+    var need = Number(cost.count) || 0;
+    var have = 0;
+    try { have = Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0; } catch (e) {}
+    if (need <= 0 || have < need) return false;
+    if (have < need * 4) return false;
+    return warcraftInvokeWithCapture(model, 11407, function () {
+      if (typeof model.sendWarcraftBuyEggRequest === "function") {
+        model.sendWarcraftBuyEggRequest(eggId);
+      } else {
+        model.Rpc(11407, { itemId: eggId, count: 1 });
+      }
+      addLog("钻石购买魔兽蛋 1 个");
+    }, function (reply) {
+      if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+        addLog("购买魔兽蛋失败：" + responseMessage(reply, "未知原因"), "warn");
+      } else {
+        addLog("已用钻石购买魔兽蛋 1 个", "success");
+      }
+    }, token);
+  }
+
+  function warcraftCanComposePet(pet, model, table, quality) {
+    if (!pet || Number(pet.uid) <= 0 || pet.lock) return false;
+    if (!(Number(pet.slot) === -2 || pet.inBag)) return false;
+    var cfg = table[pet.id];
+    if (!cfg || Number(cfg.type) !== 1) return false;
+    if (Number(cfg.star) > 0 || Number(pet.star) > 0) return false;
+    if (Number(pet.lv) > 1 || Number(pet.exp) > 0 || Number(pet.tier) > 1) return false;
+    var q = quality[cfg.quality];
+    if (!q || Number(q.canCompose) !== 1) return false;
+    try { if (typeof model.checkIsAssist === "function" && model.checkIsAssist(pet.uid)) return false; } catch (e) {}
+    return true;
+  }
+
+  function warcraftComposeRecipe(idA, idB, cfg) {
+    var key = Math.min(idA, idB) + "_" + Math.max(idA, idB);
+    var recipe = cfg.KnightsWarcraftComposeConfig[key];
+    if (!recipe || !recipe.composeId || !recipe.composeId.length) return null;
+    var table = cfg.KnightsWarcraftConfig;
+    for (var i = 0; i < recipe.composeId.length; i++) {
+      var rc = table[recipe.composeId[i]];
+      if (!rc) return null;
+      if (Number(rc.quality) > WAR_COMPOSE_QUALITY_CAP) return null;
+    }
+    return recipe;
+  }
+
+  function warcraftPickCompose(model) {
+    var cfg = null;
+    try { cfg = window.GameGlobalYDXZ.Config; } catch (e) {}
+    if (!cfg || !cfg.KnightsWarcraftConfig ||
+      !cfg.KnightsWarcraftQualityConfig ||
+      !cfg.KnightsWarcraftComposeConfig) return null;
+    var table = cfg.KnightsWarcraftConfig;
+    var quality = cfg.KnightsWarcraftQualityConfig;
+    var pets = [];
+    try { pets = (model.petList || []).slice(); } catch (e) {}
+    pets = pets.filter(function (p) {
+      return warcraftCanComposePet(p, model, table, quality);
+    });
+    pets.sort(function (a, b) {
+      var qa = (table[a.id] && Number(table[a.id].quality)) || 0;
+      var qb = (table[b.id] && Number(table[b.id].quality)) || 0;
+      return qa - qb;
+    });
+    for (var i = 0; i < pets.length; i++) {
+      var a = pets[i];
+      var ac = table[a.id];
+      if (!ac) continue;
+      for (var j = i + 1; j < pets.length; j++) {
+        var b = pets[j];
+        var bc = table[b.id];
+        if (!bc || Number(bc.quality) !== Number(ac.quality)) continue;
+        if (!warcraftComposeRecipe(Number(a.id), Number(b.id), cfg)) continue;
+        var res = 0;
+        try { res = model.checkCompOrUpgrade(a.uid, b.uid); } catch (e) { res = 0; }
+        if (Number(res) === 6) return { uid: a.uid, materialUid: b.uid };
+      }
+    }
+    return null;
+  }
+
+  function warcraftComposeOnce(model, token) {
+    var pair = warcraftPickCompose(model);
+    if (!pair) return false;
+    return warcraftInvokeWithCapture(model, 11401, function () {
+      if (typeof model.sendWarcraftCompRequest === "function") {
+        model.sendWarcraftCompRequest(pair.uid, pair.materialUid, true);
+      } else {
+        model.Rpc(11401, { uid: pair.uid, materialUid: pair.materialUid });
+      }
+      addLog("合成魔兽：尝试合成两只同品质魔兽");
+    }, function (reply) {
+      if (reply && reply.warcraft) {
+        addLog("合成魔兽成功：" + warcraftPetName(reply.warcraft), "success");
+      } else if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+        addLog("合成魔兽失败：" + responseMessage(reply, "结果码 " + reply.result), "warn");
+      } else {
+        addLog("合成魔兽未成功，稍后重试", "warn");
+      }
+    }, token);
+  }
+
+  function warcraftDeployOnce(model, token) {
+    var mainUid = warcraftMainUid(model);
+    var slot = -1;
+    if (mainUid > 0) {
+      slot = warcraftEmptySlot(model);
+      if (slot < 0) {
+        if (Date.now() >= warcraftTaskState.deployFailAt) {
+          warcraftTaskState.deployFailAt = Date.now() + 20000;
+          addLog("魔兽出战位已满，暂时无法出战新魔兽", "warn");
+        }
+        return false;
+      }
+    }
+    var table = warcraftConfigTable();
+    var bag = warcraftBagPets(model);
+    bag.sort(function (a, b) {
+      var la = Number(a.lv) || 0, lb = Number(b.lv) || 0;
+      if (lb !== la) return lb - la;
+      var qa = (table[a.id] && Number(table[a.id].quality)) || 0;
+      var qb = (table[b.id] && Number(table[b.id].quality)) || 0;
+      return qb - qa;
+    });
+    var pet = bag[0];
+    if (!pet) {
+      if (Date.now() >= warcraftTaskState.deployFailAt) {
+        warcraftTaskState.deployFailAt = Date.now() + 20000;
+        addLog("背包里没有可出战的魔兽，先孵化一个再来出战", "warn");
+      }
+      return false;
+    }
+    try {
+      if (typeof model.sendWarcraftChangeSlotRequest === "function") {
+        model.sendWarcraftChangeSlotRequest(pet.uid, slot);
+      } else {
+        model.Rpc(11402, { uid: pet.uid, slot: slot });
+      }
+      addLog("魔兽出战：把 " + warcraftPetName(pet) + " 放到" +
+        (slot === -1 ? "主战位" : ("第 " + (slot + 1) + " 格")), "success");
+      warcraftRefreshSoon(token, 1400);
+      return true;
+    } catch (e) {
+      addLog("魔兽出战请求异常：" + errorText(e), "error");
+      return false;
+    }
+  }
+
+  function startWarcraftTask(task, config, token) {
+    var now = Date.now();
+    if (now < warcraftTaskState.nextAt) return false;
+    if (warcraftTaskState.pendingTag &&
+      now < warcraftTaskState.pendingUntil) return false;
+    var model = warcraftModel();
+    if (!model) {
+      if (!warcraftTaskState.debugged) {
+        warcraftTaskState.debugged = true;
+        var keys = [];
+        try {
+          var g = window.GameGlobalYDXZ;
+          keys = g ? Object.keys(g).filter(function (k) {
+            return /pet|warcraft|beast/i.test(k);
+          }) : [];
+        } catch (e) {}
+        addLog("魔兽调试：未找到 PetModel，含相关键 " +
+          (keys.length ? keys.join(",") : "无"), "warn");
+      }
+      if (now >= warcraftTaskState.nextLogAt) {
+        warcraftTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到魔兽系统 PetModel，等待游戏界面加载完成", "warn");
+      }
+      warcraftTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var kind = warcraftTaskKind(config);
+    var progressKey = (Number(task && task.id) || 0) + ":" +
+      (Number(task && task.progress) || 0);
+    if (progressKey !== warcraftTaskState.progressKey) {
+      warcraftTaskState.progressKey = progressKey;
+      warcraftTaskState.progressSince = now;
+      warcraftTaskState.eggBuys = 0;
+      warcraftTaskState.stallKind = "";
+    } else if (now - warcraftTaskState.progressSince > 30000 &&
+      !warcraftTaskState.stallKind) {
+      warcraftTaskState.progressSince = now;
+      warcraftTaskState.stallKind = kind;
+      addLog("魔兽任务 30 秒没进度（类型 " + kind + "），继续尝试", "warn");
+    }
+
+    if (kind === "hatch") {
+      if (warcraftHatchOnce(model, token)) {
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
+        warcraftBuyEgg(model, token)) {
+        warcraftTaskState.eggBuys += 1;
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (now >= warcraftTaskState.nextLogAt) {
+        warcraftTaskState.nextLogAt = now + 20000;
+        addLog("孵化魔兽缺少魔兽蛋：背包没有蛋且钻石不足或已达购买上限，先继续开箱攒蛋", "warn");
+      }
+      warcraftTaskState.nextAt = now + 3000;
+      return false;
+    }
+
+    if (kind === "compose") {
+      if (warcraftComposeOnce(model, token)) {
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (warcraftHatchOnce(model, token)) {
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
+        warcraftBuyEgg(model, token)) {
+        warcraftTaskState.eggBuys += 1;
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (now >= warcraftTaskState.nextLogAt) {
+        warcraftTaskState.nextLogAt = now + 20000;
+        addLog("合成魔兽缺少可成对魔兽：暂无可合成组合，先孵化或开箱攒魔兽", "warn");
+      }
+      warcraftTaskState.nextAt = now + 3000;
+      return false;
+    }
+
+    if (kind === "deploy") {
+      if (warcraftDeployOnce(model, token)) {
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (warcraftHatchOnce(model, token)) {
+        warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+        return true;
+      }
+      if (now >= warcraftTaskState.nextLogAt) {
+        warcraftTaskState.nextLogAt = now + 20000;
+        addLog("出战魔兽暂无可操作目标：等待魔兽刷新", "warn");
+      }
+      warcraftTaskState.nextAt = now + 3000;
+      return false;
+    }
+
+    if (now >= warcraftTaskState.nextLogAt) {
+      warcraftTaskState.nextLogAt = now + 20000;
+      addLog("魔兽任务类型 " + (config && config.type) + " 暂未识别，尝试出战兜底", "warn");
+    }
+    if (warcraftDeployOnce(model, token)) {
+      warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
+      return true;
+    }
+    warcraftTaskState.nextAt = now + 3000;
+    return false;
+  }
+
   function taskNeedsNonChestAction(task, config) {
     return isJewelTask(task, config) || isEquipTask(task, config) ||
       isSellEquipTask(task, config) || isStageTask(task, config) ||
       isArenaTask(task, config) || isWildBossTask(task, config) ||
       isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
-      isHorseUpgradeTask(task, config);
+      isHorseUpgradeTask(task, config) || isWarcraftTask(task, config);
   }
 
   var jewelTaskState = {
@@ -3930,6 +4380,7 @@
     var nextStageAt = 0;
     var nextArenaAt = 0;
     var nextWildBossAt = 0;
+    var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
     var openListBlockedSince = 0;
     var openListRetryWear = false;
@@ -4118,6 +4569,14 @@
         if (now >= nextWildBossAt) {
           startWildBossTask(task, config);
           nextWildBossAt = now + 6000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isWarcraftTask(task, config)) {
+        if (now >= nextWarcraftAt) {
+          var warcraftActed = startWarcraftTask(task, config, token);
+          nextWarcraftAt = now + (warcraftActed ? 2500 : 3000);
         }
         await sleep(400);
         continue;
