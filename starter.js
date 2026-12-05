@@ -3217,6 +3217,114 @@
     return /洞穴探宝/.test(description);
   }
 
+  function isTowerTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 51) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /魔塔|试炼塔/.test(description);
+  }
+
+  var towerTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    attempts: 0,
+    running: false,
+    skillPickedFor: ""
+  };
+
+  function startTowerTask(task, config, token) {
+    var now = Date.now();
+    if (towerTaskState.running || now < towerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var tower = g && g.TowerModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!tower || !fightModel || typeof fightModel.Rpc !== "function") {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到魔塔接口，等待游戏界面加载完成", "warn");
+      }
+      towerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var info = null;
+    try { info = tower.getInfoData(); } catch (e) {}
+    if (!info) {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("魔塔数据尚未同步，等待下一次刷新", "warn");
+      }
+      towerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var hasPendingSkill = false;
+    try { hasPendingSkill = !!tower.checkHavePendingSkill(); } catch (e) {}
+    if (hasPendingSkill) {
+      var skillKey = String(Number(task && task.id) || 0) + ":" +
+        String(Number(info.layer) || 0);
+      if (towerTaskState.skillPickedFor !== skillKey) {
+        towerTaskState.skillPickedFor = skillKey;
+        try {
+          tower.sendSelectSkill(0, 0);
+          addLog("魔塔：自动选择第一个可获得技能");
+        } catch (e) {
+          addLog("魔塔技能选择失败：" + errorText(e), "warn");
+        }
+        towerTaskState.nextAt = now + 2000;
+        return true;
+      }
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("魔塔仍有待选技能，等待技能选择确认", "warn");
+      }
+      towerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var enemyId = 0;
+    var level = 1;
+    try { enemyId = Number(tower.getEnemyId()) || 0; } catch (e) {}
+    try { level = Number(tower.getTowerLevel()) || 1; } catch (e) {}
+    if (enemyId <= 0) {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 20000;
+        addLog("魔塔没有可挑战的敌人，等待刷新", "warn");
+      }
+      towerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    towerTaskState.running = true;
+    towerTaskState.attempts += 1;
+    addLog("挑战魔塔：第 " + towerTaskState.attempts + " 次，第 " +
+      level + " 层");
+    gameRpc(fightModel, 10600, {
+      type: 104,
+      enemyid: String(enemyId),
+      index: level,
+      gm: false,
+      rewardType: 0
+    }, 15000).then(function (reply) {
+      towerTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("魔塔挑战失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        towerTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("魔塔挑战完成" +
+        (reply && reply.win === 1 ? "，战斗胜利" : "，等待任务进度刷新"),
+        reply && reply.win === 1 ? "success" : "info");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      towerTaskState.nextAt = Date.now() + 2500;
+    }).catch(function (error) {
+      towerTaskState.running = false;
+      towerTaskState.nextAt = Date.now() + 6000;
+      addLog("魔塔挑战请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
   var lairBossTaskState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -3927,7 +4035,8 @@
       isArenaTask(task, config) || isWildBossTask(task, config) ||
       isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
-      isHorseUpgradeTask(task, config) || isLairBossTask(task, config) ||
+      isHorseUpgradeTask(task, config) || isTowerTask(task, config) ||
+      isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
 
@@ -4659,6 +4768,7 @@
     var nextStageAt = 0;
     var nextArenaAt = 0;
     var nextWildBossAt = 0;
+    var nextTowerAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -4849,6 +4959,14 @@
         if (now >= nextWildBossAt) {
           startWildBossTask(task, config);
           nextWildBossAt = now + 6000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isTowerTask(task, config)) {
+        if (now >= nextTowerAt) {
+          startTowerTask(task, config, token);
+          nextTowerAt = now + 3000;
         }
         await sleep(400);
         continue;
