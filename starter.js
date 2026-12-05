@@ -31,6 +31,8 @@
   var GOLD_PURCHASE_DIAMOND_BUDGET = 100000;
   var SPEED_PURCHASE_DIAMOND_BUDGET = 150000;
   var keptEquipmentUids = {};
+  var keepEquipRunning = false;
+  var lockedEquipParts = {};
 
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
@@ -1358,9 +1360,14 @@
     var model = g && g.OpenBoxModel;
     if (!model || typeof model.sendSellEquip !== "function" ||
       typeof model.getOpenList !== "function") return false;
+    try {
+      var kept = await keepHighPowerEquipment(token);
+      if (kept > 0) await sleep(400);
+    } catch (e) {}
+    refreshComparePower(model);
     var candidates = (model.getOpenList() || []).filter(function (equip) {
       if (!equip || Number(equip.uid) <= 0) return false;
-      if (Number(equip.comparePower) > 0) return false;
+      if (keptEquipmentUids[equip.uid]) return false;
       try {
         if (window.EquipmentCraft &&
           window.EquipmentCraft.protectedEquip(equip)) return false;
@@ -1841,32 +1848,143 @@
     }
   }
 
-  function keepHighPowerEquipment() {
-    var g = window.GameGlobalYDXZ;
-    var model = g && g.OpenBoxModel;
-    if (!model || typeof model.getOpenList !== "function") return;
-    var list = model.getOpenList() || [];
+  function refreshComparePower(model) {
     try {
       if (typeof model.addBoxlistComparePower === "function") {
         model.addBoxlistComparePower();
       }
     } catch (e) {}
-    list.forEach(function (equip) {
-      if (!equip || Number(equip.uid) <= 0 ||
-        Number(equip.comparePower) <= 0 ||
-        keptEquipmentUids[equip.uid]) return;
-      keptEquipmentUids[equip.uid] = true;
-      var itemConfig = null;
+  }
+
+  function equipKeptItem(model, equip, part, previous) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = null;
+      function finish(ok) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(ok);
+      }
+      timer = setTimeout(function () {
+        var worn = null;
+        try { worn = model.getEquipByPart(part); } catch (e) {}
+        finish(!!(worn && Number(worn.uid) === Number(equip.uid)));
+      }, 4000);
       try {
-        itemConfig = g.Config.KnightsItemConfig[equip.id];
-      } catch (e) {}
-      addLog(
-        "保留高战力装备 UID " + equip.uid +
-        "（品质 " + Number(itemConfig && itemConfig.quality || 0) +
-        "，战力提升 " + Number(equip.comparePower || 0) + "）",
-        "success"
-      );
+        model.Rpc(10001, { uid: Number(equip.uid) }, function (reply) {
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            finish(false);
+            return;
+          }
+          try { model.updateEquipByPart(part, equip); } catch (e) {}
+          var openList = model.getOpenList() || [];
+          for (var index = 0; index < openList.length; index++) {
+            if (Number(openList[index].uid) !== Number(equip.uid)) continue;
+            var proto = null;
+            try {
+              proto = previous && previous.getProtoData
+                ? previous.getProtoData()
+                : previous;
+            } catch (e) {}
+            if (proto) openList[index] = proto;
+            else openList.splice(index, 1);
+            break;
+          }
+          try { model.refreshTask(); } catch (e) {}
+          finish(true);
+        });
+      } catch (e) {
+        finish(false);
+      }
     });
+  }
+
+  async function keepHighPowerEquipment(token) {
+    if (keepEquipRunning) return 0;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.getOpenList !== "function") return 0;
+    keepEquipRunning = true;
+    var equippedCount = 0;
+    try {
+      refreshComparePower(model);
+      var list = model.getOpenList() || [];
+      if (!list.length) return 0;
+      var bestByPart = {};
+      list.forEach(function (equip) {
+        if (!equip || Number(equip.uid) <= 0) return;
+        var comparePower = Number(equip.comparePower);
+        if (!Number.isFinite(comparePower) || comparePower <= 0) return;
+        var itemConfig = null;
+        try {
+          itemConfig = g.Config.KnightsItemConfig[equip.id];
+        } catch (e) {}
+        if (!itemConfig) return;
+        var part = Number(itemConfig.subtype) || 0;
+        if (part < 1 || part > 12) return;
+        var quality = Number(itemConfig.quality) || 0;
+        var lv = Number(equip.lv) || 0;
+        var score = quality * 1000000 + lv * 1000 +
+          Math.min(999, comparePower);
+        var current = bestByPart[part];
+        if (!current || score > current.score) {
+          bestByPart[part] = {
+            equip: equip, part: part, quality: quality, lv: lv,
+            score: score, comparePower: comparePower
+          };
+        }
+      });
+      var parts = Object.keys(bestByPart);
+      for (var index = 0; index < parts.length; index++) {
+        if (token !== undefined) ensureRunning(token);
+        var best = bestByPart[parts[index]];
+        var equip = best.equip;
+        var stillOpen = false;
+        var openNow = model.getOpenList() || [];
+        for (var oi = 0; oi < openNow.length; oi++) {
+          if (Number(openNow[oi].uid) === Number(equip.uid)) {
+            stillOpen = true;
+            break;
+          }
+        }
+        if (!stillOpen) continue;
+        var label = "UID " + equip.uid + "（品质 " + best.quality +
+          "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
+        if (lockedEquipParts[best.part]) {
+          keptEquipmentUids[equip.uid] = true;
+          addLog("保留高战力装备 部位 " + best.part + " " + label +
+            "，该部位未解锁，留在背包", "success");
+          continue;
+        }
+        var worn = await equipKeptItem(model, equip, best.part, previousOf(
+          model, best.part));
+        if (worn) {
+          equippedCount++;
+          addLog("已穿戴高战力装备 部位 " + best.part + " " + label,
+            "success");
+        } else {
+          lockedEquipParts[best.part] = true;
+          keptEquipmentUids[equip.uid] = true;
+          addLog("保留高战力装备 部位 " + best.part + " " + label +
+            "，该部位暂不可穿戴", "success");
+        }
+        await sleep(300);
+      }
+      if (equippedCount > 0) refreshComparePower(model);
+    } catch (error) {
+      addLog("保留高战力装备异常：" + errorText(error), "warn");
+    } finally {
+      keepEquipRunning = false;
+    }
+    return equippedCount;
+  }
+
+  function previousOf(model, part) {
+    var previous = null;
+    try { previous = model.getEquipByPart(part); } catch (e) {}
+    return previous;
   }
 
   function openTaskChest(task, config) {
@@ -1950,7 +2068,7 @@
           }
           setTimeout(function () {
             if (running && requestRunToken === runToken) {
-              keepHighPowerEquipment();
+              keepHighPowerEquipment(runToken);
               closeStartupPopups();
             }
           }, 500);
