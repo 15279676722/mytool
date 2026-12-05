@@ -1169,21 +1169,29 @@
       }
       addParallelStat("redeem", "operations", 1);
       try {
-        var reply = await Promise.race([
-          new Promise(function (resolve, reject) {
-            g.FuliModel.Rpc(
-              10080,
-              { redeemcode: row.code },
-              resolve,
-              reject
-            );
-          }),
-          new Promise(function (_, reject) {
-            setTimeout(function () {
-              reject(new Error("兑换码请求超时"));
-            }, 12000);
-          })
-        ]);
+        var reply = null;
+        for (var redeemAttempt = 1; redeemAttempt <= 5; redeemAttempt++) {
+          reply = await Promise.race([
+            new Promise(function (resolve, reject) {
+              g.FuliModel.Rpc(
+                10080,
+                { redeemcode: row.code },
+                resolve,
+                reject
+              );
+            }),
+            new Promise(function (_, reject) {
+              setTimeout(function () {
+                reject(new Error("兑换码请求超时"));
+              }, 12000);
+            })
+          ]);
+          var redeemMessage = String(
+            reply && (reply.error || reply.message || reply.strMsgTxt) || ""
+          );
+          if (!/action_rate_limited/i.test(redeemMessage)) break;
+          await sleep(Math.min(3000, 250 * redeemAttempt));
+        }
         if (reply && Number(reply.result) === 0) {
           success++;
           addParallelLog("redeem",
@@ -1203,7 +1211,7 @@
           errorText(e), "error");
         addParallelStat("redeem", "failed", 1);
       }
-      await sleep(650);
+      await sleep(100);
     }
     return { success: success, failed: failed, skipped: false };
   }
@@ -1224,9 +1232,7 @@
   }
 
   function updateRedeemButton(text) {
-    if (!panel) return;
-    var button = panel.querySelector("#ys_redeem_action");
-    if (button) button.textContent = text || "自动领取兑换码";
+    updateRedeemActionButton();
   }
 
   async function runRedeemIndependent() {
@@ -1245,6 +1251,7 @@
       typeof current.FuliModel.Rpc !== "function") {
       updateRedeemPopup("兑换码接口尚未加载", "error");
       redeemIndependentRunning = false;
+      updateRedeemActionButton();
       return;
     }
     updateRedeemButton("兑换码领取中...");
@@ -1256,13 +1263,12 @@
       var summary = "兑换码领取完成：成功 " + result.success +
         "，失败/已领取 " + result.failed;
       updateRedeemPopup(summary, result.success > 0 ? "success" : "warn");
-      updateRedeemButton("重新领取兑换码");
     } catch (error) {
       if (error && error.code === "STARTER_STOPPED") return;
       updateRedeemPopup("兑换码领取异常：" + errorText(error), "error");
-      updateRedeemButton("自动领取兑换码");
     } finally {
       if (token === redeemRunToken) redeemIndependentRunning = false;
+      updateRedeemActionButton();
     }
   }
 
@@ -4070,15 +4076,22 @@
     button.style.borderColor = enabled ? "#63c6d8" : "#718277";
   }
 
+  function updateRedeemActionButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_redeem_action");
+    if (!button) return;
+    var active = !!redeemIndependentRunning;
+    button.textContent = active ?
+      "并行领取兑换码：领取中" : "并行领取兑换码：关闭";
+    button.style.background = active ? "#245d67" : "#303a32";
+    button.style.borderColor = active ? "#63c6d8" : "#718277";
+  }
+
   function updateFeatureButtons() {
     if (!panel) return;
     var fast = starterOption("ys_fast_open");
     var parallel = starterOption("ys_parallel_open");
-    featureButtonText(
-      panel.querySelector("#ys_redeem_action"),
-      "自动领取兑换码",
-      starterOption("ys_codes")
-    );
+    updateRedeemActionButton();
     featureButtonText(
       panel.querySelector("#ys_fast_toggle"),
       "极速开箱",
@@ -4155,20 +4168,226 @@
 
   function isArtifactForgeTask(task, config) {
     if (!task) return false;
-    if (config && Number(config.type) === 55) return true;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 55 || type === 57) return true;
     var description = "";
     try {
       description = translatedText(config && config.desc, "");
     } catch (e) {}
-    return /打造.*神器/.test(description);
+    return /打造.*神器|穿戴.*神器/.test(description);
   }
 
   var artifactForgeState = {
     nextAt: 0,
     nextLogAt: 0,
     running: false,
-    attempts: 0
+    attempts: 0,
+    mineNextAt: 0,
+    quickMineNextAt: 0,
+    packNextAt: 0,
+    packAttempts: 0
   };
+
+  var ARTIFACT_PURPLE_QUALITY = 4;
+  var ARTIFACT_THIRTY_PACK_ID = 800001;
+
+  function artifactQuality(g, artifact) {
+    if (!artifact) return 0;
+    try {
+      return Number(g.Config.KnightsArtifactConfig[artifact.id].quality) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function equippedPurpleArtifact(g, model) {
+    var equipped = null;
+    try { equipped = model.getEquipArtifact(); } catch (e) {}
+    return equipped &&
+      artifactQuality(g, equipped) >= ARTIFACT_PURPLE_QUALITY ?
+      equipped : null;
+  }
+
+  function bestPurpleArtifact(g, model) {
+    var list = [];
+    try { list = model.getAllArtifact() || []; } catch (e) {}
+    var candidates = list.filter(function (artifact) {
+      return artifact && Number(artifact.uid) > 0 &&
+        !artifact.lock &&
+        artifactQuality(g, artifact) >= ARTIFACT_PURPLE_QUALITY;
+    });
+    candidates.sort(function (a, b) {
+      return artifactQuality(g, b) - artifactQuality(g, a) ||
+        Number(b.uid) - Number(a.uid);
+    });
+    return candidates[0] || null;
+  }
+
+  function tryEquipPurpleArtifact(g, model, task) {
+    var equipped = null;
+    try { equipped = model.getEquipArtifact(); } catch (e) {}
+    var candidate = bestPurpleArtifact(g, model);
+    if (!candidate) return false;
+    if (equipped && Number(equipped.uid) === Number(candidate.uid)) {
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      return false;
+    }
+    artifactForgeState.running = true;
+    addLog("穿戴神器：品质 " + artifactQuality(g, candidate) +
+      "，UID " + candidate.uid, "success");
+    gameRpc(model, 10904, { uid: candidate.uid }, 15000)
+      .then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("神器穿戴失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+          artifactForgeState.nextAt = Date.now() + 5000;
+          return;
+        }
+        try { model._info.artifactData.equipUid = candidate.uid; } catch (e) {}
+        addLog("紫色以上神器已穿戴", "success");
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        artifactForgeState.nextAt = Date.now() + 1200;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.nextAt = Date.now() + 5000;
+        addLog("神器穿戴请求异常：" + errorText(error), "error");
+      });
+    return true;
+  }
+
+  function decomposeLowArtifactsIfFull(g, model, task) {
+    var isFull = false;
+    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
+    if (!isFull) return false;
+    var list = [];
+    try { list = model.getAllArtifact() || []; } catch (e) {}
+    var equippedUid = 0;
+    try { equippedUid = Number(model._info.artifactData.equipUid) || 0; } catch (e) {}
+    var uids = list.filter(function (artifact) {
+      return artifact && Number(artifact.uid) > 0 &&
+        Number(artifact.uid) !== equippedUid &&
+        !artifact.lock &&
+        artifactQuality(g, artifact) < ARTIFACT_PURPLE_QUALITY;
+    }).slice(0, 10).map(function (artifact) {
+      return Number(artifact.uid);
+    });
+    if (!uids.length) {
+      if (Date.now() >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = Date.now() + 30000;
+        addLog("神器背包已满，且没有可安全分解的低品质神器", "warn");
+      }
+      artifactForgeState.nextAt = Date.now() + 8000;
+      return false;
+    }
+    artifactForgeState.running = true;
+    addLog("神器背包已满：自动分解 " + uids.length +
+      " 件低品质神器", "warn");
+    gameRpc(model, 10905, { uids: uids }, 15000)
+      .then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("神器分解失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+          artifactForgeState.nextAt = Date.now() + 6000;
+          return;
+        }
+        addLog("低品质神器分解完成", "success");
+        artifactForgeState.nextAt = Date.now() + 1200;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.nextAt = Date.now() + 6000;
+        addLog("神器分解请求异常：" + errorText(error), "error");
+      });
+    return true;
+  }
+
+  function artifactMineFallback(g, model, task) {
+    var now = Date.now();
+    var canMine = false;
+    try { canMine = !!model.isCanUpgradeMineHoles(); } catch (e) {}
+    if (canMine && now >= artifactForgeState.mineNextAt) {
+      artifactForgeState.running = true;
+      addLog("打造材料不足：先进行矿脉开发", "warn");
+      gameRpc(model, 10907, {}, 15000).then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("矿脉开发失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+        } else {
+          addLog("矿脉开发完成，矿区产量已提升", "success");
+        }
+        artifactForgeState.mineNextAt = Date.now() + 5000;
+        artifactForgeState.quickMineNextAt = Date.now() + 500;
+        artifactForgeState.nextAt = Date.now() + 2500;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.mineNextAt = Date.now() + 8000;
+        artifactForgeState.nextAt = Date.now() + 6000;
+        addLog("矿脉开发请求异常：" + errorText(error), "error");
+      });
+      return true;
+    }
+    if (now >= artifactForgeState.quickMineNextAt) {
+      artifactForgeState.running = true;
+      addLog("打造材料不足：执行快速挖矿领取", "warn");
+      gameRpc(model, 10911, {}, 15000).then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("快速挖矿领取失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+        } else {
+          addLog("快速挖矿领取完成", "success");
+        }
+        artifactForgeState.quickMineNextAt = Date.now() + 15000;
+        artifactForgeState.nextAt = Date.now() + 2500;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.quickMineNextAt = Date.now() + 20000;
+        artifactForgeState.nextAt = Date.now() + 6000;
+        addLog("快速挖矿请求异常：" + errorText(error), "error");
+      });
+      return true;
+    }
+    if (now >= artifactForgeState.packNextAt) {
+      var activity = null;
+      try { activity = g.OpenBoxModel.getActivityInfo(); } catch (e) {}
+      var activePack = false;
+      try {
+        activePack = (activity.activity_limitpackage || []).some(function (pkg) {
+          return Number(pkg.id) === ARTIFACT_THIRTY_PACK_ID;
+        });
+      } catch (e) {}
+      if (activePack && typeof g.OpenBoxModel.sendBuyGoods === "function") {
+        artifactForgeState.packAttempts += 1;
+        artifactForgeState.packNextAt = Date.now() + 30000;
+        artifactForgeState.nextAt = Date.now() + 10000;
+        addLog("打造材料仍不足：发起购买30元神器限时礼包（第 " +
+          artifactForgeState.packAttempts + " 次）", "warn");
+        try {
+          var started = g.OpenBoxModel.sendBuyGoods(
+            ARTIFACT_THIRTY_PACK_ID,
+            1
+          );
+          if (started === false) {
+            addLog("30元神器限时礼包购买未发起", "error");
+          }
+        } catch (error) {
+          addLog("30元神器限时礼包购买异常：" +
+            errorText(error), "error");
+        }
+        return true;
+      }
+      if (Date.now() >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = Date.now() + 30000;
+        addLog("打造材料不足：矿脉处理后仍不足，当前没有可购买的30元神器限时礼包",
+          "warn");
+      }
+      artifactForgeState.nextAt = Date.now() + 10000;
+      return false;
+    }
+    artifactForgeState.nextAt = Date.now() + 5000;
+    return false;
+  }
 
   function startArtifactForgeTask(task, config, token) {
     var now = Date.now();
@@ -4183,25 +4402,17 @@
       artifactForgeState.nextAt = now + 4000;
       return false;
     }
-    var isFull = false;
     var canForge = false;
-    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
     try { canForge = !!model.checkMaterialEnough(); } catch (e) {}
-    if (isFull) {
-      if (now >= artifactForgeState.nextLogAt) {
-        artifactForgeState.nextLogAt = now + 30000;
-        addLog("神器打造暂停：神器背包已满", "warn");
-      }
-      artifactForgeState.nextAt = now + 8000;
+    if (equippedPurpleArtifact(g, model)) {
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      artifactForgeState.nextAt = now + 2000;
       return false;
     }
+    if (tryEquipPurpleArtifact(g, model, task)) return true;
+    if (decomposeLowArtifactsIfFull(g, model, task)) return true;
     if (!canForge) {
-      if (now >= artifactForgeState.nextLogAt) {
-        artifactForgeState.nextLogAt = now + 30000;
-        addLog("神器打造暂停：打造材料不足", "warn");
-      }
-      artifactForgeState.nextAt = now + 8000;
-      return false;
+      return artifactMineFallback(g, model, task);
     }
     artifactForgeState.running = true;
     artifactForgeState.attempts += 1;
@@ -6462,7 +6673,6 @@
         "<span>邀请码</span><input id='ys_invite' autocomplete='off' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
       "</div>" +
-      "<input id='ys_codes' type='checkbox' checked style='display:none'>" +
       "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
       "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
       "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
@@ -6471,6 +6681,7 @@
         "起号配置</div>" +
         "<div style='display:flex;flex-wrap:wrap;gap:14px;color:#cfd8ca;" +
         "font-size:11px'>" +
+          "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码（起号时）</label>" +
           "<label><input id='ys_buy_gold' type='checkbox' checked> 金币不足自动购买（每轮10万钻石）</label>" +
           "<label><input id='ys_buy_speed' type='checkbox' checked> 加速券不足自动购买（每轮15万钻石）</label>" +
         "</div>" +
