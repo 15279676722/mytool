@@ -18,6 +18,7 @@
   var logLines = [];
   var OPEN_BOX_ITEM_ID = 10400000;
   var chestRequestRunning = false;
+  var sellRequestRunning = false;
   var lastChestFailure = "";
 
   var REDEEM_CODES = [
@@ -1022,6 +1023,70 @@
     return equipped > 0;
   }
 
+  function isSellEquipTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1004) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /出售.*装备|装备.*出售/.test(description);
+  }
+
+  async function sellTaskEquipment(task, config, token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.sendSellEquip !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    var candidates = (model.getOpenList() || []).filter(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return false;
+      try {
+        if (window.EquipmentCraft &&
+          window.EquipmentCraft.protectedEquip(equip)) return false;
+      } catch (e) {}
+      return true;
+    });
+    if (!candidates.length) {
+      if (!chestRequestRunning) {
+        addLog("没有可出售装备，自动开启1个宝箱补充", "warn");
+        openTaskChest(task, { type: 1 });
+      }
+      return false;
+    }
+    candidates.sort(function (left, right) {
+      var leftConfig = g.Config.KnightsItemConfig[left.id] || {};
+      var rightConfig = g.Config.KnightsItemConfig[right.id] || {};
+      return (Number(leftConfig.quality) || 0) -
+        (Number(rightConfig.quality) || 0) ||
+        (Number(left.lv) || 0) - (Number(right.lv) || 0);
+    });
+    var item = candidates[0];
+    ensureRunning(token);
+    addLog(
+      "自动出售任务装备 UID " + item.uid +
+      "（品质 " +
+      Number((g.Config.KnightsItemConfig[item.id] || {}).quality || 0) +
+      "）"
+    );
+    sellRequestRunning = true;
+    try {
+      var started = model.sendSellEquip([item], 0, []);
+      if (started === false) {
+        sellRequestRunning = false;
+        addLog("装备出售正在处理中，稍后重试", "warn");
+        return false;
+      }
+      await sleep(1000);
+      try { model.refreshTask(); } catch (e) {}
+      sellRequestRunning = false;
+      return true;
+    } catch (error) {
+      sellRequestRunning = false;
+      addLog("出售任务装备失败：" + errorText(error), "error");
+      return false;
+    }
+  }
+
   function isOpenBoxTask(task, config) {
     if (!task) return false;
     if (Number(task.id) === 1001) return true;
@@ -1107,6 +1172,7 @@
     var nextFallbackClickAt = 0;
     var nextChestAt = 0;
     var nextEquipAt = 0;
+    var nextSellAt = 0;
     addLog("开始自动推进主线任务", "success");
     while (running) {
       ensureRunning(token);
@@ -1175,6 +1241,18 @@
         );
         nextEquipAt = now + (equippedSomething ? 900 : 2500);
         if (equippedSomething) {
+          await sleep(350);
+          continue;
+        }
+      }
+      if (isSellEquipTask(task, config) &&
+        !sellRequestRunning &&
+        now >= nextSellAt) {
+        var soldSomething = await sellTaskEquipment(
+          task, config, token
+        );
+        nextSellAt = now + (soldSomething ? 1200 : 2500);
+        if (soldSomething) {
           await sleep(350);
           continue;
         }
