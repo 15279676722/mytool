@@ -4176,6 +4176,16 @@
     return /打造.*神器|穿戴.*神器/.test(description);
   }
 
+  function isSoulCardSummonTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 58) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /魂卡召唤/.test(description);
+  }
+
   var artifactForgeState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -4292,13 +4302,70 @@
     return found;
   }
 
+  function artifactPackConfirmButton() {
+    var globalButton = walkGameDisplays(function (display) {
+      if (!display || typeof display !== "object") return null;
+      var keys = [];
+      try { keys = Object.keys(display); } catch (e) {}
+      for (var i = 0; i < keys.length; i++) {
+        if (!/(yes|sure|ok|confirm)/i.test(keys[i])) continue;
+        var button = null;
+        try { button = display[keys[i]]; } catch (e) {}
+        if (!button || typeof button !== "object" ||
+          typeof button.dispatchEvent !== "function") continue;
+        try {
+          if (button.visible === false ||
+            button.touchEnabled === false) continue;
+        } catch (e) {}
+        return button;
+      }
+      return null;
+    });
+    if (globalButton) return globalButton;
+    var promptNode = null;
+    walkGameDisplays(function (display) {
+      if (promptNode || !display) return null;
+      try {
+        if (display.visible === false) return null;
+      } catch (e) {}
+      var text = displayVisibleText(display);
+      if (/30\s*代金券/.test(text) &&
+        /神器限时礼包/.test(text)) {
+        promptNode = display;
+      }
+      return null;
+    });
+    if (!promptNode) return null;
+    var node = promptNode;
+    for (var depth = 0; depth < 9 && node; depth++) {
+      var keys = [];
+      try { keys = Object.keys(node); } catch (e) {}
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        if (!/(yes|sure|ok|confirm)/i.test(key)) continue;
+        var candidate = null;
+        try { candidate = node[key]; } catch (e) {}
+        if (!candidate || typeof candidate !== "object" ||
+          typeof candidate.dispatchEvent !== "function") continue;
+        try {
+          if (candidate.visible === false ||
+            candidate.touchEnabled === false) continue;
+        } catch (e) {}
+        return candidate;
+      }
+      try { node = node.parent || null; } catch (e) { node = null; }
+    }
+    return null;
+  }
+
   function scheduleArtifactPackConfirmation() {
     var now = Date.now();
     artifactForgeState.packConfirmUntil = now + 18000;
     var tick = function () {
       if (Date.now() > artifactForgeState.packConfirmUntil) return;
-      if (artifactPackConfirmVisible() &&
-        clickTextButton(/^确认$/)) {
+      var confirmButton = artifactPackConfirmButton();
+      if (artifactPackConfirmVisible() && confirmButton &&
+        dispatchGameTap(confirmButton)) {
         addLog("已自动确认30元神器限时礼包购买", "success");
         artifactForgeState.packConfirmUntil = Date.now() + 2500;
       }
@@ -4630,6 +4697,166 @@
         artifactTurntableState.nextAt = Date.now() + 6000;
         addLog("神器转盘请求异常：" + errorText(error), "error");
       });
+    return true;
+  }
+
+  var soulCardSummonState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    draws: 0,
+    taskId: 0,
+    localProgress: 0
+  };
+
+  function soulCardItemCount(g, itemId) {
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(itemId)) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function soulCardGachaPools(g) {
+    var table = {};
+    try { table = g.Config.SoulCardGachaConfig || {}; } catch (e) {}
+    return Object.keys(table).map(function (key) {
+      var row = table[key] || {};
+      return {
+        id: Number(row.id) || Number(key) || 0,
+        cost: row.cost || {},
+        diamondCost: row.diamondCost || {}
+      };
+    }).filter(function (pool) {
+      return pool.id > 0;
+    }).sort(function (a, b) {
+      return a.id - b.id;
+    });
+  }
+
+  function soulCardDrawPlan(g) {
+    var pools = soulCardGachaPools(g);
+    for (var index = 0; index < pools.length; index++) {
+      var pool = pools[index];
+      var costId = Number(pool.cost.id) || 0;
+      var costCount = Number(pool.cost.count) || 1;
+      if (costId > 0 && soulCardItemCount(g, costId) >= costCount) {
+        return {
+          poolId: pool.id,
+          costId: costId,
+          costCount: costCount,
+          useDiamond: false
+        };
+      }
+    }
+    var diamondPlans = pools.filter(function (pool) {
+      var diamondId = Number(pool.diamondCost.id) || 0;
+      var diamondCount = Number(pool.diamondCost.count) || 0;
+      return diamondId > 0 && diamondCount > 0 &&
+        soulCardItemCount(g, diamondId) >= diamondCount;
+    }).sort(function (a, b) {
+      return Number(a.diamondCost.count) - Number(b.diamondCost.count) ||
+        a.id - b.id;
+    });
+    if (!diamondPlans.length) return null;
+    var fallback = diamondPlans[0];
+    return {
+      poolId: fallback.id,
+      costId: Number(fallback.diamondCost.id) || 0,
+      costCount: Number(fallback.diamondCost.count) || 0,
+      useDiamond: true
+    };
+  }
+
+  function soulCardRemaining(task, config) {
+    var target = Math.max(1, Number(config && config.targetValue1) || 1);
+    var progress = Math.max(
+      Number(task && task.progress) || 0,
+      soulCardSummonState.localProgress
+    );
+    return Math.max(0, target - progress);
+  }
+
+  function startSoulCardSummonTask(task, config, token) {
+    var now = Date.now();
+    if (soulCardSummonState.running ||
+      now < soulCardSummonState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.SoulCardModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 15000;
+        addLog("暂未找到魂卡召唤接口 SoulCardModel，等待游戏界面加载", "warn");
+      }
+      soulCardSummonState.nextAt = now + 4000;
+      return false;
+    }
+    var taskId = Number(task && task.id) || 0;
+    if (soulCardSummonState.taskId !== taskId) {
+      soulCardSummonState.taskId = taskId;
+      soulCardSummonState.localProgress = 0;
+      soulCardSummonState.attempts = 0;
+      soulCardSummonState.draws = 0;
+    }
+    soulCardSummonState.localProgress = Math.max(
+      soulCardSummonState.localProgress,
+      Number(task && task.progress) || 0
+    );
+    if (soulCardRemaining(task, config) <= 0) return false;
+    var canDraw = true;
+    try {
+      if (typeof model.checkSoulCardNumber === "function") {
+        canDraw = !!model.checkSoulCardNumber(1);
+      }
+    } catch (e) {
+      canDraw = true;
+    }
+    if (!canDraw) {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 30000;
+        addLog("魂卡召唤暂停：魂卡背包已满，请先清理魂卡", "warn");
+      }
+      soulCardSummonState.nextAt = now + 10000;
+      return false;
+    }
+    var plan = soulCardDrawPlan(g);
+    if (!plan) {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 30000;
+        addLog("魂卡召唤暂停：召唤券和钻石都不足", "warn");
+      }
+      soulCardSummonState.nextAt = now + 10000;
+      return false;
+    }
+    soulCardSummonState.running = true;
+    soulCardSummonState.attempts += 1;
+    soulCardSummonState.draws += 1;
+    addLog(
+      "魂卡召唤：第 " + soulCardSummonState.attempts + " 次，使用" +
+      (plan.useDiamond ? "钻石" : "召唤券") + "（池 " +
+      plan.poolId + "，消耗 " + plan.costCount + "）"
+    );
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 11105, {
+      type: plan.poolId,
+      times: 1
+    }, 15000).then(function (reply) {
+      soulCardSummonState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("魂卡召唤失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        soulCardSummonState.nextAt = Date.now() + 5000;
+        return;
+      }
+      soulCardSummonState.localProgress += 1;
+      addLog("魂卡召唤完成，等待任务进度刷新", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      soulCardSummonState.nextAt = Date.now() + 1200;
+    }).catch(function (error) {
+      soulCardSummonState.running = false;
+      soulCardSummonState.nextAt = Date.now() + 6000;
+      addLog("魂卡召唤请求异常：" + errorText(error), "error");
+    });
     return true;
   }
 
@@ -5537,6 +5764,7 @@
       isArtifactTurntableTask(task, config) ||
       isArtifactMineTask(task, config) ||
       isArtifactForgeTask(task, config) ||
+      isSoulCardSummonTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -6275,6 +6503,7 @@
     var nextArtifactAt = 0;
     var nextArtifactMineAt = 0;
     var nextArtifactForgeAt = 0;
+    var nextSoulCardAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -6526,6 +6755,14 @@
         if (now >= nextArtifactForgeAt) {
           startArtifactForgeTask(task, config, token);
           nextArtifactForgeAt = now + 2000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isSoulCardSummonTask(task, config)) {
+        if (now >= nextSoulCardAt) {
+          startSoulCardSummonTask(task, config, token);
+          nextSoulCardAt = now + 1500;
         }
         await sleep(400);
         continue;
