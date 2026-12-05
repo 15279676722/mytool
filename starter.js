@@ -881,9 +881,19 @@
     });
   }
 
+  function isOpenBoxTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1001) return true;
+    if (config && Number(config.type) === 1) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /宝箱/.test(description);
+  }
+
   function openTaskChest(task, config) {
-    if (!task || !config || Number(config.type) !== 1 ||
-      chestRequestRunning) return false;
+    if (!isOpenBoxTask(task, config) || chestRequestRunning) return false;
     var g = window.GameGlobalYDXZ;
     var rfObj = resolveGameBinding("rf");
     var bag = (rfObj && rfObj.OpenBoxBagModel) ||
@@ -1000,8 +1010,7 @@
       try {
         config = g.Config.KnightsMainTaskConfig[task.id] || null;
       } catch (e) {}
-      if (config && Number(config.type) === 1 &&
-        now >= nextChestAt &&
+      if (now >= nextChestAt &&
         openTaskChest(task, config)) {
         nextChestAt = now + 1800;
         await sleep(500);
