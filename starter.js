@@ -22,6 +22,15 @@
   var redeemPopupLog = null;
   var redeemRunToken = 0;
   var redeemIndependentRunning = false;
+  var parallelLogPanel = null;
+  var parallelLogEls = {};
+  var parallelStatsEls = {};
+  var parallelLogs = { chest: [], rune: [], redeem: [] };
+  var parallelStats = {
+    chest: { operations: 0, items: 0 },
+    rune: { operations: 0, draws: 0 },
+    redeem: { operations: 0, success: 0, failed: 0 }
+  };
   var lastClickedButton = "";
   var lastClickedAt = 0;
   var clickStrikes = {};
@@ -171,7 +180,8 @@
       parallelChest.timer = setTimeout(tick, delay);
     };
     parallelChest.timer = setTimeout(tick, 800);
-    addLog("开箱并行循环已启动（面板开关可随时关闭）", "success");
+    addParallelLog("chest",
+      "开箱并行循环已启动（面板开关可随时关闭）", "success");
   }
 
   async function parallelChestStep(token) {
@@ -216,7 +226,7 @@
         }
         if (Date.now() - parallelChest.waitingSince > 8000) {
           parallelChest.waitingSince = Date.now();
-          addLog(
+          addParallelLog("chest",
             "并行开箱：宝箱装备卖不掉，等待游戏同步（" +
             openList.length + " 件）", "warn"
           );
@@ -239,7 +249,8 @@
     if (stock <= 0) {
       if (Date.now() - parallelChest.lastReportAt > 60000) {
         parallelChest.lastReportAt = Date.now();
-        addLog("并行开箱：宝箱库存为 0，等待游戏同步", "warn");
+        addParallelLog("chest",
+          "并行开箱：宝箱库存为 0，等待游戏同步", "warn");
       }
       return 3000;
     }
@@ -249,7 +260,7 @@
       if (fastMode) recordFastRound(Date.now());
       if (Date.now() - parallelChest.lastReportAt > 30000) {
         parallelChest.lastReportAt = Date.now();
-        addLog(
+        addParallelLog("chest",
           "并行开箱进行中：库存约 " + stock + "，已开 " +
           parallelChest.opened + " 次", "info"
         );
@@ -296,6 +307,130 @@
         escapeHtml(item.text) + "</div>";
     }).join("");
     logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function parallelLogTitle(kind) {
+    if (kind === "chest") return "开箱";
+    if (kind === "rune") return "符文";
+    return "兑换码";
+  }
+
+  function ensureParallelLogPanel() {
+    if (parallelLogPanel) {
+      parallelLogPanel.style.display = "block";
+      return;
+    }
+    parallelLogPanel = document.createElement("div");
+    parallelLogPanel.id = "yd_parallel_log_panel";
+    parallelLogPanel.style.cssText =
+      "position:fixed;left:14px;bottom:14px;z-index:2147483550;" +
+      "width:min(860px,calc(100vw - 28px));max-height:46vh;overflow:auto;" +
+      "padding:11px;border:2px solid #63c6d8;border-radius:10px;" +
+      "background:rgba(12,20,15,.99);color:#e8f4ec;" +
+      "box-shadow:0 12px 38px #000c;font:12px/1.45 sans-serif";
+    parallelLogPanel.innerHTML =
+      "<div style='display:flex;justify-content:space-between;" +
+      "align-items:center;margin-bottom:8px'>" +
+        "<b style='color:#bdefff;font-size:16px'>并行任务日志与统计</b>" +
+        "<button id='ys_parallel_logs_close' type='button' " +
+        "style='padding:4px 8px'>关闭</button>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+      "gap:8px;margin-bottom:8px'>" +
+        "<div id='ys_stats_chest' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>开箱统计</div>" +
+        "<div id='ys_stats_rune' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>符文统计</div>" +
+        "<div id='ys_stats_redeem' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>兑换码统计</div>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+      "gap:8px'>" +
+        "<div><b style='color:#ffe6a8'>开箱日志</b>" +
+        "<div id='ys_log_chest' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>符文日志</b>" +
+        "<div id='ys_log_rune' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>兑换码日志</b>" +
+        "<div id='ys_log_redeem' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+      "</div>";
+    document.body.appendChild(parallelLogPanel);
+    parallelLogEls.chest = parallelLogPanel.querySelector("#ys_log_chest");
+    parallelLogEls.rune = parallelLogPanel.querySelector("#ys_log_rune");
+    parallelLogEls.redeem = parallelLogPanel.querySelector("#ys_log_redeem");
+    parallelStatsEls.chest = parallelLogPanel.querySelector("#ys_stats_chest");
+    parallelStatsEls.rune = parallelLogPanel.querySelector("#ys_stats_rune");
+    parallelStatsEls.redeem = parallelLogPanel.querySelector("#ys_stats_redeem");
+    parallelLogPanel.querySelector("#ys_parallel_logs_close").onclick =
+      function () {
+        parallelLogPanel.style.display = "none";
+      };
+    Object.keys(parallelLogs).forEach(function (kind) {
+      renderParallelLog(kind);
+    });
+    updateParallelStats();
+  }
+
+  function renderParallelLog(kind) {
+    var el = parallelLogEls[kind];
+    if (!el) return;
+    var lines = parallelLogs[kind] || [];
+    el.innerHTML = lines.map(function (item) {
+      var color = item.level === "error" ? "#ff9c8d" :
+        item.level === "success" ? "#a8df9b" :
+          (item.level === "warn" ? "#ffd27a" : "#a9c6d9");
+      return "<div style='color:" + color + ";white-space:pre-wrap'>" +
+        escapeHtml(item.text) + "</div>";
+    }).join("");
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function addParallelLog(kind, text, level) {
+    if (!parallelLogs[kind]) kind = "chest";
+    ensureParallelLogPanel();
+    var line = "[" + new Date().toLocaleTimeString("zh-CN", {
+      hour12: false
+    }) + "] " + String(text || "");
+    parallelLogs[kind].push({ text: line, level: level || "info" });
+    if (parallelLogs[kind].length > 120) parallelLogs[kind].shift();
+    window.console.log(
+      "[YDStarter][" + parallelLogTitle(kind) + "] " + text
+    );
+    renderParallelLog(kind);
+  }
+
+  function updateParallelStats() {
+    if (!parallelLogPanel) return;
+    if (parallelStatsEls.chest) {
+      parallelStatsEls.chest.textContent =
+        "开箱：操作 " + parallelStats.chest.operations +
+        " 次，处理装备 " + parallelStats.chest.items + " 件";
+    }
+    if (parallelStatsEls.rune) {
+      parallelStatsEls.rune.textContent =
+        "符文：抽取 " + parallelStats.rune.operations +
+        " 次，共 " + parallelStats.rune.draws + " 抽";
+    }
+    if (parallelStatsEls.redeem) {
+      parallelStatsEls.redeem.textContent =
+        "兑换码：处理 " + parallelStats.redeem.operations +
+        " 个，成功 " + parallelStats.redeem.success +
+        "，失败 " + parallelStats.redeem.failed;
+    }
+  }
+
+  function addParallelStat(kind, field, count) {
+    if (!parallelStats[kind] || !(field in parallelStats[kind])) return;
+    parallelStats[kind][field] += Number(count) || 0;
+    updateParallelStats();
   }
 
   function escapeHtml(value) {
@@ -838,9 +973,9 @@
         updateRedeemPopup(progressText);
       } else {
         setStatus(progressText);
+        addParallelLog("redeem", progressText);
       }
-      addLog(progressText);
-      if (independent) appendRedeemPopupLog(progressText);
+      addParallelStat("redeem", "operations", 1);
       try {
         var reply = await Promise.race([
           new Promise(function (resolve, reject) {
@@ -859,27 +994,22 @@
         ]);
         if (reply && Number(reply.result) === 0) {
           success++;
-          addLog("兑换码 " + row.code + " 领取成功", "success");
-          if (independent) {
-            appendRedeemPopupLog("兑换码 " + row.code + " 领取成功", "success");
-          }
+          addParallelLog("redeem",
+            "兑换码 " + row.code + " 领取成功", "success");
+          addParallelStat("redeem", "success", 1);
         } else {
           failed++;
-          addLog("兑换码 " + row.code + " 领取失败/已领取：" +
+          addParallelLog("redeem",
+            "兑换码 " + row.code + " 领取失败/已领取：" +
             responseMessage(reply, "未知原因"), "warn");
-          if (independent) {
-            appendRedeemPopupLog("兑换码 " + row.code +
-              " 领取失败/已领取：" + responseMessage(reply, "未知原因"), "warn");
-          }
+          addParallelStat("redeem", "failed", 1);
         }
       } catch (e) {
         failed++;
-        addLog("兑换码 " + row.code + " 请求异常：" +
+        addParallelLog("redeem",
+          "兑换码 " + row.code + " 请求异常：" +
           errorText(e), "error");
-        if (independent) {
-          appendRedeemPopupLog("兑换码 " + row.code +
-            " 请求异常：" + errorText(e), "error");
-        }
+        addParallelStat("redeem", "failed", 1);
       }
       await sleep(650);
     }
@@ -887,59 +1017,18 @@
   }
 
   function ensureRedeemPopup() {
-    if (!redeemPopup) {
-      redeemPopup = document.createElement("div");
-      redeemPopup.id = "yd_redeem_popup";
-      redeemPopup.style.cssText =
-        "position:fixed;top:90px;left:50%;transform:translateX(-50%);" +
-        "z-index:2147483647;width:min(520px,calc(100vw - 24px));" +
-        "max-height:72vh;padding:12px;border:2px solid #63c6d8;" +
-        "border-radius:10px;background:#101812;color:#e8f4ec;" +
-        "box-shadow:0 14px 44px #000d;font:13px/1.45 sans-serif";
-      redeemPopup.innerHTML =
-        "<div style='display:flex;justify-content:space-between;" +
-        "align-items:center;margin-bottom:8px'>" +
-          "<b style='color:#bdefff;font-size:16px'>兑换码领取</b>" +
-          "<button id='ys_redeem_close' type='button' " +
-          "style='padding:4px 8px'>关闭</button>" +
-        "</div>" +
-        "<div id='ys_redeem_status' style='padding:7px;margin-bottom:8px;" +
-        "border:1px solid #315165;border-radius:6px;background:#13232b;" +
-        "color:#9fd8ff'>准备开始</div>" +
-        "<div id='ys_redeem_log' style='height:260px;overflow:auto;" +
-        "padding:8px;border:1px solid #354231;border-radius:7px;" +
-        "background:#0d140f;color:#a9c6d9;font:11px/1.45 monospace'>" +
-        "兑换日志将在这里显示</div>";
-      document.body.appendChild(redeemPopup);
-      redeemPopupStatus = redeemPopup.querySelector("#ys_redeem_status");
-      redeemPopupLog = redeemPopup.querySelector("#ys_redeem_log");
-      redeemPopup.querySelector("#ys_redeem_close").onclick = function () {
-        redeemPopup.style.display = "none";
-      };
-    }
-    redeemPopup.style.display = "block";
+    ensureParallelLogPanel();
+    redeemPopup = parallelLogPanel;
+    redeemPopupStatus = null;
+    redeemPopupLog = parallelLogEls.redeem;
   }
 
   function updateRedeemPopup(text, level) {
-    if (!redeemPopup) ensureRedeemPopup();
-    if (redeemPopupStatus) {
-      redeemPopupStatus.textContent = String(text);
-      redeemPopupStatus.style.color = level === "success" ? "#a8df9b" :
-        (level === "error" ? "#ff9c8d" :
-          (level === "warn" ? "#ffd27a" : "#9fd8ff"));
-    }
+    addParallelLog("redeem", text, level);
   }
 
   function appendRedeemPopupLog(text, level) {
-    if (!redeemPopup) ensureRedeemPopup();
-    if (!redeemPopupLog) return;
-    var line = document.createElement("div");
-    line.textContent = "[" + new Date().toLocaleTimeString() + "] " + text;
-    line.style.color = level === "success" ? "#a8df9b" :
-      (level === "error" ? "#ff9c8d" :
-        (level === "warn" ? "#ffd27a" : "#a9c6d9"));
-    redeemPopupLog.appendChild(line);
-    redeemPopupLog.scrollTop = redeemPopupLog.scrollHeight;
+    addParallelLog("redeem", text, level);
   }
 
   function updateRedeemButton(text) {
@@ -963,28 +1052,22 @@
     if (!current || !current.FuliModel ||
       typeof current.FuliModel.Rpc !== "function") {
       updateRedeemPopup("兑换码接口尚未加载", "error");
-      appendRedeemPopupLog("兑换码接口尚未加载，请进入游戏后重试", "error");
       redeemIndependentRunning = false;
       return;
     }
     updateRedeemButton("兑换码领取中...");
-    updateRedeemPopup("开始领取兑换码", "info");
-    appendRedeemPopupLog("开始领取兑换码，共 " + REDEEM_CODES.length + " 个", "info");
-    addLog("开始单独领取兑换码，共 " + REDEEM_CODES.length + " 个");
+    addParallelLog("redeem",
+      "开始领取兑换码，共 " + REDEEM_CODES.length + " 个");
     try {
       var result = await redeemCodes(token, true);
       if (!redeemIndependentRunning || token !== redeemRunToken) return;
       var summary = "兑换码领取完成：成功 " + result.success +
         "，失败/已领取 " + result.failed;
       updateRedeemPopup(summary, result.success > 0 ? "success" : "warn");
-      appendRedeemPopupLog(summary, result.success > 0 ? "success" : "warn");
-      addLog(summary, result.success > 0 ? "success" : "warn");
       updateRedeemButton("重新领取兑换码");
     } catch (error) {
       if (error && error.code === "STARTER_STOPPED") return;
       updateRedeemPopup("兑换码领取异常：" + errorText(error), "error");
-      appendRedeemPopupLog("兑换码领取异常：" + errorText(error), "error");
-      addLog("兑换码领取异常：" + errorText(error), "error");
       updateRedeemButton("自动领取兑换码");
     } finally {
       if (token === redeemRunToken) redeemIndependentRunning = false;
@@ -2550,7 +2633,7 @@
         return false;
       }
       if (includeKept && fast) {
-        addLog(
+        addParallelLog("chest",
           "极速开箱：立即" + (decomposeMode ? "分解" : "出售") +
           " " + candidates.length + " 件装备",
           "success"
@@ -2559,7 +2642,7 @@
           delete keptEquipmentUids[equip.uid];
         });
       } else if (includeKept) {
-        addLog(
+        addParallelLog("chest",
           "清理宝箱装备：" + (decomposeMode ? "分解 " : "出售 ") +
           candidates.length +
           " 件保留装备以继续开箱",
@@ -2569,12 +2652,13 @@
           delete keptEquipmentUids[equip.uid];
         });
       } else {
-        addLog(
+        addParallelLog("chest",
           "自动" + (decomposeMode ? "分解" : "出售") + "多余装备 " +
           candidates.length + " 件（保留各部位最优）",
           "success"
         );
       }
+      addParallelStat("chest", "items", candidates.length);
       await sleep(fast ? 120 : 900);
       try { model.refreshTask(); } catch (e) {}
       sellRequestRunning = false;
@@ -2582,7 +2666,8 @@
     } catch (error) {
       sellRequestRunning = false;
       if (error && error.code === "STARTER_STOPPED") throw error;
-      addLog("自动出售多余装备失败：" + errorText(error), "warn");
+      addParallelLog("chest",
+        "自动出售多余装备失败：" + errorText(error), "warn");
       return false;
     }
   }
@@ -3205,7 +3290,8 @@
           "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
         if (lockedEquipParts[best.part]) {
           keptEquipmentUids[equip.uid] = true;
-          addLog("保留高战力装备 部位 " + best.part + " " + label +
+          addParallelLog("chest",
+            "保留高战力装备 部位 " + best.part + " " + label +
             "，该部位未解锁，留在背包", "success");
           continue;
         }
@@ -3213,12 +3299,14 @@
           model, best.part));
         if (worn) {
           equippedCount++;
-          addLog("已穿戴高战力装备 部位 " + best.part + " " + label,
+          addParallelLog("chest",
+            "已穿戴高战力装备 部位 " + best.part + " " + label,
             "success");
         } else {
           lockedEquipParts[best.part] = true;
           keptEquipmentUids[equip.uid] = true;
-          addLog("保留高战力装备 部位 " + best.part + " " + label +
+          addParallelLog("chest",
+            "保留高战力装备 部位 " + best.part + " " + label +
             "，该部位暂不可穿戴", "success");
         }
         await sleep(300);
@@ -3226,7 +3314,8 @@
       if (equippedCount > 0) refreshComparePower(model);
     } catch (error) {
       if (error && error.code === "STARTER_STOPPED") throw error;
-      addLog("保留高战力装备异常：" + errorText(error), "warn");
+      addParallelLog("chest",
+        "保留高战力装备异常：" + errorText(error), "warn");
     } finally {
       keepEquipRunning = false;
     }
@@ -3247,7 +3336,7 @@
     if (!model || typeof model.Rpc !== "function") {
       if (lastChestFailure !== "missing") {
         lastChestFailure = "missing";
-        addLog(
+        addParallelLog("chest",
           "未找到网页版开箱接口 OpenBoxModel.Rpc，已停止重复无效点击",
           "error"
         );
@@ -3261,7 +3350,7 @@
     if (stock <= 0) {
       if (lastChestFailure !== "empty") {
         lastChestFailure = "empty";
-        addLog("宝箱库存为 0，等待游戏同步", "warn");
+        addParallelLog("chest", "宝箱库存为 0，等待游戏同步", "warn");
       }
       return false;
     }
@@ -3274,7 +3363,7 @@
     if (openList.length > 0) {
       if (lastChestFailure !== "openlist") {
         lastChestFailure = "openlist";
-        addLog(
+        addParallelLog("chest",
           "宝箱里还有 " + openList.length +
           " 件装备未处理，先保留/出售再继续开箱",
           "warn"
@@ -3312,7 +3401,7 @@
     var verboseChestLog = openLogNow - lastChestOpenLogAt > 2500;
     if (verboseChestLog) {
       lastChestOpenLogAt = openLogNow;
-      addLog(
+      addParallelLog("chest",
         "自动开启 " + openCount + " 个宝箱（库存 " +
         stock + "，单次上限 " + capacity + "）"
       );
@@ -3328,7 +3417,7 @@
         if (settled) return;
         settled = true;
         chestRequestRunning = false;
-        addLog("开启宝箱请求超时，将重新尝试", "warn");
+        addParallelLog("chest", "开启宝箱请求超时，将重新尝试", "warn");
       }, 8000);
       try {
         model.Rpc(10000, { count: openCount }, function (reply) {
@@ -3338,11 +3427,14 @@
           chestRequestRunning = false;
           if (reply && reply.result !== undefined &&
             Number(reply.result) !== 0) {
-            addLog("开启宝箱失败：" +
+            addParallelLog("chest",
+              "开启宝箱失败：" +
               responseMessage(reply, "未知原因"), "error");
           } else {
+            addParallelStat("chest", "operations", 1);
+            addParallelStat("chest", "items", openCount);
             if (verboseChestLog) {
-              addLog(
+              addParallelLog("chest",
                 "宝箱已开启 " + openCount + " 个，等待主线进度更新",
                 "success"
               );
@@ -3367,7 +3459,8 @@
         settled = true;
         clearTimeout(timeout);
         chestRequestRunning = false;
-        addLog("开启宝箱请求异常：" + errorText(error), "error");
+        addParallelLog("chest",
+          "开启宝箱请求异常：" + errorText(error), "error");
       }
     }, fastOpenEnabled() ? 0 : 150);
     return true;
@@ -3449,7 +3542,8 @@
     if (!model || typeof model.Rpc !== "function") {
       if (now >= mythicTaskState.nextLogAt) {
         mythicTaskState.nextLogAt = now + 15000;
-        addLog("暂未找到符文抽取接口，等待游戏界面加载完成", "warn");
+        addParallelLog("rune",
+          "暂未找到符文抽取接口，等待游戏界面加载完成", "warn");
       }
       mythicTaskState.nextAt = now + 4000;
       return false;
@@ -3464,7 +3558,8 @@
       mythicTaskState.drain = false;
       if (now >= mythicTaskState.nextLogAt) {
         mythicTaskState.nextLogAt = now + 20000;
-        addLog("符文抽取暂停：符文碎片需要 " + MYTHIC_DRAW_COST +
+        addParallelLog("rune",
+          "符文抽取暂停：符文碎片需要 " + MYTHIC_DRAW_COST +
           "，现有 " + have + "，先继续开箱攒碎片", "warn");
       }
       mythicTaskState.nextAt = now + 4000;
@@ -3475,9 +3570,10 @@
     var totalCost = MYTHIC_DRAW_COST * drawCount;
     mythicTaskState.running = true;
     mythicTaskState.attempts += 1;
-    addLog("抽取符文：" + (drawCount === MYTHIC_TEN_DRAW_COUNT ?
-      "优先 10 连" : "单抽") + "，消耗 " + totalCost +
-      " 个符文碎片（现有 " + have + "）");
+    addParallelLog("rune",
+      "抽取符文：" + (drawCount === MYTHIC_TEN_DRAW_COUNT ?
+        "优先 10 连" : "单抽") + "，消耗 " + totalCost +
+        " 个符文碎片（现有 " + have + "）");
     if (!parallelMode) {
       setStatus("正在执行主线：" + mainTaskSummary(task));
     }
@@ -3487,7 +3583,8 @@
     }, 15000).then(function (reply) {
       mythicTaskState.running = false;
       if (!rpcSucceeded(reply)) {
-        addLog("符文抽取失败：" +
+        addParallelLog("rune",
+          "符文抽取失败：" +
           responseMessage(reply, "未知原因"), "warn");
         mythicTaskState.nextAt = Date.now() + 5000;
         return;
@@ -3515,14 +3612,17 @@
           }
         }
       } catch (e) {}
-      addLog("符文抽取完成", "success");
+      addParallelStat("rune", "operations", 1);
+      addParallelStat("rune", "draws", drawCount);
+      addParallelLog("rune", "符文抽取完成", "success");
       if (parallelMode) mythicParallel.draws += 1;
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
       mythicTaskState.nextAt = Date.now() + (parallelMode ? 120 : 2500);
     }).catch(function (error) {
       mythicTaskState.running = false;
       mythicTaskState.nextAt = Date.now() + (parallelMode ? 2500 : 6000);
-      addLog("符文抽取请求异常：" + errorText(error), "error");
+      addParallelLog("rune",
+        "符文抽取请求异常：" + errorText(error), "error");
     });
     return true;
   }
@@ -3549,7 +3649,8 @@
           if (!mythicRuneUpgradeState.active &&
             !mythicRuneUpgradeState.done) {
             mythicRuneUpgradeState.active = true;
-            addLog("符文抽取结束，开始激活并升级生命符文", "success");
+            addParallelLog("rune",
+              "符文抽取结束，开始激活并升级生命符文", "success");
           }
           if (mythicRuneUpgradeState.active &&
             !mythicRuneUpgradeState.done &&
@@ -3585,7 +3686,8 @@
     mythicRuneUpgradeState.done = false;
     mythicRuneUpgradeState.nextAt = 0;
     updateMythicParallelButton();
-    addLog("符文后台连抽已开启：优先 10 连，独立于主线", "success");
+    addParallelLog("rune",
+      "符文后台连抽已开启：优先 10 连，独立于主线", "success");
     clearTimeout(mythicParallel.timer);
     mythicParallel.timer = setTimeout(mythicParallelTick, 200);
   }
@@ -3597,7 +3699,8 @@
     mythicParallel.timer = null;
     mythicTaskState.drain = false;
     updateMythicParallelButton();
-    addLog("符文后台连抽已关闭，本次共完成 " +
+    addParallelLog("rune",
+      "符文后台连抽已关闭，本次共完成 " +
       mythicParallel.draws + " 次抽取", "warn");
   }
 
@@ -3623,7 +3726,8 @@
     if (have < MYTHIC_DRAW_COST) return false;
     mythicTaskState.nextAt = 0;
     startMythicParallelLoop();
-    addLog("符文启动探测成功：现有碎片 " + have +
+    addParallelLog("rune",
+      "符文启动探测成功：现有碎片 " + have +
       "，已自动开启后台连抽" + (reason ? "（" + reason + "）" : ""),
       "success");
     return true;
@@ -3654,9 +3758,9 @@
     mythicRuneUpgradeState.active = false;
     mythicRuneUpgradeState.done = true;
     if (message) {
-      addLog(message, level || "warn");
+      addParallelLog("rune", message, level || "warn");
     }
-    addLog("符文抽取与生命符文升级流程结束", "success");
+    addParallelLog("rune", "符文抽取与生命符文升级流程结束", "success");
     stopMythicParallelLoop();
   }
 
@@ -3712,9 +3816,10 @@
     mythicRuneUpgradeState.running = true;
     mythicRuneUpgradeState.nextAt = Date.now() + 350;
     if (level === 0) {
-      addLog("激活生命符文：Lv.0 → Lv.1", "success");
+      addParallelLog("rune", "激活生命符文：Lv.0 → Lv.1", "success");
     } else {
-      addLog("升级生命符文：Lv." + level + " → Lv." + (level + 1) +
+      addParallelLog("rune",
+        "升级生命符文：Lv." + level + " → Lv." + (level + 1) +
         "，专属碎片 " + specific + "，万能碎片 " + universal, "info");
     }
     gameRpc(model, 10802, { id: itemId }, 15000).then(function (reply) {
@@ -3743,14 +3848,16 @@
           if (rpcSucceeded(switchReply)) {
             if (model.mythicInfo) model.mythicInfo.equipId = itemId;
             model.drawMythicInfo = entry;
-            addLog("生命符文已装备", "success");
+            addParallelLog("rune", "生命符文已装备", "success");
           } else {
-            addLog("生命符文装备失败：" +
+            addParallelLog("rune",
+              "生命符文装备失败：" +
               responseMessage(switchReply, "未知原因"), "warn");
           }
           mythicRuneUpgradeState.nextAt = Date.now() + 350;
         }).catch(function (error) {
-          addLog("生命符文装备请求异常：" + errorText(error), "error");
+          addParallelLog("rune",
+            "生命符文装备请求异常：" + errorText(error), "error");
           mythicRuneUpgradeState.nextAt = Date.now() + 1000;
         });
       }
@@ -3798,7 +3905,8 @@
     if (!input) return;
     input.checked = !input.checked;
     updateFeatureButtons();
-    addLog("极速开箱已" + (input.checked ? "开启" : "关闭"),
+    addParallelLog("chest",
+      "极速开箱已" + (input.checked ? "开启" : "关闭"),
       input.checked ? "success" : "warn");
   }
 
@@ -3808,17 +3916,17 @@
     if (!input) return;
     if (input.checked && !parallelChest.timer && !running) {
       startParallelChestLoop(runToken, true);
-      addLog("自动开箱并行任务已单独开启", "success");
+      addParallelLog("chest", "自动开箱并行任务已单独开启", "success");
       return;
     }
     input.checked = !input.checked;
     updateFeatureButtons();
     if (input.checked) {
       startParallelChestLoop(runToken, true);
-      addLog("自动开箱并行任务已单独开启", "success");
+      addParallelLog("chest", "自动开箱并行任务已单独开启", "success");
     } else {
       stopParallelChestLoop();
-      addLog("自动开箱并行任务已关闭", "warn");
+      addParallelLog("chest", "自动开箱并行任务已关闭", "warn");
     }
   }
 
@@ -3830,6 +3938,101 @@
       description = translatedText(config && config.desc, "");
     } catch (e) {}
     return /捕猎/.test(description);
+  }
+
+  function isArtifactTurntableTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 10) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /神器转盘|秘晶辉石/.test(description);
+  }
+
+  var artifactTurntableState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    draws: 0
+  };
+
+  function bestArtifactMultiplier(g, model) {
+    var table = g.Config.KnightsFortuneWheelMagnificateConfig || {};
+    var level = Number(model.turntableLv) || 1;
+    var bestId = 1;
+    var bestMag = 1;
+    Object.keys(table).forEach(function (key) {
+      var row = table[key] || {};
+      var need = Number(row.needWheelLv) || 1;
+      var mag = Number(row.Magnification) || 1;
+      if (level >= need && mag > bestMag) {
+        bestId = Number(key) || 1;
+        bestMag = mag;
+      }
+    });
+    return { id: bestId, magnification: bestMag };
+  }
+
+  function startArtifactTurntableTask(task, config, token) {
+    var now = Date.now();
+    if (artifactTurntableState.running ||
+      now < artifactTurntableState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactTurntableState.nextLogAt) {
+        artifactTurntableState.nextLogAt = now + 15000;
+        addLog("暂未找到神器转盘接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactTurntableState.nextAt = now + 4000;
+      return false;
+    }
+    var multiplier = bestArtifactMultiplier(g, model);
+    var cost = 0;
+    try {
+      cost = Number(model.getTurntableResumeEnergy()) || multiplier.magnification;
+    } catch (e) {
+      cost = multiplier.magnification;
+    }
+    var energy = Number(model.turntableEnergy) || 0;
+    if (energy < cost) {
+      if (now >= artifactTurntableState.nextLogAt) {
+        artifactTurntableState.nextLogAt = now + 30000;
+        addLog("神器转盘暂停：能量不足，需要 " + cost +
+          "，现有 " + energy + "，等待自然恢复", "warn");
+      }
+      artifactTurntableState.nextAt = now + 8000;
+      return false;
+    }
+    artifactTurntableState.running = true;
+    artifactTurntableState.attempts += 1;
+    artifactTurntableState.draws += multiplier.magnification;
+    addLog("神器转盘：第 " + artifactTurntableState.attempts +
+      " 次，使用 " + multiplier.magnification + " 倍，消耗能量 " + cost);
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10901, { multiId: multiplier.id }, 15000)
+      .then(function (reply) {
+        artifactTurntableState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("神器转盘抽取失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+          artifactTurntableState.nextAt = Date.now() + 5000;
+          return;
+        }
+        try {
+          model.turntableEnergy = Math.max(0, energy - cost);
+        } catch (e) {}
+        addLog("神器转盘抽取完成，等待秘晶辉石进度刷新", "success");
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        artifactTurntableState.nextAt = Date.now() + 1200;
+      }).catch(function (error) {
+        artifactTurntableState.running = false;
+        artifactTurntableState.nextAt = Date.now() + 6000;
+        addLog("神器转盘请求异常：" + errorText(error), "error");
+      });
+    return true;
   }
 
   var huntTaskState = {
@@ -4733,6 +4936,7 @@
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
       isHorseUpgradeTask(task, config) || isTowerTask(task, config) ||
       isMythicTask(task, config) || isHuntTask(task, config) ||
+      isArtifactTurntableTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -5468,6 +5672,7 @@
     var nextTowerAt = 0;
     var nextMythicAt = 0;
     var nextHuntAt = 0;
+    var nextArtifactAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -5699,6 +5904,14 @@
         await sleep(400);
         continue;
       }
+      if (isArtifactTurntableTask(task, config)) {
+        if (now >= nextArtifactAt) {
+          startArtifactTurntableTask(task, config, token);
+          nextArtifactAt = now + 2000;
+        }
+        await sleep(400);
+        continue;
+      }
       if (isLairBossTask(task, config)) {
         if (now >= nextLairBossAt) {
           startLairBossTask(task, config, token);
@@ -5811,15 +6024,16 @@
     var redeemResult = starterOption("ys_codes")
       ? await redeemCodes(token)
       : { skipped: true, success: 0, failed: 0 };
-    addLog(
-      redeemResult.skipped
-        ? "兑换码自动领取已关闭"
-        : "兑换码处理完成：成功 " + redeemResult.success +
+    if (redeemResult.skipped) {
+      addParallelLog("redeem", "兑换码自动领取已关闭", "info");
+    } else {
+      addParallelLog(
+        "redeem",
+        "兑换码处理完成：成功 " + redeemResult.success +
           "，失败/已领取 " + redeemResult.failed,
-      redeemResult.skipped
-        ? "info"
-        : (redeemResult.success > 0 ? "success" : "warn")
-    );
+        redeemResult.success > 0 ? "success" : "warn"
+      );
+    }
     await upgradeChestForStarter(token, "兑换码领取后");
     autoStartMythicParallelIfPossible("启动探测");
     startParallelChestLoop(token);
