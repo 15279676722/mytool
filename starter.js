@@ -6,6 +6,10 @@
 
   var running = false;
   var runToken = 0;
+  var runSettling = false;
+  var runStartedAt = 0;
+  var stopReason = "";
+  var lastTextTapAt = 0;
   var panel = null;
   var statusEl = null;
   var startButton = null;
@@ -15,12 +19,15 @@
   var redeemStopped = false;
   var lastClickedButton = "";
   var lastClickedAt = 0;
+  var clickStrikes = {};
   var logLines = [];
   var OPEN_BOX_ITEM_ID = 10400000;
   var chestRequestRunning = false;
   var sellRequestRunning = false;
   var stageRequestRunning = false;
   var arenaRequestRunning = false;
+  var wildBossRequestRunning = false;
+  var lairRequestRunning = false;
   var boxGrowthRunning = false;
   var lastChestFailure = "";
   var GOLD_ITEM_ID = 10100000;
@@ -33,6 +40,19 @@
   var keptEquipmentUids = {};
   var keepEquipRunning = false;
   var lockedEquipParts = {};
+  var lastChestPendingLogAt = 0;
+  var lastChestGrowthLogAt = 0;
+  var lastChestLairLogAt = 0;
+  var chestNeedsAutoSell = false;
+  var lastChestOpenLogAt = 0;
+  var parallelChest = {
+    token: 0,
+    timer: null,
+    opened: 0,
+    lastReportAt: 0,
+    waitingSince: 0,
+    retryWear: false
+  };
 
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
@@ -90,6 +110,158 @@
     if (!panel) return false;
     var input = panel.querySelector("#" + id);
     return !!(input && input.checked);
+  }
+
+  function fastOpenEnabled() {
+    if (!panel) return false;
+    return starterOption("ys_fast_open");
+  }
+
+  function parallelChestEnabled() {
+    if (!panel) return false;
+    return starterOption("ys_parallel_open");
+  }
+
+  function stopParallelChestLoop() {
+    parallelChest.token += 1;
+    if (parallelChest.timer) {
+      clearTimeout(parallelChest.timer);
+      parallelChest.timer = null;
+    }
+  }
+
+  function startParallelChestLoop(token) {
+    stopParallelChestLoop();
+    parallelChest.opened = 0;
+    parallelChest.lastReportAt = 0;
+    parallelChest.waitingSince = 0;
+    parallelChest.retryWear = false;
+    var loopToken = parallelChest.token;
+    var alive = function () {
+      return running && token === runToken &&
+        loopToken === parallelChest.token;
+    };
+    var tick = async function () {
+      parallelChest.timer = null;
+      if (!alive()) return;
+      var delay = 600;
+      try {
+        delay = await parallelChestStep(token);
+      } catch (error) {
+        delay = 2000;
+      }
+      if (!alive()) return;
+      if (!(delay >= 40)) delay = 40;
+      parallelChest.timer = setTimeout(tick, delay);
+    };
+    parallelChest.timer = setTimeout(tick, 800);
+    addLog("开箱并行循环已启动（面板开关可随时关闭）", "success");
+  }
+
+  async function parallelChestStep(token) {
+    if (!parallelChestEnabled()) return 1500;
+    if (battleLayerActive()) return 400;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") return 3000;
+    var task = null;
+    try { task = currentMainTask(); } catch (e) {}
+    var config = null;
+    if (task) {
+      try {
+        config = g.Config.KnightsMainTaskConfig[task.id] || null;
+      } catch (e) {}
+    }
+    if (isEquipTask(task, config) || isSellEquipTask(task, config)) {
+      return 600;
+    }
+    var stock = 0;
+    try {
+      stock = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+    } catch (e) {}
+    var openList = [];
+    try {
+      if (typeof model.getOpenList === "function") {
+        openList = model.getOpenList() || [];
+      }
+    } catch (e) {}
+    var fastMode = fastOpenEnabled();
+    if (openList.length > 0) {
+      if (chestRequestRunning || sellRequestRunning || keepEquipRunning) {
+        return 200;
+      }
+      parallelChest.waitingSince = parallelChest.waitingSince || Date.now();
+      if (fastMode) {
+        var quickSold = await autoSellOpenList(token, true, true);
+        if (quickSold) {
+          parallelChest.waitingSince = 0;
+          parallelChest.retryWear = false;
+          return 80;
+        }
+        if (Date.now() - parallelChest.waitingSince > 8000) {
+          parallelChest.waitingSince = Date.now();
+          addLog(
+            "并行开箱：宝箱装备卖不掉，等待游戏同步（" +
+            openList.length + " 件）", "warn"
+          );
+        }
+        return 500;
+      }
+      if (Date.now() - parallelChest.waitingSince < 3000) return 400;
+      parallelChest.waitingSince = Date.now();
+      if (!parallelChest.retryWear) {
+        parallelChest.retryWear = true;
+        lockedEquipParts = {};
+        await keepHighPowerEquipment(token);
+        return 400;
+      }
+      await autoSellOpenList(token, true, false);
+      return 300;
+    }
+    parallelChest.waitingSince = 0;
+    parallelChest.retryWear = false;
+    if (stock <= 0) {
+      if (Date.now() - parallelChest.lastReportAt > 60000) {
+        parallelChest.lastReportAt = Date.now();
+        addLog("并行开箱：宝箱库存为 0，等待游戏同步", "warn");
+      }
+      return 3000;
+    }
+    if (chestRequestRunning) return 120;
+    if (openTaskChest(null, null, true)) {
+      parallelChest.opened += 1;
+      if (fastMode) recordFastRound(Date.now());
+      if (Date.now() - parallelChest.lastReportAt > 30000) {
+        parallelChest.lastReportAt = Date.now();
+        addLog(
+          "并行开箱进行中：库存约 " + stock + "，已开 " +
+          parallelChest.opened + " 次", "info"
+        );
+      }
+      return fastMode ? 90 : 350;
+    }
+    return 500;
+  }
+
+  var fastRoundStats = { rounds: 0, totalMs: 0, lastAt: 0 };
+
+  function recordFastRound(stamp) {
+    var now = Number(stamp) || Date.now();
+    if (fastRoundStats.lastAt) {
+      fastRoundStats.rounds += 1;
+      fastRoundStats.totalMs += now - fastRoundStats.lastAt;
+      if (fastRoundStats.rounds >= 20) {
+        addLog(
+          "极速开箱：近 " + fastRoundStats.rounds + " 轮平均 " +
+          Math.round(fastRoundStats.totalMs / fastRoundStats.rounds) +
+          " ms/轮",
+          "success"
+        );
+        fastRoundStats.rounds = 0;
+        fastRoundStats.totalMs = 0;
+      }
+    }
+    fastRoundStats.lastAt = now;
   }
 
   function addLog(text, level) {
@@ -697,7 +869,8 @@
   var BATTLE_LAYER_NAMES = [
     "CkServerFightingLayer",
     "CkServerPvPFightingEndWin",
-    "CkServerFightingEndWin"
+    "CkServerFightingEndWin",
+    "CkLairBossFightingEndWin"
   ];
   var SKIP_BATTLE_AFTER_MS = 15000;
   var battleLayerState = { fightingSince: 0, lastActionAt: 0 };
@@ -744,7 +917,7 @@
   // 战斗结束后游戏会停在战斗层/结算层等待玩家点击，这里自动关掉继续推进主线。
   function handleBattleLayers() {
     var now = Date.now();
-    var endNames = ["CkServerPvPFightingEndWin", "CkServerFightingEndWin"];
+    var endNames = ["CkServerPvPFightingEndWin", "CkServerFightingEndWin", "CkLairBossFightingEndWin"];
     for (var i = 0; i < endNames.length; i++) {
       var name = endNames[i];
       if (!gameViewShown(name)) continue;
@@ -820,6 +993,15 @@
       if (window.OpenBoxUtil &&
         typeof window.OpenBoxUtil.ConvertLanguageToText === "function") {
         return String(window.OpenBoxUtil.ConvertLanguageToText(value));
+      }
+    } catch (e) {}
+    try {
+      var langApi = resolveGameBinding("CC");
+      if (langApi && typeof langApi.ConvertLanguageToText === "function") {
+        var text = String(langApi.ConvertLanguageToText(value));
+        if (text && text !== "undefined" && text !== String(value)) {
+          return text;
+        }
       }
     } catch (e) {}
     return String(value);
@@ -937,8 +1119,8 @@
   function clickLikelyTaskButton() {
     var now = Date.now();
     if (now - lastClickedAt < 900) return false;
-    var preferred = /(challenge|fight|battle|start|continue|receive|recieve|award|get|confirm|goBtn|goButton)/i;
-    var blocked = /(buy|pay|purchase|recharge|advert|adBtn|delete|sell|giveup|reset|skip|lock)/i;
+    var preferred = /(challenge|fight|battle|start|continue|confirm|goBtn|goButton)/i;
+    var blocked = /(buy|pay|purchase|recharge|advert|adBtn|delete|sell|giveup|reset|skip|lock|award|receive|recieve|mail|bag)/i;
     var best = null;
     var bestScore = -1;
     walkGameDisplays(function (display) {
@@ -946,6 +1128,7 @@
       try { keys = Object.keys(display); } catch (e) { return null; }
       keys.forEach(function (key) {
         if (!preferred.test(key) || blocked.test(key)) return;
+        if ((clickStrikes[key] || 0) >= 3) return;
         var button;
         try { button = display[key]; } catch (e) { return; }
         if (!button || typeof button !== "object" ||
@@ -954,8 +1137,8 @@
           if (button.visible === false || button.touchEnabled === false) return;
         } catch (e) {}
         var score = /challenge|fight|battle/i.test(key) ? 4 :
-          /receive|recieve|award|get/i.test(key) ? 3 :
-          /start|continue|confirm/i.test(key) ? 2 : 1;
+          /start|continue/i.test(key) ? 3 :
+          /confirm/i.test(key) ? 2 : 1;
         if (score > bestScore) {
           bestScore = score;
           best = { button: button, key: key };
@@ -971,10 +1154,50 @@
     if (dispatchGameTap(best.button)) {
       lastClickedButton = signature;
       lastClickedAt = now;
+      clickStrikes[best.key] = (clickStrikes[best.key] || 0) + 1;
       addLog("自动操作游戏按钮：" + best.key);
       return true;
     }
     return false;
+  }
+
+  function buttonLabelText(display) {
+    try {
+      if (display && typeof display.text === "string") return display.text;
+      if (display && display.textField &&
+        typeof display.textField.text === "string") {
+        return display.textField.text;
+      }
+      if (display && display.label &&
+        typeof display.label.text === "string") {
+        return display.label.text;
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function clickTextButton(pattern) {
+    var now = Date.now();
+    if (now - lastTextTapAt < 1200) return false;
+    var hit = walkGameDisplays(function (display) {
+      if (!display || typeof display !== "object") return null;
+      if (typeof display.dispatchEvent !== "function") return null;
+      try {
+        if (display.visible === false || display.touchEnabled === false) {
+          return null;
+        }
+      } catch (e) {
+        return null;
+      }
+      var label = buttonLabelText(display).trim();
+      if (!label || label.length > 8) return null;
+      return pattern.test(label) ? display : null;
+    });
+    if (!hit) return false;
+    if (!dispatchGameTap(hit)) return false;
+    lastTextTapAt = now;
+    addLog("自动点击界面按钮：" + buttonLabelText(hit).trim());
+    return true;
   }
 
   var claimingTasks = {};
@@ -1041,6 +1264,688 @@
       description = translatedText(config && config.desc, "");
     } catch (e) {}
     return /角斗/.test(description);
+  }
+
+  function isManorCollectTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 26) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /领地.*采集|采集.*领地|在自己的领地/.test(description);
+  }
+
+  var manorCollectState = {
+    nextPullAt: 0,
+    nextRefreshAt: 0,
+    nextGuideAt: 0,
+    pullingKey: "",
+    pullingAt: 0
+  };
+
+  function manorBoxLevel(box) {
+    try {
+      var homeConfig =
+        window.GameGlobalYDXZ.Config.KnightsHomeResourceConfig[box.id];
+      return Number(homeConfig && homeConfig.level) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function manorFreePetNum(model) {
+    try {
+      return Number(model.manorData.freePetNum) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function pickManorBox(boxInfo) {
+    var best = null;
+    var bestLevel = -1;
+    (boxInfo || []).forEach(function (box) {
+      if (!box) return;
+      if ((Number(box.id) || 0) <= 0) return;
+      if (Number(box.count) > 0) return;
+      if (box.robber) return;
+      var level = manorBoxLevel(box);
+      if (level > bestLevel) {
+        bestLevel = level;
+        best = box;
+      }
+    });
+    return best;
+  }
+
+  function manorUsableCount(boxInfo) {
+    var usable = 0;
+    (boxInfo || []).forEach(function (box) {
+      if (!box) return;
+      if ((Number(box.id) || 0) <= 0) return;
+      if (Number(box.count) > 0) return;
+      if (box.robber) return;
+      usable += 1;
+    });
+    return usable;
+  }
+
+  function manorBusyCount(boxInfo) {
+    var busy = 0;
+    (boxInfo || []).forEach(function (box) {
+      if (box && Number(box.count) > 0) busy += 1;
+    });
+    return busy;
+  }
+
+  function startManorCollectTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model ||
+      (typeof model.requestPullSelfBox !== "function" &&
+        typeof model.Rpc !== "function")) {
+      addLog("未找到领地采集接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    if (!model.manorData) {
+      if (now >= manorCollectState.nextRefreshAt) {
+        manorCollectState.nextRefreshAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+        addLog("正在读取领地数据，准备采集资源");
+        setStatus("正在读取领地数据，准备采集资源...");
+      }
+      if (!manorCollectState.nextGuideAt) {
+        manorCollectState.nextGuideAt = now + 10000;
+      } else if (now >= manorCollectState.nextGuideAt) {
+        manorCollectState.nextGuideAt = now + 12000;
+        try { g.OpenBoxModel.guideTask(task.id); } catch (e) {}
+        addLog("尝试打开领地界面", "warn");
+      }
+      return false;
+    }
+    var boxInfo = [];
+    try { boxInfo = model.manorData.boxInfo || []; } catch (e) {}
+    if (!manorCollectState.reported) {
+      manorCollectState.reported = true;
+      addLog("领地数据已就绪：资源点 " + (boxInfo || []).length +
+        " 个，可采集 " + manorUsableCount(boxInfo) + " 个", "success");
+    }
+    var target = pickManorBox(boxInfo);
+    if (!target) {
+      if (now >= manorCollectState.nextRefreshAt) {
+        manorCollectState.nextRefreshAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+      }
+      if (manorBusyCount(boxInfo) > 0) {
+        setStatus("领地采集进行中，等待资源产出...");
+      } else {
+        setStatus("领地暂无可采集资源点，正在刷新...", "warn");
+        if (now >= (manorCollectState.nextEmptyLogAt || 0)) {
+          manorCollectState.nextEmptyLogAt = now + 20000;
+          addLog("领地内没有可采集的资源点，继续等待刷新", "warn");
+        }
+      }
+      return false;
+    }
+    if (manorFreePetNum(model) <= 0) {
+      setStatus("领地没有空闲宠物，等待本次采集结束...", "warn");
+      return false;
+    }
+    if (manorCollectState.pullingKey &&
+      now - manorCollectState.pullingAt < 8000) {
+      return true;
+    }
+    if (now < manorCollectState.nextPullAt) return true;
+    manorCollectState.pullingKey = target.index + ":" + target.id;
+    manorCollectState.pullingAt = now;
+    manorCollectState.nextPullAt = now + 2500;
+    addLog("开始领地采集：第 " + target.index + " 号资源点（等级 " +
+      manorBoxLevel(target) + "）", "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onPullDone = function () {
+      manorCollectState.pullingKey = "";
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    };
+    try {
+      if (typeof model.requestPullSelfBox === "function") {
+        model.requestPullSelfBox(
+          Number(target.index),
+          1,
+          onPullDone,
+          Number(target.id),
+          false,
+          false
+        );
+      } else {
+        model.Rpc(10702, {
+          index: Number(target.index),
+          count: 1,
+          boxId: Number(target.id),
+          isPatent: false,
+          robSelf: true
+        }, onPullDone, model);
+      }
+    } catch (error) {
+      manorCollectState.pullingKey = "";
+      addLog("领地采集请求异常：" + errorText(error), "error");
+    }
+    return true;
+  }
+
+  function isNeighborRefreshTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 28) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /刷新(邻近|附近|相邻)领地|(邻近|附近|相邻)领地刷新/.test(description);
+  }
+
+  function isManorUpgradeTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 29) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /领地.*(升级|提升)|升级领地|提升领地等级/.test(description);
+  }
+
+  var neighborRefreshState = {
+    nextAt: 0,
+    runningAt: 0,
+    attempts: 0,
+    nextLogAt: 0
+  };
+
+  function startNeighborRefreshTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model || typeof model.Rpc !== "function") {
+      addLog("未找到领地刷新接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    if (!model.manorData) {
+      if (now >= neighborRefreshState.nextAt) {
+        neighborRefreshState.nextAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+        addLog("正在读取领地数据，准备刷新邻近领地");
+        setStatus("正在读取领地数据，准备刷新邻近领地...");
+      }
+      return false;
+    }
+    if (neighborRefreshState.runningAt &&
+      now - neighborRefreshState.runningAt < 6000) {
+      return true;
+    }
+    if (now < neighborRefreshState.nextAt) return true;
+    neighborRefreshState.nextAt = now + 4000;
+    neighborRefreshState.runningAt = now;
+    if (!neighborRefreshState.attempts &&
+      now >= (neighborRefreshState.nextLogAt || 0)) {
+      neighborRefreshState.nextLogAt = now + 60000;
+      addLog("开始刷新邻近领地", "success");
+    }
+    neighborRefreshState.attempts += 1;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onDone = function (res) {
+      neighborRefreshState.runningAt = 0;
+      try {
+        if (res && Array.isArray(res.neighbors)) {
+          model.manorData.neighbors = res;
+        }
+      } catch (e) {}
+      try {
+        g.OpenBoxModel.refreshTask();
+      } catch (e) {}
+    };
+    try {
+      model.Rpc(10706, {}, onDone, model);
+    } catch (error) {
+      neighborRefreshState.runningAt = 0;
+      addLog("刷新邻近领地请求异常：" + errorText(error), "error");
+    }
+    if (neighborRefreshState.attempts >= 5 &&
+      !neighborRefreshState.warned &&
+      now >= (neighborRefreshState.nextLogAt || 0)) {
+      neighborRefreshState.warned = true;
+      neighborRefreshState.nextLogAt = now + 60000;
+      addLog("邻近领地刷新尝试多次仍未推进，继续重试", "warn");
+    }
+    return true;
+  }
+
+  var manorUpgradeState = {
+    nextAt: 0,
+    runningAt: 0,
+    nextLogAt: 0,
+    needLogged: ""
+  };
+
+  function startManorUpgradeTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model || typeof model.Rpc !== "function" ||
+      typeof model.getLevel !== "function") {
+      addLog("未找到领地升级接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    var level = 1;
+    try { level = Number(model.getLevel()) || 1; } catch (e) {}
+    var maxLevel = 0;
+    try {
+      maxLevel = Number(g.Config.KnightsSettingConfig.HomeMaxLevel) || 0;
+    } catch (e) {}
+    if (maxLevel > 0 && level >= maxLevel) {
+      setStatus("领地等级已满级，等待任务数据刷新...", "warn");
+      return false;
+    }
+    var needId = 0;
+    var needCount = 0;
+    try {
+      var levelConfig = g.Config.KnightsHomeLevelConfig[level];
+      if (levelConfig && levelConfig.typeLevelUp &&
+        levelConfig.typeLevelUp.length) {
+        needId = Number(levelConfig.typeLevelUp[0]) || 0;
+        needCount = Number(levelConfig.CountLevelUp &&
+          levelConfig.CountLevelUp[0]) || 0;
+      }
+    } catch (e) {}
+    var have = 0;
+    if (needId > 0) {
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(needId)) || 0;
+      } catch (e) {}
+    }
+    if (needCount > 0 && have < needCount) {
+      setStatus("领地升级材料不足：" + have + "/" + needCount +
+        "，继续采集资源...", "warn");
+      var needKey = level + ":" + needId + ":" + have;
+      if (needKey !== manorUpgradeState.needLogged &&
+        now >= (manorUpgradeState.nextLogAt || 0)) {
+        manorUpgradeState.needLogged = needKey;
+        manorUpgradeState.nextLogAt = now + 20000;
+        addLog("领地升级材料不足：需要 " + needCount + " 个（当前 " +
+          have + "），先继续采集资源", "warn");
+      }
+      try { startManorCollectTask(task, config, token); } catch (e) {}
+      return false;
+    }
+    if (manorUpgradeState.runningAt &&
+      now - manorUpgradeState.runningAt < 12000) {
+      return true;
+    }
+    if (now < manorUpgradeState.nextAt) return true;
+    manorUpgradeState.nextAt = now + 6000;
+    manorUpgradeState.runningAt = now;
+    addLog("开始升级领地：等级 " + level + " → " + (level + 1), "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onUpgradeDone = function () {
+      manorUpgradeState.runningAt = 0;
+      try {
+        g.OpenBoxModel.refreshTask();
+      } catch (e) {}
+    };
+    try {
+      model.Rpc(10701, { level: level + 1 }, onUpgradeDone, model);
+    } catch (error) {
+      manorUpgradeState.runningAt = 0;
+      addLog("升级领地请求异常：" + errorText(error), "error");
+    }
+    return true;
+  }
+
+  function isHorseExploreTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 69) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /坐骑.*探索|探索.*坐骑/.test(description);
+  }
+
+  function isHorseUpgradeTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 70) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /坐骑.*升级|坐骑.*提升|升级.*坐骑/.test(description);
+  }
+
+  var horseTaskState = { nextAt: 0, nextLogAt: 0, nextNeedLogAt: 0 };
+
+  function horseExploringUids(model) {
+    var list = [];
+    try {
+      list = (model.horseSearchInfo && model.horseSearchInfo.list) || [];
+    } catch (e) {}
+    return Array.isArray(list) ? list : [];
+  }
+
+  function pickIdleHorse(model, exploring) {
+    var horses = [];
+    try { horses = model.horseInfos || []; } catch (e) {}
+    for (var index = 0; index < horses.length; index++) {
+      var horse = horses[index];
+      if (!horse) continue;
+      var uid = Number(horse.uid) || 0;
+      if (uid <= 0) continue;
+      if (horse.isLock) continue;
+      if (exploring.indexOf(uid) >= 0) continue;
+      return horse;
+    }
+    return null;
+  }
+
+  function startHorseExploreTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.HorseModel;
+    if (!model || typeof model.sendKnightHorseSearchSwitchByUid !== "function") {
+      addLog("未找到坐骑探索接口 HorseModel", "error");
+      return false;
+    }
+    var exploring = horseExploringUids(model);
+    var cap = 3;
+    try {
+      if (Number(g.OpenBoxModel.getMonthCardDay()) > 0) cap = 4;
+    } catch (e) {}
+    if (exploring.length >= cap) {
+      setStatus("坐骑探索队伍已满，等待探索结束...", "warn");
+      return false;
+    }
+    var horse = pickIdleHorse(model, exploring);
+    if (!horse) {
+      setStatus("没有可派遣探索的坐骑，等待坐骑刷新...", "warn");
+      if (now >= horseTaskState.nextNeedLogAt) {
+        horseTaskState.nextNeedLogAt = now + 20000;
+        addLog("没有空闲坐骑可派遣探索", "warn");
+      }
+      return false;
+    }
+    if (now < horseTaskState.nextAt) return true;
+    horseTaskState.nextAt = now + 3000;
+    addLog("派遣坐骑探索：UID " + horse.uid, "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.sendKnightHorseSearchSwitchByUid(Number(horse.uid));
+    } catch (error) {
+      addLog("派遣坐骑探索异常：" + errorText(error), "error");
+      return false;
+    }
+    setTimeout(function () {
+      if (!running) return;
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, 1500);
+    return true;
+  }
+
+  function pickUpgradeHorse(model) {
+    var horse = null;
+    try { horse = model.drawHorseInfo; } catch (e) {}
+    if (horse && Number(horse.uid) > 0) return horse;
+    var horses = [];
+    try { horses = model.horseInfos || []; } catch (e) {}
+    for (var index = 0; index < horses.length; index++) {
+      if (horses[index] && Number(horses[index].uid) > 0) return horses[index];
+    }
+    return null;
+  }
+
+  function startHorseUpgradeTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.HorseModel;
+    if (!model || typeof model.sendKnightUpgradeHorse !== "function") {
+      addLog("未找到坐骑升级接口 HorseModel", "error");
+      return false;
+    }
+    var horse = pickUpgradeHorse(model);
+    if (!horse) {
+      setStatus("没有可升级的坐骑，等待坐骑刷新...", "warn");
+      return false;
+    }
+    var costType = 0;
+    var costValue = 0;
+    try {
+      var mountConfig = g.Config.KnightsMountsConfig[horse.id] || {};
+      var rank = 1;
+      if (typeof model.getHorseRankByLv === "function") {
+        rank = Number(model.getHorseRankByLv(horse.id, horse.lv)) || 1;
+      }
+      costType = Number(mountConfig.levelUpCostType) || 0;
+      var values = mountConfig.levelUpCostValue || [];
+      costValue = Number(values[rank - 1]) || 0;
+    } catch (e) {}
+    var have = 0;
+    if (costType !== 0) {
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(costType)) || 0;
+      } catch (e) {}
+    }
+    if (costValue > 0 && have < costValue) {
+      setStatus("坐骑升级材料不足：" + have + "/" + costValue +
+        "，等待资源补充...", "warn");
+      if (now >= horseTaskState.nextLogAt) {
+        horseTaskState.nextLogAt = now + 20000;
+        addLog("坐骑升级材料不足：需要 " + costValue + "（当前 " +
+          have + "），稍后重试", "warn");
+      }
+      return false;
+    }
+    if (now < horseTaskState.nextAt) return true;
+    horseTaskState.nextAt = now + 3000;
+    addLog("升级坐骑：UID " + horse.uid + "（等级 " + horse.lv +
+      " → " + (Number(horse.lv) + 1) + "）", "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.sendKnightUpgradeHorse(Number(horse.uid));
+    } catch (error) {
+      addLog("升级坐骑异常：" + errorText(error), "error");
+      return false;
+    }
+    setTimeout(function () {
+      if (!running) return;
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, 1500);
+    return true;
+  }
+
+  function isWildBossTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 5) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    if (/传奇角斗士/.test(description)) return true;
+    return /参与.*挑战|挑战.*Boss|野外.*Boss/i.test(description);
+  }
+
+  // 宝箱升阶任务“在挑战中击败传奇角斗士”= 野外 BOSS 面板里的“传奇角斗士N”，
+  // 不是秘境副本。官方入口 OpenBoxFieldBossCell.startFight 的做法：
+  //   vE.createMonsterData(monsterId) -> sendFight(102, monsterId, model)
+  // 胜利后服务端把 raidinfo.wildbossinfo.id 加 1（sendFight 内 case 102）。
+  var wildBossTaskState = {
+    nextWarnAt: 0,
+    lastTaskId: 0,
+    failCount: 0
+  };
+
+  function wildBossInfo(g) {
+    var info = g && g.OpenBoxModel && g.OpenBoxModel.info;
+    var raid = info && info.raidinfo;
+    return (raid && raid.wildbossinfo) || null;
+  }
+
+  function wildBossConfigOf(g, bossId) {
+    var config = null;
+    try { config = g.Config.KnightsWildBossConfig[bossId]; } catch (e) {}
+    return config || null;
+  }
+
+  function wildBossMaxId(g) {
+    var max = 0;
+    try {
+      var table = g.Config.KnightsWildBossConfig || {};
+      for (var key in table) {
+        var id = Number(key) || 0;
+        if (id > max) max = id;
+      }
+    } catch (e) {}
+    return max;
+  }
+
+  function createWildBossEnemyModel(g, monsterId) {
+    var enemyModel = null;
+    try {
+      var engine = resolveGameBinding("vE");
+      if (engine && typeof engine.createMonsterData === "function") {
+        var data = engine.createMonsterData(monsterId);
+        enemyModel = data && data.model ? data.model : (data || null);
+      }
+    } catch (e) {}
+    return enemyModel;
+  }
+
+  function warnWildBoss(message, cooldownMs) {
+    var now = Date.now();
+    if (now < wildBossTaskState.nextWarnAt) return;
+    wildBossTaskState.nextWarnAt = now + (cooldownMs || 60000);
+    addLog(message, "warn");
+  }
+
+  function startLegendGladiatorTask(task, config) {
+    if (wildBossRequestRunning) return true;
+    if (battleLayerActive()) return true;
+    var g = window.GameGlobalYDXZ;
+    var fightModel = g && g.CkFightingModel;
+    if (!fightModel || typeof fightModel.sendFight !== "function") {
+      addLog("未找到战斗接口 CkFightingModel", "error");
+      return true;
+    }
+    if (wildBossTaskState.lastTaskId !== Number(task && task.id)) {
+      wildBossTaskState.lastTaskId = Number(task && task.id) || 0;
+      wildBossTaskState.failCount = 0;
+    }
+    var info = wildBossInfo(g);
+    if (!info) {
+      warnWildBoss("野外BOSS数据尚未加载，等待服务端推送", 30000);
+      try {
+        if (g.OpenBoxModel &&
+          typeof g.OpenBoxModel.refreshTask === "function") {
+          g.OpenBoxModel.refreshTask();
+        }
+      } catch (e) {}
+      return true;
+    }
+    var bossId = Number(info.id) || 0;
+    var maxBossId = wildBossMaxId(g);
+    if (bossId <= 0) {
+      warnWildBoss("野外BOSS进度异常（id=" + bossId + "），稍后重试", 30000);
+      return true;
+    }
+    if (maxBossId > 0 && bossId > maxBossId) {
+      warnWildBoss(
+        "今日野外BOSS传奇角斗士已全部通关（进度 " + bossId + "/" +
+        (maxBossId + 1) + "），等待重置后继续", 120000
+      );
+      return true;
+    }
+    var bossConfig = wildBossConfigOf(g, bossId);
+    if (!bossConfig) {
+      warnWildBoss("未找到野外BOSS配置：传奇角斗士" + bossId, 120000);
+      return true;
+    }
+    var monsterId = Number(bossConfig.monsterId) || 0;
+    if (monsterId <= 0) {
+      warnWildBoss("野外BOSS怪物配置缺失：传奇角斗士" + bossId, 120000);
+      return true;
+    }
+    var playerLv = 0;
+    try { playerLv = Number(g.OpenBoxModel.getPlayerLv()) || 0; } catch (e) {}
+    var unlockLv = Number(bossConfig.unlockLevel) || 0;
+    if (unlockLv > 0 && playerLv > 0 && playerLv < unlockLv) {
+      warnWildBoss(
+        "野外BOSS传奇角斗士" + bossId + " 需要 " + unlockLv +
+        " 级解锁，当前 " + playerLv + " 级", 120000
+      );
+      return true;
+    }
+    var enemyModel = createWildBossEnemyModel(g, monsterId);
+    wildBossRequestRunning = true;
+    addLog(
+      "自动参与野外挑战：传奇角斗士" + bossId + "（怪物 " + monsterId + "）"
+    );
+    var timeout = setTimeout(function () {
+      if (!wildBossRequestRunning) return;
+      wildBossRequestRunning = false;
+      addLog("野外BOSS挑战等待超时，稍后重试", "warn");
+    }, 60000);
+    try {
+      // sendFight(type, enemyId, enemyModel, index, gm, success, failure)
+      // 102 = 野外BOSS；胜利后服务端将 wildbossinfo.id 推进 1。
+      fightModel.sendFight(
+        102,
+        String(monsterId),
+        enemyModel,
+        0,
+        false,
+        function (reply) {
+          clearTimeout(timeout);
+          wildBossRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "野外BOSS挑战失败：" + responseMessage(reply, "未知原因"),
+              "warn"
+            );
+            return;
+          }
+          if (reply && reply.win) {
+            wildBossTaskState.failCount = 0;
+            addLog("野外BOSS传奇角斗士" + bossId + " 已击败", "success");
+          } else {
+            wildBossTaskState.failCount += 1;
+            addLog(
+              "野外BOSS传奇角斗士" + bossId + " 未通过（第 " +
+              wildBossTaskState.failCount + " 次），稍后重试", "warn"
+            );
+          }
+          try {
+            if (g.OpenBoxModel &&
+              typeof g.OpenBoxModel.refreshTask === "function") {
+              g.OpenBoxModel.refreshTask();
+            }
+          } catch (e) {}
+        },
+        function (error) {
+          clearTimeout(timeout);
+          wildBossRequestRunning = false;
+          addLog(
+            "野外BOSS请求异常：" + responseMessage(error, errorText(error)),
+            "error"
+          );
+        }
+      );
+      return true;
+    } catch (error) {
+      clearTimeout(timeout);
+      wildBossRequestRunning = false;
+      addLog("启动野外BOSS挑战失败：" + errorText(error), "error");
+      return true;
+    }
+  }
+
+  // 兼容旧调用名：主线“参与挑战”与宝箱升阶“击败传奇角斗士”走同一入口。
+  function startWildBossTask(task, config) {
+    return startLegendGladiatorTask(task, config);
   }
 
   function startArenaTask(task, config) {
@@ -1327,6 +2232,7 @@
         equipped++;
         await sleep(500);
       } catch (error) {
+        if (error && error.code === "STARTER_STOPPED") throw error;
         addLog("穿戴装备失败：" + errorText(error), "error");
       }
     }
@@ -1376,8 +2282,8 @@
     });
     if (!candidates.length) {
       if (!chestRequestRunning) {
-        addLog("没有可出售装备，自动开启1个宝箱补充", "warn");
-        openTaskChest(task, { type: 1 });
+        addLog("没有可出售装备，继续开箱补充装备", "warn");
+        openTaskChest(task, { type: 1 }, true);
       }
       return false;
     }
@@ -1410,9 +2316,105 @@
       return true;
     } catch (error) {
       sellRequestRunning = false;
+      if (error && error.code === "STARTER_STOPPED") throw error;
       addLog("出售任务装备失败：" + errorText(error), "error");
       return false;
     }
+  }
+
+  async function autoSellOpenList(token, includeKept, fast) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.sendSellEquip !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    if (sellRequestRunning) return false;
+    var list = model.getOpenList() || [];
+    if (!list.length) return false;
+    refreshComparePower(model);
+    list = model.getOpenList() || [];
+    if (!list.length) return false;
+    var bestByPart = {};
+    list.forEach(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return;
+      var comparePower = Number(equip.comparePower);
+      if (!Number.isFinite(comparePower) || comparePower <= 0) return;
+      var itemConfig = null;
+      try { itemConfig = g.Config.KnightsItemConfig[equip.id]; } catch (e) {}
+      if (!itemConfig) return;
+      var part = Number(itemConfig.subtype) || 0;
+      var score = (Number(itemConfig.quality) || 0) * 1000000 +
+        (Number(equip.lv) || 0) * 1000 + Math.min(999, comparePower);
+      if (!bestByPart[part] || score > bestByPart[part].score) {
+        bestByPart[part] = { uid: Number(equip.uid), score: score };
+      }
+    });
+    var candidates = list.filter(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return false;
+      if (!includeKept && keptEquipmentUids[equip.uid]) return false;
+      try {
+        if (window.EquipmentCraft &&
+          window.EquipmentCraft.protectedEquip(equip)) return false;
+      } catch (e) {}
+      var comparePower = Number(equip.comparePower);
+      if (!Number.isFinite(comparePower)) return false;
+      if (comparePower > 0) {
+        var itemConfig = null;
+        try { itemConfig = g.Config.KnightsItemConfig[equip.id]; } catch (e) {}
+        var part = Number(itemConfig && itemConfig.subtype) || 0;
+        if (!includeKept && bestByPart[part] &&
+          Number(bestByPart[part].uid) === Number(equip.uid)) return false;
+      }
+      return true;
+    });
+    if (!candidates.length) return false;
+    ensureRunning(token);
+    sellRequestRunning = true;
+    try {
+      var started = model.sendSellEquip(candidates, 0, []);
+      if (started === false) {
+        sellRequestRunning = false;
+        return false;
+      }
+      if (includeKept && fast) {
+        addLog(
+          "极速开箱：立即出售 " + candidates.length + " 件装备",
+          "success"
+        );
+        candidates.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+        });
+      } else if (includeKept) {
+        addLog(
+          "清理宝箱装备：出售 " + candidates.length +
+          " 件保留装备以继续开箱",
+          "warn"
+        );
+        candidates.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+        });
+      } else {
+        addLog(
+          "自动出售多余装备 " + candidates.length + " 件（保留各部位最优）",
+          "success"
+        );
+      }
+      await sleep(fast ? 120 : 900);
+      try { model.refreshTask(); } catch (e) {}
+      sellRequestRunning = false;
+      return true;
+    } catch (error) {
+      sellRequestRunning = false;
+      if (error && error.code === "STARTER_STOPPED") throw error;
+      addLog("自动出售多余装备失败：" + errorText(error), "warn");
+      return false;
+    }
+  }
+
+  function chestTaskTypeLabel(type) {
+    if (type === 3) return "宝箱等级";
+    if (type === 19) return "角色等级";
+    if (type === 7) return "传奇角斗士";
+    return "类型" + type;
   }
 
   function isOpenBoxTask(task, config) {
@@ -1614,8 +2616,13 @@
     var changed = false;
     var boughtGoldOnce = false;
     var boughtSpeedOnce = false;
+    var nextTierLairAt = 0;
     try {
-      addLog("检查宝箱等级：" + (reason || "自动成长"));
+      var growthQuiet = Date.now() - lastChestGrowthLogAt < 25000;
+      if (!growthQuiet) {
+        lastChestGrowthLogAt = Date.now();
+        addLog("检查宝箱等级：" + (reason || "自动成长"));
+      }
       for (var step = 0; step < 100; step++) {
         ensureRunning(token);
         var info = model.getBoxInfo();
@@ -1726,7 +2733,7 @@
       }
 
       if (model.info && model.info.raidinfo) {
-        addLog("检查宝箱升阶");
+        if (!growthQuiet) addLog("检查宝箱升阶");
         for (var tierStep = 0; tierStep < 30; tierStep++) {
           ensureRunning(token);
           var boxInfo = model.getBoxInfo();
@@ -1741,12 +2748,68 @@
             addLog("宝箱升阶已达到配置上限", "success");
             break;
           }
-          var tasksReady = (rankConfig.task || []).every(function (taskId) {
-            var progress = model.getTask && model.getTask(5, taskId);
-            return !progress || Number(progress.status) !== 1;
-          });
-          if (!tasksReady) {
-            addLog("宝箱升阶暂停：前置升阶任务尚未完成", "warn");
+          var pendingTasks = [];
+          var pendingLairTask = null;
+          var chestTaskIds = rankConfig.task || [];
+          for (var taskIndex = 0;
+            taskIndex < chestTaskIds.length; taskIndex++) {
+            var chestTaskId = chestTaskIds[taskIndex];
+            var chestTaskInfo = null;
+            try {
+              chestTaskInfo = model.getTask &&
+                model.getTask(5, chestTaskId);
+            } catch (e) {}
+            if (chestTaskInfo &&
+              Number(chestTaskInfo.status) === 1) {
+              var chestTaskConfig = null;
+              try {
+                chestTaskConfig =
+                  g.Config.KnightsChestTaskConfig[chestTaskId];
+              } catch (e) {}
+              var chestTaskType =
+                Number(chestTaskConfig && chestTaskConfig.type) || 0;
+              pendingTasks.push(
+                chestTaskTypeLabel(chestTaskType) + " " + chestTaskId +
+                "（" + (Number(chestTaskInfo.progress) || 0) + "/" +
+                (Number(chestTaskConfig &&
+                  chestTaskConfig.targetValue1) || 0) + "）"
+              );
+              var isLegendChestTask = chestTaskType === 7 ||
+                /传奇角斗士/.test(translatedText(
+                  chestTaskConfig && chestTaskConfig.desc, ""));
+              if (isLegendChestTask && !pendingLairTask) {
+                pendingLairTask = {
+                  id: chestTaskId,
+                  progress: Number(chestTaskInfo.progress) || 0,
+                  target: Number(
+                    chestTaskConfig && chestTaskConfig.targetValue1
+                  ) || 0
+                };
+              }
+            }
+          }
+          if (pendingTasks.length > 0) {
+            if (Date.now() - lastChestPendingLogAt > 15000) {
+              lastChestPendingLogAt = Date.now();
+              addLog(
+                "宝箱升阶暂停：升阶任务未完成[" +
+                pendingTasks.join("，") + "]，继续开箱推进",
+                "warn"
+              );
+            }
+            if (pendingLairTask && !battleLayerActive() &&
+              !wildBossRequestRunning && Date.now() >= nextTierLairAt) {
+              nextTierLairAt = Date.now() + 4000;
+              if (Date.now() - lastChestLairLogAt > 20000) {
+                lastChestLairLogAt = Date.now();
+                addLog(
+                  "宝箱升阶需要击败传奇角斗士（" + pendingLairTask.progress +
+                  "/" + pendingLairTask.target + "），自动挑战野外BOSS",
+                  "warn"
+                );
+              }
+              startLegendGladiatorTask({ id: pendingLairTask.id }, null);
+            }
             break;
           }
           var tierNow = Date.now() / 1000;
@@ -1841,6 +2904,7 @@
       }
       return changed;
     } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") throw error;
       addLog("宝箱成长异常：" + errorText(error), "warn");
       return changed;
     } finally {
@@ -1974,6 +3038,7 @@
       }
       if (equippedCount > 0) refreshComparePower(model);
     } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") throw error;
       addLog("保留高战力装备异常：" + errorText(error), "warn");
     } finally {
       keepEquipRunning = false;
@@ -1987,8 +3052,9 @@
     return previous;
   }
 
-  function openTaskChest(task, config) {
-    if (!isOpenBoxTask(task, config) || chestRequestRunning) return false;
+  function openTaskChest(task, config, force) {
+    if (chestRequestRunning) return false;
+    if (!force && !isOpenBoxTask(task, config)) return false;
     var g = window.GameGlobalYDXZ;
     var model = g && g.OpenBoxModel;
     if (!model || typeof model.Rpc !== "function") {
@@ -2003,39 +3069,63 @@
     }
     var stock = 0;
     try {
-      stock = Number(
-        g.OpenBoxModel.getItemCountById(OPEN_BOX_ITEM_ID)
-      ) || 0;
+      stock = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
     } catch (e) {}
     if (stock <= 0) {
       if (lastChestFailure !== "empty") {
         lastChestFailure = "empty";
-        addLog("任务宝箱库存为 0，等待游戏同步", "warn");
+        addLog("宝箱库存为 0，等待游戏同步", "warn");
       }
       return false;
     }
-    lastChestFailure = "";
-    var remaining = 1;
-    var target = Number(config && config.targetValue1) || 0;
-    if (target > 0) {
-      remaining = Math.max(1, target - (Number(task.progress) || 0));
+    var openList = [];
+    try {
+      if (typeof model.getOpenList === "function") {
+        openList = model.getOpenList() || [];
+      }
+    } catch (e) {}
+    if (openList.length > 0) {
+      if (lastChestFailure !== "openlist") {
+        lastChestFailure = "openlist";
+        addLog(
+          "宝箱里还有 " + openList.length +
+          " 件装备未处理，先保留/出售再继续开箱",
+          "warn"
+        );
+      }
+      return false;
     }
     var capacity = 1;
     try {
-      capacity = Number(
-        model.getChestCount(model.getBoxTier())
-      ) || 1;
+      capacity = Number(model.getChestCount(model.getBoxTier())) || 1;
     } catch (e) {}
-    var openCount = Math.max(
-      1,
-      Math.min(stock, remaining, capacity)
-    );
+    if (capacity < 1) capacity = 1;
+    var openCount = 1;
+    if (force) {
+      openCount = Math.max(1, Math.min(stock, capacity));
+    } else {
+      var remaining = 1;
+      var target = Number(config && config.targetValue1) || 0;
+      if (target > 0) {
+        remaining = Math.max(
+          1,
+          target - (Number(task && task.progress) || 0)
+        );
+      }
+      openCount = Math.max(1, Math.min(stock, remaining, capacity));
+    }
+    lastChestFailure = "";
     chestRequestRunning = true;
     var requestRunToken = runToken;
-    addLog(
-      "自动开启 " + openCount + " 个任务宝箱（库存 " +
-      stock + "，单次上限 " + capacity + "）"
-    );
+    var openLogNow = Date.now();
+    var verboseChestLog = openLogNow - lastChestOpenLogAt > 2500;
+    if (verboseChestLog) {
+      lastChestOpenLogAt = openLogNow;
+      addLog(
+        "自动开启 " + openCount + " 个宝箱（库存 " +
+        stock + "，单次上限 " + capacity + "）"
+      );
+    }
     closeStartupPopups();
     setTimeout(function () {
       if (!running || requestRunToken !== runToken) {
@@ -2060,18 +3150,27 @@
             addLog("开启宝箱失败：" +
               responseMessage(reply, "未知原因"), "error");
           } else {
-            addLog(
-              "任务宝箱已开启 " + openCount +
-              " 个，等待主线进度更新",
-              "success"
-            );
+            if (verboseChestLog) {
+              addLog(
+                "宝箱已开启 " + openCount + " 个，等待主线进度更新",
+                "success"
+              );
+            }
           }
           setTimeout(function () {
-            if (running && requestRunToken === runToken) {
-              keepHighPowerEquipment(runToken);
-              closeStartupPopups();
+            if (!running || requestRunToken !== runToken) return;
+            closeStartupPopups();
+            chestNeedsAutoSell = true;
+            if (fastOpenEnabled()) {
+              if (!sellRequestRunning) {
+                autoSellOpenList(requestRunToken, true, true).catch(
+                  function () {}
+                );
+              }
+              return;
             }
-          }, 500);
+            keepHighPowerEquipment(runToken);
+          }, fastOpenEnabled() ? 40 : 200);
         });
       } catch (error) {
         settled = true;
@@ -2079,8 +3178,740 @@
         chestRequestRunning = false;
         addLog("开启宝箱请求异常：" + errorText(error), "error");
       }
-    }, 250);
+    }, fastOpenEnabled() ? 0 : 150);
     return true;
+  }
+
+  function isJewelTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 12 || type === 13 || type === 15) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /宝石/.test(description);
+  }
+
+  function taskNeedsNonChestAction(task, config) {
+    return isJewelTask(task, config) || isEquipTask(task, config) ||
+      isSellEquipTask(task, config) || isStageTask(task, config) ||
+      isArenaTask(task, config) || isWildBossTask(task, config) ||
+      isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
+      isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
+      isHorseUpgradeTask(task, config);
+  }
+
+  var jewelTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    nextComposeAt: 0,
+    nextBuyAt: 0,
+    nextBuyLogAt: 0,
+    debugged: false,
+    diamondBuys: 0,
+    skipBoxUntil: {},
+    composeFailAt: 0,
+    progressKey: "",
+    progressSince: 0,
+    stallKind: ""
+  };
+  var JEWEL_DIAMOND_BUY_LIMIT = 60;
+  var JEWEL_SHOP_DIAMOND_GOODS = 1001;
+  var JEWEL_SHOP_VOUCHER_GOODS = 1003;
+  var JEWEL_VOUCHER_ITEM_ID = 10800000;
+  var JEWEL_DIAMOND_ITEM_ID = 10300000;
+  var jewelPendingSlots = {};
+  var jewelPendingUnids = {};
+  var jewelPanelCache = null;
+
+  function jewelMarkPending(bucket, key, now) {
+    bucket[key] = now;
+  }
+
+  function jewelPending(bucket, key, now) {
+    var at = Number(bucket[key]) || 0;
+    if (!at) return false;
+    if (now - at > 12000) {
+      delete bucket[key];
+      return false;
+    }
+    return true;
+  }
+
+  function jewelModel() {
+    var holders = [];
+    try {
+      if (window.GameGlobalYDXZ) holders.push(window.GameGlobalYDXZ);
+    } catch (e) {}
+    try {
+      if (window.rf) holders.push(window.rf);
+    } catch (e) {}
+    try {
+      var resolved = resolveGameBinding("rf");
+      if (resolved) holders.push(resolved);
+    } catch (e) {}
+    for (var index = 0; index < holders.length; index++) {
+      var holder = holders[index];
+      if (!holder) continue;
+      var model = holder.JewelModel;
+      if (!model) continue;
+      if (typeof model.sendSetJewel === "function" ||
+        typeof model.getSetJewels === "function" ||
+        typeof model.getAllJewel === "function") return model;
+    }
+    return null;
+  }
+
+  function jewelQuality(jewelId) {
+    try {
+      var config = window.GameGlobalYDXZ.Config.KnightsGemConfig[jewelId];
+      return Number(config && config.quality) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function jewelName(jewelId) {
+    try {
+      var config = window.GameGlobalYDXZ.Config.KnightsGemConfig[jewelId];
+      if (config && config.hint) return String(config.hint);
+    } catch (e) {}
+    return "ID " + jewelId;
+  }
+
+  function idleJewels(model, now) {
+    var list = [];
+    try { list = model.getAllJewel() || []; } catch (e) {}
+    if (!Array.isArray(list)) list = [];
+    if (!list.length) {
+      try {
+        var totals = model._jewelTotalCounts || {};
+        Object.keys(totals).forEach(function (id) {
+          if (Number(totals[id]) > 0 &&
+            typeof model.initJewelCount === "function") {
+            model.initJewelCount({
+              id: Number(id),
+              count: Number(totals[id])
+            });
+          }
+        });
+      } catch (e) {}
+      try { list = model.getAllJewel() || []; } catch (e) {}
+      if (!Array.isArray(list)) list = [];
+    }
+    return list.filter(function (item) {
+      if (!item || Number(item.id) <= 0) return false;
+      if (Number(item.status) === 1) return false;
+      return !jewelPending(jewelPendingUnids, Number(item.unid), now);
+    });
+  }
+
+  function unlockedJewelSlots() {
+    var level = 0;
+    try {
+      level =
+        Number(window.GameGlobalYDXZ.OpenBoxModel.getPlayerLv()) || 0;
+    } catch (e) {}
+    var unlockLevels = [30, 40, 50, 60, 70];
+    var columns = 5;
+    try {
+      var setting = window.GameGlobalYDXZ.Config.KnightsSettingConfig || {};
+      if (Array.isArray(setting.gemSlotUnlock) &&
+        setting.gemSlotUnlock.length) {
+        unlockLevels = setting.gemSlotUnlock;
+      }
+      if (Number(setting.JewelPanelColCount) > 0) {
+        columns = Number(setting.JewelPanelColCount);
+      }
+    } catch (e) {}
+    var rows = 0;
+    for (var index = 0; index < unlockLevels.length; index++) {
+      if (level >= (Number(unlockLevels[index]) || 0)) rows += 1;
+    }
+    return rows * columns;
+  }
+
+  function firstFreeJewelSlot(model, now) {
+    var occupied = {};
+    var setList = [];
+    try { setList = model.getSetJewels() || []; } catch (e) {}
+    if (Array.isArray(setList)) {
+      setList.forEach(function (slot) {
+        var position = Number(slot && slot.position);
+        if (position > 0) occupied[position] = true;
+      });
+    }
+    var total = unlockedJewelSlots();
+    for (var slot = 1; slot <= total; slot++) {
+      if (occupied[slot]) continue;
+      if (jewelPending(jewelPendingSlots, slot, now)) continue;
+      return slot;
+    }
+    return 0;
+  }
+
+  function jewelPanelComponent() {
+    if (jewelPanelCache && jewelPanelCache.jewelItems) {
+      return jewelPanelCache;
+    }
+    var found = null;
+    try {
+      var scene = null;
+      if (typeof cc !== "undefined" && cc && cc.director &&
+        typeof cc.director.getScene === "function") {
+        scene = cc.director.getScene();
+      }
+      var walk = function (node) {
+        if (found || !node) return;
+        var comps = node._components || node.components || [];
+        for (var index = 0; index < comps.length; index++) {
+          var comp = comps[index];
+          if (comp && typeof comp.getFirstEmptySlot === "function") {
+            found = comp;
+            return;
+          }
+        }
+        var children = node.children || [];
+        for (var child = 0; child < children.length; child++) {
+          walk(children[child]);
+          if (found) return;
+        }
+      };
+      if (scene) walk(scene);
+    } catch (e) {}
+    if (found) jewelPanelCache = found;
+    return found;
+  }
+
+  function weakestEquippedSlot(panel, model, now) {
+    var weakest = { slot: 0, id: 0, quality: Infinity };
+    var items = [];
+    try { items = (panel && panel.jewelItems) || []; } catch (e) { items = []; }
+    if (Array.isArray(items) && items.length) {
+      for (var index = 0; index < items.length; index++) {
+        var data = items[index] && items[index].data;
+        if (!data) break;
+        if (data.locked) continue;
+        if (!Number(data.color)) continue;
+        var position = index + 1;
+        if (jewelPending(jewelPendingSlots, position, now)) continue;
+        var quality = Number(data.jewelLevel) || 0;
+        if (quality < weakest.quality) {
+          weakest = {
+            slot: position,
+            id: Number(data.unid) || 0,
+            quality: quality
+          };
+        }
+      }
+      return weakest;
+    }
+    var setList = [];
+    try { setList = model.getSetJewels() || []; } catch (e) { setList = []; }
+    if (!Array.isArray(setList)) setList = [];
+    for (var i = 0; i < setList.length; i++) {
+      var entry = setList[i];
+      var pos = Number(entry && entry.position);
+      var gemId = Number(entry && entry.id);
+      if (pos <= 0 || gemId <= 0) continue;
+      if (jewelPending(jewelPendingSlots, pos, now)) continue;
+      var gemQuality = jewelQuality(gemId);
+      if (gemQuality < weakest.quality) {
+        weakest = { slot: pos, id: gemId, quality: gemQuality };
+      }
+    }
+    return weakest;
+  }
+
+  function jewelCommerceModel() {
+    var g = window.GameGlobalYDXZ;
+    if (g && g.OpenBoxModel && typeof g.OpenBoxModel.Rpc === "function") {
+      return g.OpenBoxModel;
+    }
+    return null;
+  }
+
+  function jewelBuyPlan(model, want) {
+    var shop = jewelCommerceModel() || model;
+    var voucher = 0;
+    var diamond = 0;
+    try {
+      voucher = Number(shop.getItemCountById(JEWEL_VOUCHER_ITEM_ID)) || 0;
+    } catch (e) {}
+    try {
+      diamond = Number(shop.getItemCountById(JEWEL_DIAMOND_ITEM_ID)) || 0;
+    } catch (e) {}
+    var need = Math.max(1, Number(want) || 1);
+    if (voucher > 0) {
+      return {
+        index: JEWEL_SHOP_VOUCHER_GOODS,
+        count: Math.min(voucher, need),
+        label: "用宝石券换 " + Math.min(voucher, need) +
+          " 个 1 级宝石（剩余券 " + voucher + "）"
+      };
+    }
+    if (diamond >= 30 &&
+      jewelTaskState.diamondBuys < JEWEL_DIAMOND_BUY_LIMIT) {
+      var byDiamond = Math.min(need, Math.floor(diamond / 30));
+      byDiamond = Math.max(1, byDiamond);
+      return {
+        index: JEWEL_SHOP_DIAMOND_GOODS,
+        count: byDiamond,
+        label: "花 " + (byDiamond * 30) + " 钻石买 " +
+          byDiamond + " 个 1 级宝石（剩余钻石 " + diamond + "）"
+      };
+    }
+    return null;
+  }
+
+  function buyJewelForTask(model, want, token) {
+    var shop = jewelCommerceModel() || model;
+    if (!shop || typeof shop.Rpc !== "function") return false;
+    var plan = jewelBuyPlan(model, want);
+    if (!plan) return false;
+    addLog("宝石任务缺宝石，商店购买：" + plan.label, "success");
+    try {
+      shop.Rpc(10020, { index: plan.index, count: plan.count },
+        function (reply) {
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "购买宝石失败：" + responseMessage(reply, "未知原因"),
+              "warn"
+            );
+            jewelTaskState.nextBuyAt = Date.now() + 8000;
+            return;
+          }
+          if (plan.index === JEWEL_SHOP_DIAMOND_GOODS) {
+            jewelTaskState.diamondBuys += 1;
+          }
+          addLog("宝石已购买，等待到账后自动镶嵌", "success");
+          scheduleJewelRefresh(token, 1200);
+        });
+    } catch (error) {
+      addLog("购买宝石异常：" + errorText(error), "warn");
+      jewelTaskState.nextBuyAt = Date.now() + 8000;
+      return false;
+    }
+    return true;
+  }
+
+  function gemConfigById(gemId) {
+    try {
+      return window.GameGlobalYDXZ.Config.KnightsGemConfig[gemId] || null;
+    } catch (e) {}
+    return null;
+  }
+
+  // 3 = 纯蓝；6/8/10 = 含蓝双色宝石（红蓝/橙蓝/蓝绿）
+  function gemColourScore(colour) {
+    var value = Number(colour) || 0;
+    if (value === 3) return 300;
+    if (value === 6 || value === 8 || value === 10) return 200;
+    return 100;
+  }
+
+  function gemSelectBlueIndex(useArg) {
+    var list = [];
+    try {
+      var cfg = window.GameGlobalYDXZ.Config.KnightsUseItemSelectConfig[useArg];
+      list = (cfg && cfg.rewards) || [];
+    } catch (e) {
+      return -1;
+    }
+    if (!Array.isArray(list) || !list.length) return -1;
+    var best = -1;
+    var bestScore = -1;
+    for (var index = 0; index < list.length; index++) {
+      var gem = gemConfigById(Number(list[index] && list[index].id));
+      if (!gem) continue;
+      var score = gemColourScore(gem.colour) + (Number(gem.quality) || 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = index;
+      }
+    }
+    return best;
+  }
+
+  // 宝石箱：type16/subtype5，useType5=选择箱（可选颜色），useType1=随机箱（直接开）
+  function gemBoxInfo(itemId) {
+    var cfg = null;
+    try {
+      cfg = window.GameGlobalYDXZ.Config.KnightsItemConfig[itemId] || null;
+    } catch (e) {}
+    if (!cfg) return null;
+    if (Number(cfg.type) !== 16 || Number(cfg.subtype) !== 5) return null;
+    var useType = Number(cfg.useType) || 0;
+    if (useType !== 5 && useType !== 1) return null;
+    var list = [];
+    try {
+      var selectCfg =
+        window.GameGlobalYDXZ.Config.KnightsUseItemSelectConfig[cfg.useArg];
+      list = (selectCfg && selectCfg.rewards) || [];
+    } catch (e) {}
+    var hasGem = false;
+    for (var index = 0; index < list.length; index++) {
+      if (gemConfigById(Number(list[index] && list[index].id))) {
+        hasGem = true;
+        break;
+      }
+    }
+    if (!hasGem) return null;
+    return {
+      id: Number(itemId),
+      select: useType === 5,
+      index: useType === 5 ? gemSelectBlueIndex(cfg.useArg) : -1,
+      quality: Number(cfg.quality) || 0,
+      name: translatedText(cfg.name, "宝石箱 " + itemId)
+    };
+  }
+
+  function gemBoxesInBackpack(model) {
+    var result = [];
+    var all = {};
+    try {
+      all = model.getAllItem() || {};
+    } catch (e) {
+      all = {};
+    }
+    Object.keys(all).forEach(function (key) {
+      var count = Number(all[key]) || 0;
+      if (count <= 0) return;
+      var info = gemBoxInfo(Number(key));
+      if (!info) return;
+      info.count = count;
+      result.push(info);
+    });
+    result.sort(function (left, right) {
+      return (left.select === right.select ? 0 : (left.select ? -1 : 1)) ||
+        left.quality - right.quality || left.id - right.id;
+    });
+    return result;
+  }
+
+  function openGemBoxBatch(model, box, token) {
+    var count = Math.max(1, Math.min(Number(box.count) || 1, 10));
+    var selects = box.select && box.index >= 0 ? [box.index] : null;
+    addLog(
+      "打开宝石箱：" + box.name + " ×" + count +
+      (selects ? "（全部选蓝色）" : "（随机开出）"),
+      "info"
+    );
+    try {
+      model.Rpc(10025, {
+        index: box.id,
+        count: count,
+        selects: selects
+      }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog(
+            "打开宝石箱失败：" + responseMessage(reply, "未知原因") +
+            "（" + box.name + "）", "warn"
+          );
+          jewelTaskState.skipBoxUntil[box.id] = Date.now() + 30000;
+          return;
+        }
+        delete jewelTaskState.skipBoxUntil[box.id];
+        addLog("宝石箱已开启，等待宝石到账", "success");
+        scheduleJewelRefresh(token, 800);
+      });
+    } catch (error) {
+      addLog("打开宝石箱异常：" + errorText(error), "warn");
+      jewelTaskState.skipBoxUntil[box.id] = Date.now() + 30000;
+      return false;
+    }
+    return true;
+  }
+
+  function jewelComposeTarget(model) {
+    if (typeof model.GetOrientationCostList !== "function") return 0;
+    var list = [];
+    try {
+      list = model.GetOrientationCostList() || [];
+    } catch (e) {}
+    if (!Array.isArray(list)) return 0;
+    var best = 0;
+    var bestScore = -1;
+    for (var index = 0; index < list.length; index++) {
+      var item = list[index];
+      if (!item || !item.isEnough) continue;
+      var score = gemColourScore(item.colour) + (Number(item.quality) || 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = Number(item.id) || 0;
+      }
+    }
+    return best;
+  }
+
+  // 只挑同款（同色同等级）3 颗、优先蓝色，命中即可合成
+  function jewelSynthesisPlan(model, now) {
+    var list = idleJewels(model, now);
+    var groups = {};
+    for (var index = 0; index < list.length; index++) {
+      var gemId = Number(list[index] && list[index].id);
+      if (gemId <= 0) continue;
+      var gem = gemConfigById(gemId);
+      if (!gem) continue;
+      if (Number(gem.synthesisQuality) <= 0) continue;
+      if (!groups[gemId]) groups[gemId] = [];
+      groups[gemId].push(list[index]);
+    }
+    var best = null;
+    Object.keys(groups).forEach(function (key) {
+      var items = groups[key];
+      if (items.length < 3) return;
+      var gem = gemConfigById(Number(key));
+      var score = gemColourScore(gem && gem.colour) +
+        (Number(gem && gem.quality) || 0);
+      if (!best || score > best.score) {
+        best = {
+          id: Number(key),
+          score: score,
+          items: items.slice(0, 3)
+        };
+      }
+    });
+    return best;
+  }
+
+  function composeJewelOnce(model, token) {
+    var advancedId = jewelComposeTarget(model);
+    if (advancedId > 0) {
+      addLog("定向合成宝石：" + jewelName(advancedId), "success");
+      try {
+        model.Rpc(10015, { id: advancedId }, function (reply) {
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog("定向合成失败：" +
+              responseMessage(reply, "未知原因"), "warn");
+            return;
+          }
+          addLog("定向合成成功，等待任务进度", "success");
+          scheduleJewelRefresh(token, 1500);
+        });
+      } catch (error) {
+        addLog("定向合成异常：" + errorText(error), "warn");
+        return false;
+      }
+      return true;
+    }
+    var plan = jewelSynthesisPlan(model, Date.now());
+    if (!plan) return false;
+    addLog("合成宝石：3 颗 " + jewelName(plan.id), "success");
+    try {
+      model.Rpc(10012, {
+        jewelids: [plan.id, plan.id, plan.id]
+      }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog("合成宝石失败：" + responseMessage(reply, "未知原因"),
+            "warn");
+          jewelTaskState.composeFailAt = Date.now();
+          return;
+        }
+        addLog("合成宝石成功，等待任务进度", "success");
+        jewelTaskState.composeFailAt = 0;
+        scheduleJewelRefresh(token, 1200);
+      });
+    } catch (error) {
+      addLog("合成宝石异常：" + errorText(error), "warn");
+      return false;
+    }
+    return true;
+  }
+
+  function scheduleJewelRefresh(token, delay) {
+    setTimeout(function () {
+      if (!running || token !== runToken) return;
+      try { window.GameGlobalYDXZ.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, delay || 1500);
+  }
+
+  // 12=获取宝石(商城) 13=镶嵌宝石 15=合成宝石，文案可读时以文案为准
+  function jewelTaskKind(config) {
+    var type = config ? Number(config.type) || 0 : 0;
+    var desc = "";
+    try {
+      desc = translatedText(config && config.desc, "");
+    } catch (e) {}
+    if (/合成/.test(desc)) return "compose";
+    if (/镶嵌|装备|穿戴/.test(desc)) return "inlay";
+    if (/获得|获取|购买|收集/.test(desc)) return "obtain";
+    if (type === 15) return "compose";
+    if (type === 13) return "inlay";
+    return "obtain";
+  }
+
+  function jewelKindText(kind) {
+    if (kind === "compose") return "合成宝石";
+    if (kind === "inlay") return "镶嵌宝石";
+    return "获取宝石";
+  }
+
+  function inlayJewelOnce(model, idle, panel, token) {
+    var now = Date.now();
+    if (!idle.length) return false;
+    var freeSlot = 0;
+    if (panel && typeof panel.getFirstEmptySlot === "function") {
+      try { freeSlot = Number(panel.getFirstEmptySlot()) || 0; } catch (e) {}
+    }
+    if (freeSlot <= 0) freeSlot = firstFreeJewelSlot(model, now);
+    var replaceSlot = 0;
+    if (freeSlot <= 0) {
+      var weakest = weakestEquippedSlot(panel, model, now);
+      var bestQuality = 0;
+      for (var index = 0; index < idle.length; index++) {
+        var quality = jewelQuality(Number(idle[index] && idle[index].id));
+        if (quality > bestQuality) bestQuality = quality;
+      }
+      if (weakest.slot > 0 && bestQuality > weakest.quality) {
+        replaceSlot = weakest.slot;
+      }
+    }
+    var targetSlot = freeSlot > 0 ? freeSlot : replaceSlot;
+    if (targetSlot <= 0) return false;
+    var sorted = idle.slice(0);
+    sorted.sort(function (left, right) {
+      var diff = jewelQuality(left.id) - jewelQuality(right.id) ||
+        Number(left.id) - Number(right.id);
+      return replaceSlot > 0 ? -diff : diff;
+    });
+    var pick = sorted[0];
+    var pickId = Number(pick.id);
+    var pickUnid = Number(pick.unid);
+    jewelMarkPending(jewelPendingSlots, targetSlot, now);
+    jewelMarkPending(jewelPendingUnids, pickUnid, now);
+    addLog(
+      (replaceSlot > 0 ? "替换宝石：" : "镶嵌宝石：") + jewelName(pickId) +
+      "（槽位 " + targetSlot + "）", "success"
+    );
+    try {
+      model.sendSetJewel(pickUnid, targetSlot, pickId);
+    } catch (error) {
+      delete jewelPendingSlots[targetSlot];
+      delete jewelPendingUnids[pickUnid];
+      addLog("镶嵌宝石失败：" + errorText(error), "warn");
+      return false;
+    }
+    return true;
+  }
+
+  function startJewelTask(task, config, token) {
+    var now = Date.now();
+    if (now < jewelTaskState.nextAt) return false;
+    var model = jewelModel();
+    if (!model) {
+      if (!jewelTaskState.debugged) {
+        jewelTaskState.debugged = true;
+        try {
+          var g = window.GameGlobalYDXZ;
+          var keys = g ? Object.keys(g).filter(function (k) {
+            return /jewel|gem/i.test(k);
+          }) : [];
+          addLog("宝石调试：GameGlobalYDXZ=" + (!!g) + "，含宝石键 " +
+            (keys.length ? keys.join(",") : "无") , "warn");
+        } catch (e) {}
+      }
+      if (now >= jewelTaskState.nextLogAt) {
+        jewelTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到宝石系统，等待游戏界面加载完成", "warn");
+      }
+      jewelTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var type = config ? Number(config.type) || 0 : 0;
+    var kind = jewelTaskKind(config);
+    var idle = idleJewels(model, now);
+    var progressKey = (Number(task && task.id) || 0) + ":" +
+      (Number(task && task.progress) || 0);
+    if (progressKey !== jewelTaskState.progressKey) {
+      jewelTaskState.progressKey = progressKey;
+      jewelTaskState.progressSince = now;
+      jewelTaskState.stallKind = "";
+    } else if (now - jewelTaskState.progressSince > 25000 &&
+      !jewelTaskState.stallKind) {
+      jewelTaskState.progressSince = now;
+      jewelTaskState.stallKind = kind === "compose" ? "inlay" : "compose";
+      addLog(
+        "宝石任务 25 秒没进度，临时改试" +
+        jewelKindText(jewelTaskState.stallKind) + "兜底", "warn"
+      );
+    }
+
+    // 1) 背包里的宝石箱先开：选择箱全部选蓝色，随机箱直接开
+    var boxes = gemBoxesInBackpack(model);
+    for (var boxIndex = 0; boxIndex < boxes.length; boxIndex++) {
+      var box = boxes[boxIndex];
+      if (Number(jewelTaskState.skipBoxUntil[box.id] || 0) > now) continue;
+      if (openGemBoxBatch(model, box, token)) {
+        jewelTaskState.nextAt = now + 900;
+        return true;
+      }
+    }
+
+    // 2) 镶嵌类任务
+    if (kind === "inlay" &&
+      inlayJewelOnce(model, idle, jewelPanelComponent(), token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 3) 合成类任务
+    if (kind === "compose" && composeJewelOnce(model, token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 4) 兜底：换另一种动作试一次
+    if (jewelTaskState.stallKind === "compose" &&
+      composeJewelOnce(model, token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+    if (jewelTaskState.stallKind === "inlay" &&
+      inlayJewelOnce(model, idle, jewelPanelComponent(), token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 5) 背包里没有可开的宝石箱：去商城买（宝石券优先，钻石兜底）
+    if (now >= jewelTaskState.nextBuyAt) {
+      var want = Math.max(1, Number(config && config.targetValue1) || 1);
+      if (kind === "compose") want = 3;
+      if (kind === "inlay") want = 1;
+      if (buyJewelForTask(model, want, token)) {
+        jewelTaskState.nextAt = now + 2200;
+        jewelTaskState.nextBuyAt = now + 2000;
+        return true;
+      }
+      if (now >= jewelTaskState.nextBuyLogAt) {
+        jewelTaskState.nextBuyLogAt = now + 30000;
+        addLog(
+          "宝石任务缺材料（" + jewelKindText(kind) +
+          "）：宝石箱已空、宝石券和钻石都不够买" +
+          (parallelChestEnabled() ? "，先继续开箱攒资源" : "，且自动开箱已关闭"),
+          "warn"
+        );
+      }
+      jewelTaskState.nextBuyAt = now + 12000;
+    }
+    if (now >= jewelTaskState.nextLogAt) {
+      jewelTaskState.nextLogAt = now + 20000;
+      addLog(
+        "宝石任务等待材料：类型 " + type + "（" + jewelKindText(kind) +
+        "），可用宝石 " + idle.length + "，宝石箱 " + boxes.length,
+        "warn"
+      );
+    }
+    jewelTaskState.nextAt = now + 3000;
+    return false;
   }
 
   async function runMainTaskAutomation(token) {
@@ -2092,11 +3923,17 @@
     var nextGuideStartAt = 0;
     var nextFallbackClickAt = 0;
     var nextChestAt = 0;
+    var nextChestWarnAt = 0;
     var nextEquipAt = 0;
     var nextSellAt = 0;
+    var nextAutoSellAt = 0;
     var nextStageAt = 0;
     var nextArenaAt = 0;
-    var nextChestGrowthAt = Date.now() + 60000;
+    var nextWildBossAt = 0;
+    var nextChestGrowthAt = Date.now() + 8000;
+    var openListBlockedSince = 0;
+    var openListRetryWear = false;
+    var stallWarns = 0;
     addLog("开始自动推进主线任务", "success");
     while (running) {
       ensureRunning(token);
@@ -2137,15 +3974,20 @@
         progressChangedAt = now;
         guideAttempts = {};
         addLog("当前主线：" + mainTaskSummary(task));
+        setStatus("正在执行主线：" + mainTaskSummary(task));
+        clickStrikes = {};
         if (hadPreviousTask) {
           await upgradeChestForStarter(token, "任务完成");
-          nextChestGrowthAt = Date.now() + 60000;
+          nextChestGrowthAt = Date.now() + 8000;
         }
       }
       if (progress !== lastProgress || status !== lastStatus) {
         lastProgress = progress;
         lastStatus = status;
         progressChangedAt = now;
+        stallWarns = 0;
+        clickStrikes = {};
+        setStatus("正在执行主线：" + mainTaskSummary(task));
       }
       if (status === 10) {
         claimMainTask(task);
@@ -2164,14 +4006,68 @@
       } catch (e) {}
       if (now >= nextChestGrowthAt && !boxGrowthRunning) {
         await upgradeChestForStarter(token, "定时检查");
-        nextChestGrowthAt = Date.now() + 60000;
-        continue;
+        nextChestGrowthAt = Date.now() + 8000;
       }
-      if (now >= nextChestAt &&
-        openTaskChest(task, config)) {
-        nextChestAt = now + 1800;
-        await sleep(500);
-        continue;
+      var battleTask = isStageTask(task, config) ||
+        isArenaTask(task, config) || isWildBossTask(task, config);
+      var fastMode = fastOpenEnabled();
+      var parallelOpen = parallelChestEnabled();
+      var openListNow = [];
+      try {
+        if (typeof g.OpenBoxModel.getOpenList === "function") {
+          openListNow = g.OpenBoxModel.getOpenList() || [];
+        }
+      } catch (e) {}
+      if (fastMode && openListNow.length > 0 && !battleTask &&
+        !isEquipTask(task, config) &&
+        !sellRequestRunning && !chestRequestRunning) {
+        var quickSold = await autoSellOpenList(token, true, true);
+        if (quickSold) {
+          nextChestAt = 0;
+          continue;
+        }
+      }
+      if (openListNow.length > 0 && !battleTask) {
+        if (!openListBlockedSince) openListBlockedSince = now;
+        if (now - openListBlockedSince > 6000 && !sellRequestRunning &&
+          !keepEquipRunning && !chestRequestRunning) {
+          openListBlockedSince = now;
+          if (!openListRetryWear && !fastMode) {
+            openListRetryWear = true;
+            lockedEquipParts = {};
+            try {
+              await keepHighPowerEquipment(token);
+            } catch (e) {}
+            try {
+              openListNow = g.OpenBoxModel.getOpenList() || [];
+            } catch (e) {}
+          }
+          if (openListNow.length > 0) {
+            var forcedSold = await autoSellOpenList(token, true);
+            if (forcedSold) {
+              nextChestAt = 0;
+              await sleep(250);
+              continue;
+            }
+          } else {
+            openListRetryWear = false;
+          }
+        }
+      } else {
+        openListBlockedSince = 0;
+        openListRetryWear = false;
+      }
+      if (chestNeedsAutoSell && !sellRequestRunning) {
+        chestNeedsAutoSell = false;
+        nextAutoSellAt = 0;
+      }
+      if (!parallelOpen && now >= nextChestWarnAt &&
+        isOpenBoxTask(task, config)) {
+        nextChestWarnAt = now + 20000;
+        addLog(
+          "开箱开关已关闭：不再自动开箱，主线开箱/宝箱任务会停在原地",
+          "warn"
+        );
       }
       if (isEquipTask(task, config) && now >= nextEquipAt) {
         var equippedSomething = await equipTaskItems(
@@ -2195,6 +4091,13 @@
           continue;
         }
       }
+      if (!isSellEquipTask(task, config) &&
+        !isEquipTask(task, config) &&
+        !fastMode &&
+        now >= nextAutoSellAt) {
+        var autoSold = await autoSellOpenList(token);
+        nextAutoSellAt = now + (autoSold ? 1500 : 4000);
+      }
       if (isStageTask(task, config)) {
         if (!stageRequestRunning && now >= nextStageAt) {
           var stageStarted = startStageTask(task, config);
@@ -2209,6 +4112,44 @@
           nextArenaAt = now + 5000;
         }
         await sleep(350);
+        continue;
+      }
+      if (isWildBossTask(task, config)) {
+        if (now >= nextWildBossAt) {
+          startWildBossTask(task, config);
+          nextWildBossAt = now + 6000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isManorCollectTask(task, config)) {
+        startManorCollectTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isNeighborRefreshTask(task, config)) {
+        startNeighborRefreshTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isManorUpgradeTask(task, config)) {
+        startManorUpgradeTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isHorseExploreTask(task, config)) {
+        startHorseExploreTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isHorseUpgradeTask(task, config)) {
+        startHorseUpgradeTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isJewelTask(task, config)) {
+        var jewelActed = startJewelTask(task, config, token);
+        await sleep(jewelActed ? 900 : 600);
         continue;
       }
       if (!guideDriven && now >= nextGuideStartAt) {
@@ -2227,9 +4168,17 @@
         nextFallbackClickAt = now + 1600;
       }
       if (now - progressChangedAt > 30000) {
+        stallWarns += 1;
         addLog("任务暂时没有进度变化，继续自动等待/重试：" +
           mainTaskSummary(task), "warn");
         progressChangedAt = now;
+        if (stallWarns >= 2) {
+          setStatus("主线长时间没有进度：" + mainTaskSummary(task) +
+            "。脚本会持续重试，必要时请手动点一下游戏界面。", "warn");
+        }
+        try {
+          clickTextButton(/^(采集|采集资源|前往|前往采集|立即前往|立即采集)$/);
+        } catch (e) {}
       }
       await sleep(450);
     }
@@ -2279,16 +4228,31 @@
         : (redeemResult.success > 0 ? "success" : "warn")
     );
     await upgradeChestForStarter(token, "兑换码领取后");
+    startParallelChestLoop(token);
     setStatus("账号已进入游戏，正在自动推进主线任务...");
     var taskResult = await runMainTaskAutomation(token);
+    if (taskResult.complete && parallelChestEnabled() && running &&
+      token === runToken) {
+      addLog("主线任务链已完成，开箱并行继续运行（点“停止起号”结束）",
+        "success");
+      setStatus("起号完成：主线已完成，并行开箱继续中...", "success");
+      while (running && token === runToken && parallelChestEnabled()) {
+        await sleep(1000);
+      }
+      if (running && token === runToken) {
+        addLog("开箱并行开关已关闭，本轮自动结束", "warn");
+      }
+    }
     var taskText = mainTaskText();
-    setStatus(
-      taskResult.complete
-        ? "起号完成：主线任务链已全部完成。"
-        : "起号已停止。",
-      "success"
-    );
-    addLog("起号结束：" + taskText, taskResult.complete ? "success" : "warn");
+    if (taskResult.complete) {
+      setStatus("起号完成：主线任务链已全部完成。", "success");
+      addLog("起号结束：" + taskText, "success");
+    } else {
+      setStatus("已停止" + (stopReason ? "：" + stopReason : "") +
+        "。" + taskText, "warn");
+      addLog("起号已停止" + (stopReason ? "（" + stopReason + "）" : "") +
+        "：" + taskText, "warn");
+    }
   }
 
   function resetStartButton() {
@@ -2339,6 +4303,13 @@
         "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码</label>" +
         "<label><input id='ys_buy_gold' type='checkbox'> 金币不足自动购买（每轮10万钻石）</label>" +
         "<label><input id='ys_buy_speed' type='checkbox'> 加速券不足自动购买（每轮15万钻石）</label>" +
+        "<label><input id='ys_fast_open' type='checkbox' checked> 极速开箱（开完立即卖，不保留高战力）</label>" +
+        "<label><input id='ys_parallel_open' type='checkbox' checked> 自动开箱（并行循环；取消勾选 = 完全不开箱）</label>" +
+      "</div>" +
+      "<div style='font-size:11px;color:#8f9b8d;margin:-2px 0 9px'>" +
+        "关闭“极速开箱”后：每个部位保留战力最高的装备并自动穿戴，其余立刻卖掉。" +
+        "“自动开箱”默认开启：开箱在独立循环里跑，不受主线任务阻塞，主线做完后仍继续开；" +
+        "取消勾选则完全不自动开箱（含主线里的开箱任务）。" +
       "</div>" +
       "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
       "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
@@ -2369,12 +4340,24 @@
     var inviteInput = panel.querySelector("#ys_invite");
     startButton.onclick = async function () {
       if (running) {
+        if (Date.now() - runStartedAt < 1500) {
+          addLog("刚点击开始，本次点击已忽略（防止误触停止）", "warn");
+          return;
+        }
+        stopReason = "用户点击停止";
         runToken++;
         running = false;
+        stopParallelChestLoop();
         redeemStopped = true;
-        resetStartButton();
-        setStatus("已停止", "warn");
+        setStatus("正在停止，请稍候...", "warn");
+        startButton.textContent = "正在停止...";
+        startButton.style.background = "#4a3a2a";
+        startButton.style.borderColor = "#c9b08a";
         addLog("用户停止起号", "warn");
+        return;
+      }
+      if (runSettling) {
+        addLog("上一轮还在收尾，请稍后再点", "warn");
         return;
       }
       var accountInput = panel.querySelector("#ys_account");
@@ -2384,6 +4367,9 @@
         return;
       }
       running = true;
+      runSettling = true;
+      runStartedAt = Date.now();
+      stopReason = "";
       var token = ++runToken;
       startButton.textContent = "停止起号";
       startButton.style.background = "#752f29";
@@ -2392,25 +4378,31 @@
         await runStarter(token);
       } catch (error) {
         if (error && error.code === "STARTER_STOPPED") {
-          setStatus("已停止", "warn");
-          addLog("起号任务已停止", "warn");
+          setStatus("已停止" + (stopReason ? "：" + stopReason : ""), "warn");
+          addLog("起号任务已停止" +
+            (stopReason ? "（" + stopReason + "）" : ""), "warn");
         } else {
           setStatus("起号停止：" + errorText(error), "error");
           addLog("起号出错：" + errorText(error), "error");
           window.console.error("[YDStarter]", error);
         }
       } finally {
+        if (token === runToken) runToken++;
         running = false;
-        runToken++;
+        stopParallelChestLoop();
+        runSettling = false;
         secretPassword = "";
         passwordInput.value = "";
         inviteInput.value = "";
         resetStartButton();
       }
     };
+
     panel.querySelector("#ys_close").onclick = function () {
+      stopReason = "面板已关闭";
       runToken++;
       running = false;
+      stopParallelChestLoop();
       redeemStopped = true;
       secretPassword = "";
       passwordInput.value = "";
