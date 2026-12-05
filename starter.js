@@ -16,6 +16,8 @@
   var lastClickedButton = "";
   var lastClickedAt = 0;
   var logLines = [];
+  var OPEN_BOX_ITEM_ID = 10400000;
+  var chestRequestRunning = false;
 
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
@@ -637,6 +639,7 @@
       "PleasanceGuessPanel",
       "PleasanceGuessResultPanel",
       "ArtifactMakeRewardTip",
+      "OpenBoxItemUseTipsWin",
       "LevelUpTipsPanel",
       "UnlockNewSystemTipsPanel",
       "UnlockSystemTipsPanel"
@@ -858,6 +861,43 @@
     });
   }
 
+  function openTaskChest(task, config) {
+    if (!task || !config || Number(config.type) !== 1 ||
+      chestRequestRunning) return false;
+    var rfObj = resolveGameBinding("rf");
+    var bag = rfObj && rfObj.OpenBoxBagModel;
+    var g = window.GameGlobalYDXZ;
+    if (!bag || typeof bag.sendUseItem !== "function" ||
+      !g || !g.OpenBoxModel) return false;
+    var count = 0;
+    try {
+      count = Number(
+        g.OpenBoxModel.getItemCountById(OPEN_BOX_ITEM_ID)
+      ) || 0;
+    } catch (e) {}
+    if (count <= 0) return false;
+    chestRequestRunning = true;
+    addLog("自动开启任务宝箱（库存 " + count + "）");
+    try {
+      bag.sendUseItem(OPEN_BOX_ITEM_ID, 1, function (reply) {
+        chestRequestRunning = false;
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog("开启宝箱失败：" +
+            responseMessage(reply, "未知原因"), "error");
+        } else {
+          addLog("任务宝箱已开启，等待主线进度更新", "success");
+        }
+        setTimeout(closeStartupPopups, 500);
+      });
+      return true;
+    } catch (error) {
+      chestRequestRunning = false;
+      addLog("开启宝箱请求异常：" + errorText(error), "error");
+      return false;
+    }
+  }
+
   async function runMainTaskAutomation(token) {
     var lastTaskId = 0;
     var lastStatus = 0;
@@ -866,6 +906,7 @@
     var nextPopupCloseAt = 0;
     var nextGuideStartAt = 0;
     var nextFallbackClickAt = 0;
+    var nextChestAt = 0;
     addLog("开始自动推进主线任务", "success");
     while (running) {
       ensureRunning(token);
@@ -922,6 +963,13 @@
       try {
         config = g.Config.KnightsMainTaskConfig[task.id] || null;
       } catch (e) {}
+      if (config && Number(config.type) === 1 &&
+        now >= nextChestAt &&
+        openTaskChest(task, config)) {
+        nextChestAt = now + 1800;
+        await sleep(500);
+        continue;
+      }
       if (!guideDriven && now >= nextGuideStartAt) {
         if (config && Number(config.guideIndex) > 0) {
           try {
