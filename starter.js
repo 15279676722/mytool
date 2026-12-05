@@ -315,6 +315,77 @@
     } catch (e) {}
   }
 
+  function registerDialog() {
+    var loginView = findGameDisplay("LoginToken");
+    return loginView && loginView._accountRegisterDialog || null;
+  }
+
+  function fillWebRegisterDialog(dialog, account, password, inviteCode) {
+    if (!dialog || !dialog.fields) return false;
+    var fields = dialog.fields;
+    var values = {
+      account: account,
+      password: password,
+      confirmPassword: password,
+      inviteCode: String(inviteCode || "").trim().toUpperCase()
+    };
+    var filled = 0;
+    Object.keys(values).forEach(function (key) {
+      if (!fields[key]) return;
+      try {
+        fields[key].text = String(values[key]);
+        filled++;
+      } catch (e) {}
+    });
+    return filled >= 4;
+  }
+
+  async function submitWebRegisterDialog(
+    dialog, account, password, inviteCode
+  ) {
+    if (!fillWebRegisterDialog(dialog, account, password, inviteCode)) {
+      throw new Error("注册页已打开，但注册输入框不完整");
+    }
+    if (typeof dialog.submit !== "function") {
+      throw new Error("注册页缺少提交方法");
+    }
+    applyInviteBinding(inviteCode);
+    setStatus("注册页已自动填写，正在提交注册...", "success");
+    addLog("注册页已自动填写四项资料，正在提交注册", "success");
+    await Promise.resolve(dialog.submit());
+    await sleep(600);
+    var remaining = registerDialog();
+    if (remaining) {
+      var detail = "";
+      try {
+        detail = remaining.status && remaining.status.text || "";
+      } catch (e) {}
+      throw new Error(detail || "注册未完成，请检查账号、密码和邀请码");
+    }
+  }
+
+  function gameLoginController() {
+    var AitClass = resolveGameBinding("Ait");
+    if (AitClass && AitClass.Instance) return AitClass.Instance;
+    var MainClass = resolveGameBinding("Main");
+    if (MainClass && MainClass.Instance) return MainClass.Instance;
+    return null;
+  }
+
+  function authClient() {
+    var ZitClass = resolveGameBinding("Zit");
+    if (ZitClass && typeof ZitClass.getInst === "function") {
+      var zit = ZitClass.getInst();
+      if (zit && typeof zit.RegisterAccount === "function") return zit;
+    }
+    var HttpClass = resolveGameBinding("HttpLogic");
+    if (HttpClass && typeof HttpClass.getInst === "function") {
+      var http = HttpClass.getInst();
+      if (http && typeof http.RegisterAccount === "function") return http;
+    }
+    return null;
+  }
+
   async function callWithRegistrationConfirm(owner, action) {
     if (!owner || typeof owner.showMsgBox !== "function") {
       return action();
@@ -334,6 +405,16 @@
     account, password, inviteCode, allowExisting, token
   ) {
     var registerUI = findRegistrationDisplay();
+    var webDialog = registerDialog();
+    if (webDialog || registerUI) {
+      // The browser game opens a standalone registration overlay on LoginToken.
+      if (webDialog) {
+        await submitWebRegisterDialog(
+          webDialog, account, password, inviteCode
+        );
+        return;
+      }
+    }
     if (!registerUI) {
       var loginToken = findGameDisplay("LoginToken");
       if (!loginToken || typeof loginToken.onRegClick !== "function") {
@@ -359,17 +440,29 @@
         "warn"
       );
       await callWithRegistrationConfirm(
-        resolveGameBinding("Ait") &&
-          resolveGameBinding("Ait").Instance,
+        gameLoginController(),
         function () {
           return loginToken.onRegClick();
         }
       );
       registerUI = await waitFor(function () {
+        var dialog = registerDialog();
+        if (dialog && dialog.fields) {
+          if (!fillWebRegisterDialog(
+            dialog, account, password, inviteCode
+          )) return null;
+          Promise.resolve(submitWebRegisterDialog(
+            dialog, account, password, inviteCode
+          )).catch(function (error) {
+            setStatus("注册提交失败：" + errorText(error), "error");
+          });
+          return dialog;
+        }
         return findRegistrationDisplay();
       }, 30000, function () {
         ensureRunning(token);
       });
+      if (registerUI && registerUI.fields) return;
     }
     ensureRunning(token);
     if (!registerUI) {
@@ -408,12 +501,12 @@
 
   async function registerAndLogin(account, password, inviteCode, allowExisting, token) {
     setStatus("正在查找游戏注册接口...");
-    var AuthClass = await waitFor(function () {
-      return resolveGameBinding("Zit");
-    }, 20000);
-    var auth = AuthClass && typeof AuthClass.getInst === "function"
-      ? AuthClass.getInst() : null;
-    if (!auth || typeof auth.RegisterAccount !== "function") {
+    var hasAuthConstructor =
+      !!resolveGameBinding("Zit") || !!resolveGameBinding("HttpLogic");
+    var auth = hasAuthConstructor
+      ? await waitFor(authClient, 20000)
+      : null;
+    if (!auth) {
       setStatus("内部注册接口不可用，切换游戏注册页...", "warn");
       await registerViaGameUi(
         account,
@@ -446,12 +539,13 @@
     if (Number(login.iResult) !== 0) {
       throw new Error(responseMessage(login, "登录失败"));
     }
-    var AitClass = resolveGameBinding("Ait");
-    var ait = AitClass && AitClass.Instance;
-    if (!ait) throw new Error("未找到登录流程控制器");
-    try { ait.insertOrUpdateAccountInfo(account, password); } catch (e) {}
+    var loginController = gameLoginController();
+    if (!loginController) throw new Error("未找到登录流程控制器");
+    try {
+      loginController.insertOrUpdateAccountInfo(account, password);
+    } catch (e) {}
     setStatus("登录成功，正在进入游戏...", "success");
-    await Promise.resolve(ait.onLoginOK());
+    await Promise.resolve(loginController.onLoginOK());
   }
 
   async function waitMainScene(token) {
