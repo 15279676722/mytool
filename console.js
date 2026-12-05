@@ -33,6 +33,10 @@
     var number = Number(value);
     return Number.isFinite(number) && number > 0 ? number : 0;
   }
+  function currentServerCompareId() {
+    var serverId = currentServerId();
+    return serverId > 0 ? serverId / 1000 : 0;
+  }
   function allowedServerIds() {
     var control = featureControl();
     if (!control || !Array.isArray(control.allowedServerIds)) return [];
@@ -43,18 +47,18 @@
       });
   }
   function serverAllowed() {
-    var serverId = currentServerId();
+    var serverId = currentServerCompareId();
     var allowed = allowedServerIds();
     return serverId > 0 && allowed.indexOf(serverId) >= 0;
   }
   function denyServerAccess() {
     var control = featureControl();
-    var serverId = currentServerId();
+    var compareServerId = currentServerCompareId();
     var allowed = allowedServerIds();
     var message = control && control.serverDeniedMessage ||
       "当前账号所在区服未获授权";
     var detail = "（当前区服：" +
-      (serverId > 0 ? serverId + "区" : "未读取") +
+      (compareServerId > 0 ? compareServerId + "区" : "未读取") +
       "；允许区服：" +
       (allowed.length
         ? allowed.join("、") + "区"
@@ -8726,7 +8730,7 @@
       source.indexOf("githack") >= 0 ? "githack" :
       source.indexOf("raw.githubusercontent.com") >= 0 ? "GitHub raw" :
       source.indexOf("jsdelivr") >= 0 ? "jsDelivr" : "未知";
-    var serverId = currentServerId();
+    var serverId = currentServerCompareId();
     versionLine.textContent =
       "运行包：" + buildTime +
       " · 配置：" + controlVersion +
