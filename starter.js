@@ -27,7 +27,7 @@
   var parallelStatsEls = {};
   var parallelLogs = { chest: [], rune: [], redeem: [] };
   var parallelStats = {
-    chest: { operations: 0, items: 0 },
+    chest: { operations: 0, items: 0, refines: 0 },
     rune: { operations: 0, draws: 0 },
     redeem: { operations: 0, success: 0, failed: 0 }
   };
@@ -50,6 +50,9 @@
   var lastChestFailure = "";
   var GOLD_ITEM_ID = 10100000;
   var SPEED_TICKET_ITEM_ID = 10700000;
+  var EQUIP_REFINE_STONE_ID = 14600000;
+  var EQUIP_SUPREME_QUALITY = 10;
+  var EQUIP_REFINE_BASE_GAP_MS = 120;
   var ARENA_TICKET_ITEM_ID = 10500000;
   var GOLD_MARKET_ITEM_ID = 10100001;
   var DIAMOND_ITEM_ID = 10300000;
@@ -72,6 +75,12 @@
     retryWear: false,
     independent: false,
     runToken: 0
+  };
+  var equipRefineState = {
+    running: false,
+    gapMs: EQUIP_REFINE_BASE_GAP_MS,
+    lastNoMaterialLogAt: 0,
+    total: 0
   };
 
   var REDEEM_CODES = [
@@ -190,6 +199,17 @@
     var g = window.GameGlobalYDXZ;
     var model = g && g.OpenBoxModel;
     if (!model || typeof model.Rpc !== "function") return 3000;
+    if (allEquippedSupreme(g)) {
+      var pendingList = [];
+      try {
+        if (typeof model.getOpenList === "function") {
+          pendingList = model.getOpenList() || [];
+        }
+      } catch (e) {}
+      if (!pendingList.length && await refineLowestStarBatch(token)) {
+        return 80;
+      }
+    }
     var task = null;
     try { task = currentMainTask(); } catch (e) {}
     var config = null;
@@ -218,6 +238,12 @@
       }
       parallelChest.waitingSince = parallelChest.waitingSince || Date.now();
       if (fastMode) {
+        if (!parallelChest.retryWear) {
+          parallelChest.retryWear = true;
+          lockedEquipParts = {};
+          await keepHighPowerEquipment(token);
+          return 220;
+        }
         var quickSold = await autoSellOpenList(token, true, true);
         if (quickSold) {
           parallelChest.waitingSince = 0;
@@ -289,6 +315,171 @@
       }
     }
     fastRoundStats.lastAt = now;
+  }
+
+  function equippedEquipmentConfig(g, equip) {
+    if (!equip) return null;
+    try { return g.Config.KnightsItemConfig[equip.id] || null; } catch (e) {}
+    return null;
+  }
+
+  function allEquippedSupreme(g) {
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.getEquipByPart !== "function") return false;
+    for (var part = 1; part <= 12; part++) {
+      var equip = null;
+      try { equip = model.getEquipByPart(part); } catch (e) {}
+      if (!equip) return false;
+      var itemCfg = equippedEquipmentConfig(g, equip);
+      if (!itemCfg ||
+        Number(itemCfg.quality) < EQUIP_SUPREME_QUALITY) return false;
+    }
+    return true;
+  }
+
+  function equipmentRefinePlan(g) {
+    var model = g && g.OpenBoxModel;
+    var equipModel = g && g.EquipModel;
+    var cfg = g && g.Config;
+    if (!model || !equipModel || !cfg ||
+      !cfg.KnightsRefineConfig) return [];
+    var rows = [];
+    for (var part = 1; part <= 12; part++) {
+      var equip = null;
+      try { equip = model.getEquipByPart(part); } catch (e) {}
+      if (!equip) continue;
+      var itemCfg = equippedEquipmentConfig(g, equip);
+      if (!itemCfg ||
+        Number(itemCfg.quality) < EQUIP_SUPREME_QUALITY) continue;
+      var eligible = false;
+      try {
+        eligible = !!equipModel.checkRefineOpenById(equip.id);
+      } catch (e) {}
+      if (!eligible) continue;
+      var star = 0;
+      try { star = Number(equipModel.getLvBySlot(part)) || 0; } catch (e) {}
+      var tier = cfg.KnightsRefineConfig[star];
+      var costs = (tier && tier.cost || []).filter(function (cost) {
+        return cost && Number(cost.id) > 0 && Number(cost.count) > 0;
+      });
+      if (!costs.length) continue;
+      var affordable = costs.every(function (cost) {
+        return (Number(model.getItemCountById(cost.id)) || 0) >=
+          Number(cost.count);
+      });
+      rows.push({
+        part: part,
+        star: star,
+        costs: costs,
+        affordable: affordable
+      });
+    }
+    return rows.sort(function (a, b) {
+      return a.star - b.star || a.part - b.part;
+    });
+  }
+
+  async function requestEquipRefine(equipModel, part) {
+    for (var attempt = 1; attempt <= 5; attempt++) {
+      var reply = null;
+      try {
+        reply = await gameRpc(equipModel, 10009, {
+          type: Number(part)
+        }, 12000);
+      } catch (error) {
+        if (attempt >= 5) throw error;
+        await sleep(500 * attempt);
+        continue;
+      }
+      var message = String(
+        reply && (reply.error || reply.message || reply.strMsgTxt) || ""
+      );
+      if (/action_rate_limited/i.test(message)) {
+        equipRefineState.gapMs = Math.min(
+          1500,
+          equipRefineState.gapMs + 120
+        );
+        var retryAfter = Number(
+          reply && (reply.retryAfterMs ||
+            (reply.data && reply.data.retryAfterMs))
+        ) || (EQUIP_REFINE_BASE_GAP_MS * Math.pow(2, attempt - 1));
+        await sleep(Math.min(60000, Math.max(
+          equipRefineState.gapMs,
+          retryAfter
+        )));
+        continue;
+      }
+      return reply;
+    }
+    throw new Error("装备精炼连续限频");
+  }
+
+  async function refineLowestStarBatch(token) {
+    if (equipRefineState.running) return false;
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.EquipModel || !allEquippedSupreme(g)) return false;
+    var plan = equipmentRefinePlan(g);
+    var affordable = plan.filter(function (row) {
+      return row.affordable;
+    });
+    if (!affordable.length) {
+      if (Date.now() - equipRefineState.lastNoMaterialLogAt > 30000) {
+        equipRefineState.lastNoMaterialLogAt = Date.now();
+        addParallelLog("chest",
+          "一键精炼暂停：没有可支付精炼材料的至尊装备", "warn");
+      }
+      return false;
+    }
+    var target = affordable[0];
+    equipRefineState.running = true;
+    var completed = 0;
+    addParallelLog("chest",
+      "一键精炼：选择当前最低星级部位 " + target.part +
+      "（" + target.star + " 星），本轮执行 10 次", "info");
+    try {
+      for (var step = 0; step < 10; step++) {
+        ensureRunning(token);
+        var current = equipmentRefinePlan(g).filter(function (row) {
+          return row.part === target.part && row.affordable;
+        })[0];
+        if (!current) break;
+        var before = current.star;
+        var reply = await requestEquipRefine(g.EquipModel, target.part);
+        if (!reply ||
+          (reply.result !== undefined && Number(reply.result) !== 0) ||
+          !reply.slot) {
+          addParallelLog("chest",
+            "装备精炼结果未确认，本轮停止，避免重复扣除", "warn");
+          break;
+        }
+        try {
+          g.OpenBoxModel.updateEquipByPart(target.part, reply.slot);
+        } catch (e) {}
+        try { g.MessageCenter.ins().dispatch(25); } catch (e) {}
+        completed += 1;
+        equipRefineState.total += 1;
+        addParallelStat("chest", "refines", 1);
+        var after = 0;
+        try { after = Number(g.EquipModel.getLvBySlot(target.part)) || 0; } catch (e) {}
+        addParallelLog("chest",
+          "部位 " + target.part + " 精炼成功：" +
+          before + " → " + (after || before), "success");
+        await sleep(equipRefineState.gapMs);
+      }
+    } catch (error) {
+      if (!(error && error.code === "STARTER_STOPPED")) {
+        addParallelLog("chest",
+          "一键精炼异常：" + errorText(error), "warn");
+      }
+    } finally {
+      equipRefineState.running = false;
+    }
+    if (completed > 0) {
+      addParallelLog("chest",
+        "一键精炼本轮结束：完成 " + completed +
+        " 次，将重新选择最低星级部位", "success");
+    }
+    return completed > 0;
   }
 
   function addLog(text, level) {
@@ -412,7 +603,8 @@
     if (parallelStatsEls.chest) {
       parallelStatsEls.chest.textContent =
         "开箱：操作 " + parallelStats.chest.operations +
-        " 次，处理装备 " + parallelStats.chest.items + " 件";
+        " 次，处理装备 " + parallelStats.chest.items +
+        " 件，精炼 " + parallelStats.chest.refines + " 次";
     }
     if (parallelStatsEls.rune) {
       parallelStatsEls.rune.textContent =
@@ -2603,7 +2795,7 @@
     });
     var candidates = list.filter(function (equip) {
       if (!equip || Number(equip.uid) <= 0) return false;
-      if (!includeKept && keptEquipmentUids[equip.uid]) return false;
+      if (keptEquipmentUids[equip.uid]) return false;
       try {
         if (window.EquipmentCraft &&
           window.EquipmentCraft.protectedEquip(equip)) return false;
@@ -3261,6 +3453,7 @@
         var part = Number(itemConfig.subtype) || 0;
         if (part < 1 || part > 12) return;
         var quality = Number(itemConfig.quality) || 0;
+        if (quality < EQUIP_SUPREME_QUALITY) return;
         var lv = Number(equip.lv) || 0;
         var score = quality * 1000000 + lv * 1000 +
           Math.min(999, comparePower);
@@ -3286,7 +3479,7 @@
           }
         }
         if (!stillOpen) continue;
-        var label = "UID " + equip.uid + "（品质 " + best.quality +
+        var label = "UID " + equip.uid + "（至尊品质 " + best.quality +
           "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
         if (lockedEquipParts[best.part]) {
           keptEquipmentUids[equip.uid] = true;
@@ -3958,6 +4151,79 @@
       description = translatedText(config && config.desc, "");
     } catch (e) {}
     return /升级.*矿山|矿山.*升级/.test(description);
+  }
+
+  function isArtifactForgeTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 55) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /打造.*神器/.test(description);
+  }
+
+  var artifactForgeState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0
+  };
+
+  function startArtifactForgeTask(task, config, token) {
+    var now = Date.now();
+    if (artifactForgeState.running || now < artifactForgeState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 15000;
+        addLog("暂未找到神器打造接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactForgeState.nextAt = now + 4000;
+      return false;
+    }
+    var isFull = false;
+    var canForge = false;
+    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
+    try { canForge = !!model.checkMaterialEnough(); } catch (e) {}
+    if (isFull) {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 30000;
+        addLog("神器打造暂停：神器背包已满", "warn");
+      }
+      artifactForgeState.nextAt = now + 8000;
+      return false;
+    }
+    if (!canForge) {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 30000;
+        addLog("神器打造暂停：打造材料不足", "warn");
+      }
+      artifactForgeState.nextAt = now + 8000;
+      return false;
+    }
+    artifactForgeState.running = true;
+    artifactForgeState.attempts += 1;
+    addLog("打造神器：第 " + artifactForgeState.attempts + " 次");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10903, { upgrade: false }, 15000).then(function (reply) {
+      artifactForgeState.running = false;
+      if (!rpcSucceeded(reply) || !reply || !reply.artifact) {
+        addLog("神器打造失败：" +
+          responseMessage(reply, "服务器未返回神器"), "warn");
+        artifactForgeState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("神器打造完成", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      artifactForgeState.nextAt = Date.now() + 1200;
+    }).catch(function (error) {
+      artifactForgeState.running = false;
+      artifactForgeState.nextAt = Date.now() + 6000;
+      addLog("神器打造请求异常：" + errorText(error), "error");
+    });
+    return true;
   }
 
   var artifactMineState = {
@@ -5009,6 +5275,7 @@
       isMythicTask(task, config) || isHuntTask(task, config) ||
       isArtifactTurntableTask(task, config) ||
       isArtifactMineTask(task, config) ||
+      isArtifactForgeTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -5746,6 +6013,7 @@
     var nextHuntAt = 0;
     var nextArtifactAt = 0;
     var nextArtifactMineAt = 0;
+    var nextArtifactForgeAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -5989,6 +6257,14 @@
         if (now >= nextArtifactMineAt) {
           startArtifactMineTask(task, config, token);
           nextArtifactMineAt = now + 2500;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isArtifactForgeTask(task, config)) {
+        if (now >= nextArtifactForgeAt) {
+          startArtifactForgeTask(task, config, token);
+          nextArtifactForgeAt = now + 2000;
         }
         await sleep(400);
         continue;
