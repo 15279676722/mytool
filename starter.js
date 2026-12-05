@@ -705,6 +705,18 @@
     }
   }
 
+  function alreadyInGame() {
+    var g = window.GameGlobalYDXZ;
+    var actorId = "";
+    try { actorId = String(g.actorModel.actorID || ""); } catch (e) {}
+    return !!(
+      actorId &&
+      g.OpenBoxModel &&
+      g.OpenBoxModel.info &&
+      g.OpenBoxModel.info.taskinfo
+    );
+  }
+
   function mainTaskSummary(task) {
     if (!task) return "等待主线任务数据";
     var config = {};
@@ -1009,20 +1021,27 @@
     var account = accountInput.value.trim();
     secretPassword = passwordInput.value;
     var inviteCode = inviteInput.value.trim();
-    if (account.length < 6) throw new Error("账号至少需要 6 位");
-    if (secretPassword.length < 6) throw new Error("密码至少需要 6 位");
-    setStatus("开始起号：" + maskAccount(account) +
-      (inviteCode ? "，已填写邀请码" : ""));
-    addLog("开始注册/登录账号 " + maskAccount(account));
-    await registerAndLogin(
-      account,
-      secretPassword,
-      inviteCode,
-      true,
-      token
-    );
-    addLog("登录成功，等待进入游戏主城", "success");
-    await waitMainScene(token);
+    if (alreadyInGame()) {
+      setStatus("检测到当前账号已经登录，跳过注册和登录流程", "success");
+      addLog("检测到当前账号已经登录，直接使用当前角色", "success");
+      closeStartupPopups();
+      await waitMainScene(token);
+    } else {
+      if (account.length < 6) throw new Error("账号至少需要 6 位");
+      if (secretPassword.length < 6) throw new Error("密码至少需要 6 位");
+      setStatus("开始起号：" + maskAccount(account) +
+        (inviteCode ? "，已填写邀请码" : ""));
+      addLog("开始注册/登录账号 " + maskAccount(account));
+      await registerAndLogin(
+        account,
+        secretPassword,
+        inviteCode,
+        true,
+        token
+      );
+      addLog("登录成功，等待进入游戏主城", "success");
+      await waitMainScene(token);
+    }
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
     var redeemResult = await redeemCodes(token);
@@ -1123,7 +1142,8 @@
         return;
       }
       var accountInput = panel.querySelector("#ys_account");
-      if (!accountInput.value.trim() || !passwordInput.value) {
+      if (!alreadyInGame() &&
+        (!accountInput.value.trim() || !passwordInput.value)) {
         setStatus("请先填写账号和密码", "error");
         return;
       }
