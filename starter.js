@@ -24,6 +24,9 @@
   var lastChestFailure = "";
   var GOLD_ITEM_ID = 10100000;
   var SPEED_TICKET_ITEM_ID = 10700000;
+  var DIAMOND_ITEM_ID = 10300000;
+  var GOLD_PURCHASE_DIAMOND_BUDGET = 100000;
+  var SPEED_PURCHASE_DIAMOND_BUDGET = 150000;
   var keptEquipmentUids = {};
 
   var REDEEM_CODES = [
@@ -76,6 +79,12 @@
       window.__YD_RUNTIME_BUILD__ || "未知";
     var loaderVersion = window.__YD_STARTER_LOADER_VERSION__ || "未知";
     return "起号包：" + build + " · 加载器：" + loaderVersion;
+  }
+
+  function starterOption(id) {
+    if (!panel) return false;
+    var input = panel.querySelector("#" + id);
+    return !!(input && input.checked);
   }
 
   function addLog(text, level) {
@@ -1218,6 +1227,93 @@
       (reply.result === undefined || Number(reply.result) === 0);
   }
 
+  function diamondShopGoods(itemId) {
+    var g = window.GameGlobalYDXZ;
+    var goodsConfig = g && g.Config && g.Config.KnightsShopGoodsConfig;
+    if (!goodsConfig) return [];
+    return Object.keys(goodsConfig).map(function (id) {
+      return goodsConfig[id];
+    }).filter(function (goods) {
+      if (!goods || Number(goods.showAwardType) !== Number(itemId)) {
+        return false;
+      }
+      var index = (goods.costId || []).indexOf(DIAMOND_ITEM_ID);
+      return index >= 0 && Number(goods.costCount[index]) > 0;
+    }).map(function (goods) {
+      var index = goods.costId.indexOf(DIAMOND_ITEM_ID);
+      return {
+        id: Number(goods.id),
+        cost: Number(goods.costCount[index]),
+        limit: Number(goods.limit)
+      };
+    }).sort(function (left, right) {
+      return right.cost - left.cost;
+    });
+  }
+
+  async function buyResourceWithDiamondBudget(
+    itemId, budget, label, token
+  ) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") return false;
+    var goods = diamondShopGoods(itemId);
+    if (!goods.length) {
+      addLog("商店中未找到" + label + "商品", "error");
+      return false;
+    }
+    var diamonds = Number(model.getItemCountById(DIAMOND_ITEM_ID)) || 0;
+    var spent = 0;
+    var bought = 0;
+    for (var i = 0; i < 300 && spent < budget; i++) {
+      ensureRunning(token);
+      var remaining = budget - spent;
+      var candidate = goods.find(function (goodsItem) {
+        if (goodsItem.cost > remaining || goodsItem.cost > diamonds) {
+          return false;
+        }
+        var buyCount = 0;
+        try {
+          buyCount = Number(model.getBuyItemCount(goodsItem.id)) || 0;
+        } catch (e) {}
+        return goodsItem.limit < 0 ||
+          buyCount < goodsItem.limit;
+      });
+      if (!candidate) break;
+      var buyReply = await gameRpc(
+        model,
+        10020,
+        { index: candidate.id, count: 1 },
+        15000
+      );
+      if (!rpcSucceeded(buyReply)) {
+        addLog(
+          label + "购买失败：" +
+          responseMessage(buyReply, "未知原因"),
+          "warn"
+        );
+        break;
+      }
+      spent += candidate.cost;
+      diamonds -= candidate.cost;
+      bought++;
+      if (bought % 10 === 0) {
+        addLog(
+          "正在购买" + label + "：" + bought + " 次，已花费 " +
+          spent.toLocaleString() + " 钻石"
+        );
+      }
+      await sleep(80);
+    }
+    addLog(
+      label + "自动购买完成：购买 " + bought +
+      " 次，花费 " + spent.toLocaleString() +
+      " 钻石，剩余约 " + Math.max(0, diamonds).toLocaleString(),
+      bought > 0 ? "success" : "warn"
+    );
+    return bought > 0;
+  }
+
   async function upgradeChestForStarter(token, reason) {
     if (boxGrowthRunning) return false;
     var g = window.GameGlobalYDXZ;
@@ -1226,6 +1322,8 @@
       typeof model.Rpc !== "function") return false;
     boxGrowthRunning = true;
     var changed = false;
+    var boughtGoldOnce = false;
+    var boughtSpeedOnce = false;
     try {
       addLog("检查宝箱等级：" + (reason || "自动成长"));
       for (var step = 0; step < 100; step++) {
@@ -1257,6 +1355,16 @@
               "，现有 " + tickets,
               "warn"
             );
+            if (starterOption("ys_buy_speed") && !boughtSpeedOnce) {
+              boughtSpeedOnce = true;
+              var speedBought = await buyResourceWithDiamondBudget(
+                SPEED_TICKET_ITEM_ID,
+                SPEED_PURCHASE_DIAMOND_BUDGET,
+                "加速券",
+                token
+              );
+              if (speedBought) continue;
+            }
             break;
           }
           var speedReply = await gameRpc(
@@ -1291,6 +1399,16 @@
               "，现有 " + gold,
               "warn"
             );
+            if (starterOption("ys_buy_gold") && !boughtGoldOnce) {
+              boughtGoldOnce = true;
+              var goldBought = await buyResourceWithDiamondBudget(
+                GOLD_ITEM_ID,
+                GOLD_PURCHASE_DIAMOND_BUDGET,
+                "金币",
+                token
+              );
+              if (goldBought) continue;
+            }
             break;
           }
           var buyReply = await gameRpc(model, 10003, {});
@@ -1356,6 +1474,16 @@
                 "，现有 " + tierTickets,
                 "warn"
               );
+              if (starterOption("ys_buy_speed") && !boughtSpeedOnce) {
+                boughtSpeedOnce = true;
+                var tierSpeedBought = await buyResourceWithDiamondBudget(
+                  SPEED_TICKET_ITEM_ID,
+                  SPEED_PURCHASE_DIAMOND_BUDGET,
+                  "加速券",
+                  token
+                );
+                if (tierSpeedBought) continue;
+              }
               break;
             }
             var tierSpeedReply = await gameRpc(
@@ -1388,6 +1516,17 @@
                 "，现有 " + tierCurrency,
                 "warn"
               );
+              if (Number(rankConfig.orderCostItem) === GOLD_ITEM_ID &&
+                starterOption("ys_buy_gold") && !boughtGoldOnce) {
+                boughtGoldOnce = true;
+                var tierGoldBought = await buyResourceWithDiamondBudget(
+                  GOLD_ITEM_ID,
+                  GOLD_PURCHASE_DIAMOND_BUDGET,
+                  "金币",
+                  token
+                );
+                if (tierGoldBought) continue;
+              }
               break;
             }
             var tierBuyReply = await gameRpc(model, 10150, {});
@@ -1491,12 +1630,17 @@
       Math.min(stock, remaining, capacity)
     );
     chestRequestRunning = true;
+    var requestRunToken = runToken;
     addLog(
       "自动开启 " + openCount + " 个任务宝箱（库存 " +
       stock + "，单次上限 " + capacity + "）"
     );
     closeStartupPopups();
     setTimeout(function () {
+      if (!running || requestRunToken !== runToken) {
+        chestRequestRunning = false;
+        return;
+      }
       var settled = false;
       var timeout = setTimeout(function () {
         if (settled) return;
@@ -1522,8 +1666,10 @@
             );
           }
           setTimeout(function () {
-            keepHighPowerEquipment();
-            closeStartupPopups();
+            if (running && requestRunToken === runToken) {
+              keepHighPowerEquipment();
+              closeStartupPopups();
+            }
           }, 500);
         });
       } catch (error) {
@@ -1701,11 +1847,17 @@
     }
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
-    var redeemResult = await redeemCodes(token);
+    var redeemResult = starterOption("ys_codes")
+      ? await redeemCodes(token)
+      : { skipped: true, success: 0, failed: 0 };
     addLog(
-      "兑换码处理完成：成功 " + redeemResult.success +
-      "，失败/已领取 " + redeemResult.failed,
-      redeemResult.success > 0 ? "success" : "warn"
+      redeemResult.skipped
+        ? "兑换码自动领取已关闭"
+        : "兑换码处理完成：成功 " + redeemResult.success +
+          "，失败/已领取 " + redeemResult.failed,
+      redeemResult.skipped
+        ? "info"
+        : (redeemResult.success > 0 ? "success" : "warn")
     );
     await upgradeChestForStarter(token, "兑换码领取后");
     setStatus("账号已进入游戏，正在自动推进主线任务...");
@@ -1761,6 +1913,13 @@
         "border:1px solid #587064;border-radius:6px'>" +
         "<span>邀请码</span><input id='ys_invite' autocomplete='off' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
+      "</div>" +
+      "<div style='display:flex;flex-wrap:wrap;gap:14px;margin:9px 0;" +
+      "padding:9px;border:1px solid #40584a;border-radius:8px;" +
+      "background:#18261c;color:#cfd8ca;font-size:11px'>" +
+        "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码</label>" +
+        "<label><input id='ys_buy_gold' type='checkbox'> 金币不足自动购买（每轮10万钻石）</label>" +
+        "<label><input id='ys_buy_speed' type='checkbox'> 加速券不足自动购买（每轮15万钻石）</label>" +
       "</div>" +
       "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
       "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
