@@ -2906,7 +2906,6 @@
             clearTimeout(timeout);
             resolve(reply);
           },
-          model,
           function (error) {
             if (settled) return;
             settled = true;
@@ -4255,52 +4254,6 @@
     return true;
   }
 
-  function decomposeLowArtifactsIfFull(g, model, task) {
-    var isFull = false;
-    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
-    if (!isFull) return false;
-    var list = [];
-    try { list = model.getAllArtifact() || []; } catch (e) {}
-    var equippedUid = 0;
-    try { equippedUid = Number(model._info.artifactData.equipUid) || 0; } catch (e) {}
-    var uids = list.filter(function (artifact) {
-      return artifact && Number(artifact.uid) > 0 &&
-        Number(artifact.uid) !== equippedUid &&
-        !artifact.lock &&
-        artifactQuality(g, artifact) < ARTIFACT_PURPLE_QUALITY;
-    }).slice(0, 10).map(function (artifact) {
-      return Number(artifact.uid);
-    });
-    if (!uids.length) {
-      if (Date.now() >= artifactForgeState.nextLogAt) {
-        artifactForgeState.nextLogAt = Date.now() + 30000;
-        addLog("神器背包已满，且没有可安全分解的低品质神器", "warn");
-      }
-      artifactForgeState.nextAt = Date.now() + 8000;
-      return false;
-    }
-    artifactForgeState.running = true;
-    addLog("神器背包已满：自动分解 " + uids.length +
-      " 件低品质神器", "warn");
-    gameRpc(model, 10905, { uids: uids }, 15000)
-      .then(function (reply) {
-        artifactForgeState.running = false;
-        if (!rpcSucceeded(reply)) {
-          addLog("神器分解失败：" +
-            responseMessage(reply, "未知原因"), "warn");
-          artifactForgeState.nextAt = Date.now() + 6000;
-          return;
-        }
-        addLog("低品质神器分解完成", "success");
-        artifactForgeState.nextAt = Date.now() + 1200;
-      }).catch(function (error) {
-        artifactForgeState.running = false;
-        artifactForgeState.nextAt = Date.now() + 6000;
-        addLog("神器分解请求异常：" + errorText(error), "error");
-      });
-    return true;
-  }
-
   function artifactMineFallback(g, model, task) {
     var now = Date.now();
     var canMine = false;
@@ -4403,14 +4356,24 @@
       return false;
     }
     var canForge = false;
+    var isFull = false;
     try { canForge = !!model.checkMaterialEnough(); } catch (e) {}
+    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
     if (equippedPurpleArtifact(g, model)) {
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
       artifactForgeState.nextAt = now + 2000;
       return false;
     }
     if (tryEquipPurpleArtifact(g, model, task)) return true;
-    if (decomposeLowArtifactsIfFull(g, model, task)) return true;
+    if (isFull) {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 30000;
+        addLog("神器背包已满：不会自动分解或出售神器，请手动清理后继续",
+          "warn");
+      }
+      artifactForgeState.nextAt = now + 8000;
+      return false;
+    }
     if (!canForge) {
       return artifactMineFallback(g, model, task);
     }
