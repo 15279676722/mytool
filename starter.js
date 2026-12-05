@@ -4184,7 +4184,8 @@
     mineNextAt: 0,
     quickMineNextAt: 0,
     packNextAt: 0,
-    packAttempts: 0
+    packAttempts: 0,
+    packConfirmUntil: 0
   };
 
   var ARTIFACT_PURPLE_QUALITY = 4;
@@ -4252,6 +4253,58 @@
         addLog("神器穿戴请求异常：" + errorText(error), "error");
       });
     return true;
+  }
+
+  function displayVisibleText(display) {
+    var values = [];
+    if (!display || typeof display !== "object") return "";
+    try {
+      ["text", "label", "prompt", "title"].forEach(function (key) {
+        var value = display[key];
+        if (typeof value === "string") values.push(value);
+      });
+      if (display.textField && typeof display.textField.text === "string") {
+        values.push(display.textField.text);
+      }
+      ["textId", "labelId"].forEach(function (key) {
+        var id = Number(display[key]);
+        if (id > 0) values.push(translatedText(id, ""));
+      });
+    } catch (e) {}
+    return values.join(" ");
+  }
+
+  function artifactPackConfirmVisible() {
+    var found = false;
+    walkGameDisplays(function (display) {
+      if (found || !display) return null;
+      try {
+        if (display.visible === false) return null;
+      } catch (e) {}
+      var text = displayVisibleText(display);
+      if (/30\s*代金券/.test(text) &&
+        /神器限时礼包/.test(text) &&
+        /确认|购买/.test(text)) {
+        found = true;
+      }
+      return null;
+    });
+    return found;
+  }
+
+  function scheduleArtifactPackConfirmation() {
+    var now = Date.now();
+    artifactForgeState.packConfirmUntil = now + 18000;
+    var tick = function () {
+      if (Date.now() > artifactForgeState.packConfirmUntil) return;
+      if (artifactPackConfirmVisible() &&
+        clickTextButton(/^确认$/)) {
+        addLog("已自动确认30元神器限时礼包购买", "success");
+        artifactForgeState.packConfirmUntil = Date.now() + 2500;
+      }
+      setTimeout(tick, 280);
+    };
+    setTimeout(tick, 250);
   }
 
   function artifactMineFallback(g, model, task) {
@@ -4323,6 +4376,8 @@
           );
           if (started === false) {
             addLog("30元神器限时礼包购买未发起", "error");
+          } else {
+            scheduleArtifactPackConfirmation();
           }
         } catch (error) {
           addLog("30元神器限时礼包购买异常：" +
@@ -4396,9 +4451,28 @@
         artifactForgeState.nextAt = Date.now() + 5000;
         return;
       }
+      try {
+        var artifacts = model._info.artifactData.artifacts;
+        if (!artifacts.some(function (artifact) {
+          return Number(artifact.uid) === Number(reply.artifact.uid);
+        })) {
+          artifacts.push(reply.artifact);
+        }
+        if (Number(reply.level) >= 0) {
+          model._info.artifactData.level = Number(reply.level);
+        }
+        if (Number(reply.exp) >= 0) {
+          model._info.artifactData.exp = Number(reply.exp);
+        }
+      } catch (e) {}
       addLog("神器打造完成", "success");
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-      artifactForgeState.nextAt = Date.now() + 1200;
+      if (artifactQuality(g, reply.artifact) >= ARTIFACT_PURPLE_QUALITY) {
+        artifactForgeState.nextAt = Date.now() + 300;
+        tryEquipPurpleArtifact(g, model, task);
+      } else {
+        artifactForgeState.nextAt = Date.now() + 900;
+      }
     }).catch(function (error) {
       artifactForgeState.running = false;
       var forgeError = errorText(error);
