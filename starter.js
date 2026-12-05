@@ -18,6 +18,7 @@
   var logLines = [];
   var OPEN_BOX_ITEM_ID = 10400000;
   var chestRequestRunning = false;
+  var lastChestFailure = "";
 
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
@@ -883,18 +884,35 @@
   function openTaskChest(task, config) {
     if (!task || !config || Number(config.type) !== 1 ||
       chestRequestRunning) return false;
-    var rfObj = resolveGameBinding("rf");
-    var bag = rfObj && rfObj.OpenBoxBagModel;
     var g = window.GameGlobalYDXZ;
+    var rfObj = resolveGameBinding("rf");
+    var bag = (rfObj && rfObj.OpenBoxBagModel) ||
+      (g && g.OpenBoxBagModel);
     if (!bag || typeof bag.sendUseItem !== "function" ||
-      !g || !g.OpenBoxModel) return false;
+      !g || !g.OpenBoxModel) {
+      if (lastChestFailure !== "missing") {
+        lastChestFailure = "missing";
+        addLog(
+          "未找到网页版开箱接口 OpenBoxBagModel，已停止重复无效点击",
+          "error"
+        );
+      }
+      return false;
+    }
     var count = 0;
     try {
       count = Number(
         g.OpenBoxModel.getItemCountById(OPEN_BOX_ITEM_ID)
       ) || 0;
     } catch (e) {}
-    if (count <= 0) return false;
+    if (count <= 0) {
+      if (lastChestFailure !== "empty") {
+        lastChestFailure = "empty";
+        addLog("任务宝箱库存为 0，等待游戏同步", "warn");
+      }
+      return false;
+    }
+    lastChestFailure = "";
     chestRequestRunning = true;
     addLog("自动开启任务宝箱（库存 " + count + "）");
     try {
