@@ -20,10 +20,13 @@
   var chestRequestRunning = false;
   var sellRequestRunning = false;
   var stageRequestRunning = false;
+  var arenaRequestRunning = false;
   var boxGrowthRunning = false;
   var lastChestFailure = "";
   var GOLD_ITEM_ID = 10100000;
   var SPEED_TICKET_ITEM_ID = 10700000;
+  var ARENA_TICKET_ITEM_ID = 10500000;
+  var GOLD_MARKET_ITEM_ID = 10100001;
   var DIAMOND_ITEM_ID = 10300000;
   var GOLD_PURCHASE_DIAMOND_BUDGET = 100000;
   var SPEED_PURCHASE_DIAMOND_BUDGET = 150000;
@@ -676,6 +679,11 @@
       "ArtifactMakeRewardTip",
       "OpenBoxItemUseTipsWin",
       "OpenBoxItemInfoPanel",
+      "OpenBoxItemInfo2Panel",
+      "OpenBoxItemInfo3Panel",
+      "OpenBoxItemInfo4Panel",
+      "OpenBoxItemInfo5Panel",
+      "OpenBoxItemDetailPopup",
       "LevelUpTipsPanel",
       "UnlockNewSystemTipsPanel",
       "UnlockSystemTipsPanel"
@@ -928,6 +936,110 @@
       description = translatedText(config && config.desc, "");
     } catch (e) {}
     return /试炼|章节|关卡/.test(description);
+  }
+
+  function isArenaTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 8) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /角斗/.test(description);
+  }
+
+  function startArenaTask(task, config) {
+    if (arenaRequestRunning) return true;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxSportsModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!model || typeof model.GetArenaInfo !== "function" ||
+      !fightModel || typeof fightModel.sendFight !== "function") {
+      addLog("未找到角斗场接口 OpenBoxSportsModel", "error");
+      return true;
+    }
+    var info = null;
+    try { info = model.GetArenaInfo(); } catch (e) {}
+    if (!info) {
+      addLog("角斗场数据尚未加载，正在请求刷新", "warn");
+      try {
+        if (typeof model.UpdateSeverArenaInfo === "function") {
+          model.UpdateSeverArenaInfo();
+        }
+      } catch (e) {}
+      return true;
+    }
+    var tickets = 0;
+    try {
+      tickets = typeof model.GetArenaTicket === "function"
+        ? Number(model.GetArenaTicket()) || 0
+        : Number(g.OpenBoxModel.getItemCountById(ARENA_TICKET_ITEM_ID)) || 0;
+    } catch (e) {}
+    if (tickets <= 0) {
+      addLog("角斗任务暂停：挑战券不足", "warn");
+      return true;
+    }
+    var serverNow = Date.now();
+    try {
+      var server = resolveGameBinding("Tet");
+      serverNow = Number(server && server.serverTimeMilli) || serverNow;
+    } catch (e) {}
+    var candidates = info.challengelist || [];
+    var candidate = candidates.find(function (item) {
+      var playerId = item && (item.dbid || item.playerId);
+      if (!playerId) return false;
+      var protectedUntil = 0;
+      try {
+        protectedUntil = Number(
+          model.GetArenaChallengeTime(playerId)
+        ) || Number(item.nextChallengeTime) || 0;
+      } catch (e) {
+        protectedUntil = Number(item.nextChallengeTime) || 0;
+      }
+      return protectedUntil <= serverNow;
+    });
+    if (!candidate) {
+      addLog("角斗场暂无可挑战目标，等待刷新", "warn");
+      return true;
+    }
+    var playerId = String(candidate.dbid || candidate.playerId);
+    arenaRequestRunning = true;
+    addLog(
+      "自动开始角斗任务，挑战目标 " + playerId +
+      "（等级 " + (Number(candidate.level) || "-") + "）"
+    );
+    var timeout = setTimeout(function () {
+      if (!arenaRequestRunning) return;
+      arenaRequestRunning = false;
+      var current = currentMainTask();
+      if (current && Number(current.id) === Number(task.id)) {
+        addLog("角斗战斗等待超时，将重新尝试", "warn");
+      }
+    }, 30000);
+    try {
+      fightModel.sendFight(
+        103,
+        playerId,
+        null,
+        0,
+        false,
+        function (reply) {
+          clearTimeout(timeout);
+          arenaRequestRunning = false;
+          addLog(
+            "角斗挑战失败：" +
+            responseMessage(reply, "未知原因"),
+            "error"
+          );
+        }
+      );
+      return true;
+    } catch (error) {
+      clearTimeout(timeout);
+      arenaRequestRunning = false;
+      addLog("启动角斗挑战失败：" + errorText(error), "error");
+      return true;
+    }
   }
 
   function startStageTask(task, config) {
@@ -1227,6 +1339,43 @@
       (reply.result === undefined || Number(reply.result) === 0);
   }
 
+  function itemAliases(itemId) {
+    return Number(itemId) === GOLD_ITEM_ID
+      ? [GOLD_ITEM_ID, GOLD_MARKET_ITEM_ID]
+      : [Number(itemId)];
+  }
+
+  function lootRewardsItem(lootId, aliases, seen) {
+    var g = window.GameGlobalYDXZ;
+    var lootConfig = g && g.Config && g.Config.KnightsLootConfig;
+    var loot = lootConfig && lootConfig[lootId];
+    if (!loot || !seen) return false;
+    seen[lootId] = true;
+    var itemIds = (loot.weightItemId || []).concat(
+      loot.randomItemId || []
+    );
+    if (itemIds.some(function (id) {
+      return aliases.indexOf(Number(id)) >= 0;
+    })) return true;
+    var nested = (loot.weightLootId || []).concat(
+      loot.randomLootId || []
+    );
+    return nested.some(function (id) {
+      return !seen[id] && lootRewardsItem(id, aliases, seen);
+    });
+  }
+
+  function goodsRewardsItem(goods, itemId) {
+    var aliases = itemAliases(itemId);
+    var lootIds = goods && goods.lootId || [];
+    if (lootIds.length) {
+      return lootIds.some(function (lootId) {
+        return lootRewardsItem(lootId, aliases, {});
+      });
+    }
+    return aliases.indexOf(Number(goods && goods.showAwardType)) >= 0;
+  }
+
   function diamondShopGoods(itemId) {
     var g = window.GameGlobalYDXZ;
     var goodsConfig = g && g.Config && g.Config.KnightsShopGoodsConfig;
@@ -1234,9 +1383,8 @@
     return Object.keys(goodsConfig).map(function (id) {
       return goodsConfig[id];
     }).filter(function (goods) {
-      if (!goods || Number(goods.showAwardType) !== Number(itemId)) {
-        return false;
-      }
+      if (!goods || Number(goods.switch) === 0 ||
+        !goodsRewardsItem(goods, itemId)) return false;
       var index = (goods.costId || []).indexOf(DIAMOND_ITEM_ID);
       return index >= 0 && Number(goods.costCount[index]) > 0;
     }).map(function (goods) {
@@ -1265,7 +1413,7 @@
     var diamonds = Number(model.getItemCountById(DIAMOND_ITEM_ID)) || 0;
     var spent = 0;
     var bought = 0;
-    for (var i = 0; i < 300 && spent < budget; i++) {
+    for (var i = 0; i < 30 && spent < budget; i++) {
       ensureRunning(token);
       var remaining = budget - spent;
       var candidate = goods.find(function (goodsItem) {
@@ -1280,10 +1428,27 @@
           buyCount < goodsItem.limit;
       });
       if (!candidate) break;
+      var purchaseCount = Math.max(1, Math.min(
+        999,
+        Math.floor(remaining / candidate.cost),
+        Math.floor(diamonds / candidate.cost)
+      ));
+      if (candidate.limit >= 0) {
+        var alreadyBought = 0;
+        try {
+          alreadyBought =
+            Number(model.getBuyItemCount(candidate.id)) || 0;
+        } catch (e) {}
+        purchaseCount = Math.min(
+          purchaseCount,
+          Math.max(0, candidate.limit - alreadyBought)
+        );
+      }
+      if (purchaseCount <= 0) break;
       var buyReply = await gameRpc(
         model,
         10020,
-        { index: candidate.id, count: 1 },
+        { index: candidate.id, count: purchaseCount },
         15000
       );
       if (!rpcSucceeded(buyReply)) {
@@ -1294,20 +1459,19 @@
         );
         break;
       }
-      spent += candidate.cost;
-      diamonds -= candidate.cost;
-      bought++;
-      if (bought % 10 === 0) {
-        addLog(
-          "正在购买" + label + "：" + bought + " 次，已花费 " +
-          spent.toLocaleString() + " 钻石"
-        );
-      }
+      spent += candidate.cost * purchaseCount;
+      diamonds -= candidate.cost * purchaseCount;
+      bought += purchaseCount;
+      addLog(
+        "正在购买" + label + "：本批 " + purchaseCount +
+        " 份，累计 " + bought + " 份，已花费 " +
+        spent.toLocaleString() + " 钻石"
+      );
       await sleep(80);
     }
     addLog(
       label + "自动购买完成：购买 " + bought +
-      " 次，花费 " + spent.toLocaleString() +
+      " 份，花费 " + spent.toLocaleString() +
       " 钻石，剩余约 " + Math.max(0, diamonds).toLocaleString(),
       bought > 0 ? "success" : "warn"
     );
@@ -1694,6 +1858,8 @@
     var nextEquipAt = 0;
     var nextSellAt = 0;
     var nextStageAt = 0;
+    var nextArenaAt = 0;
+    var nextChestGrowthAt = Date.now() + 60000;
     addLog("开始自动推进主线任务", "success");
     while (running) {
       ensureRunning(token);
@@ -1732,6 +1898,7 @@
         addLog("当前主线：" + mainTaskSummary(task));
         if (hadPreviousTask) {
           await upgradeChestForStarter(token, "任务完成");
+          nextChestGrowthAt = Date.now() + 60000;
         }
       }
       if (progress !== lastProgress || status !== lastStatus) {
@@ -1754,6 +1921,11 @@
       try {
         config = g.Config.KnightsMainTaskConfig[task.id] || null;
       } catch (e) {}
+      if (now >= nextChestGrowthAt && !boxGrowthRunning) {
+        await upgradeChestForStarter(token, "定时检查");
+        nextChestGrowthAt = Date.now() + 60000;
+        continue;
+      }
       if (now >= nextChestAt &&
         openTaskChest(task, config)) {
         nextChestAt = now + 1800;
@@ -1782,15 +1954,21 @@
           continue;
         }
       }
-      if (isStageTask(task, config) &&
-        !stageRequestRunning &&
-        now >= nextStageAt) {
-        var stageStarted = startStageTask(task, config);
-        nextStageAt = now + (stageStarted ? 4000 : 2500);
-        if (stageStarted) {
-          await sleep(350);
-          continue;
+      if (isStageTask(task, config)) {
+        if (!stageRequestRunning && now >= nextStageAt) {
+          var stageStarted = startStageTask(task, config);
+          nextStageAt = now + (stageStarted ? 4000 : 2500);
         }
+        await sleep(350);
+        continue;
+      }
+      if (isArenaTask(task, config)) {
+        if (now >= nextArenaAt) {
+          startArenaTask(task, config);
+          nextArenaAt = now + 5000;
+        }
+        await sleep(350);
+        continue;
       }
       if (!guideDriven && now >= nextGuideStartAt) {
         if (config && Number(config.guideIndex) > 0) {
