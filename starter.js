@@ -3224,8 +3224,25 @@
     return null;
   }
 
+  function warcraftConfigRoot() {
+    var holders = [];
+    try { if (window.GameGlobalYDXZ) holders.push(window.GameGlobalYDXZ); } catch (e) {}
+    try { if (window.rf) holders.push(window.rf); } catch (e) {}
+    try { var resolved = resolveGameBinding("rf"); if (resolved) holders.push(resolved); } catch (e) {}
+    for (var i = 0; i < holders.length; i++) {
+      var holder = holders[i];
+      if (!holder || !holder.Config) continue;
+      var cfg = holder.Config;
+      if (cfg.KnightsWarcraftConfig ||
+        cfg.KnightsWarcraftEggConfig ||
+        cfg.KnightsWarcraftBaseConfig) return cfg;
+    }
+    try { return window.GameGlobalYDXZ.Config; } catch (e) { return null; }
+  }
+
   function warcraftConfigTable() {
-    try { return window.GameGlobalYDXZ.Config.KnightsWarcraftConfig || {}; } catch (e) { return {}; }
+    var cfg = warcraftConfigRoot();
+    return (cfg && cfg.KnightsWarcraftConfig) || {};
   }
 
   function warcraftPetName(pet) {
@@ -3270,11 +3287,13 @@
     deployFailAt: 0,
     debugged: false,
     pendingTag: 0,
-    pendingUntil: 0
+    pendingUntil: 0,
+    detailLogAt: 0
   };
   var WAR_ACTION_INTERVAL = 1600;
   var WAR_EGG_BUY_LIMIT = 5;
   var WAR_DIAMOND_EGG_ID = 301000002;
+  var WAR_COMPOSE_MAX_QUALITY = 5;
   var warcraftUnlockState = {
     done: false,
     nextAt: 0,
@@ -3295,6 +3314,11 @@
     return -1;
   }
 
+  function warcraftHasFreeSlot(model) {
+    var slots = warcraftSlots(model);
+    return !slots.length || warcraftEmptySlot(model) >= 0;
+  }
+
   function warcraftMainUid(model) {
     try { return Number(model.petSlot && model.petSlot.uid) || 0; } catch (e) { return 0; }
   }
@@ -3307,16 +3331,7 @@
       Number(p.failEnhanceLv) > 0) return true;
     if ((p.refiningSkillList || []).length ||
       Object.keys(p.swallowMap || {}).length) return true;
-    var pages = p.passiveSkillPage || {};
-    var pageKeys = Object.keys(pages);
-    if (pageKeys.length > 1 || Number(p.passiveIndex) > 0) return true;
-    var skills = (p.passiveSkillList || []).slice();
-    pageKeys.forEach(function (key) {
-      skills = skills.concat(pages[key] || []);
-    });
-    return skills.some(function (skill) {
-      return Number(skill && skill.lv) > 1;
-    });
+    return false;
   }
 
   function warcraftDisplayPets(model) {
@@ -3335,8 +3350,9 @@
 
   function warcraftEggInBag(model) {
     var g = window.GameGlobalYDXZ;
+    var gameConfig = warcraftConfigRoot();
     var cfg = null;
-    try { cfg = g.Config.KnightsWarcraftEggConfig; } catch (e) {}
+    try { cfg = gameConfig.KnightsWarcraftEggConfig; } catch (e) {}
     if (!cfg) return 0;
     var keys = Object.keys(cfg);
     for (var i = 0; i < keys.length; i++) {
@@ -3407,7 +3423,7 @@
 
   function warcraftUnlockCost(current) {
     var base = null;
-    try { base = window.GameGlobalYDXZ.Config.KnightsWarcraftBaseConfig; } catch (e) {}
+    try { base = warcraftConfigRoot().KnightsWarcraftBaseConfig; } catch (e) {}
     if (!base) return null;
     var initial = Number(base.InitialField) || 8;
     var limit = Number(base.FieldLimit) || 8;
@@ -3426,7 +3442,7 @@
     var now = Date.now();
     if (now < warcraftUnlockState.nextAt) return false;
     var base = null;
-    try { base = window.GameGlobalYDXZ.Config.KnightsWarcraftBaseConfig; } catch (e) {}
+    try { base = warcraftConfigRoot().KnightsWarcraftBaseConfig; } catch (e) {}
     if (!base) return false;
     var initial = Number(base.InitialField) || 8;
     var raw = 0;
@@ -3503,9 +3519,10 @@
 
   function warcraftBuyEgg(model, token) {
     var g = window.GameGlobalYDXZ;
+    var gameConfig = warcraftConfigRoot();
     var eggId = WAR_DIAMOND_EGG_ID;
     var cost = null;
-    try { cost = g.Config.KnightsWarcraftEggConfig[eggId].diamondCost; } catch (e) {}
+    try { cost = gameConfig.KnightsWarcraftEggConfig[eggId].diamondCost; } catch (e) {}
     if (!cost) return false;
     var need = Number(cost.count) || 0;
     var have = 0;
@@ -3535,7 +3552,8 @@
     if (!(slot >= 0 && slot < 16)) return false;
     var cfg = table[pet.id];
     if (!cfg || Number(cfg.type) !== 1) return false;
-    if (Number(cfg.star) > 0 || Number(pet.star) > 0) return false;
+    if (Number(cfg.star) > 0) return false;
+    if (Number(cfg.quality) > WAR_COMPOSE_MAX_QUALITY) return false;
     if (warcraftTrained(pet)) return false;
     if (warcraftMainUid(model) === Number(pet.uid)) return false;
     var q = quality[cfg.quality];
@@ -3558,7 +3576,7 @@
 
   function warcraftPickCompose(model) {
     var cfg = null;
-    try { cfg = window.GameGlobalYDXZ.Config; } catch (e) {}
+    try { cfg = warcraftConfigRoot(); } catch (e) {}
     if (!cfg || !cfg.KnightsWarcraftConfig ||
       !cfg.KnightsWarcraftQualityConfig ||
       !cfg.KnightsWarcraftComposeConfig) return null;
@@ -3589,6 +3607,38 @@
       }
     }
     return null;
+  }
+
+  function warcraftComposeSummary(model) {
+    var cfg = null;
+    try { cfg = warcraftConfigRoot(); } catch (e) {}
+    var total = 0;
+    try { total = (model.petList || []).length; } catch (e) {}
+    var display = warcraftDisplayPets(model);
+    var safe = [];
+    if (cfg && cfg.KnightsWarcraftConfig &&
+      cfg.KnightsWarcraftQualityConfig) {
+      safe = display.filter(function (pet) {
+        return warcraftCanComposePet(
+          pet,
+          model,
+          cfg.KnightsWarcraftConfig,
+          cfg.KnightsWarcraftQualityConfig
+        );
+      });
+    }
+    var qualityCounts = {};
+    safe.forEach(function (pet) {
+      var pc = cfg && cfg.KnightsWarcraftConfig[pet.id];
+      var quality = Number(pc && pc.quality) || 0;
+      qualityCounts[quality] = (qualityCounts[quality] || 0) + 1;
+    });
+    var qualities = Object.keys(qualityCounts).sort().map(function (quality) {
+      return "品质" + quality + "×" + qualityCounts[quality];
+    }).join("，");
+    return "魔兽 " + total + " 只，栏位内 " + display.length +
+      " 只，可参与合成 " + safe.length + " 只" +
+      (qualities ? "（" + qualities + "）" : "");
   }
 
   function warcraftComposeOnce(model, token) {
@@ -3708,7 +3758,8 @@
         warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
         return true;
       }
-      if (warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
+      if (warcraftHasFreeSlot(model) &&
+        warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
         warcraftBuyEgg(model, token)) {
         warcraftTaskState.eggBuys += 1;
         warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
@@ -3716,7 +3767,9 @@
       }
       if (now >= warcraftTaskState.nextLogAt) {
         warcraftTaskState.nextLogAt = now + 20000;
-        addLog("孵化魔兽缺少魔兽蛋：背包没有蛋且钻石不足或已达购买上限，先继续开箱攒蛋", "warn");
+        addLog(warcraftHasFreeSlot(model) ?
+          "孵化魔兽缺少魔兽蛋：背包没有蛋且钻石不足或已达购买上限，先继续开箱攒蛋" :
+          "孵化魔兽暂停：格子已满，不再购买魔兽蛋", "warn");
       }
       warcraftTaskState.nextAt = now + 3000;
       return false;
@@ -3731,7 +3784,8 @@
         warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
         return true;
       }
-      if (warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
+      if (warcraftHasFreeSlot(model) &&
+        warcraftTaskState.eggBuys < WAR_EGG_BUY_LIMIT &&
         warcraftBuyEgg(model, token)) {
         warcraftTaskState.eggBuys += 1;
         warcraftTaskState.nextAt = now + WAR_ACTION_INTERVAL;
@@ -3739,7 +3793,15 @@
       }
       if (now >= warcraftTaskState.nextLogAt) {
         warcraftTaskState.nextLogAt = now + 20000;
-        addLog("合成魔兽缺少可成对魔兽：暂无可合成组合，先孵化或开箱攒魔兽", "warn");
+        addLog("合成魔兽暂无可成对组合：" + warcraftComposeSummary(model) +
+          (warcraftHasFreeSlot(model) ?
+            "；先孵化补充魔兽" : "；格子已满，不再购买魔兽蛋"),
+          "warn");
+      } else if (!warcraftHasFreeSlot(model) &&
+        now >= warcraftTaskState.detailLogAt) {
+        warcraftTaskState.detailLogAt = now + 20000;
+        addLog("合成诊断：" + warcraftComposeSummary(model) +
+          "，格子已满且没有合法配方对", "warn");
       }
       warcraftTaskState.nextAt = now + 3000;
       return false;
