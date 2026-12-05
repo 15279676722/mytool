@@ -17,6 +17,11 @@
   var progressEl = null;
   var secretPassword = "";
   var redeemStopped = false;
+  var redeemPopup = null;
+  var redeemPopupStatus = null;
+  var redeemPopupLog = null;
+  var redeemRunToken = 0;
+  var redeemIndependentRunning = false;
   var lastClickedButton = "";
   var lastClickedAt = 0;
   var clickStrikes = {};
@@ -55,7 +60,9 @@
     opened: 0,
     lastReportAt: 0,
     waitingSince: 0,
-    retryWear: false
+    retryWear: false,
+    independent: false,
+    runToken: 0
   };
 
   var REDEEM_CODES = [
@@ -128,22 +135,27 @@
 
   function stopParallelChestLoop() {
     parallelChest.token += 1;
+    parallelChest.independent = false;
     if (parallelChest.timer) {
       clearTimeout(parallelChest.timer);
       parallelChest.timer = null;
     }
   }
 
-  function startParallelChestLoop(token) {
+  function startParallelChestLoop(token, independent) {
     stopParallelChestLoop();
     parallelChest.opened = 0;
     parallelChest.lastReportAt = 0;
     parallelChest.waitingSince = 0;
     parallelChest.retryWear = false;
+    parallelChest.independent = !!independent;
+    parallelChest.runToken = token;
     var loopToken = parallelChest.token;
     var alive = function () {
-      return running && token === runToken &&
-        loopToken === parallelChest.token;
+      if (loopToken !== parallelChest.token || !parallelChestEnabled()) {
+        return false;
+      }
+      return independent || (running && token === runToken);
     };
     var tick = async function () {
       parallelChest.timer = null;
@@ -232,7 +244,7 @@
       return 3000;
     }
     if (chestRequestRunning) return 120;
-    if (openTaskChest(null, null, true)) {
+    if (openTaskChest(null, null, true, true)) {
       parallelChest.opened += 1;
       if (fastMode) recordFastRound(Date.now());
       if (Date.now() - parallelChest.lastReportAt > 30000) {
@@ -482,11 +494,27 @@
   }
 
   function ensureRunning(token) {
+    if (!running && parallelChest.independent &&
+      token === parallelChest.runToken && parallelChestEnabled()) {
+      return;
+    }
     if (!running || token !== runToken) {
       var error = new Error("起号任务已停止");
       error.code = "STARTER_STOPPED";
       throw error;
     }
+  }
+
+  function ensureRedeemRunning(token, independent) {
+    if (independent) {
+      if (!redeemIndependentRunning || token !== redeemRunToken) {
+        var redeemError = new Error("兑换码领取已停止");
+        redeemError.code = "STARTER_STOPPED";
+        throw redeemError;
+      }
+      return;
+    }
+    ensureRunning(token);
   }
 
   function responseMessage(reply, fallback) {
@@ -792,7 +820,7 @@
     return game;
   }
 
-  async function redeemCodes(token) {
+  async function redeemCodes(token, independent) {
     var g = window.GameGlobalYDXZ;
     if (!g || !g.FuliModel || typeof g.FuliModel.Rpc !== "function") {
       setStatus("兑换码接口尚未加载，已跳过", "warn");
@@ -802,10 +830,17 @@
     var failed = 0;
     redeemStopped = false;
     for (var i = 0; i < REDEEM_CODES.length && !redeemStopped; i++) {
-      ensureRunning(token);
+      ensureRedeemRunning(token, independent);
       var row = REDEEM_CODES[i];
-      setStatus("领取兑换码 " + (i + 1) + "/" +
-        REDEEM_CODES.length + "：" + row.code);
+      var progressText = "领取兑换码 " + (i + 1) + "/" +
+        REDEEM_CODES.length + "：" + row.code;
+      if (independent) {
+        updateRedeemPopup(progressText);
+      } else {
+        setStatus(progressText);
+      }
+      addLog(progressText);
+      if (independent) appendRedeemPopupLog(progressText);
       try {
         var reply = await Promise.race([
           new Promise(function (resolve, reject) {
@@ -822,14 +857,138 @@
             }, 12000);
           })
         ]);
-        if (reply && Number(reply.result) === 0) success++;
-        else failed++;
+        if (reply && Number(reply.result) === 0) {
+          success++;
+          addLog("兑换码 " + row.code + " 领取成功", "success");
+          if (independent) {
+            appendRedeemPopupLog("兑换码 " + row.code + " 领取成功", "success");
+          }
+        } else {
+          failed++;
+          addLog("兑换码 " + row.code + " 领取失败/已领取：" +
+            responseMessage(reply, "未知原因"), "warn");
+          if (independent) {
+            appendRedeemPopupLog("兑换码 " + row.code +
+              " 领取失败/已领取：" + responseMessage(reply, "未知原因"), "warn");
+          }
+        }
       } catch (e) {
         failed++;
+        addLog("兑换码 " + row.code + " 请求异常：" +
+          errorText(e), "error");
+        if (independent) {
+          appendRedeemPopupLog("兑换码 " + row.code +
+            " 请求异常：" + errorText(e), "error");
+        }
       }
       await sleep(650);
     }
     return { success: success, failed: failed, skipped: false };
+  }
+
+  function ensureRedeemPopup() {
+    if (!redeemPopup) {
+      redeemPopup = document.createElement("div");
+      redeemPopup.id = "yd_redeem_popup";
+      redeemPopup.style.cssText =
+        "position:fixed;top:90px;left:50%;transform:translateX(-50%);" +
+        "z-index:2147483647;width:min(520px,calc(100vw - 24px));" +
+        "max-height:72vh;padding:12px;border:2px solid #63c6d8;" +
+        "border-radius:10px;background:#101812;color:#e8f4ec;" +
+        "box-shadow:0 14px 44px #000d;font:13px/1.45 sans-serif";
+      redeemPopup.innerHTML =
+        "<div style='display:flex;justify-content:space-between;" +
+        "align-items:center;margin-bottom:8px'>" +
+          "<b style='color:#bdefff;font-size:16px'>兑换码领取</b>" +
+          "<button id='ys_redeem_close' type='button' " +
+          "style='padding:4px 8px'>关闭</button>" +
+        "</div>" +
+        "<div id='ys_redeem_status' style='padding:7px;margin-bottom:8px;" +
+        "border:1px solid #315165;border-radius:6px;background:#13232b;" +
+        "color:#9fd8ff'>准备开始</div>" +
+        "<div id='ys_redeem_log' style='height:260px;overflow:auto;" +
+        "padding:8px;border:1px solid #354231;border-radius:7px;" +
+        "background:#0d140f;color:#a9c6d9;font:11px/1.45 monospace'>" +
+        "兑换日志将在这里显示</div>";
+      document.body.appendChild(redeemPopup);
+      redeemPopupStatus = redeemPopup.querySelector("#ys_redeem_status");
+      redeemPopupLog = redeemPopup.querySelector("#ys_redeem_log");
+      redeemPopup.querySelector("#ys_redeem_close").onclick = function () {
+        redeemPopup.style.display = "none";
+      };
+    }
+    redeemPopup.style.display = "block";
+  }
+
+  function updateRedeemPopup(text, level) {
+    if (!redeemPopup) ensureRedeemPopup();
+    if (redeemPopupStatus) {
+      redeemPopupStatus.textContent = String(text);
+      redeemPopupStatus.style.color = level === "success" ? "#a8df9b" :
+        (level === "error" ? "#ff9c8d" :
+          (level === "warn" ? "#ffd27a" : "#9fd8ff"));
+    }
+  }
+
+  function appendRedeemPopupLog(text, level) {
+    if (!redeemPopup) ensureRedeemPopup();
+    if (!redeemPopupLog) return;
+    var line = document.createElement("div");
+    line.textContent = "[" + new Date().toLocaleTimeString() + "] " + text;
+    line.style.color = level === "success" ? "#a8df9b" :
+      (level === "error" ? "#ff9c8d" :
+        (level === "warn" ? "#ffd27a" : "#a9c6d9"));
+    redeemPopupLog.appendChild(line);
+    redeemPopupLog.scrollTop = redeemPopupLog.scrollHeight;
+  }
+
+  function updateRedeemButton(text) {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_redeem_action");
+    if (button) button.textContent = text || "自动领取兑换码";
+  }
+
+  async function runRedeemIndependent() {
+    if (redeemIndependentRunning) {
+      ensureRedeemPopup();
+      updateRedeemPopup("兑换码正在领取中，请稍候", "warn");
+      return;
+    }
+    ensureRedeemPopup();
+    redeemRunToken += 1;
+    var token = redeemRunToken;
+    redeemIndependentRunning = true;
+    redeemStopped = false;
+    var current = window.GameGlobalYDXZ;
+    if (!current || !current.FuliModel ||
+      typeof current.FuliModel.Rpc !== "function") {
+      updateRedeemPopup("兑换码接口尚未加载", "error");
+      appendRedeemPopupLog("兑换码接口尚未加载，请进入游戏后重试", "error");
+      redeemIndependentRunning = false;
+      return;
+    }
+    updateRedeemButton("兑换码领取中...");
+    updateRedeemPopup("开始领取兑换码", "info");
+    appendRedeemPopupLog("开始领取兑换码，共 " + REDEEM_CODES.length + " 个", "info");
+    addLog("开始单独领取兑换码，共 " + REDEEM_CODES.length + " 个");
+    try {
+      var result = await redeemCodes(token, true);
+      if (!redeemIndependentRunning || token !== redeemRunToken) return;
+      var summary = "兑换码领取完成：成功 " + result.success +
+        "，失败/已领取 " + result.failed;
+      updateRedeemPopup(summary, result.success > 0 ? "success" : "warn");
+      appendRedeemPopupLog(summary, result.success > 0 ? "success" : "warn");
+      addLog(summary, result.success > 0 ? "success" : "warn");
+      updateRedeemButton("重新领取兑换码");
+    } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") return;
+      updateRedeemPopup("兑换码领取异常：" + errorText(error), "error");
+      appendRedeemPopupLog("兑换码领取异常：" + errorText(error), "error");
+      addLog("兑换码领取异常：" + errorText(error), "error");
+      updateRedeemButton("自动领取兑换码");
+    } finally {
+      if (token === redeemRunToken) redeemIndependentRunning = false;
+    }
   }
 
   function closeStartupPopups() {
@@ -2334,6 +2493,13 @@
     if (sellRequestRunning) return false;
     var list = model.getOpenList() || [];
     if (!list.length) return false;
+    var decomposeMode = false;
+    try {
+      var activeTask = currentMainTask();
+      var activeConfig = activeTask &&
+        g.Config.KnightsMainTaskConfig[activeTask.id];
+      decomposeMode = Number(activeConfig && activeConfig.type) === 22;
+    } catch (e) {}
     refreshComparePower(model);
     list = model.getOpenList() || [];
     if (!list.length) return false;
@@ -2374,14 +2540,19 @@
     ensureRunning(token);
     sellRequestRunning = true;
     try {
-      var started = model.sendSellEquip(candidates, 0, []);
+      var started = model.sendSellEquip(
+        candidates,
+        decomposeMode ? 1 : 0,
+        []
+      );
       if (started === false) {
         sellRequestRunning = false;
         return false;
       }
       if (includeKept && fast) {
         addLog(
-          "极速开箱：立即出售 " + candidates.length + " 件装备",
+          "极速开箱：立即" + (decomposeMode ? "分解" : "出售") +
+          " " + candidates.length + " 件装备",
           "success"
         );
         candidates.forEach(function (equip) {
@@ -2389,7 +2560,8 @@
         });
       } else if (includeKept) {
         addLog(
-          "清理宝箱装备：出售 " + candidates.length +
+          "清理宝箱装备：" + (decomposeMode ? "分解 " : "出售 ") +
+          candidates.length +
           " 件保留装备以继续开箱",
           "warn"
         );
@@ -2398,7 +2570,8 @@
         });
       } else {
         addLog(
-          "自动出售多余装备 " + candidates.length + " 件（保留各部位最优）",
+          "自动" + (decomposeMode ? "分解" : "出售") + "多余装备 " +
+          candidates.length + " 件（保留各部位最优）",
           "success"
         );
       }
@@ -3066,7 +3239,7 @@
     return previous;
   }
 
-  function openTaskChest(task, config, force) {
+  function openTaskChest(task, config, force, independent) {
     if (chestRequestRunning) return false;
     if (!force && !isOpenBoxTask(task, config)) return false;
     var g = window.GameGlobalYDXZ;
@@ -3130,7 +3303,11 @@
     }
     lastChestFailure = "";
     chestRequestRunning = true;
-    var requestRunToken = runToken;
+    var requestRunToken = independent ? parallelChest.runToken : runToken;
+    var requestStillActive = function () {
+      return independent ? parallelChestEnabled() :
+        (running && requestRunToken === runToken);
+    };
     var openLogNow = Date.now();
     var verboseChestLog = openLogNow - lastChestOpenLogAt > 2500;
     if (verboseChestLog) {
@@ -3142,7 +3319,7 @@
     }
     closeStartupPopups();
     setTimeout(function () {
-      if (!running || requestRunToken !== runToken) {
+      if (!requestStillActive()) {
         chestRequestRunning = false;
         return;
       }
@@ -3172,7 +3349,7 @@
             }
           }
           setTimeout(function () {
-            if (!running || requestRunToken !== runToken) return;
+            if (!requestStillActive()) return;
             closeStartupPopups();
             chestNeedsAutoSell = true;
             if (fastOpenEnabled()) {
@@ -3250,7 +3427,16 @@
     draws: 0,
     lastLogAt: 0
   };
+  var mythicRuneUpgradeState = {
+    active: false,
+    running: false,
+    done: false,
+    nextAt: 0
+  };
   var MYTHIC_FRAGMENT_ITEM_ID = 10900000;
+  var MYTHIC_UNIVERSAL_ITEM_ID = 11800000;
+  var HEALTH_RUNE_MAP_ID = 12;
+  var HEALTH_RUNE_ITEM_ID = 21408012;
   var MYTHIC_DRAW_COST = 10;
   var MYTHIC_TEN_DRAW_COUNT = 10;
 
@@ -3306,10 +3492,33 @@
         mythicTaskState.nextAt = Date.now() + 5000;
         return;
       }
+      try {
+        var mapConfig = g.Config.KnightsMythicsMapConfig || {};
+        var draws = reply && reply.draws;
+        if (Array.isArray(draws) && Array.isArray(model.mythicJackpotInfos)) {
+          for (var drawIndex = 0; drawIndex < draws.length; drawIndex++) {
+            var drawMapId = draws[drawIndex];
+            var drawConfig = mapConfig[drawMapId];
+            if (!drawConfig || !(Number(drawConfig.itemID) > 0)) continue;
+            for (var bonusIndex = 0;
+              bonusIndex < model.mythicJackpotInfos.length; bonusIndex++) {
+              var bonusItem = model.mythicJackpotInfos[bonusIndex];
+              if (bonusItem.mapId === drawMapId) {
+                bonusItem.fragments =
+                  (Number(bonusItem.fragments) || 0) + 1;
+                break;
+              }
+            }
+          }
+          if (typeof model.updateMytnicRecord === "function") {
+            model.updateMytnicRecord(draws);
+          }
+        }
+      } catch (e) {}
       addLog("符文抽取完成", "success");
       if (parallelMode) mythicParallel.draws += 1;
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-      mythicTaskState.nextAt = Date.now() + (parallelMode ? 600 : 2500);
+      mythicTaskState.nextAt = Date.now() + (parallelMode ? 120 : 2500);
     }).catch(function (error) {
       mythicTaskState.running = false;
       mythicTaskState.nextAt = Date.now() + (parallelMode ? 2500 : 6000);
@@ -3334,14 +3543,22 @@
       } catch (e) {}
       if (have >= MYTHIC_DRAW_COST) {
         startMythicTask(null, null, runToken, true);
-        delay = 450;
+        delay = 150;
       } else {
-        if (Date.now() - mythicParallel.lastLogAt > 20000) {
-          mythicParallel.lastLogAt = Date.now();
-          addLog("符文后台连抽暂停：剩余碎片 " + have +
-            "，不足一次抽取", "warn");
+        if (!mythicTaskState.running) {
+          if (!mythicRuneUpgradeState.active &&
+            !mythicRuneUpgradeState.done) {
+            mythicRuneUpgradeState.active = true;
+            addLog("符文抽取结束，开始激活并升级生命符文", "success");
+          }
+          if (mythicRuneUpgradeState.active &&
+            !mythicRuneUpgradeState.done &&
+            Date.now() >= mythicRuneUpgradeState.nextAt) {
+            mythicHealthRuneStep();
+            delay = 350;
+          }
         }
-        delay = 3000;
+        if (mythicRuneUpgradeState.done) delay = 3000;
       }
     }
     if (mythicParallel.enabled) {
@@ -3363,6 +3580,10 @@
     if (mythicParallel.enabled) return;
     mythicParallel.enabled = true;
     mythicTaskState.nextAt = 0;
+    mythicRuneUpgradeState.active = false;
+    mythicRuneUpgradeState.running = false;
+    mythicRuneUpgradeState.done = false;
+    mythicRuneUpgradeState.nextAt = 0;
     updateMythicParallelButton();
     addLog("符文后台连抽已开启：优先 10 连，独立于主线", "success");
     clearTimeout(mythicParallel.timer);
@@ -3378,6 +3599,227 @@
     updateMythicParallelButton();
     addLog("符文后台连抽已关闭，本次共完成 " +
       mythicParallel.draws + " 次抽取", "warn");
+  }
+
+  function mythicFragmentsAvailable() {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel) return 0;
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_FRAGMENT_ITEM_ID
+      )) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function autoStartMythicParallelIfPossible(reason) {
+    if (mythicParallel.enabled) return true;
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.MythicModel || typeof g.MythicModel.Rpc !== "function") {
+      return false;
+    }
+    var have = mythicFragmentsAvailable();
+    if (have < MYTHIC_DRAW_COST) return false;
+    mythicTaskState.nextAt = 0;
+    startMythicParallelLoop();
+    addLog("符文启动探测成功：现有碎片 " + have +
+      "，已自动开启后台连抽" + (reason ? "（" + reason + "）" : ""),
+      "success");
+    return true;
+  }
+
+  function healthRuneEntry(model) {
+    var list = model && model.mythicJackpotInfos;
+    if (!Array.isArray(list)) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (Number(list[i].mapId) === HEALTH_RUNE_MAP_ID) return list[i];
+    }
+    return null;
+  }
+
+  function mythicUniversalFragments() {
+    var g = window.GameGlobalYDXZ;
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_UNIVERSAL_ITEM_ID
+      )) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function finishHealthRuneUpgrade(message, level) {
+    mythicRuneUpgradeState.running = false;
+    mythicRuneUpgradeState.active = false;
+    mythicRuneUpgradeState.done = true;
+    if (message) {
+      addLog(message, level || "warn");
+    }
+    addLog("符文抽取与生命符文升级流程结束", "success");
+    stopMythicParallelLoop();
+  }
+
+  function mythicHealthRuneStep() {
+    if (mythicRuneUpgradeState.running ||
+      mythicRuneUpgradeState.done) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      mythicRuneUpgradeState.nextAt = Date.now() + 3000;
+      return false;
+    }
+    var entry = healthRuneEntry(model);
+    if (!entry) {
+      finishHealthRuneUpgrade("未找到生命符文数据，停止升级", "error");
+      return false;
+    }
+    var itemId = Number(
+      g.Config.KnightsMythicsMapConfig[HEALTH_RUNE_MAP_ID] &&
+      g.Config.KnightsMythicsMapConfig[HEALTH_RUNE_MAP_ID].itemID
+    ) || HEALTH_RUNE_ITEM_ID;
+    var level = Number(entry.level) || 0;
+    var specific = Number(entry.fragments) || 0;
+    var universal = mythicUniversalFragments();
+    var nextAttr = null;
+    try { nextAttr = model.getAttrs(entry, true); } catch (e) {}
+    var cost = 0;
+    try { cost = Number(model.getLvUpCost(entry)) || 0; } catch (e) {}
+    if (!nextAttr || cost <= 0) {
+      finishHealthRuneUpgrade(
+        "生命符文已达到最高等级，停止升级",
+        "success"
+      );
+      return false;
+    }
+    var canActivate = level > 0 || specific >= cost;
+    if (level === 0 && !canActivate) {
+      finishHealthRuneUpgrade(
+        "生命符文专属碎片不足，无法激活（现有 " + specific +
+        "/" + cost + "），万能碎片不用于首次激活",
+        "warn"
+      );
+      return false;
+    }
+    if (level > 0 && specific + universal < cost) {
+      finishHealthRuneUpgrade(
+        "生命符文升级结束：Lv." + level + "，升级需要 " + cost +
+        "，专属碎片 " + specific + "，万能碎片 " + universal,
+        "warn"
+      );
+      return false;
+    }
+    mythicRuneUpgradeState.running = true;
+    mythicRuneUpgradeState.nextAt = Date.now() + 350;
+    if (level === 0) {
+      addLog("激活生命符文：Lv.0 → Lv.1", "success");
+    } else {
+      addLog("升级生命符文：Lv." + level + " → Lv." + (level + 1) +
+        "，专属碎片 " + specific + "，万能碎片 " + universal, "info");
+    }
+    gameRpc(model, 10802, { id: itemId }, 15000).then(function (reply) {
+      mythicRuneUpgradeState.running = false;
+      if (!rpcSucceeded(reply)) {
+        finishHealthRuneUpgrade(
+          "生命符文升级失败：" +
+          responseMessage(reply, "未知原因"),
+          "error"
+        );
+        return;
+      }
+      if (Number.isFinite(Number(reply && reply.level))) {
+        entry.level = Number(reply.level);
+      } else {
+        entry.level = level + 1;
+      }
+      if (Number.isFinite(Number(reply && reply.fragments))) {
+        entry.fragments = Number(reply.fragments);
+      } else {
+        entry.fragments = Math.max(0, specific - Math.min(specific, cost));
+      }
+      mythicRuneUpgradeState.nextAt = Date.now() + 350;
+      if (entry.level > 0 && Number(model.mythicInfo && model.mythicInfo.equipId) !== itemId) {
+        gameRpc(model, 10803, { id: itemId }, 15000).then(function (switchReply) {
+          if (rpcSucceeded(switchReply)) {
+            if (model.mythicInfo) model.mythicInfo.equipId = itemId;
+            model.drawMythicInfo = entry;
+            addLog("生命符文已装备", "success");
+          } else {
+            addLog("生命符文装备失败：" +
+              responseMessage(switchReply, "未知原因"), "warn");
+          }
+          mythicRuneUpgradeState.nextAt = Date.now() + 350;
+        }).catch(function (error) {
+          addLog("生命符文装备请求异常：" + errorText(error), "error");
+          mythicRuneUpgradeState.nextAt = Date.now() + 1000;
+        });
+      }
+    }).catch(function (error) {
+      finishHealthRuneUpgrade(
+        "生命符文升级请求异常：" + errorText(error),
+        "error"
+      );
+    });
+    return true;
+  }
+
+  function featureButtonText(button, label, enabled) {
+    if (!button) return;
+    button.textContent = label + "：" + (enabled ? "开启" : "关闭");
+    button.style.background = enabled ? "#245d67" : "#303a32";
+    button.style.borderColor = enabled ? "#63c6d8" : "#718277";
+  }
+
+  function updateFeatureButtons() {
+    if (!panel) return;
+    var fast = starterOption("ys_fast_open");
+    var parallel = starterOption("ys_parallel_open");
+    featureButtonText(
+      panel.querySelector("#ys_redeem_action"),
+      "自动领取兑换码",
+      starterOption("ys_codes")
+    );
+    featureButtonText(
+      panel.querySelector("#ys_fast_toggle"),
+      "极速开箱",
+      fast
+    );
+    featureButtonText(
+      panel.querySelector("#ys_parallel_toggle"),
+      "自动开箱",
+      parallel
+    );
+    updateMythicParallelButton();
+  }
+
+  function toggleFastOpenButton() {
+    if (!panel) return;
+    var input = panel.querySelector("#ys_fast_open");
+    if (!input) return;
+    input.checked = !input.checked;
+    updateFeatureButtons();
+    addLog("极速开箱已" + (input.checked ? "开启" : "关闭"),
+      input.checked ? "success" : "warn");
+  }
+
+  function toggleParallelOpenButton() {
+    if (!panel) return;
+    var input = panel.querySelector("#ys_parallel_open");
+    if (!input) return;
+    if (input.checked && !parallelChest.timer && !running) {
+      startParallelChestLoop(runToken, true);
+      addLog("自动开箱并行任务已单独开启", "success");
+      return;
+    }
+    input.checked = !input.checked;
+    updateFeatureButtons();
+    if (input.checked) {
+      startParallelChestLoop(runToken, true);
+      addLog("自动开箱并行任务已单独开启", "success");
+    } else {
+      stopParallelChestLoop();
+      addLog("自动开箱并行任务已关闭", "warn");
+    }
   }
 
   function isHuntTask(task, config) {
@@ -5239,6 +5681,9 @@
         continue;
       }
       if (isMythicTask(task, config)) {
+        if (!mythicParallel.enabled) {
+          autoStartMythicParallelIfPossible("符文任务");
+        }
         if (!mythicParallel.enabled && now >= nextMythicAt) {
           startMythicTask(task, config, token);
           nextMythicAt = now + 3000;
@@ -5376,6 +5821,7 @@
         : (redeemResult.success > 0 ? "success" : "warn")
     );
     await upgradeChestForStarter(token, "兑换码领取后");
+    autoStartMythicParallelIfPossible("启动探测");
     startParallelChestLoop(token);
     setStatus("账号已进入游戏，正在自动推进主线任务...");
     var taskResult = await runMainTaskAutomation(token);
@@ -5445,23 +5891,41 @@
         "<span>邀请码</span><input id='ys_invite' autocomplete='off' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
       "</div>" +
-      "<div style='display:flex;flex-wrap:wrap;gap:14px;margin:9px 0;" +
-      "padding:9px;border:1px solid #40584a;border-radius:8px;" +
-      "background:#18261c;color:#cfd8ca;font-size:11px'>" +
-        "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码</label>" +
-        "<label><input id='ys_buy_gold' type='checkbox'> 金币不足自动购买（每轮10万钻石）</label>" +
-        "<label><input id='ys_buy_speed' type='checkbox'> 加速券不足自动购买（每轮15万钻石）</label>" +
-        "<label><input id='ys_fast_open' type='checkbox' checked> 极速开箱（开完立即卖，不保留高战力）</label>" +
-        "<label><input id='ys_parallel_open' type='checkbox' checked> 自动开箱（并行循环；取消勾选 = 完全不开箱）</label>" +
-        "<button id='ys_mythic_toggle' type='button' style='padding:6px 10px;" +
-        "border:1px solid #718277;border-radius:6px;background:#303a32;" +
-        "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
+      "<input id='ys_codes' type='checkbox' checked style='display:none'>" +
+      "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
+      "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
+      "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c'>" +
+        "<div style='margin-bottom:8px;color:#ffe6a8;font-weight:bold'>" +
+        "起号配置</div>" +
+        "<div style='display:flex;flex-wrap:wrap;gap:14px;color:#cfd8ca;" +
+        "font-size:11px'>" +
+          "<label><input id='ys_buy_gold' type='checkbox' checked> 金币不足自动购买（每轮10万钻石）</label>" +
+          "<label><input id='ys_buy_speed' type='checkbox' checked> 加速券不足自动购买（每轮15万钻石）</label>" +
+        "</div>" +
       "</div>" +
-      "<div style='font-size:11px;color:#8f9b8d;margin:-2px 0 9px'>" +
-        "关闭“极速开箱”后：每个部位保留战力最高的装备并自动穿戴，其余立刻卖掉。" +
-        "“自动开箱”默认开启：开箱在独立循环里跑，不受主线任务阻塞，主线做完后仍继续开；" +
-        "取消勾选则完全不自动开箱（含主线里的开箱任务）。" +
-        "符文连抽按钮可单独开启后台循环：优先 10 连，和主线、开箱同时运行。" +
+      "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c'>" +
+        "<div style='margin-bottom:8px;color:#ffe6a8;font-weight:bold'>" +
+        "并行功能</div>" +
+        "<div style='display:flex;flex-wrap:wrap;gap:9px'>" +
+          "<button id='ys_redeem_action' type='button' style='padding:7px 11px;" +
+          "border:1px solid #718277;border-radius:6px;background:#303a32;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>自动领取兑换码</button>" +
+          "<button id='ys_fast_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>极速开箱：开启</button>" +
+          "<button id='ys_parallel_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>自动开箱：开启</button>" +
+          "<button id='ys_mythic_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #718277;border-radius:6px;background:#303a32;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
+        "</div>" +
+        "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
+        "这里的按钮可单独启动或关闭并行任务。符文连抽严格独立于主线；" +
+        "兑换码点击后会打开独立领取窗口并输出明细日志。" +
+        "</div>" +
       "</div>" +
       "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
       "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
@@ -5488,9 +5952,15 @@
     logLines = [];
     logEl.innerHTML = "";
     addLog("加载成功｜" + starterVersionText(), "success");
-    updateMythicParallelButton();
+    updateFeatureButtons();
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
+    panel.querySelector("#ys_redeem_action").onclick =
+      runRedeemIndependent;
+    panel.querySelector("#ys_fast_toggle").onclick =
+      toggleFastOpenButton;
+    panel.querySelector("#ys_parallel_toggle").onclick =
+      toggleParallelOpenButton;
     var mythicToggle = panel.querySelector("#ys_mythic_toggle");
     mythicToggle.onclick = function () {
       if (mythicParallel.enabled) stopMythicParallelLoop();
@@ -5505,8 +5975,6 @@
         stopReason = "用户点击停止";
         runToken++;
         running = false;
-        stopParallelChestLoop();
-        redeemStopped = true;
         setStatus("正在停止，请稍候...", "warn");
         startButton.textContent = "正在停止...";
         startButton.style.background = "#4a3a2a";
@@ -5547,7 +6015,6 @@
       } finally {
         if (token === runToken) runToken++;
         running = false;
-        stopParallelChestLoop();
         runSettling = false;
         secretPassword = "";
         passwordInput.value = "";
@@ -5561,6 +6028,9 @@
       runToken++;
       running = false;
       stopParallelChestLoop();
+      stopMythicParallelLoop();
+      redeemRunToken += 1;
+      redeemIndependentRunning = false;
       redeemStopped = true;
       secretPassword = "";
       passwordInput.value = "";
