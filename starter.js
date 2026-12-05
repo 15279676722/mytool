@@ -908,15 +908,12 @@
   function openTaskChest(task, config) {
     if (!isOpenBoxTask(task, config) || chestRequestRunning) return false;
     var g = window.GameGlobalYDXZ;
-    var rfObj = resolveGameBinding("rf");
-    var bag = (rfObj && rfObj.OpenBoxBagModel) ||
-      (g && g.OpenBoxBagModel);
-    if (!bag || typeof bag.sendUseItem !== "function" ||
-      !g || !g.OpenBoxModel) {
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") {
       if (lastChestFailure !== "missing") {
         lastChestFailure = "missing";
         addLog(
-          "未找到网页版开箱接口 OpenBoxBagModel，已停止重复无效点击",
+          "未找到网页版开箱接口 OpenBoxModel.Rpc，已停止重复无效点击",
           "error"
         );
       }
@@ -948,7 +945,7 @@
         addLog("开启宝箱请求超时，将重新尝试", "warn");
       }, 8000);
       try {
-        bag.sendUseItem(OPEN_BOX_ITEM_ID, 1, function (reply) {
+        model.Rpc(10000, { count: 1 }, function (reply) {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
