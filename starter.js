@@ -3227,6 +3227,88 @@
     return /魔塔|试炼塔/.test(description);
   }
 
+  function isMythicTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 25) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /抽取.*符文|符文.*抽取/.test(description);
+  }
+
+  var mythicTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    drain: false
+  };
+  var MYTHIC_FRAGMENT_ITEM_ID = 10900000;
+  var MYTHIC_DRAW_COST = 10;
+  var MYTHIC_TEN_DRAW_COUNT = 10;
+
+  function startMythicTask(task, config, token) {
+    var now = Date.now();
+    if (mythicTaskState.running || now < mythicTaskState.nextAt) return false;
+    mythicTaskState.drain = true;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= mythicTaskState.nextLogAt) {
+        mythicTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到符文抽取接口，等待游戏界面加载完成", "warn");
+      }
+      mythicTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var have = 0;
+    try {
+      have = Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_FRAGMENT_ITEM_ID
+      )) || 0;
+    } catch (e) {}
+    if (have < MYTHIC_DRAW_COST) {
+      mythicTaskState.drain = false;
+      if (now >= mythicTaskState.nextLogAt) {
+        mythicTaskState.nextLogAt = now + 20000;
+        addLog("符文抽取暂停：符文碎片需要 " + MYTHIC_DRAW_COST +
+          "，现有 " + have + "，先继续开箱攒碎片", "warn");
+      }
+      mythicTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var drawCount = have >= MYTHIC_DRAW_COST * MYTHIC_TEN_DRAW_COUNT ?
+      MYTHIC_TEN_DRAW_COUNT : 1;
+    var totalCost = MYTHIC_DRAW_COST * drawCount;
+    mythicTaskState.running = true;
+    mythicTaskState.attempts += 1;
+    addLog("抽取符文：" + (drawCount === MYTHIC_TEN_DRAW_COUNT ?
+      "优先 10 连" : "单抽") + "，消耗 " + totalCost +
+      " 个符文碎片（现有 " + have + "）");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10801, {
+      ad: false,
+      count: drawCount
+    }, 15000).then(function (reply) {
+      mythicTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("符文抽取失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        mythicTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("符文抽取完成", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      mythicTaskState.nextAt = Date.now() + 2500;
+    }).catch(function (error) {
+      mythicTaskState.running = false;
+      mythicTaskState.nextAt = Date.now() + 6000;
+      addLog("符文抽取请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
   var towerTaskState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -4036,7 +4118,7 @@
       isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
       isHorseUpgradeTask(task, config) || isTowerTask(task, config) ||
-      isLairBossTask(task, config) ||
+      isMythicTask(task, config) || isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
 
@@ -4769,6 +4851,7 @@
     var nextArenaAt = 0;
     var nextWildBossAt = 0;
     var nextTowerAt = 0;
+    var nextMythicAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -4845,6 +4928,16 @@
       try {
         config = g.Config.KnightsMainTaskConfig[task.id] || null;
       } catch (e) {}
+      if (mythicTaskState.drain) {
+        if (now >= nextMythicAt) {
+          startMythicTask(task, config, token);
+          nextMythicAt = now + 3000;
+        }
+        if (mythicTaskState.drain) {
+          await sleep(400);
+          continue;
+        }
+      }
       if (now >= nextChestGrowthAt && !boxGrowthRunning) {
         await upgradeChestForStarter(token, "定时检查");
         nextChestGrowthAt = Date.now() + 8000;
@@ -4967,6 +5060,14 @@
         if (now >= nextTowerAt) {
           startTowerTask(task, config, token);
           nextTowerAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isMythicTask(task, config)) {
+        if (now >= nextMythicAt) {
+          startMythicTask(task, config, token);
+          nextMythicAt = now + 3000;
         }
         await sleep(400);
         continue;
