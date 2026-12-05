@@ -4384,8 +4384,15 @@
     gameRpc(model, 10903, { upgrade: false }, 15000).then(function (reply) {
       artifactForgeState.running = false;
       if (!rpcSucceeded(reply) || !reply || !reply.artifact) {
-        addLog("神器打造失败：" +
-          responseMessage(reply, "服务器未返回神器"), "warn");
+        var forgeFailure = responseMessage(reply, "服务器未返回神器");
+        addLog("神器打造失败：" + forgeFailure, "warn");
+        if (/材料不足|材料.*不够|not enough|item.*short/i.test(
+          forgeFailure
+        )) {
+          artifactForgeState.nextAt = Date.now() + 500;
+          artifactMineFallback(g, model, task);
+          return;
+        }
         artifactForgeState.nextAt = Date.now() + 5000;
         return;
       }
@@ -4394,8 +4401,14 @@
       artifactForgeState.nextAt = Date.now() + 1200;
     }).catch(function (error) {
       artifactForgeState.running = false;
-      artifactForgeState.nextAt = Date.now() + 6000;
-      addLog("神器打造请求异常：" + errorText(error), "error");
+      var forgeError = errorText(error);
+      addLog("神器打造请求异常：" + forgeError, "error");
+      if (/材料不足|材料.*不够|not enough|item.*short/i.test(forgeError)) {
+        artifactForgeState.nextAt = Date.now() + 500;
+        artifactMineFallback(g, model, task);
+      } else {
+        artifactForgeState.nextAt = Date.now() + 6000;
+      }
     });
     return true;
   }
