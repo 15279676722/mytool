@@ -692,6 +692,99 @@
     });
   }
 
+  var BATTLE_LAYER_NAMES = [
+    "CkServerFightingLayer",
+    "CkServerPvPFightingEndWin",
+    "CkServerFightingEndWin"
+  ];
+  var SKIP_BATTLE_AFTER_MS = 15000;
+  var battleLayerState = { fightingSince: 0, lastActionAt: 0 };
+
+  function gameViewManager() {
+    var g = window.GameGlobalYDXZ;
+    return (g && g.ViewManager) || null;
+  }
+
+  function gameViewShown(name) {
+    var vm = gameViewManager();
+    if (!vm) return false;
+    try {
+      if (typeof vm._IsShow === "function") return !!vm._IsShow(name);
+    } catch (e) {}
+    return false;
+  }
+
+  function gameView(name) {
+    var vm = gameViewManager();
+    if (!vm) return null;
+    var views = null;
+    try { views = vm._views; } catch (e) {}
+    if (!views) return null;
+    try { return views[name] || null; } catch (e) { return null; }
+  }
+
+  function battleLayerActive() {
+    for (var i = 0; i < BATTLE_LAYER_NAMES.length; i++) {
+      if (gameViewShown(BATTLE_LAYER_NAMES[i])) return true;
+    }
+    return false;
+  }
+
+  function dispatchGameMessage(type) {
+    var g = window.GameGlobalYDXZ;
+    var center = g && g.MessageCenter;
+    if (center && typeof center.dispatch === "function") {
+      try { center.dispatch(type); return true; } catch (e) {}
+    }
+    return false;
+  }
+
+  // 战斗结束后游戏会停在战斗层/结算层等待玩家点击，这里自动关掉继续推进主线。
+  function handleBattleLayers() {
+    var now = Date.now();
+    var endNames = ["CkServerPvPFightingEndWin", "CkServerFightingEndWin"];
+    for (var i = 0; i < endNames.length; i++) {
+      var name = endNames[i];
+      if (!gameViewShown(name)) continue;
+      var view = gameView(name);
+      var closeBtn = view && (view.closeBtn || view.nextBtn);
+      if (closeBtn && dispatchGameTap(closeBtn)) {
+        addLog("自动关闭战斗结算界面：" + name, "success");
+        battleLayerState.fightingSince = 0;
+        return true;
+      }
+      try {
+        var vm = gameViewManager();
+        if (vm && typeof vm.closeEasy === "function") vm.closeEasy(name);
+      } catch (e) {}
+      dispatchGameMessage(33);
+      addLog("战斗结算界面未找到关闭按钮，已强制关闭：" + name, "warn");
+      battleLayerState.fightingSince = 0;
+      return true;
+    }
+    if (!gameViewShown("CkServerFightingLayer")) {
+      battleLayerState.fightingSince = 0;
+      return false;
+    }
+    if (!battleLayerState.fightingSince) battleLayerState.fightingSince = now;
+    if (now - battleLayerState.fightingSince < SKIP_BATTLE_AFTER_MS) return true;
+    if (now - battleLayerState.lastActionAt < 3000) return true;
+    battleLayerState.lastActionAt = now;
+    var fightView = gameView("CkServerFightingLayer");
+    var skipBtn = fightView && fightView.closeBtn;
+    if (skipBtn && skipBtn.visible !== false && dispatchGameTap(skipBtn)) {
+      addLog("战斗时间过长，自动跳过战斗动画", "warn");
+      return true;
+    }
+    try {
+      if (fightView && typeof fightView.skipBattleToResult === "function") {
+        fightView.skipBattleToResult();
+        addLog("战斗时间过长，已直接跳到结算界面", "warn");
+      }
+    } catch (e) {}
+    return true;
+  }
+
   function mainTaskText() {
     var g = window.GameGlobalYDXZ;
     try {
@@ -950,6 +1043,7 @@
 
   function startArenaTask(task, config) {
     if (arenaRequestRunning) return true;
+    if (battleLayerActive()) return true;
     var g = window.GameGlobalYDXZ;
     var model = g && g.OpenBoxSportsModel;
     var fightModel = g && g.CkFightingModel;
@@ -1017,6 +1111,8 @@
       }
     }, 30000);
     try {
+      // sendFight(type, enemyId, index, extra, gm, success, failure)
+      // 第 6 个参数是成功回调（战斗层打开时触发），第 7 个才是失败回调。
       fightModel.sendFight(
         103,
         playerId,
@@ -1026,9 +1122,22 @@
         function (reply) {
           clearTimeout(timeout);
           arenaRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "角斗挑战失败：" +
+              responseMessage(reply, "未知原因"),
+              "error"
+            );
+          } else {
+            addLog("角斗战斗已开始，等待结算", "success");
+          }
+        },
+        function (error) {
+          clearTimeout(timeout);
+          arenaRequestRunning = false;
           addLog(
-            "角斗挑战失败：" +
-            responseMessage(reply, "未知原因"),
+            "角斗挑战请求异常：" + responseMessage(error, errorText(error)),
             "error"
           );
         }
@@ -1044,6 +1153,7 @@
 
   function startStageTask(task, config) {
     if (stageRequestRunning) return false;
+    if (battleLayerActive()) return false;
     var g = window.GameGlobalYDXZ;
     var fightModel = g && g.CkFightingModel;
     if (!fightModel || typeof fightModel.sendFight !== "function") {
@@ -1077,6 +1187,7 @@
       addLog("试炼战斗请求超时，将重新尝试", "warn");
     }, 20000);
     try {
+      // sendFight(type, enemyId, index, extra, gm, success, failure)
       fightModel.sendFight(
         101,
         String(enemyId),
@@ -1096,6 +1207,14 @@
           } else {
             addLog("试炼战斗已开始，等待任务进度更新", "success");
           }
+        },
+        function (error) {
+          clearTimeout(timeout);
+          stageRequestRunning = false;
+          addLog(
+            "试炼战斗请求异常：" + responseMessage(error, errorText(error)),
+            "error"
+          );
         }
       );
       return true;
@@ -1873,6 +1992,10 @@
       if (now >= nextPopupCloseAt) {
         closeStartupPopups();
         nextPopupCloseAt = now + 2500;
+      }
+      if (handleBattleLayers()) {
+        await sleep(350);
+        continue;
       }
       var guideDriven = driveCurrentGuide(token);
       var task = currentMainTask();
