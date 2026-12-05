@@ -3207,6 +3207,92 @@
     return /宝石/.test(description);
   }
 
+  function isLairBossTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 111) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /洞穴探宝/.test(description);
+  }
+
+  var lairBossTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    attempts: 0,
+    lastTaskId: 0,
+    running: false
+  };
+
+  function startLairBossTask(task, config, token) {
+    var now = Date.now();
+    if (lairBossTaskState.running || now < lairBossTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var bossModel = g && g.LairBossModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!bossModel || !fightModel || typeof fightModel.Rpc !== "function") {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到洞穴探宝接口，等待游戏界面加载完成", "warn");
+      }
+      lairBossTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var info = bossModel.bossData || {};
+    var bossId = Number(info.id) || 0;
+    var counts = Number(info.counts) || 0;
+    if (bossId <= 0) {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 20000;
+        addLog("洞穴探宝暂未开启：没有可挑战的洞穴首领", "warn");
+      }
+      lairBossTaskState.nextAt = now + 5000;
+      return false;
+    }
+    if (counts <= 0) {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 30000;
+        addLog("洞穴探宝次数已用完，等待次数刷新", "warn");
+      }
+      lairBossTaskState.nextAt = now + 8000;
+      return false;
+    }
+    lairBossTaskState.running = true;
+    lairBossTaskState.attempts += 1;
+    if (lairBossTaskState.lastTaskId !== Number(task && task.id)) {
+      lairBossTaskState.lastTaskId = Number(task && task.id) || 0;
+      lairBossTaskState.attempts = 1;
+    }
+    addLog("挑战洞穴探宝：第 " + lairBossTaskState.attempts + " 次，首领 " + bossId);
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(fightModel, 10600, {
+      type: 113,
+      enemyid: String(bossId),
+      index: 0,
+      gm: false,
+      rewardType: 0
+    }, 15000).then(function (reply) {
+      lairBossTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("洞穴探宝挑战失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        lairBossTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("洞穴探宝挑战完成" +
+        (reply && reply.win === 1 ? "，战斗胜利" : "，等待任务进度刷新"),
+        reply && reply.win === 1 ? "success" : "info");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      lairBossTaskState.nextAt = Date.now() + 2500;
+    }).catch(function (error) {
+      lairBossTaskState.running = false;
+      lairBossTaskState.nextAt = Date.now() + 6000;
+      addLog("洞穴探宝请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
 // ===== 魔兽（战宠）主线：孵化 / 合成 / 出战 =====
   function warcraftModel() {
     var holders = [];
@@ -3259,7 +3345,6 @@
     if (type === 101) return "hatch";
     if (type === 102) return "compose";
     if (type === 103) return "deploy";
-    if (type === 111) return "deploy";
     var desc = "";
     try { desc = translatedText(config && config.desc, ""); } catch (e) {}
     if (/孵化|召唤/.test(desc)) return "hatch";
@@ -3271,7 +3356,7 @@
   function isWarcraftTask(task, config) {
     if (!task) return false;
     var type = config ? Number(config.type) || 0 : 0;
-    if (type === 101 || type === 102 || type === 103 || type === 111) return true;
+    if (type === 101 || type === 102 || type === 103) return true;
     var desc = "";
     try { desc = translatedText(config && config.desc, ""); } catch (e) {}
     return /魔兽|战宠/.test(desc);
@@ -3842,7 +3927,8 @@
       isArenaTask(task, config) || isWildBossTask(task, config) ||
       isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
-      isHorseUpgradeTask(task, config) || isWarcraftTask(task, config);
+      isHorseUpgradeTask(task, config) || isLairBossTask(task, config) ||
+      isWarcraftTask(task, config);
   }
 
   var jewelTaskState = {
@@ -4573,6 +4659,7 @@
     var nextStageAt = 0;
     var nextArenaAt = 0;
     var nextWildBossAt = 0;
+    var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
     var openListBlockedSince = 0;
@@ -4762,6 +4849,14 @@
         if (now >= nextWildBossAt) {
           startWildBossTask(task, config);
           nextWildBossAt = now + 6000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isLairBossTask(task, config)) {
+        if (now >= nextLairBossAt) {
+          startLairBossTask(task, config, token);
+          nextLairBossAt = now + 3000;
         }
         await sleep(400);
         continue;
