@@ -894,6 +894,134 @@
     });
   }
 
+  function isEquipTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1003) return true;
+    if (config && Number(config.type) === 17) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /(穿戴|穿着|佩戴).*装备|装备.*(穿戴|穿着|佩戴)/.test(description);
+  }
+
+  function equippedCountAtQuality(model, minimumQuality) {
+    var count = 0;
+    for (var part = 1; part <= 12; part++) {
+      var equip = null;
+      try { equip = model.getEquipByPart(part); } catch (e) {}
+      if (!equip) continue;
+      var config = null;
+      try {
+        config = window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      } catch (e) {}
+      if (config && Number(config.quality) >= minimumQuality) count++;
+    }
+    return count;
+  }
+
+  async function equipTaskItems(task, config, token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    var targetCount = Math.max(1, Number(config && config.targetValue1) || 5);
+    var minimumQuality = Math.max(1, Number(config && config.targetValue2) || 1);
+    var currentCount = equippedCountAtQuality(model, minimumQuality);
+    if (currentCount >= targetCount) {
+      try { model.refreshTask(); } catch (e) {}
+      return true;
+    }
+    var candidates = (model.getOpenList() || []).filter(function (equip) {
+      var itemConfig = null;
+      try {
+        itemConfig =
+          window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      } catch (e) {}
+      return !!(
+        equip &&
+        Number(equip.uid) > 0 &&
+        itemConfig &&
+        Number(itemConfig.quality) >= minimumQuality &&
+        Number(itemConfig.subtype) >= 1 &&
+        Number(itemConfig.subtype) <= 12
+      );
+    });
+    if (!candidates.length) {
+      if (lastChestFailure !== "equip-empty") {
+        lastChestFailure = "equip-empty";
+        addLog(
+          "没有可穿戴装备，当前 " + currentCount + "/" + targetCount +
+          "，继续开箱获取装备",
+          "warn"
+        );
+      }
+      if (!chestRequestRunning) {
+        addLog("可穿装备不足，自动开启1个宝箱补充装备", "warn");
+        openTaskChest(task, { type: 1 });
+      }
+      return false;
+    }
+    var equipped = 0;
+    var usedParts = {};
+    for (var i = 0; i < candidates.length &&
+      equippedCountAtQuality(model, minimumQuality) < targetCount; i++) {
+      ensureRunning(token);
+      var equip = candidates[i];
+      var itemConfig =
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      var part = Number(itemConfig.subtype);
+      var existing = null;
+      try { existing = model.getEquipByPart(part); } catch (e) {}
+      var existingConfig = existing &&
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[existing.id];
+      if (usedParts[part] ||
+        (existingConfig &&
+          Number(existingConfig.quality) >= minimumQuality)) continue;
+      usedParts[part] = true;
+      var previousProto = null;
+      try {
+        previousProto = existing && existing.getProtoData
+          ? existing.getProtoData()
+          : existing;
+      } catch (e) {}
+      addLog(
+        "自动穿戴装备：部位 " + part + "，品质 " +
+        Number(itemConfig.quality) + "，UID " + equip.uid
+      );
+      try {
+        model.Rpc(10001, { uid: Number(equip.uid) });
+        model.updateEquipByPart(part, equip);
+        var openList = model.getOpenList();
+        for (var index = 0; index < openList.length; index++) {
+          if (Number(openList[index].uid) === Number(equip.uid)) {
+            if (previousProto) openList[index] = previousProto;
+            else openList.splice(index, 1);
+            break;
+          }
+        }
+        try { model.refreshTask(); } catch (e) {}
+        equipped++;
+        await sleep(500);
+      } catch (error) {
+        addLog("穿戴装备失败：" + errorText(error), "error");
+      }
+    }
+    if (equipped > 0) {
+      lastChestFailure = "";
+      addLog(
+        "本次自动穿戴 " + equipped + " 件，当前进度 " +
+        equippedCountAtQuality(model, minimumQuality) + "/" + targetCount,
+        "success"
+      );
+      if (equippedCountAtQuality(model, minimumQuality) < targetCount) {
+        addLog("装备数量仍不足，自动开启1个宝箱继续获取", "warn");
+        openTaskChest(task, { type: 1 });
+      }
+    }
+    return equipped > 0;
+  }
+
   function isOpenBoxTask(task, config) {
     if (!task) return false;
     if (Number(task.id) === 1001) return true;
@@ -978,6 +1106,7 @@
     var nextGuideStartAt = 0;
     var nextFallbackClickAt = 0;
     var nextChestAt = 0;
+    var nextEquipAt = 0;
     addLog("开始自动推进主线任务", "success");
     while (running) {
       ensureRunning(token);
@@ -1039,6 +1168,16 @@
         nextChestAt = now + 1800;
         await sleep(500);
         continue;
+      }
+      if (isEquipTask(task, config) && now >= nextEquipAt) {
+        var equippedSomething = await equipTaskItems(
+          task, config, token
+        );
+        nextEquipAt = now + (equippedSomething ? 900 : 2500);
+        if (equippedSomething) {
+          await sleep(350);
+          continue;
+        }
       }
       if (!guideDriven && now >= nextGuideStartAt) {
         if (config && Number(config.guideIndex) > 0) {
