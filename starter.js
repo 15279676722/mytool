@@ -3950,6 +3950,77 @@
     return /神器转盘|秘晶辉石/.test(description);
   }
 
+  function isArtifactMineTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 56) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /升级.*矿山|矿山.*升级/.test(description);
+  }
+
+  var artifactMineState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0
+  };
+
+  function startArtifactMineTask(task, config, token) {
+    var now = Date.now();
+    if (artifactMineState.running || now < artifactMineState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 15000;
+        addLog("暂未找到神器矿山接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactMineState.nextAt = now + 4000;
+      return false;
+    }
+    if (!model._info || !model.mineHoleList) {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 15000;
+        addLog("神器矿山数据尚未同步，等待重新读取", "warn");
+      }
+      artifactMineState.nextAt = now + 4000;
+      return false;
+    }
+    var canUpgrade = false;
+    try { canUpgrade = !!model.isCanUpgradeMineHoles(); } catch (e) {}
+    if (!canUpgrade) {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 30000;
+        addLog("神器矿山暂停：当前没有可升级矿山，材料不足", "warn");
+      }
+      artifactMineState.nextAt = now + 8000;
+      return false;
+    }
+    artifactMineState.running = true;
+    artifactMineState.attempts += 1;
+    addLog("升级神器矿山：第 " + artifactMineState.attempts + " 次");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10907, {}, 15000).then(function (reply) {
+      artifactMineState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("神器矿山升级失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        artifactMineState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("神器矿山升级完成", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      artifactMineState.nextAt = Date.now() + 1500;
+    }).catch(function (error) {
+      artifactMineState.running = false;
+      artifactMineState.nextAt = Date.now() + 6000;
+      addLog("神器矿山升级请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
   var artifactTurntableState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -4937,6 +5008,7 @@
       isHorseUpgradeTask(task, config) || isTowerTask(task, config) ||
       isMythicTask(task, config) || isHuntTask(task, config) ||
       isArtifactTurntableTask(task, config) ||
+      isArtifactMineTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -5673,6 +5745,7 @@
     var nextMythicAt = 0;
     var nextHuntAt = 0;
     var nextArtifactAt = 0;
+    var nextArtifactMineAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -5908,6 +5981,14 @@
         if (now >= nextArtifactAt) {
           startArtifactTurntableTask(task, config, token);
           nextArtifactAt = now + 2000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isArtifactMineTask(task, config)) {
+        if (now >= nextArtifactMineAt) {
+          startArtifactMineTask(task, config, token);
+          nextArtifactMineAt = now + 2500;
         }
         await sleep(400);
         continue;
