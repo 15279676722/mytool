@@ -3244,14 +3244,20 @@
     attempts: 0,
     drain: false
   };
+  var mythicParallel = {
+    enabled: false,
+    timer: null,
+    draws: 0,
+    lastLogAt: 0
+  };
   var MYTHIC_FRAGMENT_ITEM_ID = 10900000;
   var MYTHIC_DRAW_COST = 10;
   var MYTHIC_TEN_DRAW_COUNT = 10;
 
-  function startMythicTask(task, config, token) {
+  function startMythicTask(task, config, token, parallelMode) {
     var now = Date.now();
     if (mythicTaskState.running || now < mythicTaskState.nextAt) return false;
-    mythicTaskState.drain = true;
+    mythicTaskState.drain = !parallelMode && !mythicParallel.enabled;
     var g = window.GameGlobalYDXZ;
     var model = g && g.MythicModel;
     if (!model || typeof model.Rpc !== "function") {
@@ -3286,7 +3292,9 @@
     addLog("抽取符文：" + (drawCount === MYTHIC_TEN_DRAW_COUNT ?
       "优先 10 连" : "单抽") + "，消耗 " + totalCost +
       " 个符文碎片（现有 " + have + "）");
-    setStatus("正在执行主线：" + mainTaskSummary(task));
+    if (!parallelMode) {
+      setStatus("正在执行主线：" + mainTaskSummary(task));
+    }
     gameRpc(model, 10801, {
       ad: false,
       count: drawCount
@@ -3299,12 +3307,176 @@
         return;
       }
       addLog("符文抽取完成", "success");
+      if (parallelMode) mythicParallel.draws += 1;
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-      mythicTaskState.nextAt = Date.now() + 2500;
+      mythicTaskState.nextAt = Date.now() + (parallelMode ? 600 : 2500);
     }).catch(function (error) {
       mythicTaskState.running = false;
-      mythicTaskState.nextAt = Date.now() + 6000;
+      mythicTaskState.nextAt = Date.now() + (parallelMode ? 2500 : 6000);
       addLog("符文抽取请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+  function mythicParallelTick() {
+    if (!mythicParallel.enabled) return;
+    var delay = 700;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      delay = 3000;
+    } else {
+      var have = 0;
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(
+          MYTHIC_FRAGMENT_ITEM_ID
+        )) || 0;
+      } catch (e) {}
+      if (have >= MYTHIC_DRAW_COST) {
+        startMythicTask(null, null, runToken, true);
+        delay = 450;
+      } else {
+        if (Date.now() - mythicParallel.lastLogAt > 20000) {
+          mythicParallel.lastLogAt = Date.now();
+          addLog("符文后台连抽暂停：剩余碎片 " + have +
+            "，不足一次抽取", "warn");
+        }
+        delay = 3000;
+      }
+    }
+    if (mythicParallel.enabled) {
+      mythicParallel.timer = setTimeout(mythicParallelTick, delay);
+    }
+  }
+
+  function updateMythicParallelButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_mythic_toggle");
+    if (!button) return;
+    button.textContent = mythicParallel.enabled ?
+      "符文连抽：开启（后台并行）" : "符文连抽：关闭";
+    button.style.background = mythicParallel.enabled ? "#245d67" : "#303a32";
+    button.style.borderColor = mythicParallel.enabled ? "#63c6d8" : "#718277";
+  }
+
+  function startMythicParallelLoop() {
+    if (mythicParallel.enabled) return;
+    mythicParallel.enabled = true;
+    mythicTaskState.nextAt = 0;
+    updateMythicParallelButton();
+    addLog("符文后台连抽已开启：优先 10 连，独立于主线", "success");
+    clearTimeout(mythicParallel.timer);
+    mythicParallel.timer = setTimeout(mythicParallelTick, 200);
+  }
+
+  function stopMythicParallelLoop() {
+    if (!mythicParallel.enabled) return;
+    mythicParallel.enabled = false;
+    clearTimeout(mythicParallel.timer);
+    mythicParallel.timer = null;
+    mythicTaskState.drain = false;
+    updateMythicParallelButton();
+    addLog("符文后台连抽已关闭，本次共完成 " +
+      mythicParallel.draws + " 次抽取", "warn");
+  }
+
+  function isHuntTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 36) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /捕猎/.test(description);
+  }
+
+  var huntTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0
+  };
+
+  function startHuntTask(task, config, token) {
+    var now = Date.now();
+    if (huntTaskState.running || now < huntTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.FishingModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= huntTaskState.nextLogAt) {
+        huntTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到捕猎接口 FishingModel，等待游戏界面加载完成", "warn");
+      }
+      huntTaskState.nextAt = now + 4000;
+      return false;
+    }
+    if (model._fishSyncPending) {
+      huntTaskState.nextAt = now + 3000;
+      return false;
+    }
+    if (!model.info || model._fishNeedsSync) {
+      try { model.recoverFishState(); } catch (e) {}
+      if (now >= huntTaskState.nextLogAt) {
+        huntTaskState.nextLogAt = now + 10000;
+        addLog("正在同步捕猎数据，稍后自动开始捕猎", "warn");
+      }
+      huntTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var pending = [];
+    try { pending = model.currentFishInfoList || []; } catch (e) {}
+    if (pending.length > 0) {
+      if (now >= huntTaskState.nextLogAt) {
+        huntTaskState.nextLogAt = now + 20000;
+        addLog("捕猎暂有未处理猎物，先等待捕猎动画结算", "warn");
+      }
+      huntTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var energyCost = 1;
+    try {
+      energyCost = Number(g.Config.KnightsSettingConfig.FishCostEnergy) || 1;
+    } catch (e) {}
+    var energy = 0;
+    try {
+      energy = Number(g.OpenBoxModel.getItemCountById(12300000)) || 0;
+    } catch (e) {}
+    if (model.IsFishingUseBread && model.IsFishingUseBread() &&
+      energy < energyCost) {
+      if (now >= huntTaskState.nextLogAt) {
+        huntTaskState.nextLogAt = now + 30000;
+        addLog("捕猎暂停：体力不足，需要 " + energyCost +
+          "，现有 " + energy, "warn");
+      }
+      huntTaskState.nextAt = now + 8000;
+      return false;
+    }
+    huntTaskState.running = true;
+    huntTaskState.attempts += 1;
+    addLog("进行捕猎：第 " + huntTaskState.attempts + " 次");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10811, { count: 1 }, 15000).then(function (reply) {
+      huntTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("捕猎失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        huntTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      if (reply.slots) model.info.slots = reply.slots;
+      if (reply.data) model.info.fish = reply.data;
+      try {
+        if (typeof model.consumeNowBait === "function") {
+          model.consumeNowBait();
+        }
+      } catch (e) {}
+      addLog("捕猎投放完成，等待任务进度刷新", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      huntTaskState.nextAt = Date.now() + 3500;
+    }).catch(function (error) {
+      huntTaskState.running = false;
+      huntTaskState.nextAt = Date.now() + 6000;
+      addLog("捕猎请求异常：" + errorText(error), "error");
     });
     return true;
   }
@@ -4118,7 +4290,8 @@
       isManorCollectTask(task, config) || isManorUpgradeTask(task, config) ||
       isNeighborRefreshTask(task, config) || isHorseExploreTask(task, config) ||
       isHorseUpgradeTask(task, config) || isTowerTask(task, config) ||
-      isMythicTask(task, config) || isLairBossTask(task, config) ||
+      isMythicTask(task, config) || isHuntTask(task, config) ||
+      isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
 
@@ -4852,6 +5025,7 @@
     var nextWildBossAt = 0;
     var nextTowerAt = 0;
     var nextMythicAt = 0;
+    var nextHuntAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -5065,9 +5239,17 @@
         continue;
       }
       if (isMythicTask(task, config)) {
-        if (now >= nextMythicAt) {
+        if (!mythicParallel.enabled && now >= nextMythicAt) {
           startMythicTask(task, config, token);
           nextMythicAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isHuntTask(task, config)) {
+        if (now >= nextHuntAt) {
+          startHuntTask(task, config, token);
+          nextHuntAt = now + 3000;
         }
         await sleep(400);
         continue;
@@ -5271,11 +5453,15 @@
         "<label><input id='ys_buy_speed' type='checkbox'> 加速券不足自动购买（每轮15万钻石）</label>" +
         "<label><input id='ys_fast_open' type='checkbox' checked> 极速开箱（开完立即卖，不保留高战力）</label>" +
         "<label><input id='ys_parallel_open' type='checkbox' checked> 自动开箱（并行循环；取消勾选 = 完全不开箱）</label>" +
+        "<button id='ys_mythic_toggle' type='button' style='padding:6px 10px;" +
+        "border:1px solid #718277;border-radius:6px;background:#303a32;" +
+        "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
       "</div>" +
       "<div style='font-size:11px;color:#8f9b8d;margin:-2px 0 9px'>" +
         "关闭“极速开箱”后：每个部位保留战力最高的装备并自动穿戴，其余立刻卖掉。" +
         "“自动开箱”默认开启：开箱在独立循环里跑，不受主线任务阻塞，主线做完后仍继续开；" +
         "取消勾选则完全不自动开箱（含主线里的开箱任务）。" +
+        "符文连抽按钮可单独开启后台循环：优先 10 连，和主线、开箱同时运行。" +
       "</div>" +
       "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
       "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
@@ -5302,8 +5488,14 @@
     logLines = [];
     logEl.innerHTML = "";
     addLog("加载成功｜" + starterVersionText(), "success");
+    updateMythicParallelButton();
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
+    var mythicToggle = panel.querySelector("#ys_mythic_toggle");
+    mythicToggle.onclick = function () {
+      if (mythicParallel.enabled) stopMythicParallelLoop();
+      else startMythicParallelLoop();
+    };
     startButton.onclick = async function () {
       if (running) {
         if (Date.now() - runStartedAt < 1500) {
