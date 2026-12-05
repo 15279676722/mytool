@@ -639,6 +639,18 @@
   function closeStartupPopups() {
     var g = window.GameGlobalYDXZ;
     if (!g) return;
+    var itemInfo = findGameDisplay("OpenBoxItemInfoPanel");
+    if (itemInfo) {
+      if (itemInfo.colorCanvas && dispatchGameTap(itemInfo.colorCanvas)) {
+        // The information panel closes through its full-screen color canvas.
+      } else {
+        try { itemInfo.CloseSelf(); } catch (e) {}
+      }
+    }
+    var useTips = findGameDisplay("OpenBoxItemUseTipsWin");
+    if (useTips) {
+      try { useTips.CloseSelf(); } catch (e) {}
+    }
     [
       "OpenBoxCommonGetRewardWin",
       "OpenBoxGetEquipLayer",
@@ -648,6 +660,7 @@
       "PleasanceGuessResultPanel",
       "ArtifactMakeRewardTip",
       "OpenBoxItemUseTipsWin",
+      "OpenBoxItemInfoPanel",
       "LevelUpTipsPanel",
       "UnlockNewSystemTipsPanel",
       "UnlockSystemTipsPanel"
@@ -925,24 +938,38 @@
     lastChestFailure = "";
     chestRequestRunning = true;
     addLog("自动开启任务宝箱（库存 " + count + "）");
-    try {
-      bag.sendUseItem(OPEN_BOX_ITEM_ID, 1, function (reply) {
+    closeStartupPopups();
+    setTimeout(function () {
+      var settled = false;
+      var timeout = setTimeout(function () {
+        if (settled) return;
+        settled = true;
         chestRequestRunning = false;
-        if (reply && reply.result !== undefined &&
-          Number(reply.result) !== 0) {
-          addLog("开启宝箱失败：" +
-            responseMessage(reply, "未知原因"), "error");
-        } else {
-          addLog("任务宝箱已开启，等待主线进度更新", "success");
-        }
-        setTimeout(closeStartupPopups, 500);
-      });
-      return true;
-    } catch (error) {
-      chestRequestRunning = false;
-      addLog("开启宝箱请求异常：" + errorText(error), "error");
-      return false;
-    }
+        addLog("开启宝箱请求超时，将重新尝试", "warn");
+      }, 8000);
+      try {
+        bag.sendUseItem(OPEN_BOX_ITEM_ID, 1, function (reply) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          chestRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog("开启宝箱失败：" +
+              responseMessage(reply, "未知原因"), "error");
+          } else {
+            addLog("任务宝箱已开启，等待主线进度更新", "success");
+          }
+          setTimeout(closeStartupPopups, 500);
+        });
+      } catch (error) {
+        settled = true;
+        clearTimeout(timeout);
+        chestRequestRunning = false;
+        addLog("开启宝箱请求异常：" + errorText(error), "error");
+      }
+    }, 250);
+    return true;
   }
 
   async function runMainTaskAutomation(token) {
