@@ -9,8 +9,13 @@
   var panel = null;
   var statusEl = null;
   var startButton = null;
+  var logEl = null;
+  var progressEl = null;
   var secretPassword = "";
   var redeemStopped = false;
+  var lastClickedButton = "";
+  var lastClickedAt = 0;
+  var logLines = [];
 
   var REDEEM_CODES = [
     { code: "JQYD111", label: "幻凯" },
@@ -55,6 +60,33 @@
     statusEl.style.color = level === "error" ? "#ff9c8d" :
       (level === "success" ? "#a8df9b" :
         (level === "warn" ? "#ffd27a" : "#9fd8ff"));
+  }
+
+  function addLog(text, level) {
+    var line = "[" + new Date().toLocaleTimeString("zh-CN", {
+      hour12: false
+    }) + "] " + String(text || "");
+    logLines.push({ text: line, level: level || "info" });
+    if (logLines.length > 120) logLines.shift();
+    window.console.log("[YDStarter] " + text);
+    if (!logEl) return;
+    logEl.innerHTML = logLines.slice(-80).map(function (item) {
+      var color = item.level === "error" ? "#ff9c8d" :
+        item.level === "success" ? "#a8df9b" :
+        item.level === "warn" ? "#ffd27a" : "#a9c6d9";
+      return "<div style='color:" + color + ";white-space:pre-wrap'>" +
+        escapeHtml(item.text) + "</div>";
+    }).join("");
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function maskAccount(value) {
@@ -283,6 +315,21 @@
     } catch (e) {}
   }
 
+  async function callWithRegistrationConfirm(owner, action) {
+    if (!owner || typeof owner.showMsgBox !== "function") {
+      return action();
+    }
+    var original = owner.showMsgBox;
+    owner.showMsgBox = function () {
+      return Promise.resolve(true);
+    };
+    try {
+      return await action();
+    } finally {
+      owner.showMsgBox = original;
+    }
+  }
+
   async function registerViaGameUi(
     account, password, inviteCode, allowExisting, token
   ) {
@@ -311,7 +358,13 @@
         "正在打开游戏注册页；如出现‘确认新建账号’，请手动点确认",
         "warn"
       );
-      await Promise.resolve(loginToken.onRegClick());
+      await callWithRegistrationConfirm(
+        resolveGameBinding("Ait") &&
+          resolveGameBinding("Ait").Instance,
+        function () {
+          return loginToken.onRegClick();
+        }
+      );
       registerUI = await waitFor(function () {
         return findRegistrationDisplay();
       }, 30000, function () {
@@ -415,6 +468,14 @@
       var loginUI = findGameDisplay("LoginUI");
       if (loginUI && typeof loginUI._OnClickLogin === "function" &&
         Date.now() - lastLoginClick > 1800) {
+        try {
+          if (loginUI.userCheckBox && !loginUI.userCheckBox.selected) {
+            loginUI.userCheckBox.selected = true;
+            if (typeof loginUI._OnClickBox === "function") {
+              loginUI._OnClickBox();
+            }
+          }
+        } catch (e) {}
         lastLoginClick = Date.now();
         try { loginUI._OnClickLogin(); } catch (e) {}
       }
@@ -476,9 +537,15 @@
     if (!g) return;
     [
       "OpenBoxCommonGetRewardWin",
+      "OpenBoxGetEquipLayer",
+      "OpenBoxRewardLayer",
+      "CommonRewardLayer",
       "PleasanceGuessPanel",
       "PleasanceGuessResultPanel",
-      "ArtifactMakeRewardTip"
+      "ArtifactMakeRewardTip",
+      "LevelUpTipsPanel",
+      "UnlockNewSystemTipsPanel",
+      "UnlockSystemTipsPanel"
     ].forEach(function (name) {
       try { g.ViewManager.closeEasy(name); } catch (e) {}
     });
@@ -505,12 +572,291 @@
     }
   }
 
+  function translatedText(value, fallback) {
+    if (value == null || value === "") return fallback || "";
+    try {
+      if (window.GameGlobalYDXZ && window.GameGlobalYDXZ.Config) {
+        var lang = window.GameGlobalYDXZ.Config.KnightsLangConfig;
+        if (lang && lang[value]) return String(lang[value]);
+      }
+    } catch (e) {}
+    try {
+      if (window.OpenBoxUtil &&
+        typeof window.OpenBoxUtil.ConvertLanguageToText === "function") {
+        return String(window.OpenBoxUtil.ConvertLanguageToText(value));
+      }
+    } catch (e) {}
+    return String(value);
+  }
+
+  function currentMainTask() {
+    try {
+      var g = window.GameGlobalYDXZ;
+      return g && g.OpenBoxModel &&
+        typeof g.OpenBoxModel.getMainTask === "function"
+        ? g.OpenBoxModel.getMainTask()
+        : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function mainTaskSummary(task) {
+    if (!task) return "等待主线任务数据";
+    var config = {};
+    try {
+      config = window.GameGlobalYDXZ.Config.KnightsMainTaskConfig[task.id] || {};
+    } catch (e) {}
+    var target = Number(config.targetValue1) || 0;
+    var progress = Number(task.progress) || 0;
+    return "#" + task.id + " " +
+      translatedText(config.desc, "主线任务") +
+      (target > 0 ? "（" + Math.min(progress, target) + "/" + target + "）" : "");
+  }
+
+  function updateStarterProgress(task) {
+    if (!progressEl) return;
+    var g = window.GameGlobalYDXZ;
+    var level = 0;
+    var power = 0;
+    try { level = Number(g.OpenBoxModel.getPlayerLv()) || 0; } catch (e) {}
+    try { power = Number(g.OpenBoxModel.getServerPower()) || 0; } catch (e) {}
+    progressEl.innerHTML =
+      "<span>等级 <b style='color:#ffe6a8'>" + (level || "-") + "</b></span>" +
+      "<span>战力 <b style='color:#ffe6a8'>" +
+        (power ? power.toLocaleString() : "-") + "</b></span>" +
+      "<span style='flex:1 1 100%;color:#c9d8cc'>" +
+        escapeHtml(mainTaskSummary(task)) + "</span>";
+  }
+
+  function guideSnapshot() {
+    try {
+      var rfObj = resolveGameBinding("rf");
+      var guide = rfObj && rfObj.GuideUtil;
+      if (!guide) return null;
+      return {
+        util: guide,
+        id: Number(guide.GuideId) || 0,
+        step: Number(guide.RunningStep) || 0,
+        active: Number(guide.ShowState) > 0
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var guideAttempts = {};
+  function driveCurrentGuide(token) {
+    ensureRunning(token);
+    var state = guideSnapshot();
+    if (!state || !state.active || state.id <= 0 || state.step <= 0) {
+      return false;
+    }
+    var key = state.id + ":" + state.step;
+    var now = Date.now();
+    guideAttempts[key] = guideAttempts[key] || { at: 0, count: 0 };
+    if (now - guideAttempts[key].at < 850) return true;
+    guideAttempts[key].at = now;
+    guideAttempts[key].count += 1;
+    var stepConfig = null;
+    try {
+      stepConfig =
+        window.GameGlobalYDXZ.Config.GuideStepConfig[state.id][state.step];
+    } catch (e) {}
+    if (stepConfig && Number(stepConfig.guideType) === 3) {
+      try {
+        state.util.OnTargetTap(state.id, state.step);
+        addLog("推进剧情对话：" + state.id + "-" + state.step);
+        return true;
+      } catch (e) {}
+    }
+    var target = null;
+    try {
+      target = state.util.mGuideHand && state.util.mGuideHand.m_Target;
+    } catch (e) {}
+    if (target && target.visible !== false && dispatchGameTap(target)) {
+      addLog("自动点击引导：" + state.id + "-" + state.step);
+      return true;
+    }
+    if (guideAttempts[key].count >= 3) {
+      try {
+        state.util.DoGuide(state.step);
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function clickLikelyTaskButton() {
+    var now = Date.now();
+    if (now - lastClickedAt < 900) return false;
+    var preferred = /(challenge|fight|battle|start|continue|receive|recieve|award|get|confirm|goBtn|goButton)/i;
+    var blocked = /(buy|pay|purchase|recharge|advert|adBtn|delete|sell|giveup|reset|skip|lock)/i;
+    var best = null;
+    var bestScore = -1;
+    walkGameDisplays(function (display) {
+      var keys = [];
+      try { keys = Object.keys(display); } catch (e) { return null; }
+      keys.forEach(function (key) {
+        if (!preferred.test(key) || blocked.test(key)) return;
+        var button;
+        try { button = display[key]; } catch (e) { return; }
+        if (!button || typeof button !== "object" ||
+          typeof button.dispatchEvent !== "function") return;
+        try {
+          if (button.visible === false || button.touchEnabled === false) return;
+        } catch (e) {}
+        var score = /challenge|fight|battle/i.test(key) ? 4 :
+          /receive|recieve|award|get/i.test(key) ? 3 :
+          /start|continue|confirm/i.test(key) ? 2 : 1;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { button: button, key: key };
+        }
+      });
+      return null;
+    });
+    if (!best) return false;
+    var signature = bestScore + ":" + best.key;
+    if (signature === lastClickedButton && now - lastClickedAt < 1600) {
+      return false;
+    }
+    if (dispatchGameTap(best.button)) {
+      lastClickedButton = signature;
+      lastClickedAt = now;
+      addLog("自动操作游戏按钮：" + best.key);
+      return true;
+    }
+    return false;
+  }
+
+  var claimingTasks = {};
+  function claimMainTask(task) {
+    if (!task || claimingTasks[task.id]) return;
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel ||
+      typeof g.OpenBoxModel.Rpc !== "function") return;
+    claimingTasks[task.id] = true;
+    addLog("领取主线任务奖励：" + mainTaskSummary(task), "success");
+    try {
+      g.OpenBoxModel.Rpc(10070, { id: task.id, type: 1 }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog("任务奖励领取失败：" +
+            responseMessage(reply, "未知原因"), "error");
+        } else {
+          addLog("主线任务奖励已领取", "success");
+        }
+        setTimeout(closeStartupPopups, 500);
+      });
+    } catch (error) {
+      addLog("任务奖励请求异常：" + errorText(error), "error");
+    }
+    setTimeout(function () { delete claimingTasks[task.id]; }, 5000);
+  }
+
+  function mainTaskChainComplete(task, allTasks) {
+    if (!task || Number(task.status) !== 20) return false;
+    var mainTasks = (allTasks || []).filter(function (item) {
+      return Number(item.type) === 1;
+    });
+    return mainTasks.length > 0 && mainTasks.every(function (item) {
+      return Number(item.status) === 20;
+    });
+  }
+
+  async function runMainTaskAutomation(token) {
+    var lastTaskId = 0;
+    var lastStatus = 0;
+    var lastProgress = -1;
+    var progressChangedAt = Date.now();
+    var nextPopupCloseAt = 0;
+    var nextGuideStartAt = 0;
+    var nextFallbackClickAt = 0;
+    addLog("开始自动推进主线任务", "success");
+    while (running) {
+      ensureRunning(token);
+      var g = window.GameGlobalYDXZ;
+      if (!g || !g.OpenBoxModel || !g.OpenBoxModel.info ||
+        !g.OpenBoxModel.info.taskinfo) {
+        await sleep(600);
+        continue;
+      }
+      var now = Date.now();
+      if (now >= nextPopupCloseAt) {
+        closeStartupPopups();
+        nextPopupCloseAt = now + 2500;
+      }
+      var guideDriven = driveCurrentGuide(token);
+      var task = currentMainTask();
+      updateStarterProgress(task);
+      if (!task) {
+        if (now >= nextGuideStartAt) {
+          try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+          nextGuideStartAt = now + 2000;
+        }
+        await sleep(500);
+        continue;
+      }
+      var taskId = Number(task.id) || 0;
+      var status = Number(task.status) || 0;
+      var progress = Number(task.progress) || 0;
+      if (taskId !== lastTaskId) {
+        lastTaskId = taskId;
+        lastStatus = status;
+        lastProgress = progress;
+        progressChangedAt = now;
+        guideAttempts = {};
+        addLog("当前主线：" + mainTaskSummary(task));
+      }
+      if (progress !== lastProgress || status !== lastStatus) {
+        lastProgress = progress;
+        lastStatus = status;
+        progressChangedAt = now;
+      }
+      if (status === 10) {
+        claimMainTask(task);
+        await sleep(700);
+        continue;
+      }
+      if (mainTaskChainComplete(task, g.OpenBoxModel.info.taskinfo.tasks)) {
+        addLog("当前主线任务链已全部完成", "success");
+        setStatus("起号完成：主线任务链已经全部完成", "success");
+        updateStarterProgress(task);
+        return { complete: true };
+      }
+      var config = null;
+      try {
+        config = g.Config.KnightsMainTaskConfig[task.id] || null;
+      } catch (e) {}
+      if (!guideDriven && now >= nextGuideStartAt) {
+        if (config && Number(config.guideIndex) > 0) {
+          try {
+            g.OpenBoxModel.guideTask(task.id);
+            addLog("启动任务引导 " + config.guideIndex);
+          } catch (e) {}
+          nextGuideStartAt = now + 2200;
+        } else if (now >= nextFallbackClickAt) {
+          clickLikelyTaskButton();
+          nextFallbackClickAt = now + 1200;
+        }
+      } else if (!guideDriven && now >= nextFallbackClickAt) {
+        clickLikelyTaskButton();
+        nextFallbackClickAt = now + 1600;
+      }
+      if (now - progressChangedAt > 30000) {
+        addLog("任务暂时没有进度变化，继续自动等待/重试：" +
+          mainTaskSummary(task), "warn");
+        progressChangedAt = now;
+      }
+      await sleep(450);
+    }
+    return { complete: false };
+  }
+
   async function runStarter(token) {
     var accountInput = panel.querySelector("#ys_account");
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
-    var codesInput = panel.querySelector("#ys_codes");
-    var existingInput = panel.querySelector("#ys_existing");
     var account = accountInput.value.trim();
     secretPassword = passwordInput.value;
     var inviteCode = inviteInput.value.trim();
@@ -518,35 +864,39 @@
     if (secretPassword.length < 6) throw new Error("密码至少需要 6 位");
     setStatus("开始起号：" + maskAccount(account) +
       (inviteCode ? "，已填写邀请码" : ""));
+    addLog("开始注册/登录账号 " + maskAccount(account));
     await registerAndLogin(
       account,
       secretPassword,
       inviteCode,
-      existingInput.checked,
+      true,
       token
     );
+    addLog("登录成功，等待进入游戏主城", "success");
     await waitMainScene(token);
     closeStartupPopups();
-    var redeemResult = { skipped: true, success: 0, failed: 0 };
-    if (codesInput.checked) {
-      redeemResult = await redeemCodes(token);
-    }
+    addLog("已进入游戏主城", "success");
+    var redeemResult = await redeemCodes(token);
+    addLog(
+      "兑换码处理完成：成功 " + redeemResult.success +
+      "，失败/已领取 " + redeemResult.failed,
+      redeemResult.success > 0 ? "success" : "warn"
+    );
+    setStatus("账号已进入游戏，正在自动推进主线任务...");
+    var taskResult = await runMainTaskAutomation(token);
     var taskText = mainTaskText();
     setStatus(
-      "起号第一版完成。已登录并进入主城。" +
-      (codesInput.checked && !redeemResult.skipped
-        ? "兑换码成功 " + redeemResult.success +
-          "，失败/已领取 " + redeemResult.failed + "。"
-        : "") +
-      taskText,
+      taskResult.complete
+        ? "起号完成：主线任务链已全部完成。"
+        : "起号已停止。",
       "success"
     );
-    window.console.log("[YDStarter]", taskText);
+    addLog("起号结束：" + taskText, taskResult.complete ? "success" : "warn");
   }
 
   function resetStartButton() {
     if (!startButton) return;
-    startButton.textContent = "开始注册并登录";
+    startButton.textContent = "开始起号";
     startButton.style.background = "#28653e";
     startButton.style.borderColor = "#8ecf9b";
   }
@@ -560,18 +910,19 @@
     panel.id = "yd_starter_panel";
     panel.style.cssText =
       "position:fixed;top:62px;right:14px;z-index:2147483600;" +
-      "width:min(560px,calc(100vw - 18px));max-height:90vh;overflow:auto;" +
+      "width:min(620px,calc(100vw - 18px));max-height:90vh;overflow:auto;" +
       "box-sizing:border-box;padding:13px;border:2px solid #d7b46a;" +
       "border-radius:12px;background:rgba(17,26,21,.995);color:#e8e1d0;" +
       "font:13px/1.45 sans-serif;box-shadow:0 10px 36px #000c";
     panel.innerHTML =
       "<div style='display:flex;justify-content:space-between;align-items:center'>" +
-        "<b style='font-size:18px;color:#ffe6a8'>自动注册登录与起号 · 独立版</b>" +
+        "<b style='font-size:18px;color:#ffe6a8'>自动起号控制台</b>" +
         "<button id='ys_close' type='button' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='font-size:11px;color:#aeb9aa;margin:7px 0 10px'>" +
+        "填写账号、密码和邀请码后只点一次“开始起号”。之后自动完成注册/登录、" +
+        "兑换码、主线引导、任务奖励、阶段战斗和弹窗处理。" +
         "账号信息只保存在当前页面内存；密码不入日志、不写 localStorage。" +
-        "验证码、实名、用户协议或区服选择出现时会暂停。" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:74px 1fr;gap:8px;" +
       "padding:9px;border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
@@ -583,22 +934,29 @@
         "<span>邀请码</span><input id='ys_invite' autocomplete='off' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
       "</div>" +
-      "<div style='display:flex;flex-wrap:wrap;gap:14px;margin:9px 0;" +
-      "padding:9px;border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
-        "<label><input id='ys_existing' type='checkbox' checked> 账号已存在时直接登录</label>" +
-        "<label><input id='ys_codes' type='checkbox' checked> 进入主城后领取兑换码</label>" +
-      "</div>" +
+      "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
+      "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
+      "background:#152219;color:#9fb3a7;font-size:12px'>等待开始</div>" +
+      "<div id='ys_log' style='height:190px;overflow:auto;margin:9px 0;padding:8px;" +
+      "box-sizing:border-box;border:1px solid #354231;border-radius:7px;" +
+      "background:#0d140f;color:#a9c6d9;font:11px/1.45 monospace'>" +
+        "起号日志将在这里显示</div>" +
       "<div id='ys_status' style='margin:9px 0;padding:8px;border:1px solid #354231;" +
       "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:54px'>" +
       "等待填写账号信息</div>" +
       "<button id='ys_start' type='button' style='display:block;width:100%;padding:11px;" +
       "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
-      "color:#eaffed;font:bold 15px sans-serif'>开始注册并登录</button>" +
+      "color:#eaffed;font:bold 15px sans-serif'>开始起号</button>" +
       "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
-      "本脚本只负责注册、登录、初始兑换码和主线状态识别；日常任务请使用 console.js。</div>";
+      "起号过程中再次点击按钮即可停止；日常功能与起号控制台互不影响。</div>";
     document.body.appendChild(panel);
     statusEl = panel.querySelector("#ys_status");
     startButton = panel.querySelector("#ys_start");
+    logEl = panel.querySelector("#ys_log");
+    progressEl = panel.querySelector("#ys_progress");
+    logLines = [];
+    logEl.innerHTML = "";
+    addLog("自动起号控制台已就绪");
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
     startButton.onclick = async function () {
@@ -608,6 +966,7 @@
         redeemStopped = true;
         resetStartButton();
         setStatus("已停止", "warn");
+        addLog("用户停止起号", "warn");
         return;
       }
       var accountInput = panel.querySelector("#ys_account");
@@ -625,8 +984,10 @@
       } catch (error) {
         if (error && error.code === "STARTER_STOPPED") {
           setStatus("已停止", "warn");
+          addLog("起号任务已停止", "warn");
         } else {
           setStatus("起号停止：" + errorText(error), "error");
+          addLog("起号出错：" + errorText(error), "error");
           window.console.error("[YDStarter]", error);
         }
       } finally {
@@ -649,6 +1010,8 @@
       panel = null;
       statusEl = null;
       startButton = null;
+      logEl = null;
+      progressEl = null;
     };
   }
 
