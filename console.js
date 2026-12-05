@@ -8720,7 +8720,7 @@
   var settingsPanel = box.querySelector("#yd_settings_panel");
   var priorityPanel = box.querySelector("#yd_priority_panel");
   var priorityRows = box.querySelector("#yd_priority_rows");
-  function updateVersionLine() {
+  function currentVersionSummary() {
     var control = featureControl();
     var buildTime = window.__YD_RUNTIME_BUILD__ || "未知";
     var controlVersion = control && control.controlVersion ||
@@ -8731,11 +8731,13 @@
       source.indexOf("raw.githubusercontent.com") >= 0 ? "GitHub raw" :
       source.indexOf("jsdelivr") >= 0 ? "jsDelivr" : "未知";
     var serverId = currentServerCompareId();
-    versionLine.textContent =
-      "运行包：" + buildTime +
+    return "运行包：" + buildTime +
       " · 配置：" + controlVersion +
       " · 来源：" + sourceLabel +
       " · 区服：" + (serverId ? serverId + "区" : "未读取");
+  }
+  function updateVersionLine() {
+    versionLine.textContent = currentVersionSummary();
   }
   versionLine.setAttribute("data-control-version",
     String(featureControl() && featureControl().controlVersion || 0));
@@ -9227,5 +9229,8 @@
   dragHeader.addEventListener("touchstart", beginDrag, { passive: false });
 
   renderConsole();
+  uiLog("加载成功｜" + currentVersionSummary(), "success");
+  renderUiLog();
+  renderUiStats();
   console.log("[跃动控制台] 已加载（并行版）");
 })();

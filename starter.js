@@ -64,6 +64,13 @@
         (level === "warn" ? "#ffd27a" : "#9fd8ff"));
   }
 
+  function starterVersionText() {
+    var build = window.__YD_STARTER_BUILD__ ||
+      window.__YD_RUNTIME_BUILD__ || "未知";
+    var loaderVersion = window.__YD_STARTER_LOADER_VERSION__ || "未知";
+    return "起号包：" + build + " · 加载器：" + loaderVersion;
+  }
+
   function addLog(text, level) {
     var line = "[" + new Date().toLocaleTimeString("zh-CN", {
       hour12: false
@@ -1058,7 +1065,9 @@
       "font:13px/1.45 sans-serif;box-shadow:0 10px 36px #000c";
     panel.innerHTML =
       "<div style='display:flex;justify-content:space-between;align-items:center'>" +
-        "<b style='font-size:18px;color:#ffe6a8'>自动起号控制台</b>" +
+        "<div><b style='font-size:18px;color:#ffe6a8'>自动起号控制台</b>" +
+          "<div id='ys_version' style='font-size:10px;color:#9b9f91;" +
+          "margin-top:2px'>版本读取中...</div></div>" +
         "<button id='ys_close' type='button' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='font-size:11px;color:#aeb9aa;margin:7px 0 10px'>" +
@@ -1096,9 +1105,11 @@
     startButton = panel.querySelector("#ys_start");
     logEl = panel.querySelector("#ys_log");
     progressEl = panel.querySelector("#ys_progress");
+    var versionEl = panel.querySelector("#ys_version");
+    versionEl.textContent = starterVersionText();
     logLines = [];
     logEl.innerHTML = "";
-    addLog("自动起号控制台已就绪");
+    addLog("加载成功｜" + starterVersionText(), "success");
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
     startButton.onclick = async function () {
@@ -1178,6 +1189,7 @@
   window.YDStarter = {
     openPanel: openPanel,
     redeemCodes: redeemCodes,
-    redrawLauncher: createLauncher
+    redrawLauncher: createLauncher,
+    version: starterVersionText
   };
 })(window);
