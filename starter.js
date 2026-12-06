@@ -2465,6 +2465,9 @@
   function startLegendGladiatorTask(task, config) {
     if (wildBossRequestRunning) return true;
     if (battleLayerActive()) return true;
+    if (wildBossTaskState.cooldownUntil && Date.now() < wildBossTaskState.cooldownUntil) {
+      return false;
+    }
     var g = window.GameGlobalYDXZ;
     var fightModel = g && g.CkFightingModel;
     if (!fightModel || typeof fightModel.sendFight !== "function") {
@@ -2474,6 +2477,7 @@
     if (wildBossTaskState.lastTaskId !== Number(task && task.id)) {
       wildBossTaskState.lastTaskId = Number(task && task.id) || 0;
       wildBossTaskState.failCount = 0;
+      wildBossTaskState.cooldownUntil = 0;
     }
     var info = wildBossInfo(g);
     if (!info) {
@@ -2487,6 +2491,11 @@
       return true;
     }
     var bossId = Number(info.id) || 0;
+    if (wildBossTaskState.lastBossId !== bossId) {
+      wildBossTaskState.lastBossId = bossId;
+      wildBossTaskState.failCount = 0;
+      wildBossTaskState.cooldownUntil = 0;
+    }
     var maxBossId = wildBossMaxId(g);
     if (bossId <= 0) {
       warnWildBoss("野外BOSS进度异常（id=" + bossId + "），稍后重试", 30000);
@@ -2551,13 +2560,22 @@
           }
           if (reply && reply.win) {
             wildBossTaskState.failCount = 0;
+            wildBossTaskState.cooldownUntil = 0;
             addLog("野外BOSS传奇角斗士" + bossId + " 已击败", "success");
           } else {
             wildBossTaskState.failCount += 1;
-            addLog(
-              "野外BOSS传奇角斗士" + bossId + " 未通过（第 " +
-              wildBossTaskState.failCount + " 次），稍后重试", "warn"
-            );
+            if (wildBossTaskState.failCount >= 2) {
+              wildBossTaskState.failCount = 0;
+              wildBossTaskState.cooldownUntil = Date.now() + 180000;
+              addLog(
+                "野外BOSS传奇角斗士" + bossId + " 连续 2 次未通过，3 分钟后再检测", "warn"
+              );
+            } else {
+              addLog(
+                "野外BOSS传奇角斗士" + bossId + " 未通过（第 " +
+                wildBossTaskState.failCount + " 次），稍后重试", "warn"
+              );
+            }
           }
           try {
             if (g.OpenBoxModel &&
@@ -3312,7 +3330,7 @@
         lastChestGrowthLogAt = Date.now();
         addLog("检查宝箱等级：" + (reason || "自动成长"));
       }
-      for (var step = 0; step < 100; step++) {
+      for (var step = 0; step < 400; step++) {
         ensureRunning(token);
         var info = model.getBoxInfo();
         var level = Number(info.level) || 1;
@@ -3369,7 +3387,7 @@
           }
           info.upgradetime = Number(speedReply.upgradetime) || 0;
           changed = true;
-          await sleep(250);
+          await sleep(50);
           var checkReply = await gameRpc(model, 10006, {});
           if (rpcSucceeded(checkReply)) {
             info.level = Number(checkReply.level) || info.level;
@@ -3409,7 +3427,7 @@
           info.exp = Number(buyReply.exp);
           if (!Number.isFinite(info.exp)) info.exp = exp + 1;
           changed = true;
-          await sleep(150);
+          await sleep(30);
           continue;
         }
         if (!upgradeTime) {
@@ -3420,7 +3438,7 @@
           }
           info.upgradetime = Number(upgradeReply.upgradetime) || 0;
           changed = true;
-          await sleep(150);
+          await sleep(30);
           continue;
         }
       }
@@ -3495,7 +3513,8 @@
               );
             }
             if (pendingLairTask && !battleLayerActive() &&
-              !wildBossRequestRunning && Date.now() >= nextTierLairAt) {
+              !wildBossRequestRunning && Date.now() >= nextTierLairAt &&
+              !(wildBossTaskState.cooldownUntil && Date.now() < wildBossTaskState.cooldownUntil)) {
               nextTierLairAt = Date.now() + 4000;
               if (Date.now() - lastChestLairLogAt > 20000) {
                 lastChestLairLogAt = Date.now();
@@ -7815,7 +7834,7 @@
     var nextTwinTowerAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
-    var nextChestGrowthAt = Date.now() + 8000;
+    var nextChestGrowthAt = Date.now() + 3000;
     var openListBlockedSince = 0;
     var openListRetryWear = false;
     var stallWarns = 0;
@@ -7895,7 +7914,7 @@
         clickStrikes = {};
         if (hadPreviousTask) {
           await upgradeChestForStarter(token, "任务完成");
-          nextChestGrowthAt = Date.now() + 8000;
+          nextChestGrowthAt = Date.now() + 3000;
         }
       }
       if (progress !== lastProgress || status !== lastStatus) {
@@ -7939,7 +7958,7 @@
       }
       if (now >= nextChestGrowthAt && !boxGrowthRunning) {
         await upgradeChestForStarter(token, "定时检查");
-        nextChestGrowthAt = Date.now() + 8000;
+        nextChestGrowthAt = Date.now() + 3000;
       }
       var battleTask = isStageTask(task, config) ||
         isArenaTask(task, config) || isWildBossTask(task, config);
