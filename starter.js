@@ -1177,6 +1177,7 @@
     );
     ensureRunning(token);
     if (!registered) throw new Error("注册请求没有返回结果");
+    var isNewlyRegistered = false;
     if (Number(registered.iResult) !== 0) {
       var registerMessage = responseMessage(registered, "注册失败");
       if (!allowExisting || !isAccountExistsMessage(registerMessage)) {
@@ -1184,8 +1185,10 @@
       }
       setStatus("账号已存在，切换为直接登录...", "warn");
     } else {
+      isNewlyRegistered = true;
       setStatus("注册成功，正在登录...", "success");
     }
+    lastAuthWasNewRegister = isNewlyRegistered;
     var login = await auth.AccountUserLogin(account, password);
     ensureRunning(token);
     if (!login) throw new Error("登录请求没有返回结果");
@@ -4604,6 +4607,8 @@
     return false;
   }
 
+  var lastAuthWasNewRegister = false;
+
   function syncChestMaxOptionVisibility() {
     if (!panel || !isChestMaxLevelNow()) return;
     ["#ys_buy_gold", "#ys_buy_speed"].forEach(function (sel) {
@@ -4612,6 +4617,8 @@
       input.checked = false;
       if (input.parentElement) input.parentElement.style.display = "none";
     });
+    var cfgCard = panel.querySelector("#ys_starter_cfg_card");
+    if (cfgCard) cfgCard.style.display = "none";
   }
 
   function updateFeatureButtons() {
@@ -7173,21 +7180,76 @@
     return true;
   }
 
-  // ===== 高级配置持久化（C2/C3 优先级与勾选、D1/D3 跑前策略） =====
-  var DAILY_ADV_CFG_KEY = "yd_starter_daily_adv_cfg_v1";
+  // ===== 高级配置持久化（C1/C2/C3/D6/D7/D9 优先级与勾选、D1/D3 跑前策略） =====
+  var DAILY_ADV_CFG_KEY = "yd_starter_daily_adv_cfg_v2";
 
-  function loadDailyAdvCfg() {
-    var def = {
-      c1: { order: [], enabled: {} },
-      c2: { order: [], enabled: {} },
-      c3: {},
-      d6: { order: [], enabled: {} },
+  function getDefaultDailyAdvCfg() {
+    return {
+      c1: {
+        order: [12, 10, 11, 3, 4, 5, 7, 8, 1, 2, 6, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+        enabled: {
+          "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true,
+          "9": true, "10": true, "11": true, "12": true, "13": true, "14": true, "15": true, "16": true,
+          "17": true, "18": true, "19": true, "20": true, "21": true, "22": true, "23": true
+        }
+      },
+      c2: {
+        order: [
+          3600024, 3600025, 3600026, 3600002, 3600001, 3600005, 3600003, 3600004, 3600006, 3600007,
+          3600008, 3600009, 3600010, 3600011, 3600012, 3600013, 3600014, 3600015, 3600016, 3600017,
+          3600018, 3600019, 3600020, 3600021, 3600022, 3600023, 3600027, 3600028, 3600029, 3600030
+        ],
+        enabled: {
+          "3600001": true, "3600002": true, "3600003": true, "3600004": true, "3600005": true,
+          "3600006": true, "3600007": true, "3600008": true, "3600009": true, "3600010": true,
+          "3600011": true, "3600012": true, "3600013": true, "3600014": true, "3600015": true,
+          "3600016": true, "3600017": true, "3600018": true, "3600019": true, "3600020": true,
+          "3600021": true, "3600022": true, "3600023": true, "3600024": true, "3600025": true,
+          "3600026": true, "3600027": true, "3600028": true, "3600029": true, "3600030": true
+        }
+      },
+      c3: {
+        "16640": {
+          order: [6, 10, 3, 5, 4, 7, 1, 2, 8, 9],
+          enabled: { "1": false, "2": false, "3": true, "4": false, "5": false, "6": true, "7": false, "8": false, "9": false, "10": true }
+        },
+        "34040": {
+          order: [1, 2, 3, 4, 15, 16, 21, 14, 10, 8, 9, 5, 6, 7, 11, 12, 13, 17, 18, 19, 20],
+          enabled: {
+            "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true,
+            "9": true, "10": true, "11": true, "12": true, "13": true, "14": true, "15": true, "16": true,
+            "17": false, "18": false, "19": false, "20": false, "21": true
+          }
+        }
+      },
+      d6: {
+        order: ["11", "1", "2", "3", "4", "5", "6", "7", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"],
+        enabled: {
+          "1": false, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "11": true,
+          "12": false, "13": false, "14": false, "15": false, "16": false, "17": true, "18": false, "19": false,
+          "20": false, "21": false, "22": false, "23": false, "24": false, "25": false, "26": false, "27": false
+        }
+      },
       d7: { order: [], enabled: {} },
-      d9: { order: [], enabled: {} },
+      d9: {
+        order: [
+          "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+          "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "33", "34", "35", "36", "37", "38", "39", "40",
+          "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60"
+        ],
+        enabled: {
+          "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true, "10": true,
+          "11": true, "12": true, "13": true, "14": true, "15": true, "16": false, "17": false, "18": false, "19": false, "20": false,
+          "21": false, "22": true, "23": false, "24": false, "25": false, "26": false, "27": false, "28": false, "29": false, "30": true,
+          "31": true, "33": true, "34": true, "35": true, "36": true, "37": true, "38": true, "39": true, "40": true,
+          "41": true, "42": true, "43": true, "44": true, "45": true, "46": true, "47": true, "48": true, "49": true, "50": true,
+          "51": true, "52": true, "53": true, "54": true, "55": true, "56": true, "57": true, "58": true, "59": true, "60": false
+        }
+      },
       d1: {
-        mode: "free", // free | diamond | voucher | both
+        mode: "both",
         maxDiamond: 500000,
-        max648: 1,
+        max648: 100,
         claimRewards: true,
         autoClearShop: true,
         stopOnShopCleared: true
@@ -7199,6 +7261,10 @@
         stopOnShopCleared: true
       }
     };
+  }
+
+  function loadDailyAdvCfg() {
+    var def = getDefaultDailyAdvCfg();
     try {
       var raw = window.localStorage.getItem(DAILY_ADV_CFG_KEY);
       if (raw) {
@@ -9294,7 +9360,7 @@
   }
 
   // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
-  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v4";
+  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v5";
   var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
 
   function dailyTaskStillAlive(token) {
@@ -9631,7 +9697,7 @@
       id: "gashapon52",
       group: "events",
       costTag: "代金清店",
-      defaultChecked: false,
+      defaultChecked: true,
       configBtn: "d6",
       title: "D6. 幸运扭蛋（Type 52，按配置优先级清店即停）",
       desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包扭蛋，勾选商品全部换完即停止。",
@@ -9641,7 +9707,7 @@
       id: "knife54",
       group: "events",
       costTag: "代金+可配",
-      defaultChecked: false,
+      defaultChecked: true,
       configBtn: "d7",
       title: "D7. 飞刀夺宝（Type 54，买礼包爬到100层+优先级换店）",
       desc: "自动买 648 礼包飞刀直到 100 层并领任务/次数奖，随后按右侧「⚙ 配置」优先级兑换飞刀商店。",
@@ -9660,7 +9726,7 @@
       id: "moonbox57",
       group: "events",
       costTag: "代金清店",
-      defaultChecked: false,
+      defaultChecked: true,
       configBtn: "d9",
       title: "D9. 时光宝盒（Type 57，按配置优先级清店即停）",
       desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包开盒，勾选商品全部换完即停止。",
@@ -10209,7 +10275,9 @@
       box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
         inp.checked = !!def[inp.getAttribute("data-daily-id")];
       });
+      saveDailyAdvCfg(getDefaultDailyAdvCfg());
       collectAndSave();
+      addLog("已恢复全部勾选与商店/活动默认配置", "success");
     };
     box.querySelector("#ys_daily_none").onclick = function () {
       box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = false; });
@@ -10301,8 +10369,8 @@
   }
 
   function triggerLv160MilestoneFlow(token, forceRun) {
+    if (!forceRun) return; // 已改为在「日常任务清单与批量执行」手动批量触发
     if (lv160State.running || dailyBatchState.running) return;
-    if (!forceRun && !starterOption("ys_lv160_auto")) return;
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
     if (!ob || typeof ob.getPlayerLv !== "function") return;
@@ -12217,9 +12285,10 @@
     }
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
-    var redeemResult = starterOption("ys_codes")
+    var redeemResult = lastAuthWasNewRegister
       ? await redeemCodes(token)
       : { skipped: true, success: 0, failed: 0 };
+    lastAuthWasNewRegister = false;
     if (redeemResult.skipped) {
       addParallelLog("redeem", "兑换码自动领取已关闭", "info");
     } else {
@@ -12311,16 +12380,14 @@
       "</div>" +
       "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
       "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
-      "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
+      "<div id='ys_starter_cfg_card' style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
       "border-radius:8px;background:#18261c'>" +
         "<div style='margin-bottom:8px;color:#ffe6a8;font-weight:bold'>" +
         "起号配置</div>" +
         "<div style='display:flex;flex-wrap:wrap;gap:14px;color:#cfd8ca;" +
         "font-size:11px'>" +
-          "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码（起号时）</label>" +
           "<label><input id='ys_buy_gold' type='checkbox' checked> 金币不足自动购买（每轮10万钻石）</label>" +
           "<label><input id='ys_buy_speed' type='checkbox' checked> 加速券不足自动购买（每轮15万钻石）</label>" +
-          "<label><input id='ys_lv160_auto' type='checkbox' checked> 160级自动跑秘境+买活动/定制礼包+幸运转盘</label>" +
         "</div>" +
       "</div>" +
       "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
