@@ -5200,8 +5200,18 @@
   function advanceWarlordRecruit(now) {
     if (now < warlordRecruitAt) return;
     warlordRecruitAt = now + 5000;
-    if (clickTextButton(/^取消$/)) {
-      addLog("群雄招募：取消提示后等待重试");
+    var confirm = gameViewShown("ConfirmInputCheckWin") && gameView("ConfirmInputCheckWin");
+    if (confirm && confirm.textInput && confirm.numLabel && confirm.comfinBtn) {
+      var digits = String(confirm.numLabel.text || "").trim();
+      if (/^\d{3}$/.test(digits)) {
+        confirm.textInput.text = digits;
+        dispatchGameTap(confirm.comfinBtn);
+        addLog("群雄招募：已填写游戏内数字确认并提交");
+      }
+      return;
+    }
+    if (clickTextButton(/^确认$|^确定$/)) {
+      addLog("群雄招募：确认招募提示");
       return;
     }
     var summon = walkGameDisplays(function (display) {
@@ -5211,7 +5221,7 @@
     });
     if (summon && summon.summonBtn) {
       dispatchGameTap(summon.summonBtn);
-      addLog("群雄招募：点击招募，等待结果。出现验证码时请手动完成");
+      addLog("群雄招募：点击招募，等待结果及游戏内确认");
       warlordRecruitAt = now + 15000;
       return;
     }
