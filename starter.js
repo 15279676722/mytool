@@ -2835,6 +2835,9 @@
       );
     });
     if (!candidates.length) {
+      if ((model.getOpenList() || []).length > 0 && !sellRequestRunning) {
+        await autoSellOpenList(token, true);
+      }
       if (lastChestFailure !== "equip-empty") {
         lastChestFailure = "equip-empty";
         addLog(
@@ -2889,11 +2892,15 @@
         }
         try { model.refreshTask(); } catch (e) {}
         equipped++;
-        await sleep(500);
+        await sleep(150);
       } catch (error) {
         if (error && error.code === "STARTER_STOPPED") throw error;
         addLog("穿戴装备失败：" + errorText(error), "error");
       }
+    }
+    if (equipped === 0 && (model.getOpenList() || []).length > 0 && !sellRequestRunning) {
+      await autoSellOpenList(token, true);
+      if (!chestRequestRunning) openTaskChest(task, { type: 1 });
     }
     if (equipped > 0) {
       lastChestFailure = "";
@@ -3309,6 +3316,14 @@
       bought > 0 ? "success" : "warn"
     );
     return bought > 0;
+  }
+
+  function triggerChestGrowthAsync(token, reason) {
+    if (boxGrowthRunning || !running || token !== runToken) return;
+    upgradeChestForStarter(token, reason).catch(function (error) {
+      if (error && error.code === "STARTER_STOPPED") return;
+      addLog("后台宝箱成长异常：" + errorText(error), "warn");
+    });
   }
 
   async function upgradeChestForStarter(token, reason) {
@@ -7913,7 +7928,7 @@
         setStatus("正在执行主线：" + mainTaskSummary(task));
         clickStrikes = {};
         if (hadPreviousTask) {
-          await upgradeChestForStarter(token, "任务完成");
+          triggerChestGrowthAsync(token, "任务完成");
           nextChestGrowthAt = Date.now() + 3000;
         }
       }
@@ -7957,7 +7972,7 @@
         }
       }
       if (now >= nextChestGrowthAt && !boxGrowthRunning) {
-        await upgradeChestForStarter(token, "定时检查");
+        triggerChestGrowthAsync(token, "定时检查");
         nextChestGrowthAt = Date.now() + 3000;
       }
       var battleTask = isStageTask(task, config) ||
@@ -8320,7 +8335,7 @@
         redeemResult.success > 0 ? "success" : "warn"
       );
     }
-    await upgradeChestForStarter(token, "兑换码领取后");
+    triggerChestGrowthAsync(token, "兑换码领取后");
     autoStartMythicParallelIfPossible("启动探测");
     startParallelChestLoop(token);
     setStatus("账号已进入游戏，正在自动推进主线任务...");
