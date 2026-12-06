@@ -9159,27 +9159,43 @@
           if (maxCount > 0) pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
           continue;
         }
-        var qty = remain;
-        for (var p = 0; p < pays.length; p++) {
-          var need = Number(pays[p].count || 1);
-          var have = Number(ob.getItemCountById(pays[p].id)) || 0;
-          if (need > 0) qty = Math.min(qty, Math.floor(have / need));
+        // 循环按每批最多 999 换光该商品限购（如至尊神石限购 10000）
+        for (var bLoop = 0; bLoop < 60 && dailyTaskStillAlive(token); bLoop++) {
+          bought = 0;
+          try { bought = typeof act.getBuyTimes === "function" ? Number(act.getBuyTimes(idx)) || 0 : 0; } catch (e) {}
+          remain = maxCount > 0 ? Math.max(0, maxCount - bought) : 999999;
+          if (remain <= 0) break;
+          var qty = remain;
+          for (var p = 0; p < pays.length; p++) {
+            var need = Number(pays[p].count || 1);
+            var have = Number(ob.getItemCountById(pays[p].id)) || 0;
+            if (need > 0) qty = Math.min(qty, Math.floor(have / need));
+          }
+          if (qty <= 0) break;
+          qty = Math.min(qty, 999);
+          try {
+            if (typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, qty, false)) qty = 1;
+          } catch (e) {}
+          var rep = null;
+          try {
+            rep = await sendActivityRewardAsync(actModel, act.id, 0, idx, qty);
+          } catch (err) {
+            addLog("兑换[" + act.id + "] 异常（" + entry.name + "）：" + errorText(err), "warn");
+            break;
+          }
+          if (rep && rep.result !== undefined && Number(rep.result) !== 0) {
+            addLog("兑换[" + act.id + "] 失败（" + entry.name + "）：" + responseMessage(rep, "result=" + rep.result), "warn");
+            break;
+          }
+          addLog("兑换[" + act.id + "]：" + entry.name + " ×" + qty, "success");
+          totalExchanged += qty;
+          await sleep(220);
         }
-        if (qty <= 0) {
-          if (maxCount > 0) pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
-          continue;
-        }
-        qty = Math.min(qty, 50);
-        try {
-          if (typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, qty, false)) qty = 1;
-        } catch (e) {}
-        addLog("兑换[" + act.id + "]：" + entry.name + " ×" + qty, "success");
-        await sendActivityRewardAsync(actModel, act.id, 0, idx, qty);
-        totalExchanged += qty;
-        if (maxCount > 0 && (bought + qty) < maxCount) {
+        bought = 0;
+        try { bought = typeof act.getBuyTimes === "function" ? Number(act.getBuyTimes(idx)) || 0 : 0; } catch (e) {}
+        if (maxCount > 0 && bought < maxCount) {
           pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
         }
-        await sleep(220);
       }
     }
     if (!onlyActId) {
@@ -9715,7 +9731,7 @@
         if (e.limit > 0) e.pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
         continue;
       }
-      qty = Math.min(qty, 50);
+      qty = Math.min(qty, 999);
       var beforeCnt = 0;
       try { beforeCnt = Number(getCountFn(e.idx, e.storey)) || 0; } catch (err) {}
       var reqIdx = (e.storey > 0 && typeof act.getShopKey === "function") ? act.getShopKey(e.storey, e.idx) : e.idx;
