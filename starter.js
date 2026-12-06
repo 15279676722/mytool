@@ -5221,6 +5221,25 @@
       addLog("循环秘境：等待章节数据同步", "warn");
       return;
     }
+    var heroes = model.getEinherjarList();
+    if (!heroes || !heroes.length) {
+      addLog("循环秘境：当前没有可出战的战魂", "warn");
+      return;
+    }
+    var util = window.OpenBoxUtil || g.OpenBoxUtil;
+    if (!util || typeof util.getUserSerialInfo !== "function") {
+      addLog("循环秘境：等待战魂选择接口加载", "warn");
+      return;
+    }
+    var storageKey = util.getUserSerialInfo() + "LocalStorageLoopDuelLOOPDUEL_EINHERJARUID";
+    var selected = Number(window.localStorage.getItem(storageKey));
+    if (!heroes.some(function (hero) { return Number(hero.uid) === selected; })) {
+      window.localStorage.setItem(storageKey, String(heroes[0].uid));
+      addLog("循环秘境：自动选择战魂 " + heroes[0].id + " 出战");
+      if (g.MessageCenter && typeof g.MessageCenter.dispatch === "function") {
+        g.MessageCenter.dispatch(515);
+      }
+    }
     state.pending = true;
     var timeout = setTimeout(function () { state.pending = false; }, 15000);
     addLog("循环秘境：开始第 " + level + " 章挑战");
