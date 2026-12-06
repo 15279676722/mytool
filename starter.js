@@ -5196,6 +5196,49 @@
     model.sendFight(types[0]);
   }
 
+  var loopSecretState = { nextAt: 0, pending: false, startedKey: "" };
+  function isLoopSecretTask(task, config) {
+    return Number(task && task.id) === 2602 || Number(config && config.type) === 112;
+  }
+  function startLoopSecretTask(task, token) {
+    var state = loopSecretState;
+    var now = Date.now();
+    if (state.pending || now < state.nextAt) return;
+    state.nextAt = now + 10000;
+    var g = window.GameGlobalYDXZ;
+    var model = g.LoopDuelModel;
+    if (!model || typeof model.sendLoopDuelStart !== "function") {
+      addLog("循环秘境：等待玩法接口加载", "warn");
+      return;
+    }
+    var key = token + ":" + task.id;
+    if (state.startedKey === key || model.reconnectData) {
+      g.OpenBoxModel.refreshTask();
+      return;
+    }
+    var level = Number(model.level);
+    if (!Number.isInteger(level) || level < 1) {
+      addLog("循环秘境：等待章节数据同步", "warn");
+      return;
+    }
+    state.pending = true;
+    var timeout = setTimeout(function () { state.pending = false; }, 15000);
+    addLog("循环秘境：开始第 " + level + " 章挑战");
+    try {
+      model.sendLoopDuelStart(level, function () {
+        clearTimeout(timeout);
+        state.pending = false;
+        state.startedKey = key;
+        addLog("循环秘境挑战已开始，等待主线进度刷新", "success");
+        g.OpenBoxModel.refreshTask();
+      });
+    } catch (error) {
+      clearTimeout(timeout);
+      state.pending = false;
+      addLog("循环秘境启动异常：" + errorText(error), "warn");
+    }
+  }
+
   var huntTaskState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -6102,7 +6145,7 @@
       isArtifactForgeTask(task, config) ||
       isSoulCardSummonTask(task, config) || isSoulCardInlayTask(task, config) ||
       !!soulCardGrowthAction(task, config) || isTwinTowerTask(task, config) ||
-      Number(config && config.type) === 114 ||
+      Number(config && config.type) === 114 || isLoopSecretTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -7032,6 +7075,11 @@
       }
       if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
         startElementTrial(task);
+        await sleep(400);
+        continue;
+      }
+      if (isLoopSecretTask(task, config)) {
+        startLoopSecretTask(task, token);
         await sleep(400);
         continue;
       }
