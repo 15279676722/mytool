@@ -5867,11 +5867,306 @@
   function isWarcraftTask(task, config) {
     if (!task) return false;
     var type = config ? Number(config.type) || 0 : 0;
-    if (type === 113 || Number(task.id) === 2701) return false;
+    var id = Number(task.id) || 0;
+    if (type === 113 || type === 141 || type === 142 ||
+      id === 2701 || id === 2702 || id === 2703) return false;
     if (type === 101 || type === 102 || type === 103) return true;
     var desc = "";
     try { desc = translatedText(config && config.desc, ""); } catch (e) {}
-    return /魔兽|战宠/.test(desc);
+    return /魔兽/.test(desc);
+  }
+
+  // ===== 战宠（PartnerModel）主线：#2702 培养 / #2703 上阵 =====
+  function isPartnerTrainTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 141 || Number(task.id) === 2702) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /培养.*战宠|战宠.*培养/.test(desc);
+  }
+
+  function isPartnerOutboundTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 142 || Number(task.id) === 2703) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /(上阵|出战|助战).*战宠|战宠.*(上阵|出战|助战)/.test(desc);
+  }
+
+  var partnerTaskState = {
+    nextAt: 0,
+    nextLogAt: 0
+  };
+
+  function partnerTaskWarn(now, text) {
+    if (now >= partnerTaskState.nextLogAt) {
+      partnerTaskState.nextLogAt = now + 15000;
+      addLog(text, "warn");
+    }
+  }
+
+  function partnerListFromModel(model) {
+    var list = [];
+    try {
+      if (typeof model.getSortPartners === "function") {
+        list = model.getSortPartners() || [];
+      }
+    } catch (e) {}
+    if ((!list || !list.length) && model._partners) {
+      try { list = Object.values(model._partners); } catch (e) {}
+    }
+    return (list || []).filter(function (p) { return p && p.uid; });
+  }
+
+  function partnerFeedCompatible(g, feed, partner) {
+    if (!feed) return false;
+    var mTypes = feed.mutationType || [];
+    if (!mTypes.length) return true;
+    var mutCfg = (g.Config && g.Config.PartnerMutationConfig) || {};
+    var pType = 0;
+    try { pType = typeof partner.getType === "function" ? partner.getType() : 0; } catch (e) {}
+    var mQuals = feed.mutationQuality || [];
+    for (var i = 0; i < mTypes.length; i++) {
+      var byType = mutCfg[mTypes[i]];
+      if (!byType) continue;
+      for (var j = 0; j < mQuals.length; j++) {
+        var row = byType[mQuals[j]];
+        if (row && (Number(row.specific) === 0 || Number(row.specific) === Number(pType))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function pickPartnerFeedItem(g, partner) {
+    var table = (g.Config && g.Config.PartnerFeedConfig) || {};
+    var ob = g.OpenBoxModel;
+    if (!ob || typeof ob.getItemCountById !== "function") return 0;
+    var candidates = Object.keys(table).map(Number).filter(function (id) {
+      var row = table[id];
+      if (!row || Number(ob.getItemCountById(id)) < 1) return false;
+      return partnerFeedCompatible(g, row, partner);
+    });
+    if (!candidates.length) return 0;
+    // 优先消耗普通培养果（showType === 1），再按经验从小到大，避免浪费高级果
+    candidates.sort(function (a, b) {
+      var ra = table[a] || {};
+      var rb = table[b] || {};
+      var sa = Number(ra.showType) === 1 ? 0 : 1;
+      var sb = Number(rb.showType) === 1 ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return (Number(ra.exp) || 0) - (Number(rb.exp) || 0) || a - b;
+    });
+    return candidates[0];
+  }
+
+  function startPartnerTrainTask(task, config, token) {
+    var now = Date.now();
+    if (now < partnerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.PartnerModel;
+    if (!model || typeof model.requestTrainParnter !== "function") {
+      partnerTaskWarn(now, "战宠培养：等待 PartnerModel 加载");
+      partnerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var partners = partnerListFromModel(model).filter(function (p) {
+      try {
+        if (typeof p.isMaxLevel === "function" && p.isMaxLevel()) return false;
+      } catch (e) {}
+      return true;
+    });
+    if (!partners.length) {
+      partnerTaskWarn(now, "战宠培养：暂无可培养的未满级战宠");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    // 优先选没有待确认新技能（temp）的战宠，并优先选已上阵战宠
+    partners.sort(function (a, b) {
+      var ta = a.temp ? 1 : 0;
+      var tb = b.temp ? 1 : 0;
+      if (ta !== tb) return ta - tb;
+      var oa = (typeof model.isInOutbound === "function" && model.isInOutbound(a.uid)) ? 0 : 1;
+      var ob = (typeof model.isInOutbound === "function" && model.isInOutbound(b.uid)) ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      return (Number(a.lv) || 0) - (Number(b.lv) || 0);
+    });
+    var chosen = null;
+    var itemId = 0;
+    for (var i = 0; i < partners.length; i++) {
+      var feedId = pickPartnerFeedItem(g, partners[i]);
+      if (feedId > 0) {
+        chosen = partners[i];
+        itemId = feedId;
+        break;
+      }
+    }
+    if (!chosen || !itemId) {
+      partnerTaskWarn(now, "战宠培养：背包内暂无可用的战宠培养材料");
+      partnerTaskState.nextAt = now + 8000;
+      return false;
+    }
+    partnerTaskState.nextAt = now + 1800;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.requestTrainParnter(chosen.uid, itemId);
+      addLog("战宠培养：培养战宠 #" + chosen.id + "（材料 " + itemId + "）", "success");
+      setTimeout(function () {
+        if (!running || token !== runToken) return;
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      }, 900);
+      return true;
+    } catch (e) {
+      addLog("战宠培养请求异常：" + errorText(e), "error");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+  }
+
+  function startPartnerOutboundTask(task, config, token) {
+    var now = Date.now();
+    if (now < partnerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.PartnerModel;
+    if (!model || typeof model.requestOutboundParnter !== "function") {
+      partnerTaskWarn(now, "战宠上阵：等待 PartnerModel 加载");
+      partnerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var emptyPos = null;
+    try { emptyPos = model.getEmptyPos(); } catch (e) {}
+    var candidates = partnerListFromModel(model).filter(function (p) {
+      try {
+        return typeof model.getOutboundPos === "function"
+          ? model.getOutboundPos(p.uid) == null
+          : !(typeof model.isInOutbound === "function" && model.isInOutbound(p.uid));
+      } catch (e) { return true; }
+    });
+    if (emptyPos == null) {
+      partnerTaskWarn(now, "战宠上阵：当前没有空闲上阵位，刷新任务进度");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      partnerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    if (!candidates.length) {
+      partnerTaskWarn(now, "战宠上阵：暂无未上阵的战宠");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    var target = candidates[0];
+    partnerTaskState.nextAt = now + 1800;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.requestOutboundParnter(target.uid, emptyPos);
+      addLog("战宠上阵：将战宠 #" + target.id + " 上阵到位置 " + emptyPos, "success");
+      setTimeout(function () {
+        if (!running || token !== runToken) return;
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      }, 900);
+      return true;
+    } catch (e) {
+      addLog("战宠上阵请求异常：" + errorText(e), "error");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+  }
+
+  // ===== 农庄（GrangeModel）主线：#2705 农庄播种 =====
+  function isGrangeSowTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    return type === 170 || Number(task.id) === 2705;
+  }
+
+  var grangeTaskState = {
+    nextAt: 0,
+    nextLogAt: 0
+  };
+
+  function startGrangeSowTask(task, config, token) {
+    var now = Date.now();
+    if (now < grangeTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.GrangeModel;
+    var ob = g && g.OpenBoxModel;
+    if (!model || !ob) {
+      grangeTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var fields = [];
+    try { fields = model._fieldList || []; } catch (e) {}
+    var plantCfg = (g.Config && g.Config.GrangePlantConfig) || {};
+    // 1. 有可播种的空地且有对应种子和体力 -> 直接播种
+    var enoughStrength = true;
+    try {
+      if (typeof model.isEnoughStrength === "function") {
+        enoughStrength = !!model.isEnoughStrength(false);
+      }
+    } catch (e) {}
+    if (enoughStrength) {
+      for (var i = 0; i < fields.length; i++) {
+        var f = fields[i];
+        if (!f || Number(f.status) !== 1 || Number(f.plantId) > 0) continue;
+        var seedId = 0;
+        var keys = Object.keys(plantCfg);
+        for (var j = 0; j < keys.length; j++) {
+          var p = plantCfg[keys[j]];
+          if (p && Number(p.type) === Number(f.type) &&
+            Number(ob.getItemCountById(p.id)) > 0) {
+            seedId = Number(p.id);
+            break;
+          }
+        }
+        if (seedId > 0 && typeof model.sendGrangeFieldSowReq === "function") {
+          grangeTaskState.nextAt = now + 2000;
+          setStatus("正在执行主线：" + mainTaskSummary(task));
+          model.sendGrangeFieldSowReq(f.id, seedId);
+          addLog("农庄播种：地块 " + f.id + " 种植 " + seedId, "success");
+          setTimeout(function () {
+            if (!running || token !== runToken) return;
+            try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+          }, 1000);
+          return true;
+        }
+      }
+    }
+    // 2. 有成熟作物 -> 先收获腾出空地
+    var nowSec = Math.floor(now / 1000);
+    for (var k = 0; k < fields.length; k++) {
+      var hf = fields[k];
+      if (hf && Number(hf.status) === 1 && Number(hf.plantId) > 0 &&
+        Number(hf.endTime) > 0 && Number(hf.endTime) <= nowSec &&
+        typeof model.sendGrangeFieldHarvestReq === "function") {
+        grangeTaskState.nextAt = now + 2000;
+        model.sendGrangeFieldHarvestReq(hf.id);
+        addLog("农庄收获：收获地块 " + hf.id);
+        return true;
+      }
+    }
+    // 3. 有可解锁地块 -> 解锁
+    try {
+      var unlockIds = typeof model.calCanUnlockId === "function" ? model.calCanUnlockId() : [];
+      if (unlockIds && unlockIds.length && typeof model.sendGrangeUnlockFieldReq === "function") {
+        grangeTaskState.nextAt = now + 2000;
+        model.sendGrangeUnlockFieldReq(unlockIds[0]);
+        addLog("农庄开垦：解锁地块 " + unlockIds[0]);
+        return true;
+      }
+    } catch (e) {}
+    // 4. 兜底：若农庄未初始化或引导发种子，交给引导点击
+    if (driveCurrentGuide(token)) {
+      grangeTaskState.nextAt = now + 1200;
+      return true;
+    }
+    if (now >= grangeTaskState.nextLogAt) {
+      grangeTaskState.nextLogAt = now + 15000;
+      addLog("农庄播种：等待种子/空地或引导初始化", "warn");
+    }
+    grangeTaskState.nextAt = now + 3000;
+    return false;
   }
 
   var warcraftTaskState = {
@@ -7529,6 +7824,21 @@
           startLairBossTask(task, config, token);
           nextLairBossAt = now + 3000;
         }
+        await sleep(400);
+        continue;
+      }
+      if (isPartnerTrainTask(task, config)) {
+        startPartnerTrainTask(task, config, token);
+        await sleep(400);
+        continue;
+      }
+      if (isPartnerOutboundTask(task, config)) {
+        startPartnerOutboundTask(task, config, token);
+        await sleep(400);
+        continue;
+      }
+      if (isGrangeSowTask(task, config)) {
+        startGrangeSowTask(task, config, token);
         await sleep(400);
         continue;
       }
