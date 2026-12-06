@@ -5759,6 +5759,67 @@
   }
 
   var loopGenreNextAt = 0;
+  var loopSecretExitAt = 0;
+  function exitLoopSecretIfLeftover(task, config, now) {
+    if (isLoopSecretTask(task, config)) return false;
+    var g = window.GameGlobalYDXZ;
+    var Manager = null;
+    try {
+      Manager = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("LoopDuelGameMgr")
+        : null;
+    } catch (e) {}
+    var mgr = Manager && typeof Manager.ins === "function" ? Manager.ins() : null;
+    var fsmRunning = false;
+    try {
+      fsmRunning = !!(mgr && mgr._procedureFsm &&
+        typeof mgr._procedureFsm.IsRunning === "function" &&
+        mgr._procedureFsm.IsRunning());
+    } catch (e) {}
+    var leftoverPanels = [
+      "LoopDuelResultWin",
+      "LoopDuelGenreWin",
+      "LoopDuelGameWin",
+      "LoopDuelMainWin",
+      "LoopDuelWin"
+    ];
+    var shownPanel = null;
+    for (var i = 0; i < leftoverPanels.length; i++) {
+      if (gameViewShown(leftoverPanels[i])) {
+        shownPanel = leftoverPanels[i];
+        break;
+      }
+    }
+    if (!fsmRunning && !shownPanel) return false;
+    if (now < loopSecretExitAt) return true;
+    loopSecretExitAt = now + 1200;
+    addLog("循环秘境任务已完成，先退出循环秘境再继续后续主线", "warn");
+    try {
+      if (g && g.LoopDuelModel && typeof g.LoopDuelModel.sendLoopDuelEnd === "function") {
+        g.LoopDuelModel.sendLoopDuelEnd(function () {});
+      }
+      if (g && g.LoopDuelModel && typeof g.LoopDuelModel.ClearRennector === "function") {
+        g.LoopDuelModel.ClearRennector();
+      }
+    } catch (e) {}
+    try {
+      if (fsmRunning && typeof mgr.ExitGame === "function") {
+        mgr.ExitGame();
+      }
+    } catch (e) {}
+    try {
+      var vm = gameViewManager();
+      for (var j = 0; j < leftoverPanels.length; j++) {
+        var view = gameViewShown(leftoverPanels[j]) && gameView(leftoverPanels[j]);
+        if (view) {
+          if (typeof view.CloseSelf === "function") view.CloseSelf();
+          else if (vm && typeof vm.close === "function") vm.close(view);
+        }
+      }
+    } catch (e) {}
+    return true;
+  }
+
   function advanceLoopSecretTutorial(token) {
     var panel = gameViewShown("LoopDuelGenreWin") && gameView("LoopDuelGenreWin");
     if (!panel || Date.now() < loopGenreNextAt) return;
@@ -7924,6 +7985,15 @@
         continue;
       }
       var manualTask = currentMainTask();
+      var manualCfg = null;
+      try {
+        manualCfg = manualTask && g.Config && g.Config.KnightsMainTaskConfig
+          ? g.Config.KnightsMainTaskConfig[manualTask.id] : null;
+      } catch (e) {}
+      if (exitLoopSecretIfLeftover(manualTask, manualCfg, now)) {
+        await sleep(300);
+        continue;
+      }
       if (Number(manualTask && manualTask.id) === 2701 && Number(manualTask.status) !== 10) {
         updateStarterProgress(manualTask);
         advanceMinionTutorial(token, now);
