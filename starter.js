@@ -1692,6 +1692,8 @@
 
   function isStageTask(task, config) {
     if (!task) return false;
+    if (Number(task.id) === 2508 || Number(config && config.type) === 114 ||
+      /元素试炼/.test(translatedText(config && config.desc, ""))) return false;
     if (config && Number(config.type) === 6) return true;
     var description = "";
     try {
@@ -7028,6 +7030,11 @@
         var autoSold = await autoSellOpenList(token);
         nextAutoSellAt = now + (autoSold ? 1500 : 4000);
       }
+      if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
+        startElementTrial(task);
+        await sleep(400);
+        continue;
+      }
       if (isStageTask(task, config)) {
         if (!stageRequestRunning && now >= nextStageAt) {
           var stageStarted = startStageTask(task, config);
@@ -7049,11 +7056,6 @@
           startWildBossTask(task, config);
           nextWildBossAt = now + 6000;
         }
-        await sleep(400);
-        continue;
-      }
-      if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
-        startElementTrial(task);
         await sleep(400);
         continue;
       }
