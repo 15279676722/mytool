@@ -5196,6 +5196,25 @@
     model.sendFight(types[0]);
   }
 
+  var minionTutorialAt = 0;
+  function advanceMinionTutorial(token, now) {
+    if (driveCurrentGuide(token) || now < minionTutorialAt) return;
+    minionTutorialAt = now + 1500;
+    var g = window.GameGlobalYDXZ;
+    if (gameViewShown("MinionBattlePanel")) return;
+    var info = gameViewShown("MinionPveLevelInfoPanel") && gameView("MinionPveLevelInfoPanel");
+    if (info && info.challengeBtn) {
+      dispatchGameTap(info.challengeBtn);
+      addLog("战宠塔防：开始教学关卡");
+      minionTutorialAt = now + 6000;
+      return;
+    }
+    var stages = Object.values(g.Config.MinionStageConfig || {});
+    var first = stages.find(function (stage) { return !stage.lastId; }) || stages[0];
+    var Class = window.egret.getDefinitionByName("MinionPveLevelInfoPanel");
+    if (Class && first) gameViewManager().open(Class, first.id);
+  }
+
   var conquestActionAt = 0;
   function advanceConquestBattle(now) {
     if (now < conquestActionAt) return;
@@ -5848,6 +5867,7 @@
   function isWarcraftTask(task, config) {
     if (!task) return false;
     var type = config ? Number(config.type) || 0 : 0;
+    if (type === 113 || Number(task.id) === 2701) return false;
     if (type === 101 || type === 102 || type === 103) return true;
     var desc = "";
     try { desc = translatedText(config && config.desc, ""); } catch (e) {}
@@ -7188,17 +7208,18 @@
         nextPopupCloseAt = now + 2500;
       }
       var manualTask = currentMainTask();
-      if (Number(manualTask && manualTask.id) === 2802 && Number(manualTask.status) !== 10) {
+      if (Number(manualTask && manualTask.id) === 2701 && Number(manualTask.status) !== 10) {
         updateStarterProgress(manualTask);
-        setStatus("等待手动完成：" + mainTaskSummary(manualTask));
-        if (Number(manualTask.id) === 2802) {
-          if (warlordPrep.optimized) clickTextButton(/^确认$|^确定$/);
-          else prepareWarlordConquest(now);
-        }
-        await sleep(1000);
+        advanceMinionTutorial(token, now);
+        await sleep(400);
         continue;
       }
-      if (Number(manualTask && manualTask.id) === 2807 && Number(manualTask.status) !== 10) {
+      if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
+        if (Number(manualTask.id) === 2802 && !warlordPrep.optimized) {
+          prepareWarlordConquest(now);
+          await sleep(400);
+          continue;
+        }
         updateStarterProgress(manualTask);
         advanceConquestBattle(now);
         await sleep(400);
