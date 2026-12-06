@@ -3687,6 +3687,7 @@
 
   function isTowerTask(task, config) {
     if (!task) return false;
+    if (Number(config && config.type) === 114) return false;
     if (config && Number(config.type) === 51) return true;
     var description = "";
     try {
@@ -5141,6 +5142,15 @@
       }
       return now + 1500;
     }
+    var battle = twinTowerPanel("DefenceTowerBattleLayer");
+    if (battle) {
+      if (clickTextButton(/^确认$/)) return now + 1500;
+      if (battle.closeBtn && battle.closeBtn.visible !== false) {
+        dispatchGameTap(battle.closeBtn);
+        addLog("双塔奇兵：返回并确认退出对局");
+      }
+      return now + 1500;
+    }
     if (twinTowerPanel("DefenceTowerBattleMatchingPanel") ||
       twinTowerPanel("DefenceTowerBattleMatchedPanel") ||
       twinTowerPanel("DefenceTowerBattleLayer")) return now + 1500;
@@ -5166,6 +5176,23 @@
     return now + 4000;
   }
 
+
+  var elementTrialNextAt = 0;
+  function startElementTrial(task) {
+    var now = Date.now();
+    if (now < elementTrialNextAt) return;
+    elementTrialNextAt = now + 10000;
+    var g = window.GameGlobalYDXZ;
+    var model = g.ElementBossModel;
+    if (!model || typeof model.sendFight !== "function") return;
+    var table = g.Config.SoulCardTowerConfig || {};
+    var types = Object.keys(table).map(Number).filter(function (type) {
+      return !model.isMaxTier(type) && table[type][model.getNextTier(type)];
+    }).sort(function (a, b) { return model.getNextTier(a) - model.getNextTier(b) || a - b; });
+    if (!types.length) return;
+    addLog("挑战元素试炼：类型 " + types[0] + "，第 " + model.getNextTier(types[0]) + " 关");
+    model.sendFight(types[0]);
+  }
 
   var huntTaskState = {
     nextAt: 0,
@@ -6073,6 +6100,7 @@
       isArtifactForgeTask(task, config) ||
       isSoulCardSummonTask(task, config) || isSoulCardInlayTask(task, config) ||
       !!soulCardGrowthAction(task, config) || isTwinTowerTask(task, config) ||
+      Number(config && config.type) === 114 ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -7021,6 +7049,11 @@
           startWildBossTask(task, config);
           nextWildBossAt = now + 6000;
         }
+        await sleep(400);
+        continue;
+      }
+      if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
+        startElementTrial(task);
         await sleep(400);
         continue;
       }
