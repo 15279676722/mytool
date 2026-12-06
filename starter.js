@@ -9198,7 +9198,34 @@
     return count;
   }
 
-  // D6: 幸运扭蛋 (Type 52) — 一直买礼包直到勾选商店清空
+  async function openGashapon52Chests(g, token, base) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return 0;
+    var boxIds = (base && Array.isArray(base.reward) && base.reward.length)
+      ? base.reward
+      : [15400013, 15400012, 15400004, 15400003];
+    var totalOpened = 0;
+    for (var i = 0; i < boxIds.length && dailyTaskStillAlive(token); i++) {
+      var bid = Number(boxIds[i]) || 0;
+      if (!bid) continue;
+      for (var tries = 0; tries < 20 && dailyTaskStillAlive(token); tries++) {
+        var cnt = Number(ob.getItemCountById(bid)) || 0;
+        if (cnt <= 0) break;
+        var batch = Math.min(cnt, 999);
+        try {
+          await gameRpc(ob, 10025, { index: bid, count: batch, selects: null }, 15000);
+          totalOpened += batch;
+          await sleep(220);
+        } catch (e) { break; }
+      }
+    }
+    if (totalOpened > 0) {
+      addLog("幸运扭蛋：已自动开启扭蛋宝箱 × " + totalOpened + "，准备用开出的扭蛋币兑换商店", "success");
+    }
+    return totalOpened;
+  }
+
+  // D6: 幸运扭蛋 (Type 52) — 先开扭蛋宝箱拿扭蛋币，一直买礼包直到勾选商店清空
   async function runGashapon52UntilCleared(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
@@ -9216,8 +9243,10 @@
     var pack = findActivity648Pack(g, act, "KnightsActivityType52ShopConfig", costId);
     var boughtPacks = 0;
     var draws = 0;
-    for (var round = 0; round < 200 && dailyTaskStillAlive(token); round++) {
+    for (var round = 0; round < 300 && dailyTaskStillAlive(token); round++) {
       act = actModel.GetActivityDataByType(52) || act;
+      // 先把底部 4 种扭蛋宝箱全部打开，开出扭蛋币再去商店兑换
+      await openGashapon52Chests(g, token, base);
       var shopCfg = (typeof act.getExchangeShopConfig === "function" ? act.getExchangeShopConfig() : null) || {};
       var getCnt = function (idx) { return typeof act.getExchangeCount === "function" ? act.getExchangeCount(idx) : 0; };
       await exchangeActShop(g, token, act, act.MODULE_EXCHANGE != null ? act.MODULE_EXCHANGE : 1, shopCfg, getCnt, "d6", "幸运扭蛋");
@@ -9235,11 +9264,17 @@
         await sleep(800);
         continue;
       }
-      var pity = Number(act.record || 0) >= Math.max(1, Number(base.basePoint) || 350);
-      var mult = pity ? 1 : Math.min(3, tickets);
-      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
-      draws += mult;
-      await sleep(220);
+      // 一次最多连续扭 10 次后再开箱+兑换，减少无效循环
+      for (var dStep = 0; dStep < 10 && dailyTaskStillAlive(token); dStep++) {
+        act = actModel.GetActivityDataByType(52) || act;
+        tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+        if (tickets <= 0) break;
+        var pity = Number(act.record || 0) >= Math.max(1, Number(base.basePoint) || 350);
+        var mult = pity ? 1 : Math.min(3, tickets);
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
+        draws += mult;
+        await sleep(200);
+      }
     }
   }
 
