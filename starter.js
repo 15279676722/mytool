@@ -558,6 +558,11 @@
     if (logLines.length > 80) logLines.shift();
     if (level === "error" || level === "warn") {
       window.console.log("[YDStarter] " + text);
+      try {
+        if (typeof dailyBatchState !== "undefined" && dailyBatchState && dailyBatchState.running) {
+          appendDailyErrorLog(line, level);
+        }
+      } catch (e) {}
     }
     if (!logEl || mainLogRenderTimer) return;
     mainLogRenderTimer = setTimeout(flushMainLog, 220);
@@ -8259,15 +8264,25 @@
         var pRow = payId > 0 ? payTable[payId] : null;
         var itemName = (pRow && pRow.nameCN) ? pRow.nameCN : ("礼包" + gid);
         if (payId > 0 && pRow && Number(pRow.cash) > 0) {
-          for (var c = 0; c < remain && dailyTaskStillAlive(token); c++) {
-            addLog(labelPrefix + "：购买 " + itemName + "（" + (c + 1) + "/" + remain + "）", "success");
-            var res = await voucherPayOnce(payId, 1, itemName);
-            if (!res.ok) {
-              addLog(labelPrefix + " " + itemName + " 购买失败：" + res.reason, "warn");
-              break;
-            }
-            totalBought++;
+          addLog(labelPrefix + "：批量购买 " + itemName + " ×" + remain, "success");
+          var batchRes = await voucherPayOnce(payId, remain, itemName);
+          if (batchRes.ok) {
+            totalBought += remain;
             await sleep(350);
+          } else if (remain > 1 && /批量|数量|上限|超限|count/i.test(batchRes.reason || "")) {
+            // 服务端不支持批量时自动降级逐份购买
+            for (var c = 0; c < remain && dailyTaskStillAlive(token); c++) {
+              addLog(labelPrefix + "：逐份购买 " + itemName + "（" + (c + 1) + "/" + remain + "）", "success");
+              var res = await voucherPayOnce(payId, 1, itemName);
+              if (!res.ok) {
+                addLog(labelPrefix + " " + itemName + " 购买失败：" + res.reason, "warn");
+                break;
+              }
+              totalBought++;
+              await sleep(300);
+            }
+          } else {
+            addLog(labelPrefix + " " + itemName + " 购买失败：" + batchRes.reason, "warn");
           }
         } else if ((!gRow.costId || !gRow.costId.length) && Number(gRow.timesForFree || 0) >= 0) {
           try {
@@ -9444,7 +9459,38 @@
 
   // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
   var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v5";
-  var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
+  var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {}, errorLogs: [], currentTask: "" };
+
+  function renderDailyErrorBox() {
+    if (!dailyBatchState.panel) return;
+    var wrap = dailyBatchState.panel.querySelector("#ys_daily_err_wrap");
+    var titleEl = dailyBatchState.panel.querySelector("#ys_daily_err_title");
+    var listEl = dailyBatchState.panel.querySelector("#ys_daily_err_list");
+    if (!wrap || !titleEl || !listEl) return;
+    var errs = dailyBatchState.errorLogs || [];
+    titleEl.textContent = "日常任务异常 / 报错日志（" + errs.length + " 条）";
+    wrap.style.borderColor = errs.length ? "#c85b4e" : "#40584a";
+    if (!errs.length) {
+      listEl.innerHTML = "<div style='color:#7d9184'>暂无异常报错</div>";
+      return;
+    }
+    listEl.innerHTML = errs.map(function (item) {
+      var col = item.level === "error" ? "#ff8b7d" : "#ffd27a";
+      return "<div style='color:" + col + ";margin-bottom:3px;word-break:break-all'>" +
+        escapeHtml((item.task ? ("[" + item.task + "] ") : "") + item.text) + "</div>";
+    }).join("");
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  function appendDailyErrorLog(line, level) {
+    dailyBatchState.errorLogs.push({
+      text: String(line || ""),
+      level: level || "warn",
+      task: dailyBatchState.currentTask || ""
+    });
+    if (dailyBatchState.errorLogs.length > 200) dailyBatchState.errorLogs.shift();
+    renderDailyErrorBox();
+  }
 
   function dailyTaskStillAlive(token) {
     if (typeof token === "string" && token.indexOf("daily:") === 0) {
@@ -9885,7 +9931,10 @@
       if (dailyBatchState.running) return;
       dailyBatchState.running = true;
       dailyBatchState.token += 1;
+      dailyBatchState.errorLogs = [];
+      dailyBatchState.currentTask = "";
       tok = "daily:" + dailyBatchState.token;
+      renderDailyErrorBox();
       refreshDailyRunButton();
     }
     var sel = selectedIds || loadDailySelection();
@@ -9916,6 +9965,7 @@
     try {
       for (var i = 0; i < queue.length && dailyTaskStillAlive(tok); i++) {
         var taskItem = queue[i];
+        dailyBatchState.currentTask = taskItem.title.split("（")[0];
         updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
         addLog("【批量任务 " + (i + 1) + "/" + queue.length + "】" + taskItem.title);
         try {
@@ -9924,10 +9974,11 @@
             dailyTaskStillAlive(tok) ? "#a8df9b" : "#ff9c8d");
         } catch (err) {
           updateDailyRowBadge(taskItem.id, "异常跳过", "#ff9c8d");
-          addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "warn");
+          addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
         }
         await sleep(250);
       }
+      dailyBatchState.currentTask = "";
       if (dailyTaskStillAlive(tok)) {
         addLog("已勾选的批量日常任务全部执行完毕！", "success");
       } else {
@@ -10305,6 +10356,18 @@
         "<button id='ys_daily_import' type='button' style='flex:1;padding:6px;border:1px solid #6b9dc4;border-radius:6px;background:#1e3346;color:#d6eeff'>导入配置</button>" +
       "</div>" +
       "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
+      "<div id='ys_daily_err_wrap' style='margin-top:10px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#121b15'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px'>" +
+          "<b id='ys_daily_err_title' style='font-size:12px;color:#ff9c8d'>日常任务异常 / 报错日志（0 条）</b>" +
+          "<div style='display:flex;gap:6px'>" +
+            "<button id='ys_daily_err_copy' type='button' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>复制报错</button>" +
+            "<button id='ys_daily_err_clear' type='button' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>清空</button>" +
+          "</div>" +
+        "</div>" +
+        "<div id='ys_daily_err_list' style='max-height:140px;overflow:auto;font:11px/1.45 monospace;color:#ffd27a'>" +
+          "<div style='color:#7d9184'>暂无异常报错</div>" +
+        "</div>" +
+      "</div>" +
       "<button id='ys_daily_run' type='button' style='display:block;width:100%;margin-top:10px;padding:11px;" +
       "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font:bold 15px sans-serif'>" +
       "按顺序执行已勾选任务</button>";
@@ -10437,6 +10500,19 @@
     box.querySelector("#ys_daily_close").onclick = function () {
       box.style.display = "none";
     };
+    box.querySelector("#ys_daily_err_clear").onclick = function () {
+      dailyBatchState.errorLogs = [];
+      renderDailyErrorBox();
+    };
+    box.querySelector("#ys_daily_err_copy").onclick = function () {
+      var text = (dailyBatchState.errorLogs || []).map(function (it) {
+        return (it.task ? ("[" + it.task + "] ") : "") + it.text;
+      }).join("\n");
+      if (!text) return;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text); } catch (e) {}
+      addLog("已复制 " + dailyBatchState.errorLogs.length + " 条日常异常日志到剪贴板", "success");
+    };
+    renderDailyErrorBox();
     box.querySelector("#ys_daily_run").onclick = function () {
       if (dailyBatchState.running) {
         dailyBatchState.running = false;
