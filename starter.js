@@ -5437,31 +5437,45 @@
         dispatchGameTap(result.certainBtn)) {
         addLog("双塔奇兵匹配已结算，等待主线进度刷新");
         g.OpenBoxModel.refreshTask();
-        return now + 10000;
+        return now + 1200;
       }
-      return now + 1500;
+      return now + 500;
     }
     var battle = twinTowerPanel("DefenceTowerBattleLayer");
     if (battle) {
-      if (clickTextButton(/^确认$/)) return now + 1500;
+      // 如果之前弹窗已打开，先关闭残留确认框，直接调用对局退出结算回调，不再依赖点“确认”按钮
+      try {
+        var warn = twinTowerPanel("WarnWin");
+        if (warn && typeof warn.CloseSelf === "function") warn.CloseSelf();
+      } catch (e) {}
+      if (typeof battle.endGame === "function") {
+        try {
+          battle._battleResult = 2;
+          battle.endGame(true, 0);
+          if (typeof battle.CloseSelf === "function") battle.CloseSelf();
+          addLog("双塔奇兵：已直接结算并退出对局", "success");
+          try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+          return now + 800;
+        } catch (e) {}
+      }
       if (battle.closeBtn && battle.closeBtn.visible !== false) {
         dispatchGameTap(battle.closeBtn);
         addLog("双塔奇兵：返回并确认退出对局");
       }
-      return now + 1500;
+      return now + 800;
     }
     if (twinTowerPanel("DefenceTowerBattleMatchingPanel") ||
       twinTowerPanel("DefenceTowerBattleMatchedPanel") ||
-      twinTowerPanel("DefenceTowerBattleLayer")) return now + 1500;
+      twinTowerPanel("DefenceTowerBattleLayer")) return now + 500;
     var setup = twinTowerPanel("DefenceTowerStartBattlePanel");
     if (setup && setup.battleBtn && setup.battleBtn.enabled !== false &&
       dispatchGameTap(setup.battleBtn)) {
       addLog("双塔奇兵：开始普通匹配");
-      return now + 5000;
+      return now + 1200;
     }
     var lobby = twinTowerPanel("DefenceTowerMainPanel");
     if (lobby && lobby.mateBtn && lobby.mateBtn.enabled !== false &&
-      dispatchGameTap(lobby.mateBtn)) return now + 2500;
+      dispatchGameTap(lobby.mateBtn)) return now + 600;
     var egret = window.egret;
     var manager = gameViewManager();
     var Lobby = egret && typeof egret.getDefinitionByName === "function" &&
@@ -5472,7 +5486,7 @@
     } else {
       addLog("双塔奇兵：等待大厅接口加载", "warn");
     }
-    return now + 4000;
+    return now + 1000;
   }
 
 
