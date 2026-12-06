@@ -2879,6 +2879,37 @@
     return "类型" + type;
   }
 
+  function isLevelUpTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 19) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /提升.*等级|提升至\d+级/.test(desc);
+  }
+
+  function ensureFastChestForLevelTask(task, config, token) {
+    if (!panel) return;
+    var fastInput = panel.querySelector("#ys_fast_open");
+    var parallelInput = panel.querySelector("#ys_parallel_open");
+    var changed = false;
+    if (fastInput && !fastInput.checked) {
+      fastInput.checked = true;
+      changed = true;
+    }
+    if (parallelInput && !parallelInput.checked) {
+      parallelInput.checked = true;
+      changed = true;
+    }
+    if (changed) updateFeatureButtons();
+    if (!parallelChest.timer) {
+      startParallelChestLoop(token, false);
+      changed = true;
+    }
+    if (changed) {
+      addLog("检测到等级任务 " + mainTaskSummary(task) + "，已自动开启极速开箱", "success");
+    }
+  }
+
   function isOpenBoxTask(task, config) {
     if (!task) return false;
     if (Number(task.id) === 1001) return true;
@@ -7767,6 +7798,11 @@
       if (chestNeedsAutoSell && !sellRequestRunning) {
         chestNeedsAutoSell = false;
         nextAutoSellAt = 0;
+      }
+      if (isLevelUpTask(task, config)) {
+        ensureFastChestForLevelTask(task, config, token);
+        await sleep(500);
+        continue;
       }
       if (!parallelOpen && isOpenBoxTask(task, config) &&
         now >= nextChestAt && !sellRequestRunning && !keepEquipRunning) {
