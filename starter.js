@@ -5216,7 +5216,28 @@
     }
     var panel = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
     if (!panel) {
-      window.GameGlobalYDXZ.OpenBoxModel.guideTask(2807);
+      if (gameViewShown("CardWarMatchedPanel")) return;
+      var g = window.GameGlobalYDXZ;
+      var task = currentMainTask();
+      var config = g.Config.KnightsMainTaskConfig[task.id];
+      var story = Number(config.targetValue1) || 1;
+      var target = Number(config.targetValue2) || 4;
+      var cleared = Number(g.CardWarModel.getLevelByStory(story)) || 0;
+      if (cleared >= target) {
+        g.OpenBoxModel.refreshTask();
+        return;
+      }
+      var next = cleared + 1;
+      var info = gameViewShown("CardWarPveLevelInfoPanel") && gameView("CardWarPveLevelInfoPanel");
+      if (info && info._config && Number(info._config.story) === story &&
+        Number(info._config.stage) === next && info.challengeBtn.enabled !== false) {
+        dispatchGameTap(info.challengeBtn);
+        addLog("群雄争霸：挑战未通关关卡 " + story + "-" + next);
+        conquestActionAt = now + 5000;
+        return;
+      }
+      var Info = window.egret.getDefinitionByName("CardWarPveLevelInfoPanel");
+      if (Info) gameViewManager().open(Info, story, next);
       return;
     }
     if (!panel.readyBtn || panel.readyBtn.visible === false) return;
