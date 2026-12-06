@@ -5200,6 +5200,13 @@
   function advanceCardWarLadder(task, now) {
     if (now < cardWarQuestAt) return;
     cardWarQuestAt = now + 2500;
+    var hand = gameViewShown("CardWarBattleChangeHandCardPanel") &&
+      gameView("CardWarBattleChangeHandCardPanel");
+    if (hand && hand.confirmBtn) {
+      dispatchGameTap(hand.confirmBtn);
+      addLog("群雄逐鹿天梯：确认初始手牌");
+      return;
+    }
     var battle = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
     if (battle) {
       if (clickTextButton(/^确认$/)) return;
