@@ -7117,6 +7117,13 @@
     var target = candidates[0];
     var sgRow = sgTable[target.shopId] || {};
     var payId = Number(sgRow.payId || target.shopId);
+    var alreadyBought = 0;
+    try { alreadyBought = Number(act.getBuyCount(target.shopId)) || 0; } catch (e) {}
+    if (alreadyBought >= 99) {
+      lv160State.boughtSecret648 = true;
+      addLog("160级秘境：检测到已购买秘境寻宝礼包8（已购 " + alreadyBought + " 份），跳过重复购买", "info");
+      return false;
+    }
     lv160State.boughtSecret648 = true;
     addLog("160级秘境：骰子不足，购买秘境寻宝礼包8（648档 payId=" + payId + "）× 99 份（仅买一次）", "success");
     var res = await voucherPayOnce(payId, 99, "秘境寻宝礼包8");
@@ -7191,27 +7198,41 @@
     if (!actModel || !ob) return;
     var targetRe = /限定幻|幻铠|幻凯|江湖侠客|月宫素娥|大话西游|功夫|卡卡|诛仙/;
     var acts = [];
+    function pushAct(act) {
+      if (!act || acts.indexOf(act) >= 0) return;
+      if (Number(act.type) === 53 || typeof act.getSkinStateDatas === "function") {
+        acts.push(act);
+      }
+    }
+    try { pushAct(actModel.GetActivityDataByType(53)); } catch (e) {}
+    // 明确拉取常见限定幻铠活动ID（江湖侠客/月宫素娥/大话西游/功夫/卡卡/风云等）
+    var knownIds = [253, 753, 1153, 1753, 2153, 2453];
+    for (var ki = 0; ki < knownIds.length; ki++) {
+      try {
+        if (typeof actModel.GetActivityDataById === "function") {
+          pushAct(actModel.GetActivityDataById(knownIds[ki]));
+        }
+      } catch (e) {}
+    }
+    // 扫描 OpenBoxActivityModel.activityData（游戏真实存放所有活动实例的字典）
     try {
-      var by53 = actModel.GetActivityDataByType(53);
-      if (by53) acts.push(by53);
-    } catch (e) {}
-    // 扫描所有已开启的限时幻铠活动实例
-    try {
-      var pools = [actModel._activityList, actModel.activityList, actModel._activities, actModel.activities];
+      var pools = [
+        actModel.activityData,
+        actModel._activityData,
+        actModel._activityList,
+        actModel.activityList
+      ];
       for (var p = 0; p < pools.length; p++) {
         var pool = pools[p];
         if (!pool) continue;
         var values = Array.isArray(pool) ? pool : Object.values(pool);
-        for (var v = 0; v < values.length; v++) {
-          var act = values[v];
-          if (!act || acts.indexOf(act) >= 0) continue;
-          if (Number(act.type) === 53 || typeof act.getSkinStateDatas === "function") {
-            acts.push(act);
-          }
-        }
+        for (var v = 0; v < values.length; v++) pushAct(values[v]);
       }
     } catch (e) {}
+    addLog("160级活动礼包：共扫描到 " + acts.length + " 个幻铠活动（ID: " +
+      acts.map(function (a) { return a.id; }).join(", ") + "）");
     var dressTable = (g.Config && g.Config.KnightsDressConfig) || {};
+    var superSkinModel = g.SuperSkinModel;
     var boughtPayIds = {};
     for (var i = 0; i < acts.length && running && token === runToken; i++) {
       var a = acts[i];
@@ -7222,15 +7243,22 @@
         var s = skins[j];
         var payId = Number(s && s.config && s.config.payId) || 0;
         if (!payId || boughtPayIds[payId]) continue;
-        var dress = dressTable[s.config.itemGroup] || {};
+        var group = s.config && s.config.itemGroup;
+        var dress = dressTable[group] || {};
         var dressName = translatedText(dress.name, "") || ("幻铠#" + payId);
-        // 仅购买目标系列或 type=53 限定幻铠中尚未拥有的礼包
         if (Number(a.type) !== 53 && !targetRe.test(dressName)) continue;
+        var hasSkin = false;
+        try {
+          if (superSkinModel && typeof superSkinModel.getHasSkinByGroup === "function") {
+            hasSkin = !!superSkinModel.getHasSkinByGroup(group);
+          }
+        } catch (e) {}
+        if (hasSkin || Number(s.status) === 2) continue;
         var rec = null;
         try { rec = ob.getRechargeRecordInfo(payId); } catch (e) {}
         if (rec && Number(rec.count) > 0) continue;
         boughtPayIds[payId] = true;
-        addLog("160级活动礼包：购买 " + dressName + "（payId=" + payId + "）", "success");
+        addLog("160级活动礼包：购买 " + dressName + "（活动 " + a.id + "，payId=" + payId + "）", "success");
         var res = await voucherPayOnce(payId, 1, dressName);
         if (!res.ok) {
           addLog("160级活动礼包：" + dressName + " 购买未完成（" + res.reason + "）", "warn");
