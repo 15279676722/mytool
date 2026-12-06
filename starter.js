@@ -5674,7 +5674,7 @@
         enough(config.activateCost || []);
     });
     if (activate) {
-      state.nextAt = now + 350;
+      state.nextAt = now + 80;
       addParallelLog("chest", tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
       model.sendWarlordActive(activate.id);
       return "acted";
@@ -5683,9 +5683,18 @@
       return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
     });
     if (upgrade) {
-      state.nextAt = now + 350;
+      state.pending = true;
+      state.nextAt = now + 20;
       addParallelLog("chest", tag + "：升级卡牌 " + warlordCardLabel(upgrade));
-      model.sendWarlordUpgrade(upgrade.uid);
+      var done = false;
+      var finish = function () {
+        if (done) return;
+        done = true;
+        state.pending = false;
+        state.nextAt = Date.now() + 20;
+      };
+      setTimeout(finish, 4000);
+      model.sendWarlordUpgrade(upgrade.uid, finish);
       return "acted";
     }
     return "idle";
@@ -5708,14 +5717,14 @@
       var delay = 1500;
       try {
         var res = stepWarlordCardGrowth(Date.now(), "群雄并行", false);
-        delay = res === "acted" ? 350 : (res === "wait" ? 300 : 2500);
+        delay = res === "acted" ? 40 : (res === "wait" ? 40 : 2000);
       } catch (e) {
         delay = 3000;
       }
       if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
       parallelWarlord.timer = setTimeout(tick, delay);
     };
-    parallelWarlord.timer = setTimeout(tick, 1200);
+    parallelWarlord.timer = setTimeout(tick, 400);
     addParallelLog("chest", "群雄卡牌并行升级循环已启动（与开箱同步进行）", "success");
   }
 
@@ -5740,7 +5749,7 @@
   var warlordUpgradeAt = 0;
   function advanceWarlordUpgrade(now) {
     if (now < warlordUpgradeAt) return;
-    warlordUpgradeAt = now + 5000;
+    warlordUpgradeAt = now + 200;
     var g = window.GameGlobalYDXZ;
     var model = g.WarlordModel;
     if (!model || typeof model.getWarlordList !== "function") return;
