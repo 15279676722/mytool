@@ -6941,8 +6941,18 @@
   };
 
   var lastVoucherPayAt = 0;
+  var voucherPayQueue = Promise.resolve();
 
-  async function voucherPayOnce(payId, count, label) {
+  function voucherPayOnce(payId, count, label) {
+    // 并发安全：通过串行队列确保多活动并发时不会撞上“购买过于频繁”
+    var job = voucherPayQueue.then(function () {
+      return voucherPayOnceInternal(payId, count, label);
+    });
+    voucherPayQueue = job.catch(function () {});
+    return job;
+  }
+
+  async function voucherPayOnceInternal(payId, count, label) {
     var g = window.GameGlobalYDXZ;
     var api = window.VOUCHER_API;
     var userInfo = window.UserInfo;
@@ -7086,7 +7096,95 @@
     }
   }
 
-  async function rollSecret36Dice(g, token) {
+  function closeSecret36Popups(g) {
+    try {
+      var vm = g && g.ViewManager;
+      if (!vm || typeof vm.closeEasy !== "function") return;
+      vm.closeEasy("OpenBoxCommonGetRewardWin");
+      vm.closeEasy("PleasanceGuessPanel");
+      vm.closeEasy("PleasanceGuessResultPanel");
+      vm.closeEasy("PleasanceGuessRewardPanel");
+    } catch (e) {}
+  }
+
+  // 参考网页版 runGoldDice：固定 6 点，自适应间隔与限频重试，直到黄金骰子全部用完
+  async function rollSecret36GoldDice(g, token, shouldClaim) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(36);
+    if (!act || !ob) return 0;
+    var base = null;
+    try { base = act.getBaseConfig(); } catch (e) {}
+    var goldItem = base && (base.optionalItem || base.goldCost);
+    var goldId = Number(goldItem && goldItem.id) || 14800001;
+    var consumePerUse = Number(goldItem && goldItem.count) || 1;
+    var initCount = Number(ob.getItemCountById(goldId)) || 0;
+    if (initCount < consumePerUse) return 0;
+
+    addLog("秘境黄金骰子：检测到 " + initCount + " 颗黄金骰子，开始固定 6 点全部用完", "success");
+    closeSecret36Popups(g);
+    var gapMs = 100;
+    var maxGapMs = 500;
+    var consecOk = 0;
+    var totalGold = 0;
+
+    while (dailyTaskStillAlive(token)) {
+      act = actModel.GetActivityDataByType(36) || act;
+      var goldHave = Number(ob.getItemCountById(goldId)) || 0;
+      if (goldHave < consumePerUse) break;
+
+      var ok = false;
+      for (var attempt = 1; attempt <= 6 && dailyTaskStillAlive(token); attempt++) {
+        var beforeGold = Number(ob.getItemCountById(goldId)) || 0;
+        try {
+          var reply = await sendAct36Rpc(actModel, act.id, 1, 6);
+          if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+            var em = responseMessage(reply, "");
+            if (/rate_limited|频繁|太快/i.test(em)) {
+              gapMs = Math.min(maxGapMs, gapMs + Math.max(25, Math.round(gapMs * 0.25)));
+              consecOk = 0;
+              var waitMs = Math.min(60000, Math.max(1000, Number(reply.retryAfterMs) || (2000 * Math.pow(2, attempt - 1))));
+              await sleep(waitMs + Math.floor(Math.random() * 300));
+              if ((Number(ob.getItemCountById(goldId)) || 0) < beforeGold) { ok = true; break; }
+              continue;
+            }
+            addLog("秘境黄金骰子请求失败：" + em, "warn");
+            break;
+          }
+          ok = true;
+          break;
+        } catch (e) {
+          if (/rate_limited|频繁|太快/i.test(errorText(e))) {
+            gapMs = Math.min(maxGapMs, gapMs + Math.max(25, Math.round(gapMs * 0.25)));
+            consecOk = 0;
+            await sleep(Math.min(60000, 2000 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 300));
+            if ((Number(ob.getItemCountById(goldId)) || 0) < beforeGold) { ok = true; break; }
+            continue;
+          }
+          if ((Number(ob.getItemCountById(goldId)) || 0) < beforeGold) { ok = true; break; }
+          addLog("秘境黄金骰子异常：" + errorText(e), "warn");
+          break;
+        }
+      }
+      if (!ok) break;
+      totalGold += 1;
+      consecOk += 1;
+      if (consecOk >= 50) { consecOk = 0; gapMs = Math.max(100, gapMs - 10); }
+      if (totalGold % 20 === 0) {
+        closeSecret36Popups(g);
+        if (shouldClaim !== false) await claimSecret36Rewards(g, token);
+      }
+      await sleep(gapMs);
+    }
+    closeSecret36Popups(g);
+    if (shouldClaim !== false) await claimSecret36Rewards(g, token);
+    if (totalGold > 0) {
+      addLog("秘境黄金骰子：已全部用完（共掷 6 点 " + totalGold + " 次）", "success");
+    }
+    return totalGold;
+  }
+
+  async function rollSecret36Dice(g, token, shouldClaim) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
     var act = actModel && actModel.GetActivityDataByType(36);
@@ -7094,14 +7192,12 @@
     var base = null;
     try { base = act.getBaseConfig(); } catch (e) {}
     var normalId = Number(base && base.cost && base.cost.id) || 14800000;
-    var goldId = Number(base && ((base.optionalItem && base.optionalItem.id) ||
-      (base.goldCost && base.goldCost.id))) || 14800001;
     var totalRolls = 0;
 
     // 1. 普通骰子（十连为主，不花钻石补骰）
-    for (var round = 0; round < 1000 && dailyTaskStillAlive(token); round++) {
+    for (var round = 0; round < 2000 && dailyTaskStillAlive(token); round++) {
       act = actModel.GetActivityDataByType(36) || act;
-      await claimSecret36Rewards(g, token);
+      if (shouldClaim !== false && round % 10 === 0) await claimSecret36Rewards(g, token);
       var have = normalId > 0 ? (Number(ob.getItemCountById(normalId)) || 0) : 0;
       if (have <= 0) break;
       var draw = have >= 10 ? 10 : have;
@@ -7116,7 +7212,7 @@
           break;
         }
         totalRolls += draw;
-        await sleep(150);
+        await sleep(140);
       } catch (e) {
         if (/rate_limited|频繁|太快/i.test(errorText(e))) {
           await sleep(2000);
@@ -7125,32 +7221,9 @@
         break;
       }
     }
-    // 2. 黄金骰子（固定 6 点）
-    for (var gRound = 0; gRound < 3000 && dailyTaskStillAlive(token); gRound++) {
-      act = actModel.GetActivityDataByType(36) || act;
-      await claimSecret36Rewards(g, token);
-      var goldHave = goldId > 0 ? (Number(ob.getItemCountById(goldId)) || 0) : 0;
-      if (goldHave <= 0) break;
-      try {
-        var gReply = await sendAct36Rpc(actModel, act.id, 1, 6);
-        if (gReply && gReply.result !== undefined && Number(gReply.result) !== 0) {
-          if (/rate_limited|频繁|太快/i.test(responseMessage(gReply, ""))) {
-            await sleep(Number(gReply.retryAfterMs) || 2000);
-            continue;
-          }
-          break;
-        }
-        totalRolls += 1;
-        await sleep(150);
-      } catch (e) {
-        if (/rate_limited|频繁|太快/i.test(errorText(e))) {
-          await sleep(2000);
-          continue;
-        }
-        break;
-      }
-    }
-    await claimSecret36Rewards(g, token);
+    // 2. 黄金骰子（参考网页版 runGoldDice，全部固定 6 点用完）
+    totalRolls += await rollSecret36GoldDice(g, token, shouldClaim);
+    if (shouldClaim !== false) await claimSecret36Rewards(g, token);
     return totalRolls;
   }
 
@@ -7490,10 +7563,13 @@
         break;
       }
       if (cfg.claimRewards) await claimSecret36Rewards(g, token);
-      var rolled = await rollSecret36Dice(g, token);
+      var rolled = await rollSecret36Dice(g, token, cfg.claimRewards);
       if (cfg.autoClearShop) await exchangeSecret36Shop(g, token);
       if (cfg.stopOnShopCleared && isSecret36ShopCleared(g)) {
-        addLog("秘境寻宝：勾选的商店商品已全部清空，自动停止跑秘境", "success");
+        // 即使商店已清空，先把礼包送出的剩余黄金骰子全部用完（固定 6 点）
+        await rollSecret36GoldDice(g, token, cfg.claimRewards);
+        if (cfg.autoClearShop) await exchangeSecret36Shop(g, token);
+        addLog("秘境寻宝：勾选的商店商品已全部清空且黄金骰子已用完，自动停止跑秘境", "success");
         break;
       }
       var replenished = false;
@@ -9947,45 +10023,57 @@
       refreshDailyRunButton();
     }
     var sel = selectedIds || loadDailySelection();
-    // 执行顺序：先领奖白嫖 -> 商城月卡礼包 -> 代金券活动 -> 大活动抽奖 -> 商店兑换 -> 最后 A8 兜底
-    var execOrder = [
+    var parallelEventIds = [
+      "secret_roll", "classic_treasury8011", "smashing_eggs39",
+      "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
+    ];
+    var preOrder = [
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
       "login_priv33", "mall_daily_special", "mall_growth",
-      "custom_gifts", "weekfund_huankai", "limited_huankai",
-      "secret_roll", "classic_treasury8011", "smashing_eggs39", "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57",
-      "bounty_shop", "secret_shop", "limit_exchange40",
-      "claim_all_acts"
+      "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
+    var postOrder = ["bounty_shop", "secret_shop", "limit_exchange40", "claim_all_acts"];
     var byId = {};
     DAILY_TASK_CATALOG.forEach(function (t) { byId[t.id] = t; });
-    var queue = [];
-    execOrder.forEach(function (id) {
-      if (byId[id] && sel[id]) queue.push(byId[id]);
-    });
-    DAILY_TASK_CATALOG.forEach(function (t) {
-      if (sel[t.id] && execOrder.indexOf(t.id) < 0) queue.push(t);
-    });
+    var preQueue = preOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    var parQueue = parallelEventIds.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    var postQueue = postOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    var totalCount = preQueue.length + parQueue.length + postQueue.length;
     DAILY_TASK_CATALOG.forEach(function (t) {
       updateDailyRowBadge(t.id, sel[t.id] ? "排队中" : "未勾选", sel[t.id] ? "#9fd8ff" : "#6c786e");
     });
-    addLog("批量日常任务开始：共勾选 " + queue.length + " 项，按安全顺序执行", "success");
+    addLog("批量日常任务开始：共勾选 " + totalCount + " 项（前置 " + preQueue.length + " 项 → 并发大活动 " + parQueue.length + " 项 → 兑换收尾 " + postQueue.length + " 项）", "success");
+
+    async function execOne(taskItem, labelTag) {
+      dailyBatchState.currentTask = taskItem.title.split("（")[0];
+      updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
+      addLog("【" + labelTag + "】" + taskItem.title);
+      try {
+        await taskItem.run(g, tok);
+        updateDailyRowBadge(taskItem.id, dailyTaskStillAlive(tok) ? "已完成" : "已停止",
+          dailyTaskStillAlive(tok) ? "#a8df9b" : "#ff9c8d");
+      } catch (err) {
+        updateDailyRowBadge(taskItem.id, "异常跳过", "#ff9c8d");
+        addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
+      }
+    }
+
     try {
-      for (var i = 0; i < queue.length && dailyTaskStillAlive(tok); i++) {
-        var taskItem = queue[i];
-        dailyBatchState.currentTask = taskItem.title.split("（")[0];
-        updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
-        addLog("【批量任务 " + (i + 1) + "/" + queue.length + "】" + taskItem.title);
-        try {
-          await taskItem.run(g, tok);
-          updateDailyRowBadge(taskItem.id, dailyTaskStillAlive(tok) ? "已完成" : "已停止",
-            dailyTaskStillAlive(tok) ? "#a8df9b" : "#ff9c8d");
-        } catch (err) {
-          updateDailyRowBadge(taskItem.id, "异常跳过", "#ff9c8d");
-          addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
-        }
-        await sleep(250);
+      for (var i = 0; i < preQueue.length && dailyTaskStillAlive(tok); i++) {
+        await execOne(preQueue[i], "顺序 " + (i + 1) + "/" + preQueue.length);
+        await sleep(200);
+      }
+      if (parQueue.length && dailyTaskStillAlive(tok)) {
+        addLog("开始并发执行 " + parQueue.length + " 个耗时大活动（代金券下单已自动串行排队防限频）", "success");
+        await Promise.all(parQueue.map(function (taskItem, idx) {
+          return execOne(taskItem, "并发 " + (idx + 1) + "/" + parQueue.length);
+        }));
+      }
+      for (var j = 0; j < postQueue.length && dailyTaskStillAlive(tok); j++) {
+        await execOne(postQueue[j], "收尾 " + (j + 1) + "/" + postQueue.length);
+        await sleep(200);
       }
       dailyBatchState.currentTask = "";
       if (dailyTaskStillAlive(tok)) {
