@@ -6074,6 +6074,111 @@
     }
   }
 
+  // ===== 异界争锋练习（AutoChess，#2402 后解锁秘宝前置） =====
+  var autoChessPracticeState = {
+    running: false,
+    nextAt: 0,
+    nextLogAt: 0
+  };
+
+  function needsAutoChessPractice(g) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob || typeof ob.isTaskIdComplete !== "function") return false;
+    try {
+      if (!ob.isTaskIdComplete(2402)) return false;
+      return ob.autoChessPracticeCompleted === false ||
+        !!ob.autoChessPracticeCompletionNotice;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function autoChessRpcHost(g) {
+    if (g && g.AutoChessModel && typeof g.AutoChessModel.Rpc === "function") {
+      return g.AutoChessModel;
+    }
+    try {
+      var Cls = window.egret && typeof window.egret.getDefinitionByName === "function" &&
+        window.egret.getDefinitionByName("AutoChessModel");
+      var ins = Cls && typeof Cls.ins === "function" && Cls.ins();
+      if (ins && typeof ins.Rpc === "function") return ins;
+    } catch (e) {}
+    return g && g.OpenBoxModel && typeof g.OpenBoxModel.Rpc === "function"
+      ? g.OpenBoxModel : null;
+  }
+
+  function startAutoChessPracticeTask(token) {
+    var now = Date.now();
+    if (autoChessPracticeState.running || now < autoChessPracticeState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return false;
+
+    // 练习已完成，等待/触发解锁秘宝提示
+    if (ob.autoChessPracticeCompletionNotice) {
+      autoChessPracticeState.nextAt = now + 1500;
+      setStatus("正在执行主线：完成异界争锋练习并解锁秘宝");
+      try {
+        var main = gameView("OpenBoxMainWin") || gameView("MainScene");
+        if (main && typeof main.playAutoChessPracticeUnlocks === "function") {
+          main.playAutoChessPracticeUnlocks();
+        }
+      } catch (e) {}
+      try {
+        if (ob.autoChessPracticeCompletionNotice &&
+          typeof ob.dismissAutoChessPracticeCompletionNotice === "function") {
+          ob.dismissAutoChessPracticeCompletionNotice();
+        }
+        ob.refreshTask();
+      } catch (e) {}
+      addLog("异界争锋练习已完成，正在解锁秘宝板块", "success");
+      return true;
+    }
+
+    var rpcHost = autoChessRpcHost(g);
+    if (!rpcHost) {
+      if (now >= autoChessPracticeState.nextLogAt) {
+        autoChessPracticeState.nextLogAt = now + 15000;
+        addLog("异界争锋练习：等待游戏网络接口就绪", "warn");
+      }
+      autoChessPracticeState.nextAt = now + 3000;
+      return false;
+    }
+
+    autoChessPracticeState.running = true;
+    setStatus("正在执行主线：完成一场异界争锋练习（0/1）");
+    addLog("检测到异界争锋练习引导，开始自动完成练习");
+    gameRpc(rpcHost, 15105, {}, 15000).then(function (startReply) {
+      if (!startReply || Number(startReply.result) !== 0 || !startReply.practiceToken) {
+        throw new Error("申请练习令牌失败：" + responseMessage(startReply, "无 practiceToken"));
+      }
+      return gameRpc(rpcHost, 15105, { practiceToken: startReply.practiceToken }, 15000);
+    }).then(function (endReply) {
+      if (!endReply || (endReply.result !== undefined && Number(endReply.result) !== 0)) {
+        throw new Error("提交练习结算失败：" + responseMessage(endReply, "未知原因"));
+      }
+      addLog("异界争锋练习结算完成，同步状态解锁秘宝", "success");
+      return gameRpc(rpcHost, 15100, {}, 15000).catch(function () { return null; });
+    }).then(function (infoReply) {
+      autoChessPracticeState.running = false;
+      autoChessPracticeState.nextAt = Date.now() + 1200;
+      try {
+        if (infoReply && typeof rpcHost.onAutoChessInfoRequest === "function") {
+          rpcHost.onAutoChessInfoRequest(infoReply);
+        }
+        if (infoReply && infoReply.practiceCompleted === true && ob.autoChessPracticeCompleted !== true) {
+          ob.autoChessPracticeCompleted = true;
+        }
+        ob.refreshTask();
+      } catch (e) {}
+    }).catch(function (error) {
+      autoChessPracticeState.running = false;
+      autoChessPracticeState.nextAt = Date.now() + 5000;
+      addLog("异界争锋练习失败：" + errorText(error), "warn");
+    });
+    return true;
+  }
+
   // ===== 农庄（GrangeModel）主线：#2705 农庄播种 =====
   function isGrangeSowTask(task, config) {
     if (!task) return false;
@@ -7501,6 +7606,11 @@
       if (now >= nextPopupCloseAt) {
         closeStartupPopups();
         nextPopupCloseAt = now + 2500;
+      }
+      if (needsAutoChessPractice(g)) {
+        startAutoChessPracticeTask(token);
+        await sleep(400);
+        continue;
       }
       var manualTask = currentMainTask();
       if (Number(manualTask && manualTask.id) === 2701 && Number(manualTask.status) !== 10) {
