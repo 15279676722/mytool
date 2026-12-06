@@ -5120,7 +5120,8 @@
   }
 
   function twinTowerPanel(name) {
-    return walkGameDisplays(function (display) {
+    var cached = gameViewShown(name) && gameView(name);
+    return cached || walkGameDisplays(function (display) {
       if (display.visible === false) return null;
       return (display.__class__ === name || display.name === name ||
         (display.constructor && display.constructor.name === name)) ? display : null;
@@ -5152,13 +5153,15 @@
     var lobby = twinTowerPanel("DefenceTowerMainPanel");
     if (lobby && lobby.mateBtn && lobby.mateBtn.enabled !== false &&
       dispatchGameTap(lobby.mateBtn)) return now + 2500;
-    var util = window.OpenBoxUtil || g.OpenBoxUtil;
-    if (util && typeof util.gotoViewBySceneId === "function") {
+    var egret = window.egret;
+    var manager = gameViewManager();
+    var Lobby = egret && typeof egret.getDefinitionByName === "function" &&
+      egret.getDefinitionByName("DefenceTowerMainPanel");
+    if (manager && typeof manager.open === "function" && typeof Lobby === "function") {
       addLog("双塔奇兵：打开匹配大厅");
-      util.gotoViewBySceneId(201000);
+      manager.open(Lobby);
     } else {
-      addLog("双塔奇兵：尝试任务入口");
-      g.OpenBoxModel.guideTask(task.id);
+      addLog("双塔奇兵：等待大厅接口加载", "warn");
     }
     return now + 4000;
   }
