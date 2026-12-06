@@ -1109,6 +1109,20 @@
     await Promise.resolve(loginController.onLoginOK());
   }
 
+  var DEFAULT_MAX_SERVER_ZONE = 17;
+  var DEFAULT_SERVER_ZONE = 9;
+
+  function parseServerZone(server) {
+    if (!server) return 0;
+    var sid = Number(server.serverId != null ? server.serverId : server.id);
+    if (Number.isFinite(sid) && sid > 0) {
+      return sid >= 1000 ? Math.floor(sid / 1000) : sid;
+    }
+    var name = String(server.serverName || server.name || "");
+    var m = name.match(/(?:^|[^0-9])0*([1-9][0-9]*)\s*区/);
+    return m ? Number(m[1]) : 0;
+  }
+
   function matchServerZone(server, zone) {
     if (!server || !zone) return false;
     var z = Number(zone);
@@ -1120,6 +1134,95 @@
     var name = String(server.serverName || server.name || "");
     if (name && new RegExp("(^|[^0-9])0*" + z + "\\s*区").test(name)) return true;
     return false;
+  }
+
+  function populateServerSelect(servers, preferredZone) {
+    if (!panel) return;
+    var select = panel.querySelector("#ys_server");
+    if (!select) return;
+    var keepZone = Number(preferredZone || select.value) || DEFAULT_SERVER_ZONE;
+    var rows = [];
+    var seen = {};
+    if (Array.isArray(servers) && servers.length) {
+      for (var i = 0; i < servers.length; i++) {
+        var s = servers[i];
+        var z = parseServerZone(s);
+        if (z <= 0 || seen[z]) continue;
+        seen[z] = true;
+        var label = String(s.serverName || s.name || (z + "区"));
+        if (label.indexOf(z + "区") < 0) label = z + "区 - " + label;
+        rows.push({ zone: z, label: label });
+      }
+      rows.sort(function (a, b) { return a.zone - b.zone; });
+    }
+    if (!rows.length) {
+      for (var k = 1; k <= DEFAULT_MAX_SERVER_ZONE; k++) {
+        rows.push({ zone: k, label: k + "区" });
+      }
+    }
+    var html = "<option value='0'>跟随游戏默认区服</option>";
+    var hasKeep = false;
+    for (var j = 0; j < rows.length; j++) {
+      if (rows[j].zone === keepZone) hasKeep = true;
+      html += "<option value='" + rows[j].zone + "'>" + rows[j].label + "</option>";
+    }
+    select.innerHTML = html;
+    select.value = String(hasKeep ? keepZone : (rows[rows.length - 1] ? rows[rows.length - 1].zone : 0));
+    var countEl = panel.querySelector("#ys_server_count");
+    if (countEl) {
+      countEl.textContent = "共 " + rows.length + " 区";
+    }
+  }
+
+  async function fetchGameServerList() {
+    var HttpLogic = null;
+    try {
+      HttpLogic = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("HttpLogic")
+        : null;
+    } catch (e) {}
+    var inst = HttpLogic && typeof HttpLogic.getInst === "function" ? HttpLogic.getInst() : null;
+    if (!inst || typeof inst.GetServerPages !== "function" ||
+      typeof inst.GetServerDetailInfo !== "function") {
+      return [];
+    }
+    try {
+      var pageResp = await Promise.resolve(inst.GetServerPages());
+      if (!pageResp || Number(pageResp.ret) !== 0 || !Array.isArray(pageResp.pages)) {
+        return [];
+      }
+      var all = [];
+      for (var i = 0; i < pageResp.pages.length; i++) {
+        var page = pageResp.pages[i];
+        if (!page) continue;
+        try {
+          var detail = await Promise.resolve(inst.GetServerDetailInfo(page.pageId));
+          if (detail && Number(detail.ret) === 0 && Array.isArray(detail.servers)) {
+            for (var j = 0; j < detail.servers.length; j++) {
+              all.push(detail.servers[j]);
+            }
+          }
+        } catch (e) {}
+      }
+      return all;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function refreshServerSelectOptions(silent) {
+    return fetchGameServerList().then(function (list) {
+      if (list && list.length) {
+        populateServerSelect(list);
+        if (!silent) {
+          var countEl = panel && panel.querySelector("#ys_server_count");
+          addLog("已拉取最新区服列表（" + (countEl ? countEl.textContent : (list.length + "个")) + "）", "success");
+        }
+      } else if (!silent) {
+        addLog("暂未拉取到在线区服列表，当前使用默认 1~" + DEFAULT_MAX_SERVER_ZONE + " 区", "warn");
+      }
+      return list;
+    });
   }
 
   async function selectServerInUI(serverUI, zone, token) {
@@ -8268,9 +8371,13 @@
         "border:1px solid #587064;border-radius:6px'>" +
         "<span>邀请码</span><input id='ys_invite' autocomplete='off' value='w888' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
-        "<span>选区</span><input id='ys_server' type='number' min='1' step='1' value='9' " +
-        "placeholder='输入区服号（如 9，留空按默认区服）' " +
-        "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
+        "<span>选区</span><div style='display:flex;gap:6px;align-items:center'>" +
+        "<select id='ys_server' style='flex:1;padding:7px;background:#101710;color:#fff;" +
+        "border:1px solid #587064;border-radius:6px'></select>" +
+        "<span id='ys_server_count' style='font-size:11px;color:#9fb3a7;white-space:nowrap'>共 17 区</span>" +
+        "<button id='ys_server_refresh' type='button' style='padding:6px 8px;border:1px solid #587064;" +
+        "border-radius:6px;background:#24382c;color:#dff7ef;font-size:11px;cursor:pointer'>刷新</button>" +
+        "</div>" +
       "</div>" +
       "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
       "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
@@ -8336,6 +8443,14 @@
     updateFeatureButtons();
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
+    populateServerSelect([], DEFAULT_SERVER_ZONE);
+    refreshServerSelectOptions(true);
+    var serverRefreshBtn = panel.querySelector("#ys_server_refresh");
+    if (serverRefreshBtn) {
+      serverRefreshBtn.onclick = function () {
+        refreshServerSelectOptions(false);
+      };
+    }
     panel.querySelector("#ys_redeem_action").onclick =
       runRedeemIndependent;
     panel.querySelector("#ys_fast_toggle").onclick =
