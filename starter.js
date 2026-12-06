@@ -25,9 +25,10 @@
   var parallelLogPanel = null;
   var parallelLogEls = {};
   var parallelStatsEls = {};
-  var parallelLogs = { chest: [], rune: [], redeem: [] };
+  var parallelLogs = { chest: [], warlord: [], rune: [], redeem: [] };
   var parallelStats = {
     chest: { operations: 0, items: 0, refines: 0 },
+    warlord: { activates: 0, upgrades: 0 },
     rune: { operations: 0, draws: 0 },
     redeem: { operations: 0, success: 0, failed: 0 }
   };
@@ -522,6 +523,7 @@
 
   function parallelLogTitle(kind) {
     if (kind === "chest") return "开箱";
+    if (kind === "warlord") return "群雄";
     if (kind === "rune") return "符文";
     return "兑换码";
   }
@@ -535,7 +537,7 @@
     parallelLogPanel.id = "yd_parallel_log_panel";
     parallelLogPanel.style.cssText =
       "position:fixed;left:14px;bottom:14px;z-index:2147483550;" +
-      "width:min(860px,calc(100vw - 28px));max-height:46vh;overflow:auto;" +
+      "width:min(1040px,calc(100vw - 28px));max-height:46vh;overflow:auto;" +
       "padding:11px;border:2px solid #63c6d8;border-radius:10px;" +
       "background:rgba(12,20,15,.99);color:#e8f4ec;" +
       "box-shadow:0 12px 38px #000c;font:12px/1.45 sans-serif";
@@ -546,19 +548,26 @@
         "<button id='ys_parallel_logs_close' type='button' " +
         "style='padding:4px 8px'>关闭</button>" +
       "</div>" +
-      "<div style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+      "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));" +
       "gap:8px;margin-bottom:8px'>" +
         "<div id='ys_stats_chest' style='padding:7px;border:1px solid #3f5f51;" +
         "border-radius:6px;background:#14231a;color:#b9d8c6'>开箱统计</div>" +
+        "<div id='ys_stats_warlord' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>群雄统计</div>" +
         "<div id='ys_stats_rune' style='padding:7px;border:1px solid #3f5f51;" +
         "border-radius:6px;background:#14231a;color:#b9d8c6'>符文统计</div>" +
         "<div id='ys_stats_redeem' style='padding:7px;border:1px solid #3f5f51;" +
         "border-radius:6px;background:#14231a;color:#b9d8c6'>兑换码统计</div>" +
       "</div>" +
-      "<div style='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));" +
+      "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));" +
       "gap:8px'>" +
         "<div><b style='color:#ffe6a8'>开箱日志</b>" +
         "<div id='ys_log_chest' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>群雄日志</b>" +
+        "<div id='ys_log_warlord' style='height:220px;overflow:auto;" +
         "margin-top:5px;padding:7px;border:1px solid #354231;" +
         "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
         "font:11px/1.4 monospace'></div></div>" +
@@ -575,9 +584,11 @@
       "</div>";
     document.body.appendChild(parallelLogPanel);
     parallelLogEls.chest = parallelLogPanel.querySelector("#ys_log_chest");
+    parallelLogEls.warlord = parallelLogPanel.querySelector("#ys_log_warlord");
     parallelLogEls.rune = parallelLogPanel.querySelector("#ys_log_rune");
     parallelLogEls.redeem = parallelLogPanel.querySelector("#ys_log_redeem");
     parallelStatsEls.chest = parallelLogPanel.querySelector("#ys_stats_chest");
+    parallelStatsEls.warlord = parallelLogPanel.querySelector("#ys_stats_warlord");
     parallelStatsEls.rune = parallelLogPanel.querySelector("#ys_stats_rune");
     parallelStatsEls.redeem = parallelLogPanel.querySelector("#ys_stats_redeem");
     parallelLogPanel.querySelector("#ys_parallel_logs_close").onclick =
@@ -631,6 +642,11 @@
         "开箱：操作 " + parallelStats.chest.operations +
         " 次，处理装备 " + parallelStats.chest.items +
         " 件，精炼 " + parallelStats.chest.refines + " 次";
+    }
+    if (parallelStatsEls.warlord) {
+      parallelStatsEls.warlord.textContent =
+        "群雄：激活 " + parallelStats.warlord.activates +
+        " 张，升级 " + parallelStats.warlord.upgrades + " 次";
     }
     if (parallelStatsEls.rune) {
       parallelStatsEls.rune.textContent =
@@ -5557,10 +5573,29 @@
     if (Class && first) gameViewManager().open(Class, first.id);
   }
 
+  function closeCardWarSettlementIfShown() {
+    var names = ["CardWarPveSettlementPanel", "CardWarSettlementPanel"];
+    for (var i = 0; i < names.length; i++) {
+      var view = gameViewShown(names[i]) && gameView(names[i]);
+      if (view) {
+        try {
+          if (typeof view.CloseSelf === "function") view.CloseSelf();
+          else if (gameViewManager() && typeof gameViewManager().close === "function") {
+            gameViewManager().close(view);
+          }
+          addLog("群雄对局结算：已自动关闭结算界面", "success");
+        } catch (e) {}
+        return true;
+      }
+    }
+    return false;
+  }
+
   var conquestActionAt = 0;
   function advanceConquestBattle(now) {
     if (now < conquestActionAt) return;
-    conquestActionAt = now + 800;
+    conquestActionAt = now + 500;
+    if (closeCardWarSettlementIfShown()) return;
     var Type = window.egret.getDefinitionByName("CardWarBattleManager");
     var manager = Type && Type.ins();
     if (!manager) return;
@@ -5606,7 +5641,7 @@
     var prepared = manager._selfReadyRecordDataList || [];
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
-      if (Number(card.cost) >= Number(manager.selfCost) ||
+      if (Number(card.cost) > Number(manager.selfCost) ||
         prepared.some(function (entry) { return entry.uid === card.uid; })) continue;
       var target = manager.checkCardTargetUseType(card.id);
       var sides = target === 2 || target === 102 ? [false] :
@@ -5673,18 +5708,18 @@
         [1, 5].indexOf(Number(item.useType)) < 0) continue;
       state.pending = true;
       state.nextAt = now + 400;
-      addParallelLog("chest", tag + "：打开 " + name + " ×" + count +
+      addParallelLog("warlord", tag + "：打开 " + name + " ×" + count +
         (Number(item.useType) === 5 ? "（自选包默认选择第一项）" : ""));
       gameRpc(g.OpenBoxModel, 10025, {
         index: item.id, count: count,
         selects: Number(item.useType) === 5 ? [0] : null
       }, 15000).then(function (reply) {
         if (!rpcSucceeded(reply)) {
-          addParallelLog("chest", "群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
+          addParallelLog("warlord", "群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
           state.nextAt = Date.now() + 15000;
         }
       }).catch(function (error) {
-        addParallelLog("chest", "群雄道具开启异常：" + errorText(error), "warn");
+        addParallelLog("warlord", "群雄道具开启异常：" + errorText(error), "warn");
         state.nextAt = Date.now() + 15000;
       }).finally(function () { state.pending = false; });
       return "acted";
@@ -5706,7 +5741,8 @@
     });
     if (activate) {
       state.nextAt = now + 80;
-      addParallelLog("chest", tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
+      addParallelLog("warlord", tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
+      addParallelStat("warlord", "activates", 1);
       model.sendWarlordActive(activate.id);
       return "acted";
     }
@@ -5716,7 +5752,8 @@
     if (upgrade) {
       state.pending = true;
       state.nextAt = now + 20;
-      addParallelLog("chest", tag + "：升级卡牌 " + warlordCardLabel(upgrade));
+      addParallelLog("warlord", tag + "：升级卡牌 " + warlordCardLabel(upgrade));
+      addParallelStat("warlord", "upgrades", 1);
       var done = false;
       var finish = function () {
         if (done) return;
@@ -5756,7 +5793,7 @@
       parallelWarlord.timer = setTimeout(tick, delay);
     };
     parallelWarlord.timer = setTimeout(tick, 400);
-    addParallelLog("chest", "群雄卡牌并行升级循环已启动（与开箱同步进行）", "success");
+    addParallelLog("warlord", "群雄卡牌并行升级循环已启动", "success");
   }
 
   function prepareWarlordConquest(now) {
@@ -5839,7 +5876,8 @@
   var cardWarQuestAt = 0;
   function advanceCardWarLadder(task, now) {
     if (now < cardWarQuestAt) return;
-    cardWarQuestAt = now + 2500;
+    cardWarQuestAt = now + 1200;
+    if (closeCardWarSettlementIfShown()) return;
     var hand = gameViewShown("CardWarBattleChangeHandCardPanel") &&
       gameView("CardWarBattleChangeHandCardPanel");
     if (hand && hand.confirmBtn) {
@@ -8086,6 +8124,7 @@
       var now = Date.now();
       if (now >= nextPopupCloseAt) {
         closeStartupPopups();
+        closeCardWarSettlementIfShown();
         nextPopupCloseAt = now + 2500;
       }
       if (needsAutoChessPractice(g)) {
