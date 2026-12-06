@@ -7086,13 +7086,10 @@
         chestNeedsAutoSell = false;
         nextAutoSellAt = 0;
       }
-      if (!parallelOpen && now >= nextChestWarnAt &&
-        isOpenBoxTask(task, config)) {
-        nextChestWarnAt = now + 20000;
-        addLog(
-          "开箱开关已关闭：不再自动开箱，主线开箱/宝箱任务会停在原地",
-          "warn"
-        );
+      if (!parallelOpen && isOpenBoxTask(task, config) &&
+        now >= nextChestAt && !sellRequestRunning && !keepEquipRunning) {
+        var mainChestStarted = openTaskChest(task, config, false, false);
+        nextChestAt = now + (mainChestStarted ? 1000 : 2500);
       }
       if (isEquipTask(task, config) && now >= nextEquipAt) {
         var equippedSomething = await equipTaskItems(
