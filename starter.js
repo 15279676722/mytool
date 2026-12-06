@@ -7320,6 +7320,56 @@
   }
 
   // 1. 购买幻铠特惠（Type 42 / 1042 WeekFund）并开启自选幻铠宝箱
+  async function openAllHuankaiSelectionChests(g, token, logPrefix) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return;
+    var items = (g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var skinModel = g.SkinModel || g.OpenBoxSkinModel || null;
+    var ids = Object.keys(items);
+    for (var k = 0; k < ids.length && dailyTaskStillAlive(token); k++) {
+      var item = items[ids[k]];
+      if (!item || Number(item.useType) !== 5) continue;
+      var count = Number(ob.getItemCountById(item.id)) || 0;
+      if (count <= 0) continue;
+      var name = translatedText(item.name, "");
+      if (!/幻铠|幻凯/.test(name)) continue;
+      // 尽量挑未拥有的幻铠索引，防止重复开同一件
+      var pickIdx = 0;
+      try {
+        var selRow = selectCfg[item.useArg];
+        var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
+        if (rewards.length && skinModel) {
+          for (var r = 0; r < rewards.length; r++) {
+            var sid = Number(rewards[r] && rewards[r].id) || 0;
+            var owned = false;
+            if (typeof skinModel.isHaveSkin === "function") owned = !!skinModel.isHaveSkin(sid);
+            else if (typeof skinModel.checkHasSkin === "function") owned = !!skinModel.checkHasSkin(sid);
+            if (!owned) { pickIdx = r; break; }
+          }
+        }
+      } catch (e) {}
+      addLog((logPrefix || "幻铠自选箱") + "：打开 " + name + " ×" + count + "（选第 " + (pickIdx + 1) + " 项）", "success");
+      try {
+        for (var c = 0; c < count && dailyTaskStillAlive(token); c++) {
+          await gameRpc(ob, 10025, { index: item.id, count: 1, selects: [pickIdx] }, 15000);
+          await sleep(250);
+          // 若还有多箱，下一箱重新找未拥有幻铠
+          if (c + 1 < count && selectCfg[item.useArg] && skinModel) {
+            var rlist = selectCfg[item.useArg].rewards || [];
+            for (var r2 = 0; r2 < rlist.length; r2++) {
+              var sid2 = Number(rlist[r2] && rlist[r2].id) || 0;
+              var own2 = (typeof skinModel.isHaveSkin === "function" && skinModel.isHaveSkin(sid2)) ||
+                (typeof skinModel.checkHasSkin === "function" && skinModel.checkHasSkin(sid2));
+              if (!own2) { pickIdx = r2; break; }
+            }
+          }
+        }
+      } catch (e) {}
+      await sleep(250);
+    }
+  }
+
   async function buyWeekFundAndOpenHuankaiChest(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
@@ -7345,22 +7395,7 @@
         }
       }
     }
-    // 打开背包中所有幻铠自选宝箱（useType === 5）
-    var items = (g.Config && g.Config.KnightsItemConfig) || {};
-    var ids = Object.keys(items);
-    for (var k = 0; k < ids.length && dailyTaskStillAlive(token); k++) {
-      var item = items[ids[k]];
-      if (!item || Number(item.useType) !== 5) continue;
-      var count = Number(ob.getItemCountById(item.id)) || 0;
-      if (count <= 0) continue;
-      var name = translatedText(item.name, "");
-      if (!/幻铠|幻凯/.test(name)) continue;
-      addLog("160级幻铠特惠：打开自选箱 " + name + " ×" + count + "（默认选第一套幻铠）", "success");
-      try {
-        await gameRpc(ob, 10025, { index: item.id, count: count, selects: [0] }, 15000);
-      } catch (e) {}
-      await sleep(300);
-    }
+    await openAllHuankaiSelectionChests(g, token, "160级幻铠特惠");
   }
 
   // 2. 定制礼包 1-9（Type 41 OptionalGiftPack + HonourSales 兜底）
@@ -7609,7 +7644,7 @@
       if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
       var t = Number(act.type);
       // 跳过需要花资源/自选/抽奖类的活动（已在专用流程里处理）
-      if ([7, 35, 36, 40, 41, 45, 53].indexOf(t) >= 0) continue;
+      if ([7, 11, 33, 35, 36, 40, 41, 45, 50, 53, 59, 1040, 2001, 2002, 2003, 2101, 2103, 2104].indexOf(t) >= 0) continue;
       var hasRed = false;
       try {
         if (typeof act.isShowRedPoint === "function") hasRed = !!act.isShowRedPoint();
@@ -7750,8 +7785,411 @@
     if (spun > 0) addLog("160级幸运转盘：已全部转完（共 " + spun + " 次）", "success");
   }
 
-  // ===== 日常/160级批量任务清单与可视化单选配置页 =====
-  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v1";
+  // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
+
+  // M1: 月卡 (300050) + 终身卡 (300051)
+  async function buyMonthAndLifeCards(g, token) {
+    var ob = g.OpenBoxModel;
+    if (!ob) return;
+    var monthDays = 0;
+    try { monthDays = typeof ob.getMonthCardDay === "function" ? Number(ob.getMonthCardDay()) || 0 : 0; } catch (e) {}
+    if (monthDays <= 0) {
+      addLog("月卡：当前未开通或已到期，自动购买月卡（300050）", "success");
+      var r1 = await voucherPayOnce(300050, 1, "月卡");
+      if (!r1.ok) addLog("月卡购买失败：" + r1.reason, "warn");
+      await sleep(400);
+    } else {
+      addLog("月卡：当前已生效（剩余 " + monthDays + " 天），跳过");
+    }
+    if (!dailyTaskStillAlive(token)) return;
+    var hasLife = false;
+    try { hasLife = typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300051); } catch (e) {}
+    if (!hasLife) {
+      addLog("终身卡：当前未购买，自动购买终身卡（300051）", "success");
+      var r2 = await voucherPayOnce(300051, 1, "终身卡");
+      if (!r2.ok) addLog("终身卡购买失败：" + r2.reason, "warn");
+      await sleep(400);
+    } else {
+      addLog("终身卡：已购买，跳过");
+    }
+  }
+
+  // M2 / M3 / M4: 商城日常礼包（按 shopId 列表买光限购）
+  async function buyMallShopByIds(g, token, shopIds, labelPrefix, openHuankaiAfter) {
+    var ob = g.OpenBoxModel;
+    var cfg = g.Config || {};
+    var shops = cfg.KnightsShopConfig || {};
+    var goodsTable = cfg.KnightsShopGoodsConfig || {};
+    var payTable = cfg.PayItemsConfig || {};
+    if (!ob) return;
+    var totalBought = 0;
+    for (var i = 0; i < shopIds.length && dailyTaskStillAlive(token); i++) {
+      var shopId = shopIds[i];
+      var shop = shops[shopId];
+      if (!shop || !Array.isArray(shop.goods)) continue;
+      for (var j = 0; j < shop.goods.length && dailyTaskStillAlive(token); j++) {
+        var gid = Number(shop.goods[j]);
+        var gRow = goodsTable[gid];
+        if (!gRow) continue;
+        try {
+          if (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid)) continue;
+        } catch (e) {}
+        var limit = Number(gRow.limit || 1);
+        var bought = 0;
+        try { bought = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+        var remain = Math.max(0, limit - bought);
+        if (remain <= 0) continue;
+        var payId = Number(gRow.payId || 0);
+        var pRow = payId > 0 ? payTable[payId] : null;
+        var itemName = (pRow && pRow.nameCN) ? pRow.nameCN : ("礼包" + gid);
+        if (payId > 0 && pRow && Number(pRow.cash) > 0) {
+          for (var c = 0; c < remain && dailyTaskStillAlive(token); c++) {
+            addLog(labelPrefix + "：购买 " + itemName + "（" + (c + 1) + "/" + remain + "）", "success");
+            var res = await voucherPayOnce(payId, 1, itemName);
+            if (!res.ok) {
+              addLog(labelPrefix + " " + itemName + " 购买失败：" + res.reason, "warn");
+              break;
+            }
+            totalBought++;
+            await sleep(350);
+          }
+        } else if ((!gRow.costId || !gRow.costId.length) && Number(gRow.timesForFree || 0) >= 0) {
+          try {
+            ob.sendBuyGoods(gid, 1);
+            totalBought++;
+            addLog(labelPrefix + "：领取免费 " + itemName, "success");
+            await sleep(250);
+          } catch (e) {}
+        }
+      }
+    }
+    if (totalBought > 0) {
+      addLog(labelPrefix + "：本轮共购买/领取 " + totalBought + " 份", "success");
+    } else {
+      addLog(labelPrefix + "：当前无可购限购礼包");
+    }
+    if (openHuankaiAfter && dailyTaskStillAlive(token)) {
+      await sleep(600);
+      await openAllHuankaiSelectionChests(g, token, labelPrefix);
+    }
+  }
+
+  // M5: 登录特权 (Type 33)
+  async function runLoginPrivileges33(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(33); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("登录特权：当前未开启");
+      return;
+    }
+    var bought = false;
+    try { bought = typeof act.checkIsBuyPrivileges === "function" && !!act.checkIsBuyPrivileges(); } catch (e) {}
+    if (!bought) {
+      var payId = 0;
+      try { payId = Number(act.getPayId()) || 330001; } catch (e) { payId = 330001; }
+      if (payId > 0) {
+        addLog("登录特权：自动购买特权（payId=" + payId + "）", "success");
+        var res = await voucherPayOnce(payId, 1, "登录特权");
+        if (!res.ok) addLog("登录特权购买失败：" + res.reason, "warn");
+        await sleep(600);
+      }
+    }
+    var cfg = (g.Config && g.Config.KnightsActivityType33Config && g.Config.KnightsActivityType33Config[act.id]) || {};
+    var days = Object.keys(cfg).map(function (k) { return Number(cfg[k].day || k); }).filter(Boolean).sort(function (a, b) { return a - b; });
+    var claimed = 0;
+    for (var i = 0; i < days.length && dailyTaskStillAlive(token); i++) {
+      var d = days[i];
+      var canOpen = true;
+      try { canOpen = typeof act.checkDayOpen === "function" ? !!act.checkDayOpen(d) : true; } catch (e) {}
+      if (!canOpen) continue;
+      for (var tries = 0; tries < 2 && dailyTaskStillAlive(token); tries++) {
+        var hasRew = false;
+        try { hasRew = typeof act.isHaveReward === "function" && !!act.isHaveReward(d); } catch (e) {}
+        if (!hasRew) break;
+        await sendActivityRewardAsync(actModel, act.id, 0, d, 0);
+        claimed++;
+        await sleep(220);
+      }
+    }
+    addLog("登录特权：共领取 " + claimed + " 项每日奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // A2: 招财进宝 (Type 59)
+  async function runFortune59(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(59); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("招财进宝：当前未开启");
+      return;
+    }
+    try {
+      if (typeof act.checkTaskRedPoint === "function" && act.checkTaskRedPoint()) {
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_TASK != null ? act.MODULE_TASK : 1, 0, 0);
+        await sleep(300);
+      }
+    } catch (e) {}
+    var drawn = 0;
+    for (var i = 0; i < 30 && dailyTaskStillAlive(token); i++) {
+      var canDraw = false;
+      try { canDraw = typeof act.checkCanDrawRedPoint === "function" && !!act.checkCanDrawRedPoint(); } catch (e) {}
+      if (!canDraw) break;
+      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, 0, 0);
+      drawn++;
+      await sleep(350);
+    }
+    addLog("招财进宝：本轮共摇奖 " + drawn + " 次", drawn > 0 ? "success" : "info");
+  }
+
+  // A4: 每日转盘 (Rolling)
+  async function runDailyTurntable(g, token) {
+    var ob = g.OpenBoxModel;
+    if (!ob || typeof ob.sendStartRotateDailyTurntable !== "function") return;
+    var dt = ob._dailyTurntableData || ob.dailyTurntableData;
+    if (!dt) {
+      addLog("每日转盘：当前数据未初始化");
+      return;
+    }
+    var spun = 0;
+    var isSuper = false;
+    try { isSuper = typeof ob.getMonthCardSuperDay === "function" && Number(ob.getMonthCardSuperDay()) > 0; } catch (e) {}
+    for (var i = 0; i < 9 && dailyTaskStillAlive(token); i++) {
+      if (dt.resultReward && typeof ob.sendGetDailyTurntableReward === "function") {
+        try { ob.sendGetDailyTurntableReward(isSuper ? 1 : 0); } catch (e) {}
+        await sleep(350);
+      }
+      var recLen = Array.isArray(dt._recordList) ? dt._recordList.length : (Array.isArray(dt.recordList) ? dt.recordList.length : spun);
+      if (recLen >= 9) break;
+      var beforeLen = recLen;
+      try {
+        // 第1次优先不耗钻，其余按钻石抽取（有高级月卡也可免广告）
+        ob.sendStartRotateDailyTurntable(recLen > 0 && !isSuper);
+      } catch (e) { break; }
+      await sleep(450);
+      if (dt.resultReward && typeof ob.sendGetDailyTurntableReward === "function") {
+        try { ob.sendGetDailyTurntableReward(isSuper ? 1 : 0); } catch (e) {}
+        await sleep(350);
+      }
+      var afterLen = Array.isArray(dt._recordList) ? dt._recordList.length : (Array.isArray(dt.recordList) ? dt.recordList.length : beforeLen + 1);
+      if (afterLen <= beforeLen) break;
+      spun++;
+    }
+    addLog("每日转盘：本轮共抽完 " + spun + " 次", spun > 0 ? "success" : "info");
+  }
+
+  // A5: 神秘馈赠 (Type 50 免费档)
+  async function runMysteriousGift50(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(50); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("神秘馈赠：当前未开启");
+      return;
+    }
+    var claimed = 0;
+    for (var i = 0; i < 20 && dailyTaskStillAlive(token); i++) {
+      var curId = 0;
+      var cfgRow = null;
+      try {
+        curId = Number(act.getCurId()) || 0;
+        cfgRow = act.GetConfig() && act.GetConfig()[curId];
+      } catch (e) {}
+      if (!cfgRow || Number(cfgRow.type) !== 3) break;
+      await sendActivityRewardAsync(actModel, act.id, 0, 0, 0);
+      claimed++;
+      await sleep(250);
+    }
+    addLog("神秘馈赠：共领取 " + claimed + " 档免费奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // A6: 全新征程 (Type 2001~2003)
+  async function runBackNew2001(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var claimed = 0;
+    var act2002 = null;
+    try { act2002 = actModel.GetActivityDataByType(2002); } catch (e) {}
+    if (act2002 && (!act2002.isOpenActivity || act2002.isOpenActivity())) {
+      var selfPower = 0;
+      try { selfPower = Number(ob.getSelfPower ? ob.getSelfPower() : (ob.info && ob.info.power) || 0) || 0; } catch (e) {}
+      var cfg2002 = (act2002.GetConfig && act2002.GetConfig()) || {};
+      var keys = Object.keys(cfg2002);
+      for (var i = 0; i < keys.length && dailyTaskStillAlive(token); i++) {
+        var row = cfg2002[keys[i]];
+        if (!row) continue;
+        var finished = false;
+        try { finished = typeof act2002.isFinish === "function" && !!act2002.isFinish(row.id); } catch (e) {}
+        if (finished) continue;
+        if (selfPower > 0 && Number(row.power || 0) > selfPower) continue;
+        await sendActivityRewardAsync(actModel, act2002.id, 0, Number(row.id), 0);
+        claimed++;
+        await sleep(200);
+      }
+    }
+    var acts = Object.values(actModel.activityData || {});
+    for (var j = 0; j < acts.length && dailyTaskStillAlive(token); j++) {
+      var act = acts[j];
+      if (!act || [2001, 2003].indexOf(Number(act.type)) < 0) continue;
+      if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
+      var tasks = [];
+      try { tasks = ob.getActivityTaskDatas(act.id) || []; } catch (e) {}
+      for (var k = 0; k < tasks.length && dailyTaskStillAlive(token); k++) {
+        if (Number(tasks[k].status) === 10) {
+          await sendActivityRewardAsync(actModel, act.id, 0, Number(tasks[k].id), 0);
+          claimed++;
+          await sleep(200);
+        }
+      }
+    }
+    addLog("全新征程：共领取 " + claimed + " 项达标奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // A7: 回归活动 (Type 2101~2106)
+  async function runBackOld2101(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var claimed = 0;
+    var acts = Object.values(actModel.activityData || {});
+    for (var i = 0; i < acts.length && dailyTaskStillAlive(token); i++) {
+      var act = acts[i];
+      if (!act) continue;
+      var t = Number(act.type);
+      if (t < 2101 || t > 2106) continue;
+      if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
+      var tasks = [];
+      try { tasks = ob.getActivityTaskDatas(act.id) || []; } catch (e) {}
+      for (var k = 0; k < tasks.length && dailyTaskStillAlive(token); k++) {
+        if (Number(tasks[k].status) === 10) {
+          await sendActivityRewardAsync(actModel, act.id, 0, Number(tasks[k].id), 0);
+          claimed++;
+          await sleep(200);
+        }
+      }
+      if (t === 2101 && act.GetConfig) {
+        var signCfg = act.GetConfig() || {};
+        var sKeys = Object.keys(signCfg);
+        for (var s = 0; s < sKeys.length && dailyTaskStillAlive(token); s++) {
+          var sRow = signCfg[sKeys[s]];
+          var idx = Number((sRow && (sRow.day || sRow.id)) || sKeys[s]);
+          var rec = (Array.isArray(act.recordList) && act.recordList.indexOf(idx) >= 0) || (act.records && act.records[idx]);
+          if (!rec && Number(act.score || 0) >= idx) {
+            await sendActivityRewardAsync(actModel, act.id, 0, idx, 0);
+            claimed++;
+            await sleep(200);
+          }
+        }
+      }
+    }
+    addLog("回归活动：共领取 " + claimed + " 项签到/任务奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // C3: 限时兑换 + 宝库兑换 (Type 40 / 1040，含 34040)
+  async function runLimitTimeExchanges(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    if (!actModel || !ob) return;
+
+    function exchangePriority(row) {
+      var rewards = row && row.rewarditems ? row.rewarditems : [];
+      var best = 99;
+      for (var r = 0; r < rewards.length; r++) {
+        var id = Number(rewards[r] && rewards[r].id) || 0;
+        var it = itemTable[id] || {};
+        var nm = translatedText(it.name, String(id));
+        if (id >= 30000000 && id < 31000000 || /幻铠|幻凯/.test(nm)) best = Math.min(best, 1);
+        else if (/完美.*魂卡|传说.*魂卡/.test(nm)) best = Math.min(best, 2);
+        else if (id === 301000003 || /完美.*魔兽蛋/.test(nm)) best = Math.min(best, 3);
+        else if (/神谕剑石|至尊神石/.test(nm)) best = Math.min(best, 4);
+        else if (id === 10400000 || /宝箱/.test(nm)) best = Math.min(best, 5);
+        else if (/莱茵之血|荣耀之血|符文碎片|洗练石|百变符文/.test(nm)) best = Math.min(best, 6);
+        else best = Math.min(best, 10);
+      }
+      return best;
+    }
+
+    var acts = Object.values(actModel.activityData || {}).filter(function (a) {
+      return a && (Number(a.type) === 40 || Number(a.type) === 1040) &&
+        (typeof a.isOpenActivity !== "function" || a.isOpenActivity());
+    });
+    var totalExchanged = 0;
+    for (var i = 0; i < acts.length && dailyTaskStillAlive(token); i++) {
+      var act = acts[i];
+      var cfg = (typeof act.GetConfig === "function" ? act.GetConfig() : null) || {};
+      var rows = Object.keys(cfg).map(function (k) { return cfg[k]; }).filter(Boolean);
+      rows.sort(function (a, b) {
+        var pa = exchangePriority(a), pb = exchangePriority(b);
+        return pa !== pb ? pa - pb : Number(a.index || 0) - Number(b.index || 0);
+      });
+      for (var j = 0; j < rows.length && dailyTaskStillAlive(token); j++) {
+        var row = rows[j];
+        var idx = Number(row.index);
+        if (!Number.isFinite(idx)) continue;
+        var canOne = false;
+        try {
+          canOne = typeof act.isCanExchangeByIndex === "function" && !!act.isCanExchangeByIndex(idx, 1);
+          if (canOne && typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, 1, false)) canOne = false;
+        } catch (e) {}
+        if (!canOne) continue;
+        // 计算最大可换数量（受限购与道具余量限制）
+        var maxCount = Number(row.count || 1);
+        var bought = 0;
+        try { bought = typeof act.getBuyTimes === "function" ? Number(act.getBuyTimes(idx)) || 0 : 0; } catch (e) {}
+        var qty = Math.max(0, maxCount - bought);
+        var pays = Array.isArray(row.payitems) ? row.payitems : [];
+        for (var p = 0; p < pays.length; p++) {
+          var need = Number(pays[p].count || 1);
+          var have = Number(ob.getItemCountById(pays[p].id)) || 0;
+          if (need > 0) qty = Math.min(qty, Math.floor(have / need));
+        }
+        if (qty <= 0) continue;
+        qty = Math.min(qty, 50);
+        try {
+          if (typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, qty, false)) qty = 1;
+        } catch (e) {}
+        await sendActivityRewardAsync(actModel, act.id, 0, idx, qty);
+        totalExchanged += qty;
+        await sleep(220);
+      }
+    }
+    addLog("限时/宝库兑换：共完成 " + totalExchanged + " 次兑换", totalExchanged > 0 ? "success" : "info");
+  }
+
+  // D3: 经典宝库 (Activity 8011, Type 11)
+  async function runClassicTreasury8011(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var act = null;
+    try { act = actModel.GetActivityDataById(8011); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("经典宝库（8011）：当前未开启");
+      return;
+    }
+    var cfg = (typeof act.GetConfig === "function" ? act.GetConfig() : null) || {};
+    var cost = cfg.cost;
+    if (!cost || !cost.id || !cost.count) return;
+    var totalDraws = 0;
+    for (var i = 0; i < 60 && dailyTaskStillAlive(token); i++) {
+      var have = Number(ob.getItemCountById(cost.id)) || 0;
+      if (have < Number(cost.count)) break;
+      var times = have >= Number(cost.count) * 10 ? 10 : 1;
+      // 第4个参数 0 表示消耗宝库道具（不花钻石）
+      await sendActivityRewardAsync(actModel, 8011, 0, times, 0);
+      totalDraws += times;
+      await sleep(300);
+    }
+    addLog("经典宝库（8011）：本轮共抽取 " + totalDraws + " 次", totalDraws > 0 ? "success" : "info");
+  }
+
+  // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
+  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v2";
   var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
 
   function dailyTaskStillAlive(token) {
@@ -7761,85 +8199,248 @@
     return running && token === runToken;
   }
 
+  var DAILY_TASK_GROUPS = [
+    { id: "mall", title: "一、特权月卡 & 商城日常礼包" },
+    { id: "free", title: "二、零成本领奖 & 白嫖钻石组" },
+    { id: "voucher", title: "三、代金券活动直购 & 幻铠收集组" },
+    { id: "exchange", title: "四、积分 / 钻石定向兑换商店组" },
+    { id: "events", title: "五、核心大活动抽奖 & 养成组" }
+  ];
+
   var DAILY_TASK_CATALOG = [
+    // 一、特权月卡 & 商城日常礼包
     {
-      id: "secret_roll",
-      title: "1. 秘境寻宝：跑普通/黄金骰子 + 自动领奖",
-      desc: "消耗背包现有普通骰子（十连）与黄金骰子（固定6点），自动领免费骰子与进度宝箱；不花钻石补骰。",
-      run: async function (g, tok) { await rollSecret36Dice(g, tok); }
+      id: "mall_cards",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M1. 月卡 + 终身卡自动开通",
+      desc: "检测月卡（300050，¥30）与终身卡（300051，¥198），未买或到期自动代金券购买，每日奖励由邮件自动发放。",
+      run: async function (g, tok) { await buyMonthAndLifeCards(g, tok); }
     },
     {
-      id: "secret_buy648",
-      title: "2. 秘境寻宝礼包8（648档 × 99 份，仅买一次）",
-      desc: "走代金券购买 1 次秘境寻宝礼包8（648×99），若已买过会自动跳过；买完后自动把新到账的骰子全部跑完。",
-      run: async function (g, tok) {
-        if (await buySecret36Gift8Once(g, tok)) await rollSecret36Dice(g, tok);
-      }
+      id: "mall_suit48",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M2. 日常礼包 · 套装礼包（Shop 48）",
+      desc: "买光 4 档 648 套装礼包：完美坐骑、完美战旗、完美战鹰、完美神器礼包（547001~547004）。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [48], "套装礼包", false); }
     },
     {
-      id: "secret_shop",
-      title: "3. 秘境寻宝商店兑换",
-      desc: "用秘境活动币（14800002）按优先级自动换光限购：至尊神石 > 完美级魔兽蛋 > 超凡魔兽碎片。",
-      run: async function (g, tok) { await exchangeSecret36Shop(g, tok); }
+      id: "mall_huankai49",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M3. 日常礼包 · 幻铠礼包（Shop 49）并开箱",
+      desc: "买光豪华/至臻永久幻铠自选礼包（549001/549002），并自动开箱优先选取未拥有的幻铠。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [49], "幻铠礼包", true); }
     },
     {
-      id: "weekfund_huankai",
-      title: "4. 幻铠特惠（周基金 Type 42 / 1042）并选幻铠",
-      desc: "代金券购买当期未购的幻铠特惠/周基金（648/198档），并自动打开背包里收到的幻铠自选宝箱。",
-      run: async function (g, tok) { await buyWeekFundAndOpenHuankaiChest(g, tok); }
+      id: "mall_regular7",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4. 日常礼包 · 常规 7 子页签（Shop 41~47）",
+      desc: "依次买光：每日礼包、战魂礼包、群雄礼包、魂卡礼包、战宠礼包、魔兽礼包、秘宝礼包（默认不勾选，按需开启）。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [41, 42, 43, 44, 45, 46, 47], "日常常规礼包", false); }
     },
     {
-      id: "limited_huankai",
-      title: "5. 限定幻铠全量直购（35xxxx 系列）",
-      desc: "全量扫描限定幻铠配置（江湖侠客、月宫素娥、大话西游、诛仙、风云、功夫、卡卡等），未拥有的全部代金券买下。",
-      run: async function (g, tok) { await buyLimitedHuankaiGifts(g, tok); }
+      id: "login_priv33",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M5. 登录特权（Type 33）购买并领奖",
+      desc: "未买时自动购买登录特权（330001），并自动领取所有已解锁天数的免费与特权奖励。",
+      run: async function (g, tok) { await runLoginPrivileges33(g, tok); }
     },
+
+    // 二、零成本领奖 & 白嫖钻石组
+    {
+      id: "addup_recharge",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A1. 累充回馈一键领取（Type 7）",
+      desc: "领取累充回馈中所有已达标且尚未领取的档位奖励（钻石、宝箱、挑战券、金币）。",
+      run: async function (g, tok) { await claimAddupRechargeRewards(g, tok); }
+    },
+    {
+      id: "fortune_59",
+      group: "free",
+      costTag: "钻石白嫖",
+      defaultChecked: true,
+      title: "A2. 招财进宝（Type 59）稳赚钻石",
+      desc: "先领招财任务奖励，再在钻石足够时摇光所有招财档位，稳赚翻倍钻石。",
+      run: async function (g, tok) { await runFortune59(g, tok); }
+    },
+    {
+      id: "lucky_wheel",
+      group: "free",
+      costTag: "钻石白嫖",
+      defaultChecked: true,
+      title: "A3. 幸运转盘全部转完（Type 45）",
+      desc: "检测幸运转盘剩余累充次数，在钻石足够时自动把剩余次数全部抽完。",
+      run: async function (g, tok) { await runLuckyTurntableAll(g, tok); }
+    },
+    {
+      id: "daily_turntable",
+      group: "free",
+      costTag: "少量钻石",
+      defaultChecked: true,
+      title: "A4. 每日转盘（1~9抽）",
+      desc: "自动抽完每日转盘剩余次数并自动领取转盘奖励（有高级月卡自动双倍领奖）。",
+      run: async function (g, tok) { await runDailyTurntable(g, tok); }
+    },
+    {
+      id: "mysterious_gift50",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A5. 神秘馈赠免费档（Type 50）",
+      desc: "自动领取神秘馈赠链条中所有当前可领的免费档位（遇到付费档自动停止）。",
+      run: async function (g, tok) { await runMysteriousGift50(g, tok); }
+    },
+    {
+      id: "back_new2001",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A6. 全新征程领奖（Type 2001~2003）",
+      desc: "自动领取新服战力达标奖励与已完成的全新征程活动任务奖励。",
+      run: async function (g, tok) { await runBackNew2001(g, tok); }
+    },
+    {
+      id: "back_old2101",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A7. 回归活动领奖（Type 2101~2106）",
+      desc: "自动领取回归签到奖励与已完成的回归任务/战令奖励。",
+      run: async function (g, tok) { await runBackOld2101(g, tok); }
+    },
+
+    // 三、代金券活动直购 & 幻铠收集组
     {
       id: "custom_gifts",
-      title: "6. 定制礼包 1-9 自选并买光限购",
-      desc: "为每档定制礼包（Type 41）自动保存自选奖励（第1槽宝箱、第2槽魔兽蛋/符文、其余槽选首项），确认保存后再买光限购。",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "B1. 定制礼包 1-9 自选并买光限购（Type 41）",
+      desc: "自动保存每档自选奖励（第1槽宝箱、第2槽魔兽蛋/符文、其余槽选首项），确认保存后再买光 1-9 档限购。",
       run: async function (g, tok) {
         await buyOptionalGiftPack41(g, tok);
         await buyHonourCustomGifts(g, tok);
       }
     },
     {
-      id: "lucky_wheel",
-      title: "7. 幸运转盘全部转完",
-      desc: "检测幸运转盘（Type 45）剩余次数，在钻石足够时自动把剩余次数全部抽完。",
-      run: async function (g, tok) { await runLuckyTurntableAll(g, tok); }
+      id: "weekfund_huankai",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "B2. 幻铠特惠 / 周基金（Type 42 / 1042）并选幻铠",
+      desc: "代金券购买当期未购的幻铠特惠/周基金（648/198档），并自动打开幻铠自选宝箱优先选未拥有款。",
+      run: async function (g, tok) { await buyWeekFundAndOpenHuankaiChest(g, tok); }
     },
     {
-      id: "addup_recharge",
-      title: "8. 累充回馈一键领取",
-      desc: "领取累充回馈（Type 7）中所有已达标且尚未领取的档位奖励。",
-      run: async function (g, tok) { await claimAddupRechargeRewards(g, tok); }
+      id: "limited_huankai",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "B3. 限定幻铠全量直购（Type 53 / 35xxxx）",
+      desc: "全量扫描限定幻铠（江湖侠客、月宫素娥、大话西游、诛仙、风云、功夫、卡卡等），未拥有款全部直购。",
+      run: async function (g, tok) { await buyLimitedHuankaiGifts(g, tok); }
     },
+
+    // 四、积分 / 钻石定向兑换商店组
     {
       id: "bounty_shop",
-      title: "9. 赏金任务换购（优先宝箱）",
-      desc: "在赏金任务（Type 35）里优先用积分换光宝箱，剩余积分按顺序换购其余限购道具。",
+      group: "exchange",
+      costTag: "积分",
+      defaultChecked: true,
+      title: "C1. 赏金福利换购（Type 35，优先宝箱）",
+      desc: "在赏金福利中优先换光宝箱，剩余积分按顺序换购其余限购道具。",
       run: async function (g, tok) { await exchangeBountyWelfare(g, tok); }
     },
     {
+      id: "secret_shop",
+      group: "exchange",
+      costTag: "秘境币",
+      defaultChecked: true,
+      title: "C2. 秘境寻宝商店兑换（ShopType 8）",
+      desc: "用秘境活动币（14800002）按优先级换光限购：至尊神石 > 完美级魔兽蛋 > 超凡魔兽碎片。",
+      run: async function (g, tok) { await exchangeSecret36Shop(g, tok); }
+    },
+    {
+      id: "limit_exchange40",
+      group: "exchange",
+      costTag: "道具/钻石",
+      defaultChecked: true,
+      title: "C3. 限时兑换 + 宝库兑换（Type 40 / 1040 / 34040）",
+      desc: "扫描全部限时兑换与宝库兑换，按优先级自动换光：幻铠 > 完美/传说魂卡包 > 完美魔兽蛋 > 神谕剑石 > 宝箱 > 符文/洗练/荣耀之血。",
+      run: async function (g, tok) { await runLimitTimeExchanges(g, tok); }
+    },
+
+    // 五、核心大活动抽奖 & 养成组
+    {
+      id: "secret_roll",
+      group: "events",
+      costTag: "已有骰子",
+      defaultChecked: true,
+      title: "D1. 秘境寻宝：跑普通/黄金骰子 + 自动领奖",
+      desc: "消耗背包现有普通骰子（十连）与黄金骰子（固定6点），自动领免费骰子与进度宝箱；不花钻石补骰。",
+      run: async function (g, tok) { await rollSecret36Dice(g, tok); }
+    },
+    {
+      id: "secret_buy648",
+      group: "events",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "D2. 秘境寻宝礼包8（648档 × 99 份，仅买一次）",
+      desc: "走代金券购买 1 次秘境寻宝礼包8（648×99），已买过自动跳过；买完后自动把新到账骰子全部跑完。",
+      run: async function (g, tok) {
+        if (await buySecret36Gift8Once(g, tok)) await rollSecret36Dice(g, tok);
+      }
+    },
+    {
+      id: "classic_treasury8011",
+      group: "events",
+      costTag: "已有钥匙",
+      defaultChecked: true,
+      title: "D3. 经典宝库自动抽取（Activity 8011）",
+      desc: "仅消耗背包已有经典宝库钥匙/代币（优先十连，不花钻石），产出的宝库币可配合 C3 自动兑换。",
+      run: async function (g, tok) { await runClassicTreasury8011(g, tok); }
+    },
+    {
       id: "pet_eggs_compose",
-      title: "10. 魔兽买蛋（999个）并自动合成",
+      group: "events",
+      costTag: "金币/蛋",
+      defaultChecked: true,
+      title: "D10. 魔兽买蛋（999个）并自动合成",
       desc: "若背包没有魔兽蛋则购买 999 个，随后自动解锁格子、开蛋并调用内置合成器一路合到最高品质。",
       run: async function (g, tok) { await buyEggsAndComposeWarcraft(g, tok); }
     },
     {
       id: "claim_all_acts",
-      title: "11. 全局活动红点一键领奖",
-      desc: "扫描所有已开启且带红点的无消耗活动，自动批量领取全部可领奖励。",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A8. 全局活动红点一键领奖（兜底补漏）",
+      desc: "扫描所有已开启且带红点的无消耗活动，自动批量领取其余可领奖励。",
       run: async function (g, tok) { await claimAllClaimableActivities(g, tok); }
     }
   ];
 
-  function loadDailySelection() {
+  function getDefaultDailySelection() {
     var map = {};
-    DAILY_TASK_CATALOG.forEach(function (t) { map[t.id] = true; });
+    DAILY_TASK_CATALOG.forEach(function (t) { map[t.id] = t.defaultChecked !== false; });
+    return map;
+  }
+
+  function loadDailySelection() {
+    var map = getDefaultDailySelection();
     try {
-      var raw = window.localStorage.getItem(DAILY_SELECTION_KEY);
+      var raw = window.localStorage.getItem(DAILY_SELECTION_KEY) || window.localStorage.getItem("yd_starter_daily_tasks_v1");
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
@@ -7897,11 +8498,28 @@
       refreshDailyRunButton();
     }
     var sel = selectedIds || loadDailySelection();
-    var queue = DAILY_TASK_CATALOG.filter(function (t) { return !!sel[t.id]; });
+    // 执行顺序：先领奖白嫖(free除A8) -> 商城月卡(mall) -> 代金券活动(voucher) -> 大活动抽奖(events) -> 商店兑换(exchange) -> 最后 A8 兜底
+    var execOrder = [
+      "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101",
+      "mall_cards", "mall_suit48", "mall_huankai49", "mall_regular7", "login_priv33",
+      "custom_gifts", "weekfund_huankai", "limited_huankai",
+      "secret_roll", "secret_buy648", "classic_treasury8011",
+      "bounty_shop", "secret_shop", "limit_exchange40",
+      "pet_eggs_compose", "claim_all_acts"
+    ];
+    var byId = {};
+    DAILY_TASK_CATALOG.forEach(function (t) { byId[t.id] = t; });
+    var queue = [];
+    execOrder.forEach(function (id) {
+      if (byId[id] && sel[id]) queue.push(byId[id]);
+    });
+    DAILY_TASK_CATALOG.forEach(function (t) {
+      if (sel[t.id] && execOrder.indexOf(t.id) < 0) queue.push(t);
+    });
     DAILY_TASK_CATALOG.forEach(function (t) {
       updateDailyRowBadge(t.id, sel[t.id] ? "排队中" : "未勾选", sel[t.id] ? "#9fd8ff" : "#6c786e");
     });
-    addLog("批量日常任务开始：共勾选 " + queue.length + " 项，按顺序执行", "success");
+    addLog("批量日常任务开始：共勾选 " + queue.length + " 项，按安全顺序执行", "success");
     try {
       for (var i = 0; i < queue.length && dailyTaskStillAlive(tok); i++) {
         var taskItem = queue[i];
@@ -7940,36 +8558,71 @@
     var box = document.createElement("div");
     box.id = "yd_daily_tasks_panel";
     box.style.cssText =
-      "position:fixed;top:40px;left:16px;z-index:2147483610;" +
-      "width:min(660px,calc(100vw - 32px));max-height:88vh;overflow:auto;" +
+      "position:fixed;top:30px;left:16px;z-index:2147483610;" +
+      "width:min(700px,calc(100vw - 32px));max-height:90vh;overflow:auto;" +
       "box-sizing:border-box;padding:14px;border:2px solid #d7b46a;" +
       "border-radius:12px;background:rgba(15,24,18,.995);color:#e8e1d0;" +
       "font:13px/1.45 sans-serif;box-shadow:0 12px 42px #000d";
-    var rowsHtml = DAILY_TASK_CATALOG.map(function (t) {
-      var st = dailyBatchState.statusMap[t.id] || { text: "待执行", color: "#9fb3a7" };
-      return "<label style='display:flex;align-items:flex-start;gap:10px;padding:9px 10px;" +
-        "margin-bottom:7px;border:1px solid #3c5446;border-radius:8px;background:#16241b;cursor:pointer'>" +
-        "<input type='checkbox' data-daily-id='" + t.id + "' " + (sel[t.id] ? "checked" : "") +
-        " style='margin-top:3px;transform:scale(1.15)'>" +
-        "<div style='flex:1;min-width:0'>" +
-          "<div style='font-weight:bold;color:#ffe6a8'>" + escapeHtml(t.title) + "</div>" +
-          "<div style='font-size:11px;color:#b8c7bc;margin-top:3px'>" + escapeHtml(t.desc) + "</div>" +
+
+    var tagColors = {
+      "免费": "#2b5b3c",
+      "钻石白嫖": "#23546b",
+      "少量钻石": "#3c4f6b",
+      "代金券": "#704224",
+      "积分": "#4b4b2a",
+      "秘境币": "#4b4b2a",
+      "道具/钻石": "#4b4b2a",
+      "已有骰子": "#3b4c5e",
+      "已有钥匙": "#3b4c5e",
+      "金币/蛋": "#4b4b2a"
+    };
+
+    var groupsHtml = DAILY_TASK_GROUPS.map(function (grp) {
+      var items = DAILY_TASK_CATALOG.filter(function (t) { return t.group === grp.id; });
+      if (!items.length) return "";
+      var rowsHtml = items.map(function (t) {
+        var st = dailyBatchState.statusMap[t.id] || { text: "待执行", color: "#9fb3a7" };
+        var tagBg = tagColors[t.costTag] || "#384840";
+        return "<label style='display:flex;align-items:flex-start;gap:9px;padding:8px 10px;" +
+          "margin-bottom:6px;border:1px solid #354c3f;border-radius:8px;background:#16241b;cursor:pointer'>" +
+          "<input type='checkbox' data-daily-id='" + t.id + "' data-daily-group='" + grp.id + "' " +
+          (sel[t.id] ? "checked" : "") + " style='margin-top:3px;transform:scale(1.15)'>" +
+          "<div style='flex:1;min-width:0'>" +
+            "<div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap'>" +
+              "<span style='font-weight:bold;color:#ffe6a8'>" + escapeHtml(t.title) + "</span>" +
+              "<span style='font-size:10px;padding:1px 6px;border-radius:4px;background:" + tagBg +
+              ";color:#f3f7f4'>" + escapeHtml(t.costTag || "") + "</span>" +
+            "</div>" +
+            "<div style='font-size:11px;color:#b8c7bc;margin-top:3px'>" + escapeHtml(t.desc) + "</div>" +
+          "</div>" +
+          "<span data-daily-status='" + t.id + "' style='font-size:11px;white-space:nowrap;color:" +
+          st.color + "'>" + st.text + "</span>" +
+        "</label>";
+      }).join("");
+      return "<div style='margin-bottom:12px;padding:8px 10px;border:1px solid #486352;border-radius:10px;background:rgba(24,38,29,.6)'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:7px'>" +
+          "<b style='font-size:14px;color:#9fd8ff'>" + escapeHtml(grp.title) + "（" + items.length + " 项）</b>" +
+          "<div style='display:flex;gap:6px'>" +
+            "<button type='button' data-group-all='" + grp.id + "' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>本组全选</button>" +
+            "<button type='button' data-group-none='" + grp.id + "' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>本组清空</button>" +
+          "</div>" +
         "</div>" +
-        "<span data-daily-status='" + t.id + "' style='font-size:11px;white-space:nowrap;color:" +
-        st.color + "'>" + st.text + "</span>" +
-      "</label>";
+        rowsHtml +
+      "</div>";
     }).join("");
+
     box.innerHTML =
       "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
-        "<div><b style='font-size:18px;color:#ffe6a8'>日常 / 160级任务清单与批量执行</b>" +
-        "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>自由勾选需要执行的项目，点击底部按钮即可严格按编号顺序依次执行（勾选状态自动记忆）。</div></div>" +
+        "<div><b style='font-size:18px;color:#ffe6a8'>日常 / 160级任务清单与批量执行（5 分组）</b>" +
+        "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>支持单选、按组全选、推荐默认；执行时自动按「白嫖领奖 → 月卡礼包 → 活动直购 → 抽奖 → 商店兑换 → 魔兽合成 → 红点补漏」安全顺序运行。</div></div>" +
         "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
       "</div>" +
       "<div style='display:flex;gap:8px;margin-bottom:10px'>" +
-        "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全选</button>" +
-        "<button id='ys_daily_none' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全不选</button>" +
+        "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部勾选</button>" +
+        "<button id='ys_daily_rec' type='button' style='flex:1;padding:6px;border:1px solid #7aa68b;border-radius:6px;background:#244432;color:#eaffed'>恢复推荐默认</button>" +
+        "<button id='ys_daily_none' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部清空</button>" +
       "</div>" +
-      "<div id='ys_daily_list'>" + rowsHtml + "</div>" +
+      "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
       "<button id='ys_daily_run' type='button' style='display:block;width:100%;margin-top:10px;padding:11px;" +
       "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font:bold 15px sans-serif'>" +
       "按顺序执行已勾选任务</button>";
@@ -7987,8 +8640,29 @@
     box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
       inp.onchange = collectAndSave;
     });
+    box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
+      btn.onclick = function () {
+        var gid = btn.getAttribute("data-group-all");
+        box.querySelectorAll("input[data-daily-group='" + gid + "']").forEach(function (inp) { inp.checked = true; });
+        collectAndSave();
+      };
+    });
+    box.querySelectorAll("button[data-group-none]").forEach(function (btn) {
+      btn.onclick = function () {
+        var gid = btn.getAttribute("data-group-none");
+        box.querySelectorAll("input[data-daily-group='" + gid + "']").forEach(function (inp) { inp.checked = false; });
+        collectAndSave();
+      };
+    });
     box.querySelector("#ys_daily_all").onclick = function () {
       box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = true; });
+      collectAndSave();
+    };
+    box.querySelector("#ys_daily_rec").onclick = function () {
+      var def = getDefaultDailySelection();
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+        inp.checked = !!def[inp.getAttribute("data-daily-id")];
+      });
       collectAndSave();
     };
     box.querySelector("#ys_daily_none").onclick = function () {
