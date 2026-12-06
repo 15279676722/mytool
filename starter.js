@@ -3462,6 +3462,7 @@
         try { nextLevelConfig = g.Config.KnightsChestConfig[level + 1]; } catch (e) {}
         if (!levelConfig || !nextLevelConfig) {
           chestLevelMaxed = true;
+          syncChestMaxOptionVisibility();
           if (!chestLevelMaxNoticeLogged) {
             chestLevelMaxNoticeLogged = true;
             addLog("宝箱等级已达到配置上限，后续不再重复检查", "success");
@@ -4585,6 +4586,34 @@
     button.style.borderColor = active ? "#63c6d8" : "#718277";
   }
 
+  function isChestMaxLevelNow() {
+    if (chestLevelMaxed) return true;
+    try {
+      var g = window.GameGlobalYDXZ;
+      var model = g && g.OpenBoxModel;
+      if (!model || typeof model.getBoxInfo !== "function") return false;
+      var info = model.getBoxInfo();
+      var lv = Number(info && info.level) || 0;
+      if (lv <= 0) return false;
+      var cfg = g.Config && g.Config.KnightsChestConfig;
+      if (cfg && cfg[lv] && !cfg[lv + 1]) {
+        chestLevelMaxed = true;
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function syncChestMaxOptionVisibility() {
+    if (!panel || !isChestMaxLevelNow()) return;
+    ["#ys_buy_gold", "#ys_buy_speed"].forEach(function (sel) {
+      var input = panel.querySelector(sel);
+      if (!input) return;
+      input.checked = false;
+      if (input.parentElement) input.parentElement.style.display = "none";
+    });
+  }
+
   function updateFeatureButtons() {
     if (!panel) return;
     var fast = starterOption("ys_fast_open");
@@ -4612,6 +4641,7 @@
     starterChestSpeed = CHEST_SPEEDS[(idx + 1) % CHEST_SPEEDS.length];
     try { window.localStorage.setItem(CHEST_SPEED_KEY, String(starterChestSpeed)); } catch (e) {}
     updateFeatureButtons();
+    syncChestMaxOptionVisibility();
     addParallelLog("chest",
       "开箱倍速已切换为 " + starterChestSpeed + "x（出售批量 " +
       starterChestProfile().sellBatch + "，间隔约 " + starterChestGapMs() + "ms）",
@@ -4624,6 +4654,7 @@
     if (!input) return;
     input.checked = !input.checked;
     updateFeatureButtons();
+    syncChestMaxOptionVisibility();
     addParallelLog("chest",
       "极速开箱已" + (input.checked ? "开启" : "关闭"),
       input.checked ? "success" : "warn");
@@ -4640,6 +4671,7 @@
     }
     input.checked = !input.checked;
     updateFeatureButtons();
+    syncChestMaxOptionVisibility();
     if (input.checked) {
       startParallelChestLoop(runToken, true);
       addParallelLog("chest", "自动开箱并行任务已单独开启", "success");
@@ -9826,6 +9858,7 @@
     logEl.innerHTML = "";
     addLog("加载成功｜" + starterVersionText(), "success");
     updateFeatureButtons();
+    syncChestMaxOptionVisibility();
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
     populateServerSelect([], DEFAULT_SERVER_ZONE);
