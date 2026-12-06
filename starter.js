@@ -5602,12 +5602,37 @@
   }
 
   var warlordPrep = { pending: false, nextAt: 0, optimized: false };
-  function prepareWarlordConquest(now) {
+  var parallelWarlord = { token: 0, timer: null };
+
+  function warlordCardLabel(card) {
+    if (!card) return "";
+    var cfg = card.Config;
+    if (!cfg) {
+      try {
+        var g = window.GameGlobalYDXZ;
+        var table = g && g.Config &&
+          (g.Config.WarlordConfig || g.Config.WarlordCardConfig || g.Config.KnightsWarlordConfig);
+        cfg = table && table[card.id];
+      } catch (e) {}
+    }
+    var name = "";
+    try { name = cfg && cfg.name ? translatedText(cfg.name, "") : ""; } catch (e) {}
+    var lvText = Number(card.level) > 0 ? (" Lv." + card.level) : "";
+    if (name && name !== String(cfg && cfg.name)) {
+      return name + "（" + card.id + lvText + "）";
+    }
+    return card.id + lvText;
+  }
+
+  function stepWarlordCardGrowth(now, tag) {
     var state = warlordPrep;
-    if (state.pending || now < state.nextAt || state.optimized) return;
-    state.nextAt = now + 1200;
+    if (state.pending || now < state.nextAt) return "wait";
     var g = window.GameGlobalYDXZ;
-    var items = g.Config.KnightsItemConfig || {};
+    if (!g || !g.OpenBoxModel || !g.WarlordModel ||
+      typeof g.WarlordModel.getWarlordList !== "function") {
+      return "unavailable";
+    }
+    var items = (g.Config && g.Config.KnightsItemConfig) || {};
     var ids = Object.keys(items);
     for (var i = 0; i < ids.length; i++) {
       var item = items[ids[i]];
@@ -5616,7 +5641,8 @@
       if (!count || !/群雄/.test(name) || !/包|箱/.test(name) ||
         [1, 5].indexOf(Number(item.useType)) < 0) continue;
       state.pending = true;
-      addLog("群雄准备：打开 " + name + " ×" + count +
+      state.nextAt = now + 350;
+      addLog(tag + "：打开 " + name + " ×" + count +
         (Number(item.useType) === 5 ? "（自选包默认选择第一项）" : ""));
       gameRpc(g.OpenBoxModel, 10025, {
         index: item.id, count: count,
@@ -5630,22 +5656,16 @@
         addLog("群雄道具开启异常：" + errorText(error), "warn");
         state.nextAt = Date.now() + 15000;
       }).finally(function () { state.pending = false; });
-      return;
+      return "acted";
     }
     var model = g.WarlordModel;
-    var cards = model.getWarlordList();
+    var cards = [];
+    try { cards = model.getWarlordList() || []; } catch (e) {}
+    if (!cards.length) return "idle";
     function enough(costs) {
-      return costs.every(function (cost) {
+      return Array.isArray(costs) && costs.length > 0 && costs.every(function (cost) {
         return g.OpenBoxModel.getItemCountById(cost.id) >= cost.count;
       });
-    }
-    var upgrade = cards.find(function (card) {
-      return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
-    });
-    if (upgrade) {
-      addLog("群雄准备：升级卡牌 " + upgrade.id);
-      model.sendWarlordUpgrade(upgrade.uid);
-      return;
     }
     var activate = cards.find(function (card) {
       var config = card.Config;
@@ -5653,10 +5673,57 @@
         enough(config.activateCost || []);
     });
     if (activate) {
-      addLog("群雄准备：激活卡牌 " + activate.id);
+      state.nextAt = now + 220;
+      addLog(tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
       model.sendWarlordActive(activate.id);
-      return;
+      return "acted";
     }
+    var upgrade = cards.find(function (card) {
+      return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
+    });
+    if (upgrade) {
+      state.nextAt = now + 220;
+      addLog(tag + "：升级卡牌 " + warlordCardLabel(upgrade));
+      model.sendWarlordUpgrade(upgrade.uid);
+      return "acted";
+    }
+    return "idle";
+  }
+
+  function stopParallelWarlordLoop() {
+    parallelWarlord.token += 1;
+    if (parallelWarlord.timer) {
+      clearTimeout(parallelWarlord.timer);
+      parallelWarlord.timer = null;
+    }
+  }
+
+  function startParallelWarlordLoop(token) {
+    stopParallelWarlordLoop();
+    var loopToken = parallelWarlord.token;
+    var tick = function () {
+      parallelWarlord.timer = null;
+      if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
+      var delay = 1500;
+      try {
+        var res = stepWarlordCardGrowth(Date.now(), "群雄并行");
+        delay = res === "acted" ? 220 : (res === "wait" ? 300 : 2500);
+      } catch (e) {
+        delay = 3000;
+      }
+      if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
+      parallelWarlord.timer = setTimeout(tick, delay);
+    };
+    parallelWarlord.timer = setTimeout(tick, 1200);
+    addLog("群雄卡牌并行升级循环已启动（与开箱同步进行）", "success");
+  }
+
+  function prepareWarlordConquest(now) {
+    var state = warlordPrep;
+    if (state.optimized) return;
+    var res = stepWarlordCardGrowth(now, "群雄准备");
+    if (res === "acted" || res === "wait" || res === "unavailable") return;
+    state.nextAt = now + 800;
     var lineup = gameViewShown("CardWarLineupPanel") && gameView("CardWarLineupPanel");
     if (lineup && lineup.optimizeBtn) {
       dispatchGameTap(lineup.optimizeBtn);
@@ -5683,7 +5750,7 @@
         });
     }).sort(function (a, b) { return a.level - b.level || a.id - b.id; });
     if (ready.length) {
-      addLog("群雄升级：升级卡牌 " + ready[0].id);
+      addLog("群雄升级：升级卡牌 " + warlordCardLabel(ready[0]));
       model.sendWarlordUpgrade(ready[0].uid, function () {
         g.OpenBoxModel.refreshTask();
       });
@@ -8459,6 +8526,7 @@
     triggerChestGrowthAsync(token, "兑换码领取后");
     autoStartMythicParallelIfPossible("启动探测");
     startParallelChestLoop(token);
+    startParallelWarlordLoop(token);
     setStatus("账号已进入游戏，正在自动推进主线任务...");
     var taskResult = await runMainTaskAutomation(token);
     if (taskResult.complete && parallelChestEnabled() && running &&
