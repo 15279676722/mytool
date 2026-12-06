@@ -5624,7 +5624,7 @@
     return card.id + lvText;
   }
 
-  function stepWarlordCardGrowth(now, tag) {
+  function stepWarlordCardGrowth(now, tag, packsOnly) {
     var state = warlordPrep;
     if (state.pending || now < state.nextAt) return "wait";
     var g = window.GameGlobalYDXZ;
@@ -5641,23 +5641,24 @@
       if (!count || !/群雄/.test(name) || !/包|箱/.test(name) ||
         [1, 5].indexOf(Number(item.useType)) < 0) continue;
       state.pending = true;
-      state.nextAt = now + 350;
-      addLog(tag + "：打开 " + name + " ×" + count +
+      state.nextAt = now + 400;
+      addParallelLog("chest", tag + "：打开 " + name + " ×" + count +
         (Number(item.useType) === 5 ? "（自选包默认选择第一项）" : ""));
       gameRpc(g.OpenBoxModel, 10025, {
         index: item.id, count: count,
         selects: Number(item.useType) === 5 ? [0] : null
       }, 15000).then(function (reply) {
         if (!rpcSucceeded(reply)) {
-          addLog("群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
+          addParallelLog("chest", "群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
           state.nextAt = Date.now() + 15000;
         }
       }).catch(function (error) {
-        addLog("群雄道具开启异常：" + errorText(error), "warn");
+        addParallelLog("chest", "群雄道具开启异常：" + errorText(error), "warn");
         state.nextAt = Date.now() + 15000;
       }).finally(function () { state.pending = false; });
       return "acted";
     }
+    if (packsOnly) return "idle";
     var model = g.WarlordModel;
     var cards = [];
     try { cards = model.getWarlordList() || []; } catch (e) {}
@@ -5673,8 +5674,8 @@
         enough(config.activateCost || []);
     });
     if (activate) {
-      state.nextAt = now + 220;
-      addLog(tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
+      state.nextAt = now + 350;
+      addParallelLog("chest", tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
       model.sendWarlordActive(activate.id);
       return "acted";
     }
@@ -5682,8 +5683,8 @@
       return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
     });
     if (upgrade) {
-      state.nextAt = now + 220;
-      addLog(tag + "：升级卡牌 " + warlordCardLabel(upgrade));
+      state.nextAt = now + 350;
+      addParallelLog("chest", tag + "：升级卡牌 " + warlordCardLabel(upgrade));
       model.sendWarlordUpgrade(upgrade.uid);
       return "acted";
     }
@@ -5706,8 +5707,8 @@
       if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
       var delay = 1500;
       try {
-        var res = stepWarlordCardGrowth(Date.now(), "群雄并行");
-        delay = res === "acted" ? 220 : (res === "wait" ? 300 : 2500);
+        var res = stepWarlordCardGrowth(Date.now(), "群雄并行", false);
+        delay = res === "acted" ? 350 : (res === "wait" ? 300 : 2500);
       } catch (e) {
         delay = 3000;
       }
@@ -5715,20 +5716,21 @@
       parallelWarlord.timer = setTimeout(tick, delay);
     };
     parallelWarlord.timer = setTimeout(tick, 1200);
-    addLog("群雄卡牌并行升级循环已启动（与开箱同步进行）", "success");
+    addParallelLog("chest", "群雄卡牌并行升级循环已启动（与开箱同步进行）", "success");
   }
 
   function prepareWarlordConquest(now) {
     var state = warlordPrep;
     if (state.optimized) return;
-    var res = stepWarlordCardGrowth(now, "群雄准备");
+    // 只等待打开背包里的群雄礼盒；卡牌激活/升级由后台并行循环同步完成，不再阻塞主线 #2802
+    var res = stepWarlordCardGrowth(now, "群雄并行", true);
     if (res === "acted" || res === "wait" || res === "unavailable") return;
     state.nextAt = now + 800;
     var lineup = gameViewShown("CardWarLineupPanel") && gameView("CardWarLineupPanel");
     if (lineup && lineup.optimizeBtn) {
       dispatchGameTap(lineup.optimizeBtn);
       state.optimized = true;
-      addLog("群雄准备：材料已不足，执行优化卡组");
+      addLog("群雄准备：已执行一键优化卡组，开始挑战关卡", "success");
       return;
     }
     var Class = window.egret.getDefinitionByName("CardWarLineupPanel");
@@ -8068,12 +8070,12 @@
         continue;
       }
       if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
         if (Number(manualTask.id) === 2802 && !warlordPrep.optimized) {
           prepareWarlordConquest(now);
           await sleep(400);
           continue;
         }
-        updateStarterProgress(manualTask);
         advanceConquestBattle(now);
         await sleep(400);
         continue;
