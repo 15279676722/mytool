@@ -1109,8 +1109,53 @@
     await Promise.resolve(loginController.onLoginOK());
   }
 
-  async function waitMainScene(token) {
+  function matchServerZone(server, zone) {
+    if (!server || !zone) return false;
+    var z = Number(zone);
+    if (!Number.isFinite(z) || z <= 0) return false;
+    var sid = Number(server.serverId != null ? server.serverId : server.id);
+    if (Number.isFinite(sid) && sid > 0) {
+      if (sid === z || sid === z * 1000 || Math.floor(sid / 1000) === z) return true;
+    }
+    var name = String(server.serverName || server.name || "");
+    if (name && new RegExp("(^|[^0-9])0*" + z + "\\s*区").test(name)) return true;
+    return false;
+  }
+
+  async function selectServerInUI(serverUI, zone, token) {
+    if (!serverUI || !zone) return null;
+    try {
+      if (serverUI.reqPromise) await serverUI.reqPromise;
+    } catch (e) {}
+    ensureRunning(token);
+    var pages = Array.isArray(serverUI.serverPages) ? serverUI.serverPages : [];
+    for (var i = 0; i < pages.length; i++) {
+      ensureRunning(token);
+      var page = pages[i];
+      if (!page) continue;
+      var list = null;
+      try {
+        var req = (serverUI.serverList && serverUI.serverList[page.pageId]) ||
+          (typeof serverUI.requestPageDetailInfo === "function"
+            ? serverUI.requestPageDetailInfo(page.pageId)
+            : null);
+        list = await Promise.resolve(req);
+      } catch (e) { list = null; }
+      if (!Array.isArray(list)) continue;
+      for (var j = 0; j < list.length; j++) {
+        if (matchServerZone(list[j], zone)) return list[j];
+      }
+    }
+    return null;
+  }
+
+  async function waitMainScene(token, targetServerZone) {
+    var zone = Number(targetServerZone) || 0;
     var lastLoginClick = 0;
+    var serverSelecting = false;
+    var serverSelected = false;
+    var serverNotFound = false;
+    var openedServerUIAt = 0;
     var game = await waitFor(function () {
       var g = window.GameGlobalYDXZ;
       if (g && g.actorModel && g.actorModel.actorID) return g;
@@ -1121,8 +1166,7 @@
         throw new Error("请先在游戏中手动完成年龄确认");
       }
       var loginUI = findGameDisplay("LoginUI");
-      if (loginUI && typeof loginUI._OnClickLogin === "function" &&
-        Date.now() - lastLoginClick > 1800) {
+      if (loginUI) {
         try {
           if (loginUI.userCheckBox && !loginUI.userCheckBox.selected) {
             loginUI.userCheckBox.selected = true;
@@ -1131,8 +1175,56 @@
             }
           }
         } catch (e) {}
-        lastLoginClick = Date.now();
-        try { loginUI._OnClickLogin(); } catch (e) {}
+
+        // 需要指定区服且尚未选区
+        if (zone > 0 && !serverSelected && !serverNotFound) {
+          var curLabel = "";
+          try { curLabel = String((loginUI.m_Label && loginUI.m_Label.text) || ""); } catch (e) {}
+          if (curLabel && matchServerZone({ serverName: curLabel }, zone)) {
+            serverSelected = true;
+            addLog("当前默认区服已匹配 " + zone + " 区（" + curLabel + "），直接进入游戏", "success");
+          } else {
+            var serverUI = findGameDisplay("ServerUI");
+            if (!serverUI) {
+              if (typeof loginUI._OnClickServer === "function" && Date.now() - openedServerUIAt > 2000) {
+                openedServerUIAt = Date.now();
+                addLog("正在打开选区列表，准备选择 " + zone + " 区...");
+                try { loginUI._OnClickServer(); } catch (e) {}
+              }
+              return null;
+            }
+            if (!serverSelecting) {
+              serverSelecting = true;
+              selectServerInUI(serverUI, zone, token).then(function (matched) {
+                serverSelecting = false;
+                if (!running || token !== runToken) return;
+                if (matched) {
+                  serverSelected = true;
+                  addLog("已选择区服：" + (matched.serverName || (zone + "区")) + "，正在进入游戏", "success");
+                  lastLoginClick = Date.now();
+                  try {
+                    if (typeof serverUI._RightClick === "function") {
+                      serverUI._RightClick({ item: matched });
+                    }
+                  } catch (e) {}
+                } else {
+                  serverNotFound = true;
+                  addLog("未在区服列表中找到 " + zone + " 区，改用当前默认区服进入", "warn");
+                  try { if (typeof serverUI.Close === "function") serverUI.Close(); } catch (e) {}
+                }
+              }).catch(function () {
+                serverSelecting = false;
+              });
+            }
+            return null;
+          }
+        }
+
+        if (typeof loginUI._OnClickLogin === "function" &&
+          Date.now() - lastLoginClick > 1800) {
+          lastLoginClick = Date.now();
+          try { loginUI._OnClickLogin(); } catch (e) {}
+        }
       }
       return null;
     }, 120000, function () {
@@ -8063,20 +8155,24 @@
     var accountInput = panel.querySelector("#ys_account");
     var passwordInput = panel.querySelector("#ys_password");
     var inviteInput = panel.querySelector("#ys_invite");
+    var serverInput = panel.querySelector("#ys_server");
     var account = accountInput.value.trim();
     secretPassword = passwordInput.value;
     var inviteCode = inviteInput.value.trim();
+    var targetServerZone = Number(serverInput && serverInput.value.trim()) || 0;
     if (alreadyInGame()) {
       setStatus("检测到当前账号已经登录，跳过注册和登录流程", "success");
       addLog("检测到当前账号已经登录，直接使用当前角色", "success");
       closeStartupPopups();
-      await waitMainScene(token);
+      await waitMainScene(token, targetServerZone);
     } else {
       if (account.length < 6) throw new Error("账号至少需要 6 位");
       if (secretPassword.length < 6) throw new Error("密码至少需要 6 位");
       setStatus("开始起号：" + maskAccount(account) +
+        (targetServerZone > 0 ? "（" + targetServerZone + "区）" : "") +
         (inviteCode ? "，已填写邀请码" : ""));
-      addLog("开始注册/登录账号 " + maskAccount(account));
+      addLog("开始注册/登录账号 " + maskAccount(account) +
+        (targetServerZone > 0 ? "，目标区服：" + targetServerZone + "区" : ""));
       await registerAndLogin(
         account,
         secretPassword,
@@ -8084,8 +8180,8 @@
         true,
         token
       );
-      addLog("登录成功，等待进入游戏主城", "success");
-      await waitMainScene(token);
+      addLog("登录成功，等待选区并进入游戏主城", "success");
+      await waitMainScene(token, targetServerZone);
     }
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
@@ -8165,12 +8261,15 @@
       "</div>" +
       "<div style='display:grid;grid-template-columns:74px 1fr;gap:8px;" +
       "padding:9px;border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
-        "<span>账号</span><input id='ys_account' autocomplete='off' " +
+        "<span>账号</span><input id='ys_account' autocomplete='off' value='2043037861' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
-        "<span>密码</span><input id='ys_password' type='password' " +
+        "<span>密码</span><input id='ys_password' type='password' value='123456' " +
         "autocomplete='new-password' style='padding:7px;background:#101710;color:#fff;" +
         "border:1px solid #587064;border-radius:6px'>" +
-        "<span>邀请码</span><input id='ys_invite' autocomplete='off' " +
+        "<span>邀请码</span><input id='ys_invite' autocomplete='off' value='w888' " +
+        "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
+        "<span>选区</span><input id='ys_server' type='number' min='1' step='1' value='9' " +
+        "placeholder='输入区服号（如 9，留空按默认区服）' " +
         "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
       "</div>" +
       "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
