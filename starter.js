@@ -5196,6 +5196,73 @@
     model.sendFight(types[0]);
   }
 
+  var warlordPrep = { pending: false, nextAt: 0, optimized: false };
+  function prepareWarlordConquest(now) {
+    var state = warlordPrep;
+    if (state.pending || now < state.nextAt || state.optimized) return;
+    state.nextAt = now + 1200;
+    var g = window.GameGlobalYDXZ;
+    var items = g.Config.KnightsItemConfig || {};
+    var ids = Object.keys(items);
+    for (var i = 0; i < ids.length; i++) {
+      var item = items[ids[i]];
+      var name = translatedText(item.name, "");
+      var count = Number(g.OpenBoxModel.getItemCountById(item.id)) || 0;
+      if (!count || !/群雄/.test(name) || !/包|箱/.test(name) ||
+        [1, 5].indexOf(Number(item.useType)) < 0) continue;
+      state.pending = true;
+      addLog("群雄准备：打开 " + name + " ×" + count +
+        (Number(item.useType) === 5 ? "（自选包默认选择第一项）" : ""));
+      gameRpc(g.OpenBoxModel, 10025, {
+        index: item.id, count: count,
+        selects: Number(item.useType) === 5 ? [0] : null
+      }, 15000).then(function (reply) {
+        if (!rpcSucceeded(reply)) {
+          addLog("群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
+          state.nextAt = Date.now() + 15000;
+        }
+      }).catch(function (error) {
+        addLog("群雄道具开启异常：" + errorText(error), "warn");
+        state.nextAt = Date.now() + 15000;
+      }).finally(function () { state.pending = false; });
+      return;
+    }
+    var model = g.WarlordModel;
+    var cards = model.getWarlordList();
+    function enough(costs) {
+      return costs.every(function (cost) {
+        return g.OpenBoxModel.getItemCountById(cost.id) >= cost.count;
+      });
+    }
+    var upgrade = cards.find(function (card) {
+      return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
+    });
+    if (upgrade) {
+      addLog("群雄准备：升级卡牌 " + upgrade.id);
+      model.sendWarlordUpgrade(upgrade.uid);
+      return;
+    }
+    var activate = cards.find(function (card) {
+      var config = card.Config;
+      return card.uid <= 0 && config && Number(config.activateType) === 1 &&
+        enough(config.activateCost || []);
+    });
+    if (activate) {
+      addLog("群雄准备：激活卡牌 " + activate.id);
+      model.sendWarlordActive(activate.id);
+      return;
+    }
+    var lineup = gameViewShown("CardWarLineupPanel") && gameView("CardWarLineupPanel");
+    if (lineup && lineup.optimizeBtn) {
+      dispatchGameTap(lineup.optimizeBtn);
+      state.optimized = true;
+      addLog("群雄准备：材料已不足，执行优化卡组");
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("CardWarLineupPanel");
+    if (Class) gameViewManager().open(Class);
+  }
+
   var warlordUpgradeAt = 0;
   function advanceWarlordUpgrade(now) {
     if (now < warlordUpgradeAt) return;
@@ -5224,7 +5291,7 @@
   var warlordRecruitAt = 0;
   function advanceWarlordRecruit(now) {
     if (now < warlordRecruitAt) return;
-    warlordRecruitAt = now + 5000;
+    warlordRecruitAt = now + 800;
     var confirm = gameViewShown("ConfirmInputCheckWin") && gameView("ConfirmInputCheckWin");
     if (confirm && confirm.textInput && confirm.numLabel && confirm.comfinBtn) {
       var digits = String(confirm.numLabel.text || "").trim();
@@ -5247,7 +5314,7 @@
     if (summon && summon.summonBtn) {
       dispatchGameTap(summon.summonBtn);
       addLog("群雄招募：点击招募，等待结果及游戏内确认");
-      warlordRecruitAt = now + 15000;
+      warlordRecruitAt = now + 1500;
       return;
     }
     var Class = window.egret.getDefinitionByName("WarlordMainWin");
@@ -7049,6 +7116,10 @@
       if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
         updateStarterProgress(manualTask);
         setStatus("等待手动完成：" + mainTaskSummary(manualTask));
+        if (Number(manualTask.id) === 2802) {
+          if (warlordPrep.optimized) clickTextButton(/^确认$|^确定$/);
+          else prepareWarlordConquest(now);
+        }
         await sleep(1000);
         continue;
       }
