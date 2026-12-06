@@ -5226,36 +5226,28 @@
       addLog("循环秘境：当前没有可出战的战魂", "warn");
       return;
     }
-    var util = window.OpenBoxUtil || g.OpenBoxUtil;
-    if (!util || typeof util.getUserSerialInfo !== "function") {
-      addLog("循环秘境：等待战魂选择接口加载", "warn");
+    var hero = heroes[0];
+    if (hero.uid === undefined || hero.uid === null || String(hero.uid) === "0") {
+      addLog("循环秘境：战魂数据尚未同步", "warn");
       return;
     }
-    var storageKey = util.getUserSerialInfo() + "LocalStorageLoopDuelLOOPDUEL_EINHERJARUID";
-    var selected = Number(window.localStorage.getItem(storageKey));
-    if (!heroes.some(function (hero) { return Number(hero.uid) === selected; })) {
-      window.localStorage.setItem(storageKey, String(heroes[0].uid));
-      addLog("循环秘境：自动选择战魂 " + heroes[0].id + " 出战");
-      if (g.MessageCenter && typeof g.MessageCenter.dispatch === "function") {
-        g.MessageCenter.dispatch(515);
-      }
-    }
     state.pending = true;
-    var timeout = setTimeout(function () { state.pending = false; }, 15000);
-    addLog("循环秘境：开始第 " + level + " 章挑战");
-    try {
-      model.sendLoopDuelStart(level, function () {
-        clearTimeout(timeout);
-        state.pending = false;
+    addLog("循环秘境：使用战魂 " + hero.id + " 开始第 " + level + " 章挑战");
+    gameRpc(model, 11600, { id: level, uid: hero.uid, type: 0 }, 15000)
+      .then(function (reply) {
+        if (!rpcSucceeded(reply)) {
+          addLog("循环秘境启动失败：" + responseMessage(reply, "服务器拒绝挑战"), "warn");
+          return;
+        }
         state.startedKey = key;
         addLog("循环秘境挑战已开始，等待主线进度刷新", "success");
         g.OpenBoxModel.refreshTask();
+      }).catch(function (error) {
+        addLog("循环秘境启动异常：" + errorText(error), "warn");
+      }).finally(function () {
+        state.pending = false;
+        state.nextAt = Date.now() + 5000;
       });
-    } catch (error) {
-      clearTimeout(timeout);
-      state.pending = false;
-      addLog("循环秘境启动异常：" + errorText(error), "warn");
-    }
   }
 
   var huntTaskState = {
