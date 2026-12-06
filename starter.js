@@ -564,6 +564,11 @@
         }
       } catch (e) {}
     }
+    try {
+      if (typeof dailyBatchState !== "undefined" && dailyBatchState && dailyBatchState.running) {
+        appendDailyLiveLog(line, level || "info");
+      }
+    } catch (e) {}
     if (!logEl || mainLogRenderTimer) return;
     mainLogRenderTimer = setTimeout(flushMainLog, 220);
   }
@@ -7170,6 +7175,9 @@
       totalGold += 1;
       consecOk += 1;
       if (consecOk >= 50) { consecOk = 0; gapMs = Math.max(100, gapMs - 10); }
+      if (totalGold % 5 === 0) {
+        updateDailyRowBadge("secret_roll", "黄金6点×" + totalGold + " (剩" + Math.max(0, goldHave - consumePerUse) + ")", "#ffd27a");
+      }
       if (totalGold % 20 === 0) {
         closeSecret36Popups(g);
         if (shouldClaim !== false) await claimSecret36Rewards(g, token);
@@ -7212,6 +7220,9 @@
           break;
         }
         totalRolls += draw;
+        if (round % 3 === 0) {
+          updateDailyRowBadge("secret_roll", "普通骰×" + totalRolls + " (剩" + Math.max(0, have - draw) + ")", "#ffd27a");
+        }
         await sleep(140);
       } catch (e) {
         if (/rate_limited|频繁|太快/i.test(errorText(e))) {
@@ -8820,6 +8831,7 @@
         var times = haveKey >= Number(cost.count) * 10 ? 10 : 1;
         await sendActivityRewardAsync(actModel, 8011, 0, times, 0);
         totalDraws += times;
+        updateDailyRowBadge("classic_treasury8011", "钥匙抽×" + totalDraws, "#ffd27a");
         await sleep(260);
         continue;
       }
@@ -8833,6 +8845,7 @@
           await sendActivityRewardAsync(actModel, 8011, 0, dTimes, 1);
           diaSpent += dTimes * unitDia;
           totalDraws += dTimes;
+          updateDailyRowBadge("classic_treasury8011", "抽×" + totalDraws + " / " + Math.round(diaSpent / 1000) + "k钻", "#ffd27a");
           await sleep(260);
           continue;
         }
@@ -8963,6 +8976,7 @@
       if (targetEgg < 0) break;
       await sendActivityRewardAsync(actModel, act.id, 1, targetEgg, 0);
       smashed++;
+      if (smashed % 3 === 0) updateDailyRowBadge("smashing_eggs39", "第" + round + "轮 / 砸×" + smashed, "#ffd27a");
       await sleep(220);
     }
     addLog("一锤定音（Type 39）：本轮共砸蛋 " + smashed + " 次", smashed > 0 ? "success" : "info");
@@ -9067,6 +9081,10 @@
       if (!added) break;
       var addedAttr = em.getHero(heroUid).attrLocal[beforeLen];
       rounds++;
+      if (rounds % 3 === 0) {
+        var keepCnt = (em.getHero(heroUid).attrLocal || []).filter(isAllowed).length;
+        updateDailyRowBadge("pagoda_einherjar48", "洗练×" + rounds + " (红彩" + keepCnt + "/" + maxLv + ")", "#ffd27a");
+      }
       if (addedAttr && isAllowed(addedAttr) && !addedAttr.isLock) {
         em.clickChangeRefiningLock(heroUid, addedAttr.serverAttrIndex);
         await waitCond(function () {
@@ -9114,6 +9132,7 @@
         var batch = avail >= 10 ? 10 : 1;
         await sendActivityRewardAsync(actModel, act.id, 1, batch, 0);
         draws += batch;
+        updateDailyRowBadge("pagoda_einherjar48", "爬塔×" + draws, "#ffd27a");
         await sleep(260);
       }
       addLog("珍宝塔（Type 48）：本轮爬塔抽奖 " + draws + " 次并领取全部积分奖", draws > 0 ? "success" : "info");
@@ -9373,6 +9392,7 @@
         var mult = pity ? 1 : Math.min(3, tickets);
         await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
         draws += mult;
+        updateDailyRowBadge("gashapon52", "扭蛋×" + draws + " / 购包" + boughtPacks, "#ffd27a");
         await sleep(200);
       }
     }
@@ -9436,6 +9456,7 @@
       if (targetIdx < 0) { await sleep(300); continue; }
       await sendActivityRewardAsync(actModel, act.id, 1, targetIdx, 0);
       throws++;
+      if (throws % 5 === 0) updateDailyRowBadge("knife54", "第" + curLv + "/100层 / 刀×" + throws, "#ffd27a");
       await sleep(160);
     }
     // 爬完后按 D7 优先级兑换商店
@@ -9538,13 +9559,39 @@
       var batch = avail >= 10 ? 10 : 1;
       await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, batch, 0);
       opened += batch;
+      updateDailyRowBadge("moonbox57", "开盒×" + opened + " / 购包" + boughtPacks, "#ffd27a");
       await sleep(240);
     }
   }
 
   // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
   var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v5";
-  var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {}, errorLogs: [], currentTask: "" };
+  var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {}, errorLogs: [], liveLogs: [], liveTimer: null, currentTask: "" };
+
+  function renderDailyLiveBox() {
+    dailyBatchState.liveTimer = null;
+    if (!dailyBatchState.panel) return;
+    var listEl = dailyBatchState.panel.querySelector("#ys_daily_live_list");
+    if (!listEl) return;
+    var logs = dailyBatchState.liveLogs || [];
+    if (!logs.length) {
+      listEl.innerHTML = "<div style='color:#7d9184'>等待任务启动...</div>";
+      return;
+    }
+    listEl.innerHTML = logs.map(function (item) {
+      var col = item.level === "error" ? "#ff8b7d" : (item.level === "warn" ? "#ffd27a" : (item.level === "success" ? "#a8df9b" : "#c7d4cb"));
+      return "<div style='color:" + col + ";margin-bottom:2px;word-break:break-all'>" + escapeHtml(item.text) + "</div>";
+    }).join("");
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  function appendDailyLiveLog(line, level) {
+    dailyBatchState.liveLogs.push({ text: String(line || ""), level: level || "info" });
+    if (dailyBatchState.liveLogs.length > 60) dailyBatchState.liveLogs.shift();
+    if (!dailyBatchState.liveTimer && dailyBatchState.panel) {
+      dailyBatchState.liveTimer = setTimeout(renderDailyLiveBox, 250);
+    }
+  }
 
   function renderDailyErrorBox() {
     if (!dailyBatchState.panel) return;
@@ -10017,9 +10064,11 @@
       dailyBatchState.running = true;
       dailyBatchState.token += 1;
       dailyBatchState.errorLogs = [];
+      dailyBatchState.liveLogs = [];
       dailyBatchState.currentTask = "";
       tok = "daily:" + dailyBatchState.token;
       renderDailyErrorBox();
+      renderDailyLiveBox();
       refreshDailyRunButton();
     }
     var sel = selectedIds || loadDailySelection();
@@ -10453,7 +10502,13 @@
         "<button id='ys_daily_import' type='button' style='flex:1;padding:6px;border:1px solid #6b9dc4;border-radius:6px;background:#1e3346;color:#d6eeff'>导入配置</button>" +
       "</div>" +
       "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
-      "<div id='ys_daily_err_wrap' style='margin-top:10px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#121b15'>" +
+      "<div style='margin-top:10px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#101913'>" +
+        "<div style='font-size:12px;font-weight:bold;color:#9fd8ff;margin-bottom:5px'>实时执行日志（含并发大活动进度）</div>" +
+        "<div id='ys_daily_live_list' style='max-height:130px;overflow:auto;font:11px/1.45 monospace;color:#c7d4cb'>" +
+          "<div style='color:#7d9184'>等待任务启动...</div>" +
+        "</div>" +
+      "</div>" +
+      "<div id='ys_daily_err_wrap' style='margin-top:8px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#121b15'>" +
         "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px'>" +
           "<b id='ys_daily_err_title' style='font-size:12px;color:#ff9c8d'>日常任务异常 / 报错日志（0 条）</b>" +
           "<div style='display:flex;gap:6px'>" +
@@ -10610,6 +10665,7 @@
       addLog("已复制 " + dailyBatchState.errorLogs.length + " 条日常异常日志到剪贴板", "success");
     };
     renderDailyErrorBox();
+    renderDailyLiveBox();
     box.querySelector("#ys_daily_run").onclick = function () {
       if (dailyBatchState.running) {
         dailyBatchState.running = false;
