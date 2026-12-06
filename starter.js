@@ -5114,6 +5114,50 @@
   }
 
 
+  function isTwinTowerTask(task, config) {
+    var id = Number(task && task.id);
+    return id === 2506 || id === 2507 || Number(config && config.type) === 63;
+  }
+
+  function twinTowerPanel(name) {
+    return walkGameDisplays(function (display) {
+      if (display.visible === false) return null;
+      return (display.__class__ === name || display.name === name ||
+        (display.constructor && display.constructor.name === name)) ? display : null;
+    });
+  }
+
+  function startTwinTowerTask(task, guideDriven, now, retryAt) {
+    if (now < retryAt) return retryAt;
+    var g = window.GameGlobalYDXZ;
+    var result = twinTowerPanel("DefenceTowerBattleEndPanel");
+    if (result) {
+      if (result.certainBtn && result.certainBtn.visible !== false &&
+        dispatchGameTap(result.certainBtn)) {
+        addLog("双塔奇兵匹配已结算，等待主线进度刷新");
+        g.OpenBoxModel.refreshTask();
+        return now + 10000;
+      }
+      return now + 1500;
+    }
+    if (twinTowerPanel("DefenceTowerBattleMatchingPanel") ||
+      twinTowerPanel("DefenceTowerBattleMatchedPanel") ||
+      twinTowerPanel("DefenceTowerBattleLayer")) return now + 1500;
+    if (guideDriven) return now + 1000;
+    var setup = twinTowerPanel("DefenceTowerStartBattlePanel");
+    if (setup && setup.battleBtn && setup.battleBtn.enabled !== false &&
+      dispatchGameTap(setup.battleBtn)) {
+      addLog("双塔奇兵：开始普通匹配");
+      return now + 5000;
+    }
+    var lobby = twinTowerPanel("DefenceTowerMainPanel");
+    if (lobby && lobby.mateBtn && lobby.mateBtn.enabled !== false &&
+      dispatchGameTap(lobby.mateBtn)) return now + 2500;
+    g.OpenBoxModel.guideTask(task.id);
+    return now + 4000;
+  }
+
+
   var huntTaskState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -6019,7 +6063,7 @@
       isArtifactMineTask(task, config) ||
       isArtifactForgeTask(task, config) ||
       isSoulCardSummonTask(task, config) || isSoulCardInlayTask(task, config) ||
-      !!soulCardGrowthAction(task, config) ||
+      !!soulCardGrowthAction(task, config) || isTwinTowerTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -6759,6 +6803,7 @@
     var nextArtifactMineAt = 0;
     var nextArtifactForgeAt = 0;
     var nextSoulCardAt = 0;
+    var nextTwinTowerAt = 0;
     var nextLairBossAt = 0;
     var nextWarcraftAt = 0;
     var nextChestGrowthAt = Date.now() + 8000;
@@ -6821,6 +6866,12 @@
         setStatus("正在执行主线：" + mainTaskSummary(task));
       }
       if (status === 10) {
+        if (isTwinTowerTask(task, null)) {
+          var towerResult = twinTowerPanel("DefenceTowerBattleEndPanel");
+          if (towerResult && towerResult.certainBtn && towerResult.certainBtn.visible !== false) {
+            dispatchGameTap(towerResult.certainBtn);
+          }
+        }
         claimMainTask(task);
         await sleep(700);
         continue;
@@ -7010,6 +7061,16 @@
         if (now >= nextArtifactForgeAt) {
           startArtifactForgeTask(task, config, token);
           nextArtifactForgeAt = now + 2000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isTwinTowerTask(task, config)) {
+        try {
+          nextTwinTowerAt = startTwinTowerTask(task, guideDriven, now, nextTwinTowerAt);
+        } catch (error) {
+          addLog("双塔奇兵匹配处理异常：" + errorText(error), "warn");
+          nextTwinTowerAt = now + 5000;
         }
         await sleep(400);
         continue;
