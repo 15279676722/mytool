@@ -27,7 +27,7 @@
   var parallelStatsEls = {};
   var parallelLogs = { chest: [], warlord: [], rune: [], redeem: [] };
   var parallelStats = {
-    chest: { operations: 0, items: 0, refines: 0 },
+    chest: { operations: 0, items: 0, refines: 0, rateLimits: 0 },
     warlord: { activates: 0, upgrades: 0 },
     rune: { operations: 0, draws: 0 },
     redeem: { operations: 0, success: 0, failed: 0 }
@@ -336,7 +336,7 @@
   }
 
   var fastRoundStats = { rounds: 0, totalMs: 0, lastAt: 0 };
-  var fastChestThrottle = { extraMs: 0, okStreak: 0 };
+  var fastChestThrottle = { extraMs: 0, okStreak: 0, count: 0 };
 
   function recordFastRound(stamp) {
     var now = Number(stamp) || Date.now();
@@ -680,7 +680,10 @@
       parallelStatsEls.chest.textContent =
         "开箱：操作 " + parallelStats.chest.operations +
         " 次，处理装备 " + parallelStats.chest.items +
-        " 件，精炼 " + parallelStats.chest.refines + " 次";
+        " 件，精炼 " + parallelStats.chest.refines + " 次" +
+        (parallelStats.chest.rateLimits > 0
+          ? "，限频 " + parallelStats.chest.rateLimits + " 次"
+          : "");
     }
     if (parallelStatsEls.warlord) {
       parallelStatsEls.warlord.textContent =
@@ -3998,25 +4001,29 @@
           chestRequestRunning = false;
           if (reply && reply.result !== undefined &&
             Number(reply.result) !== 0) {
-            var openFailMsg = responseMessage(reply, "未知原因");
+            var openFailMsg = responseMessage(reply, "result=" + reply.result);
             var stockAfterFail = stock;
             try { stockAfterFail = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || stock; } catch (e) {}
             if (Number(reply.result) === 1 && stockAfterFail >= stock && openCount > capacity) {
               var nextCap = stepDownChestBatchCap(openCount, capacity);
               addParallelLog("chest",
-                "服务端拒绝单次开启 " + openCount + " 箱，自动降级为 " + nextCap + " 箱", "warn");
-            } else if (fastOpenEnabled()) {
+                "服务端拒绝单次开启 " + openCount + " 箱（result=1），自动降级为 " + nextCap + " 箱", "warn");
+            } else {
               fastChestThrottle.okStreak = 0;
+              fastChestThrottle.count += 1;
+              var retryAfter = Number(reply.retryAfterMs || reply.retryAfter || 0) || 0;
               fastChestThrottle.extraMs = Math.min(
                 500,
-                (fastChestThrottle.extraMs || 0) + 50
+                Math.max((fastChestThrottle.extraMs || 0) + 50, retryAfter)
               );
-              addParallelLog("chest",
-                "开启宝箱触发限频/失败（" + openFailMsg +
-                "），自动降速 +" + fastChestThrottle.extraMs + "ms", "warn");
-            } else {
-              addParallelLog("chest",
-                "开启宝箱失败：" + openFailMsg, "error");
+              addParallelStat("chest", "rateLimits", 1);
+              var rlText = "开箱触发限频/拒绝（第 " + fastChestThrottle.count +
+                " 次，原因：" + openFailMsg +
+                (retryAfter > 0 ? "，服务端建议等待 " + retryAfter + "ms" : "") +
+                "），单轮间隔调整为 " + starterChestGapMs() + "ms（额外 +" +
+                fastChestThrottle.extraMs + "ms）";
+              addParallelLog("chest", rlText, "warn");
+              addLog(rlText, "warn");
             }
           } else {
             if (fastChestThrottle.extraMs > 0) {
@@ -4024,6 +4031,11 @@
               if (fastChestThrottle.okStreak >= 5) {
                 fastChestThrottle.okStreak = 0;
                 fastChestThrottle.extraMs = Math.max(0, fastChestThrottle.extraMs - 5);
+                if (fastChestThrottle.extraMs === 0) {
+                  addParallelLog("chest",
+                    "开箱限频退避已完全恢复满速（当前间隔 " + starterChestGapMs() + "ms）",
+                    "success");
+                }
               }
             }
             addParallelStat("chest", "operations", 1);
