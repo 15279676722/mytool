@@ -5196,6 +5196,30 @@
     model.sendFight(types[0]);
   }
 
+  var warlordRecruitAt = 0;
+  function advanceWarlordRecruit(now) {
+    if (now < warlordRecruitAt) return;
+    warlordRecruitAt = now + 5000;
+    if (clickTextButton(/^取消$/)) {
+      addLog("群雄招募：取消提示后等待重试");
+      return;
+    }
+    var summon = walkGameDisplays(function (display) {
+      if (display.visible === false) return null;
+      return display.skinName === "WarlordSummonPanelSkin" ||
+        (display.summonBtn && typeof display.onClickSummonBtn === "function") ? display : null;
+    });
+    if (summon && summon.summonBtn) {
+      dispatchGameTap(summon.summonBtn);
+      addLog("群雄招募：点击招募，等待结果。出现验证码时请手动完成");
+      warlordRecruitAt = now + 15000;
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("WarlordMainWin");
+    var manager = gameViewManager();
+    if (Class && manager) manager.open(Class, 2);
+  }
+
   var cardWarQuestAt = 0;
   function advanceCardWarLadder(task, now) {
     if (now < cardWarQuestAt) return;
@@ -7167,6 +7191,11 @@
       }
       if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
         startElementTrial(task);
+        await sleep(400);
+        continue;
+      }
+      if (Number(task.id) === 2804 || Number(config && config.type) === 160) {
+        advanceWarlordRecruit(now);
         await sleep(400);
         continue;
       }
