@@ -4863,6 +4863,7 @@
   // ---------- 镶嵌魂卡（如 #2502 镶嵌1张魂卡） ----------
   function isSoulCardInlayTask(task, config) {
     if (!task) return false;
+    if (Number(task.id) === 2502) return true;
     var description = "";
     try {
       description = translatedText(config && config.desc, "");
@@ -4871,6 +4872,7 @@
   }
 
   var soulCardInlayState = {
+    completedTaskKey: "",
     nextAt: 0,
     nextLogAt: 0,
     running: false
@@ -4892,7 +4894,6 @@
       if (!row) return false;
       try {
         if (model.getSlotLocked(slot)) return false;
-        if (model.getSlotLockedByLv && model.getSlotLockedByLv(slot)) return false;
         if (row.unlockType > 1 && !model.checkUnLockSoulSolt(row.unlockType)) return false;
         if (model.getEquipSoulCardBySlotId(slot)) return false;
       } catch (e) { return false; }
@@ -4910,7 +4911,9 @@
           model.getBagSoulCards();
       } catch (e) { cards = []; }
       cards = (cards || []).filter(function (card) {
-        if (!card || !card.uid || !cardTable[card.id]) return false;
+        var cardConfig = card && cardTable[card.id];
+        if (!card || !card.uid || !cardConfig ||
+          Number(cardConfig.cardType) !== Number(table[slot].slotType)) return false;
         try { return model.checkInlaySameCard(card.id); } catch (e) { return false; }
       }).sort(function (a, b) {
         return (Number(cardTable[b.id].quality) || 0) -
@@ -4932,6 +4935,12 @@
       soulCardInlayState.nextAt = now + 3000;
       return false;
     }
+    var taskKey = token + ":" + task.id + ":" + (Number(task.progress) || 0);
+    if (soulCardInlayState.completedTaskKey === taskKey) {
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      soulCardInlayState.nextAt = now + 5000;
+      return false;
+    }
     var plan = findSoulCardInlayPlan(g, model);
     if (!plan.card) {
       if (plan.hasFreeSlot) {
@@ -4944,6 +4953,7 @@
       soulCardInlayState.nextAt = now + 8000;
       return false;
     }
+    var pageId = model.getPage();
     soulCardInlayState.running = true;
     addLog("镶嵌魂卡：槽位 " + plan.slot + "，魂卡 " + plan.card.id);
     setStatus("正在执行主线：" + mainTaskSummary(task));
@@ -4955,10 +4965,10 @@
           soulCardInlayState.nextAt = Date.now() + 5000;
           return;
         }
-        // 与游戏自身 sendSoulCardEquip 回调保持一致，同步本地数据
+        soulCardInlayState.completedTaskKey = taskKey;
         try {
           var info = model.getBaseInfo();
-          var page = info.pages[model.getPage()];
+          var page = info.pages[pageId];
           page.equips[plan.slot] = plan.card.uid;
           if (reply && reply.skillMap) page.skillMap = reply.skillMap;
         } catch (e) {}
@@ -5877,7 +5887,7 @@
       isArtifactTurntableTask(task, config) ||
       isArtifactMineTask(task, config) ||
       isArtifactForgeTask(task, config) ||
-      isSoulCardSummonTask(task, config) ||
+      isSoulCardSummonTask(task, config) || isSoulCardInlayTask(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
