@@ -245,6 +245,9 @@
           await keepHighPowerEquipment(token);
           return 40;
         }
+        if (findMissingSupremeInOpenList(g, model).length > 0) {
+          await equipMissingSupremeInOpenList(token);
+        }
         var quickSold = await autoSellOpenList(token, true, true);
         if (quickSold) {
           parallelChest.waitingSince = 0;
@@ -3887,6 +3890,67 @@
     return equippedCount;
   }
 
+  function findMissingSupremeInOpenList(g, model) {
+    if (!g || !model || allEquippedSupreme(g)) return [];
+    var list = [];
+    try { list = model.getOpenList() || []; } catch (e) {}
+    if (!list.length) return [];
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var bestByPart = {};
+    for (var i = 0; i < list.length; i++) {
+      var equip = list[i];
+      if (!equip || Number(equip.uid) <= 0) continue;
+      var cfg = itemTable[equip.id];
+      if (!cfg) continue;
+      var quality = Number(cfg.quality) || 0;
+      if (quality < EQUIP_SUPREME_QUALITY) continue;
+      var part = Number(cfg.subtype) || 0;
+      if (part < 1 || part > 12 || lockedEquipParts[part]) continue;
+      var cur = previousOf(model, part);
+      var curCfg = cur && itemTable[cur.id];
+      if (curCfg && Number(curCfg.quality) >= EQUIP_SUPREME_QUALITY) continue;
+      var lv = Number(equip.lv) || 0;
+      var prev = bestByPart[part];
+      if (!prev || quality > prev.quality ||
+        (quality === prev.quality && lv > prev.lv)) {
+        bestByPart[part] = { equip: equip, part: part, quality: quality, lv: lv };
+      }
+    }
+    return Object.keys(bestByPart).map(function (p) { return bestByPart[p]; });
+  }
+
+  async function equipMissingSupremeInOpenList(token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    var targets = findMissingSupremeInOpenList(g, model);
+    if (!targets.length || keepEquipRunning) return 0;
+    keepEquipRunning = true;
+    var wornCount = 0;
+    try {
+      for (var i = 0; i < targets.length; i++) {
+        if (token !== undefined) ensureRunning(token);
+        var item = targets[i];
+        var ok = await equipKeptItem(model, item.equip, item.part, previousOf(model, item.part));
+        if (ok) {
+          wornCount++;
+          addParallelLog("chest",
+            "极速开箱凑齐至尊：自动穿戴部位 " + item.part + "（品质 " +
+            item.quality + "，等级 " + item.lv + "，UID " + item.equip.uid + "）",
+            "success");
+        } else {
+          lockedEquipParts[item.part] = true;
+        }
+        await sleep(30);
+      }
+      if (wornCount > 0 && allEquippedSupreme(g)) {
+        addLog("12 件至尊装备已全部凑齐！后续极速开箱直接全卖", "success");
+      }
+    } finally {
+      keepEquipRunning = false;
+    }
+    return wornCount;
+  }
+
   function previousOf(model, part) {
     var previous = null;
     try { previous = model.getEquipByPart(part); } catch (e) {}
@@ -4062,6 +4126,15 @@
               // 新号身上装备未满 12 件时先穿戴高战力装备，避免极速开箱把装备全卖光导致裸奔
               if (equippedCountAtQuality(model, 1) < 12) {
                 keepHighPowerEquipment(requestRunToken).then(function () {
+                  if (!sellRequestRunning && currentChestOpenStrategy() === "fast") {
+                    autoSellOpenList(requestRunToken, true, true).catch(function () {});
+                  }
+                }).catch(function () {});
+                return;
+              }
+              // 尚未凑齐 12 件至尊时，纯内存扫描是否开出了缺口部位的至尊；凑齐后直接全卖不替换
+              if (findMissingSupremeInOpenList(g, model).length > 0) {
+                equipMissingSupremeInOpenList(requestRunToken).then(function () {
                   if (!sellRequestRunning && currentChestOpenStrategy() === "fast") {
                     autoSellOpenList(requestRunToken, true, true).catch(function () {});
                   }
