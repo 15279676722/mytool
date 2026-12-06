@@ -5887,7 +5887,21 @@
     }
     var battle = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
     if (battle) {
-      if (clickTextButton(/^确认$/)) return;
+      try {
+        var warn = twinTowerPanel("WarnWin");
+        if (warn && typeof warn.CloseSelf === "function") warn.CloseSelf();
+      } catch (e) {}
+      try {
+        var BattleMgr = window.egret && typeof window.egret.getDefinitionByName === "function" &&
+          window.egret.getDefinitionByName("CardWarBattleManager");
+        var mgr = BattleMgr && typeof BattleMgr.ins === "function" && BattleMgr.ins();
+        if (mgr && typeof mgr.giveUp === "function") {
+          mgr.giveUp();
+          addLog("群雄逐鹿天梯：已直接投降结算", "success");
+          cardWarQuestAt = now + 1500;
+          return;
+        }
+      } catch (e) {}
       if (battle.giveUpGr && battle.giveUpGr.visible !== false) {
         dispatchGameTap(battle.giveUpGr);
         addLog("群雄逐鹿天梯：进入对局后投降");
