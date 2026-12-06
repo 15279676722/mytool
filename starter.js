@@ -482,15 +482,24 @@
     return completed > 0;
   }
 
-  function addLog(text, level) {
-    var line = "[" + new Date().toLocaleTimeString("zh-CN", {
-      hour12: false
-    }) + "] " + String(text || "");
-    logLines.push({ text: line, level: level || "info" });
-    if (logLines.length > 120) logLines.shift();
-    window.console.log("[YDStarter] " + text);
+  var mainLogRenderTimer = null;
+  var parallelLogRenderTimers = {};
+  var parallelStatsTimer = null;
+
+  function formatClock() {
+    var d = new Date();
+    var h = d.getHours();
+    var m = d.getMinutes();
+    var s = d.getSeconds();
+    return (h < 10 ? "0" : "") + h + ":" +
+      (m < 10 ? "0" : "") + m + ":" +
+      (s < 10 ? "0" : "") + s;
+  }
+
+  function flushMainLog() {
+    mainLogRenderTimer = null;
     if (!logEl) return;
-    logEl.innerHTML = logLines.slice(-80).map(function (item) {
+    logEl.innerHTML = logLines.slice(-60).map(function (item) {
       var color = item.level === "error" ? "#ff9c8d" :
         item.level === "success" ? "#a8df9b" :
         item.level === "warn" ? "#ffd27a" : "#a9c6d9";
@@ -498,6 +507,17 @@
         escapeHtml(item.text) + "</div>";
     }).join("");
     logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function addLog(text, level) {
+    var line = "[" + formatClock() + "] " + String(text || "");
+    logLines.push({ text: line, level: level || "info" });
+    if (logLines.length > 80) logLines.shift();
+    if (level === "error" || level === "warn") {
+      window.console.log("[YDStarter] " + text);
+    }
+    if (!logEl || mainLogRenderTimer) return;
+    mainLogRenderTimer = setTimeout(flushMainLog, 220);
   }
 
   function parallelLogTitle(kind) {
@@ -571,9 +591,10 @@
   }
 
   function renderParallelLog(kind) {
+    parallelLogRenderTimers[kind] = null;
     var el = parallelLogEls[kind];
     if (!el) return;
-    var lines = parallelLogs[kind] || [];
+    var lines = (parallelLogs[kind] || []).slice(-60);
     el.innerHTML = lines.map(function (item) {
       var color = item.level === "error" ? "#ff9c8d" :
         item.level === "success" ? "#a8df9b" :
@@ -587,18 +608,23 @@
   function addParallelLog(kind, text, level) {
     if (!parallelLogs[kind]) kind = "chest";
     ensureParallelLogPanel();
-    var line = "[" + new Date().toLocaleTimeString("zh-CN", {
-      hour12: false
-    }) + "] " + String(text || "");
+    var line = "[" + formatClock() + "] " + String(text || "");
     parallelLogs[kind].push({ text: line, level: level || "info" });
-    if (parallelLogs[kind].length > 120) parallelLogs[kind].shift();
-    window.console.log(
-      "[YDStarter][" + parallelLogTitle(kind) + "] " + text
-    );
-    renderParallelLog(kind);
+    if (parallelLogs[kind].length > 80) parallelLogs[kind].shift();
+    if (level === "error") {
+      window.console.log(
+        "[YDStarter][" + parallelLogTitle(kind) + "] " + text
+      );
+    }
+    if (!parallelLogRenderTimers[kind]) {
+      parallelLogRenderTimers[kind] = setTimeout(function () {
+        renderParallelLog(kind);
+      }, 250);
+    }
   }
 
-  function updateParallelStats() {
+  function updateParallelStatsNow() {
+    parallelStatsTimer = null;
     if (!parallelLogPanel) return;
     if (parallelStatsEls.chest) {
       parallelStatsEls.chest.textContent =
@@ -617,6 +643,11 @@
         " 个，成功 " + parallelStats.redeem.success +
         "，失败 " + parallelStats.redeem.failed;
     }
+  }
+
+  function updateParallelStats() {
+    if (!parallelLogPanel || parallelStatsTimer) return;
+    parallelStatsTimer = setTimeout(updateParallelStatsNow, 300);
   }
 
   function addParallelStat(kind, field, count) {
