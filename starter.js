@@ -249,7 +249,7 @@
         if (quickSold) {
           parallelChest.waitingSince = 0;
           parallelChest.retryWear = false;
-          return 25 + fastChestThrottle.extraMs;
+          return starterChestGapMs();
         }
         if (Date.now() - parallelChest.waitingSince > 8000) {
           parallelChest.waitingSince = Date.now();
@@ -292,9 +292,47 @@
           parallelChest.opened + " 次", "info"
         );
       }
-      return fastMode ? (40 + fastChestThrottle.extraMs) : 350;
+      return fastMode ? starterChestGapMs() : Math.max(80, Math.round(300 / starterChestProfile().factor));
     }
     return 500;
+  }
+
+  var CHEST_SPEEDS = [1, 2, 3, 5];
+  var CHEST_PROFILES = {
+    1: { factor: 1, sellBatch: 20, batchGapMs: 50 },
+    2: { factor: 1.2, sellBatch: 20, batchGapMs: 42 },
+    3: { factor: 1.4, sellBatch: 25, batchGapMs: 36 },
+    5: { factor: 1.5, sellBatch: 50, batchGapMs: 33 }
+  };
+  var CHEST_SPEED_KEY = "yd_starter_chest_speed";
+  var starterChestSpeed = 5;
+  try {
+    var savedSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
+    if (CHEST_SPEEDS.indexOf(savedSpeed) >= 0) starterChestSpeed = savedSpeed;
+  } catch (e) {}
+  var CHEST_FALLBACK_COUNTS = [50, 20, 15, 10, 5, 1];
+  var chestBatchCap = 50;
+  var lastKnownBoxTier = 0;
+
+  function starterChestProfile() {
+    return CHEST_PROFILES[starterChestSpeed] || CHEST_PROFILES[5];
+  }
+
+  function starterChestGapMs() {
+    return Math.max(25, starterChestProfile().batchGapMs + (fastChestThrottle.extraMs || 0));
+  }
+
+  function stepDownChestBatchCap(failedCount, capacity) {
+    var floor = Math.max(1, Number(capacity) || 1);
+    for (var i = 0; i < CHEST_FALLBACK_COUNTS.length; i++) {
+      var c = CHEST_FALLBACK_COUNTS[i];
+      if (c < failedCount) {
+        chestBatchCap = Math.max(floor, c);
+        return chestBatchCap;
+      }
+    }
+    chestBatchCap = floor;
+    return chestBatchCap;
   }
 
   var fastRoundStats = { rounds: 0, totalMs: 0, lastAt: 0 };
@@ -3099,6 +3137,8 @@
       return true;
     });
     if (!candidates.length) return false;
+    var sellLimit = Math.min(50, Math.max(20, starterChestProfile().sellBatch));
+    if (candidates.length > sellLimit) candidates = candidates.slice(0, sellLimit);
     ensureRunning(token);
     sellRequestRunning = true;
     try {
@@ -3894,13 +3934,22 @@
       return false;
     }
     var capacity = 1;
+    var boxTier = 1;
     try {
-      capacity = Number(model.getChestCount(model.getBoxTier())) || 1;
+      boxTier = Number(model.getBoxTier()) || 1;
+      capacity = Number(model.getChestCount(boxTier)) || 1;
     } catch (e) {}
     if (capacity < 1) capacity = 1;
+    if (boxTier > lastKnownBoxTier) {
+      lastKnownBoxTier = boxTier;
+      chestBatchCap = 50;
+    }
     var openCount = 1;
     if (force) {
-      openCount = Math.max(1, Math.min(stock, capacity));
+      var targetBatch = currentChestOpenStrategy() === "equip"
+        ? capacity
+        : Math.max(capacity, chestBatchCap);
+      openCount = Math.max(1, Math.min(stock, targetBatch));
     } else {
       var remaining = 1;
       var target = Number(config && config.targetValue1) || 0;
@@ -3950,11 +3999,17 @@
           if (reply && reply.result !== undefined &&
             Number(reply.result) !== 0) {
             var openFailMsg = responseMessage(reply, "未知原因");
-            if (fastOpenEnabled()) {
+            var stockAfterFail = stock;
+            try { stockAfterFail = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || stock; } catch (e) {}
+            if (Number(reply.result) === 1 && stockAfterFail >= stock && openCount > capacity) {
+              var nextCap = stepDownChestBatchCap(openCount, capacity);
+              addParallelLog("chest",
+                "服务端拒绝单次开启 " + openCount + " 箱，自动降级为 " + nextCap + " 箱", "warn");
+            } else if (fastOpenEnabled()) {
               fastChestThrottle.okStreak = 0;
               fastChestThrottle.extraMs = Math.min(
-                400,
-                (fastChestThrottle.extraMs || 0) + 60
+                500,
+                (fastChestThrottle.extraMs || 0) + 50
               );
               addParallelLog("chest",
                 "开启宝箱触发限频/失败（" + openFailMsg +
@@ -3966,9 +4021,9 @@
           } else {
             if (fastChestThrottle.extraMs > 0) {
               fastChestThrottle.okStreak += 1;
-              if (fastChestThrottle.okStreak >= 25) {
+              if (fastChestThrottle.okStreak >= 5) {
                 fastChestThrottle.okStreak = 0;
-                fastChestThrottle.extraMs = Math.max(0, fastChestThrottle.extraMs - 20);
+                fastChestThrottle.extraMs = Math.max(0, fastChestThrottle.extraMs - 5);
               }
             }
             addParallelStat("chest", "operations", 1);
@@ -4460,7 +4515,22 @@
       "自动开箱",
       parallel
     );
+    var speedBtn = panel.querySelector("#ys_speed_toggle");
+    if (speedBtn) {
+      speedBtn.textContent = "开箱倍速：" + starterChestSpeed + "x";
+    }
     updateMythicParallelButton();
+  }
+
+  function cycleChestSpeedButton() {
+    var idx = CHEST_SPEEDS.indexOf(starterChestSpeed);
+    starterChestSpeed = CHEST_SPEEDS[(idx + 1) % CHEST_SPEEDS.length];
+    try { window.localStorage.setItem(CHEST_SPEED_KEY, String(starterChestSpeed)); } catch (e) {}
+    updateFeatureButtons();
+    addParallelLog("chest",
+      "开箱倍速已切换为 " + starterChestSpeed + "x（出售批量 " +
+      starterChestProfile().sellBatch + "，间隔约 " + starterChestGapMs() + "ms）",
+      "success");
   }
 
   function toggleFastOpenButton() {
@@ -8746,6 +8816,9 @@
           "<button id='ys_parallel_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
           "color:#dff7ef;font:bold 12px sans-serif'>自动开箱：开启</button>" +
+          "<button id='ys_speed_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #d7b46a;border-radius:6px;background:#493d20;" +
+          "color:#ffe6a8;font:bold 12px sans-serif'>开箱倍速：5x</button>" +
           "<button id='ys_mythic_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #718277;border-radius:6px;background:#303a32;" +
           "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
@@ -8797,6 +8870,8 @@
       toggleFastOpenButton;
     panel.querySelector("#ys_parallel_toggle").onclick =
       toggleParallelOpenButton;
+    panel.querySelector("#ys_speed_toggle").onclick =
+      cycleChestSpeedButton;
     var mythicToggle = panel.querySelector("#ys_mythic_toggle");
     mythicToggle.onclick = function () {
       if (mythicParallel.enabled) stopMythicParallelLoop();
