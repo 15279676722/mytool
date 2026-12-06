@@ -5196,6 +5196,31 @@
     model.sendFight(types[0]);
   }
 
+  var warlordUpgradeAt = 0;
+  function advanceWarlordUpgrade(now) {
+    if (now < warlordUpgradeAt) return;
+    warlordUpgradeAt = now + 5000;
+    var g = window.GameGlobalYDXZ;
+    var model = g.WarlordModel;
+    if (!model || typeof model.getWarlordList !== "function") return;
+    var cards = model.getWarlordList();
+    var ready = cards.filter(function (card) {
+      return card.uid > 0 && !card.IsLimitMaxLevel() &&
+        card.getLevelUpCost().every(function (cost) {
+          return g.OpenBoxModel.getItemCountById(cost.id) >= cost.count;
+        });
+    }).sort(function (a, b) { return a.level - b.level || a.id - b.id; });
+    if (ready.length) {
+      addLog("群雄升级：升级卡牌 " + ready[0].id);
+      model.sendWarlordUpgrade(ready[0].uid, function () {
+        g.OpenBoxModel.refreshTask();
+      });
+      return;
+    }
+    addLog("群雄升级等待：当前已激活卡牌的升级碎片不足", "warn");
+    warlordUpgradeAt = now + 20000;
+  }
+
   var warlordRecruitAt = 0;
   function advanceWarlordRecruit(now) {
     if (now < warlordRecruitAt) return;
@@ -7021,9 +7046,9 @@
         nextPopupCloseAt = now + 2500;
       }
       var manualTask = currentMainTask();
-      if (Number(manualTask && manualTask.id) === 2802 && Number(manualTask.status) !== 10) {
+      if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
         updateStarterProgress(manualTask);
-        setStatus("等待手动完成：#2802 通关群雄争霸1-2");
+        setStatus("等待手动完成：" + mainTaskSummary(manualTask));
         await sleep(1000);
         continue;
       }
@@ -7201,6 +7226,11 @@
       }
       if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
         startElementTrial(task);
+        await sleep(400);
+        continue;
+      }
+      if (Number(task.id) === 2805 || Number(config && config.type) === 161) {
+        advanceWarlordUpgrade(now);
         await sleep(400);
         continue;
       }
