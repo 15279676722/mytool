@@ -9362,7 +9362,7 @@
     var pack = findActivity648Pack(g, act, "KnightsActivityType52ShopConfig", costId);
     var boughtPacks = 0;
     var draws = 0;
-    for (var round = 0; round < 300 && dailyTaskStillAlive(token); round++) {
+    while (dailyTaskStillAlive(token)) {
       act = actModel.GetActivityDataByType(52) || act;
       // 先把底部 4 种扭蛋宝箱全部打开，开出扭蛋币再去商店兑换
       await openGashapon52Chests(g, token, base);
@@ -9375,7 +9375,9 @@
       }
       var tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
       if (tickets <= 0) {
-        if (!pack || boughtPacks >= 50 || getActivityPackRemain(act, pack) <= 0) break;
+        if (!pack) { addLog("幸运扭蛋：未找到 648 扭蛋礼包配置，停止", "warn"); break; }
+        if (getActivityPackRemain(act, pack) <= 0) { addLog("幸运扭蛋：648 扭蛋礼包已达限购上限，停止", "info"); break; }
+        if (boughtPacks >= 200) { addLog("幸运扭蛋：已达单轮 200 包安全上限，停止", "warn"); break; }
         addLog("幸运扭蛋：道具不足，买 648 扭蛋礼包（第 " + (boughtPacks + 1) + " 次）", "success");
         var pr = await voucherPayOnce(pack.payId, 1, "幸运扭蛋648礼包");
         if (!pr.ok) { addLog("幸运扭蛋买礼包失败：" + pr.reason, "warn"); break; }
@@ -9416,7 +9418,7 @@
     var pack = findActivity648Pack(g, act, "KnightsActivityType54PackageConfig", costId);
     var boughtPacks = 0;
     var throws = 0;
-    for (var step = 0; step < 900 && dailyTaskStillAlive(token); step++) {
+    while (dailyTaskStillAlive(token)) {
       act = actModel.GetActivityDataByType(54) || act;
       // 领任务奖与次数奖
       try {
@@ -9440,7 +9442,9 @@
       }
       var have = (Number(ob.getItemCountById(costId)) || 0) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
       if (have < costCnt) {
-        if (!pack || boughtPacks >= 60 || getActivityPackRemain(act, pack) <= 0) break;
+        if (!pack) { addLog("飞刀夺宝：未找到 648 礼包配置，停止", "warn"); break; }
+        if (getActivityPackRemain(act, pack) <= 0) { addLog("飞刀夺宝：648 礼包已达限购上限，进入商店兑换", "info"); break; }
+        if (boughtPacks >= 200) { addLog("飞刀夺宝：已达单轮 200 包安全上限，进入商店兑换", "warn"); break; }
         addLog("飞刀夺宝：飞刀不足（当前第 " + curLv + " 层），买 648 礼包（第 " + (boughtPacks + 1) + " 次）", "success");
         var pr = await voucherPayOnce(pack.payId, 1, "飞刀夺宝648礼包");
         if (!pr.ok) { addLog("飞刀夺宝买礼包失败：" + pr.reason, "warn"); break; }
@@ -9531,12 +9535,12 @@
     var pack = findActivity648Pack(g, act, "KnightsActivityType57ShopConfig", costId);
     var boughtPacks = 0;
     var opened = 0;
-    for (var round = 0; round < 200 && dailyTaskStillAlive(token); round++) {
+    while (dailyTaskStillAlive(token)) {
       act = actModel.GetActivityDataByType(57) || act;
       // 若有待选大奖，默认领第 1 项
       if (Array.isArray(act.recordList) && act.recordList.length > 0) {
         await sendActivityRewardAsync(actModel, act.id, act.MODULE_SELECT != null ? act.MODULE_SELECT : 1, 0, 0);
-        await sleep(260);
+        await sleep(240);
         continue;
       }
       var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
@@ -9548,7 +9552,9 @@
       }
       var avail = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
       if (avail <= 0) {
-        if (!pack || boughtPacks >= 50 || getActivityPackRemain(act, pack) <= 0) break;
+        if (!pack) { addLog("时光宝盒：未找到 648 宝盒礼包配置，停止", "warn"); break; }
+        if (getActivityPackRemain(act, pack) <= 0) { addLog("时光宝盒：648 宝盒礼包已达限购上限，停止", "info"); break; }
+        if (boughtPacks >= 200) { addLog("时光宝盒：已达单轮 200 包安全上限，停止", "warn"); break; }
         addLog("时光宝盒：钥匙不足，买 648 宝盒礼包（第 " + (boughtPacks + 1) + " 次）", "success");
         var pr = await voucherPayOnce(pack.payId, 1, "时光宝盒648礼包");
         if (!pr.ok) { addLog("时光宝盒买礼包失败：" + pr.reason, "warn"); break; }
@@ -9556,11 +9562,22 @@
         await sleep(800);
         continue;
       }
-      var batch = avail >= 10 ? 10 : 1;
-      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, batch, 0);
-      opened += batch;
-      updateDailyRowBadge("moonbox57", "开盒×" + opened + " / 购包" + boughtPacks, "#ffd27a");
-      await sleep(240);
+      // 一次最多连续开 12 轮十连再统一检查商店，减少重复遍历
+      for (var oStep = 0; oStep < 12 && dailyTaskStillAlive(token); oStep++) {
+        act = actModel.GetActivityDataByType(57) || act;
+        if (Array.isArray(act.recordList) && act.recordList.length > 0) {
+          await sendActivityRewardAsync(actModel, act.id, act.MODULE_SELECT != null ? act.MODULE_SELECT : 1, 0, 0);
+          await sleep(220);
+          continue;
+        }
+        avail = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+        if (avail <= 0) break;
+        var batch = avail >= 10 ? 10 : 1;
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, batch, 0);
+        opened += batch;
+        updateDailyRowBadge("moonbox57", "开盒×" + opened + " / 购包" + boughtPacks, "#ffd27a");
+        await sleep(220);
+      }
     }
   }
 
