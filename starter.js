@@ -186,7 +186,7 @@
         delay = 2000;
       }
       if (!alive()) return;
-      if (!(delay >= 40)) delay = 40;
+      if (!(delay >= 25)) delay = 25;
       parallelChest.timer = setTimeout(tick, delay);
     };
     parallelChest.timer = setTimeout(tick, 800);
@@ -235,21 +235,21 @@
     var fastMode = fastOpenEnabled();
     if (openList.length > 0) {
       if (chestRequestRunning || sellRequestRunning || keepEquipRunning) {
-        return 200;
+        return fastMode ? 35 : 200;
       }
       parallelChest.waitingSince = parallelChest.waitingSince || Date.now();
       if (fastMode) {
-        if (!parallelChest.retryWear) {
+        if (!parallelChest.retryWear && equippedCountAtQuality(model, 1) < 12) {
           parallelChest.retryWear = true;
           lockedEquipParts = {};
           await keepHighPowerEquipment(token);
-          return 220;
+          return 40;
         }
         var quickSold = await autoSellOpenList(token, true, true);
         if (quickSold) {
           parallelChest.waitingSince = 0;
           parallelChest.retryWear = false;
-          return 80;
+          return 25 + fastChestThrottle.extraMs;
         }
         if (Date.now() - parallelChest.waitingSince > 8000) {
           parallelChest.waitingSince = Date.now();
@@ -281,7 +281,7 @@
       }
       return 3000;
     }
-    if (chestRequestRunning) return 120;
+    if (chestRequestRunning) return fastMode ? 30 : 120;
     if (openTaskChest(null, null, true, true)) {
       parallelChest.opened += 1;
       if (fastMode) recordFastRound(Date.now());
@@ -292,12 +292,13 @@
           parallelChest.opened + " 次", "info"
         );
       }
-      return fastMode ? 90 : 350;
+      return fastMode ? (40 + fastChestThrottle.extraMs) : 350;
     }
     return 500;
   }
 
   var fastRoundStats = { rounds: 0, totalMs: 0, lastAt: 0 };
+  var fastChestThrottle = { extraMs: 0, okStreak: 0 };
 
   function recordFastRound(stamp) {
     var now = Number(stamp) || Date.now();
@@ -3059,9 +3060,11 @@
         g.Config.KnightsMainTaskConfig[activeTask.id];
       decomposeMode = Number(activeConfig && activeConfig.type) === 22;
     } catch (e) {}
-    refreshComparePower(model);
-    list = model.getOpenList() || [];
-    if (!list.length) return false;
+    if (!(includeKept && fast)) {
+      refreshComparePower(model);
+      list = model.getOpenList() || [];
+      if (!list.length) return false;
+    }
     var bestByPart = {};
     list.forEach(function (equip) {
       if (!equip || Number(equip.uid) <= 0) return;
@@ -3135,7 +3138,7 @@
         );
       }
       addParallelStat("chest", "items", candidates.length);
-      await sleep(fast ? 60 : 180);
+      await sleep(fast ? 25 : 180);
       try { model.refreshTask(); } catch (e) {}
       sellRequestRunning = false;
       return true;
@@ -3946,10 +3949,28 @@
           chestRequestRunning = false;
           if (reply && reply.result !== undefined &&
             Number(reply.result) !== 0) {
-            addParallelLog("chest",
-              "开启宝箱失败：" +
-              responseMessage(reply, "未知原因"), "error");
+            var openFailMsg = responseMessage(reply, "未知原因");
+            if (fastOpenEnabled()) {
+              fastChestThrottle.okStreak = 0;
+              fastChestThrottle.extraMs = Math.min(
+                400,
+                (fastChestThrottle.extraMs || 0) + 60
+              );
+              addParallelLog("chest",
+                "开启宝箱触发限频/失败（" + openFailMsg +
+                "），自动降速 +" + fastChestThrottle.extraMs + "ms", "warn");
+            } else {
+              addParallelLog("chest",
+                "开启宝箱失败：" + openFailMsg, "error");
+            }
           } else {
+            if (fastChestThrottle.extraMs > 0) {
+              fastChestThrottle.okStreak += 1;
+              if (fastChestThrottle.okStreak >= 25) {
+                fastChestThrottle.okStreak = 0;
+                fastChestThrottle.extraMs = Math.max(0, fastChestThrottle.extraMs - 20);
+              }
+            }
             addParallelStat("chest", "operations", 1);
             addParallelStat("chest", "items", openCount);
             if (verboseChestLog) {
@@ -3959,9 +3980,10 @@
               );
             }
           }
+          var fastPost = fastOpenEnabled();
           setTimeout(function () {
             if (!requestStillActive()) return;
-            closeStartupPopups();
+            if (!fastPost) closeStartupPopups();
             var strategy = currentChestOpenStrategy();
             // 穿戴装备主线（如 #1003）：绝不自动出售刚开出的装备，交给 equipTaskItems 优先穿戴
             if (strategy === "equip") {
@@ -3987,7 +4009,7 @@
               return;
             }
             keepHighPowerEquipment(runToken);
-          }, fastOpenEnabled() ? 40 : 200);
+          }, fastPost ? 0 : 200);
         });
       } catch (error) {
         settled = true;
