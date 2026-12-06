@@ -7497,34 +7497,37 @@
         break;
       }
       var replenished = false;
-      // 钻石补骰
-      if ((cfg.mode === "diamond" || cfg.mode === "both") && diamondSpent < Number(cfg.maxDiamond || 0)) {
+      // 1. 优先用 648 代金券礼包批量补骰（每次最多 ×99）
+      if ((cfg.mode === "voucher" || cfg.mode === "both") && bought648Count < Number(cfg.max648 || 0)) {
+        var g648 = find648DiceGift();
+        if (g648) {
+          var batch648 = Math.min(99, Math.max(0, Number(cfg.max648 || 0) - bought648Count));
+          if (batch648 > 0) {
+            addLog("秘境寻宝：优先用代金券批量购买 648 秘境礼包 ×" + batch648 + "（累计 " + (bought648Count + batch648) + "/" + cfg.max648 + "）", "success");
+            var pr = await voucherPayOnce(g648.payId, batch648, "秘境648礼包");
+            if (pr.ok) {
+              bought648Count += batch648;
+              replenished = true;
+              await sleep(1000);
+            } else {
+              addLog("秘境寻宝：648 礼包购买失败：" + pr.reason, "warn");
+            }
+          }
+        }
+      }
+      // 2. 达到代金券上限（或选了仅钻石）后，再用钻石一次最多买 9999 颗
+      if (!replenished && (cfg.mode === "diamond" || cfg.mode === "both") && diamondSpent < Number(cfg.maxDiamond || 0)) {
         var dg = findDiamondDiceGoods();
         if (dg && dg.price > 0) {
           var canSpend = Math.max(0, Number(cfg.maxDiamond || 0) - diamondSpent);
           var haveDia = Number(ob.getItemCountById(10300000)) || 0;
-          var buyQty = Math.min(dg.remain, Math.floor(Math.min(canSpend, haveDia) / dg.price), 200);
+          var buyQty = Math.min(dg.remain, Math.floor(Math.min(canSpend, haveDia) / dg.price), 9999);
           if (buyQty > 0) {
-            addLog("秘境寻宝：花钻石购买骰子礼包 ×" + buyQty + "（约 " + (buyQty * dg.price) + " 钻）", "success");
+            addLog("秘境寻宝：花钻石批量购买骰子礼包 ×" + buyQty + "（约 " + (buyQty * dg.price) + " 钻）", "success");
             try { ob.sendBuyGoods(dg.shopId, buyQty); } catch (e) {}
             diamondSpent += buyQty * dg.price;
             replenished = true;
-            await sleep(500);
-          }
-        }
-      }
-      // 648 代金补骰
-      if (!replenished && (cfg.mode === "voucher" || cfg.mode === "both") && bought648Count < Number(cfg.max648 || 0)) {
-        var g648 = find648DiceGift();
-        if (g648) {
-          addLog("秘境寻宝：代金券购买 648 秘境礼包（" + (bought648Count + 1) + "/" + cfg.max648 + "）", "success");
-          var pr = await voucherPayOnce(g648.payId, 1, "秘境648礼包");
-          if (pr.ok) {
-            bought648Count += 1;
-            replenished = true;
-            await sleep(900);
-          } else {
-            addLog("秘境寻宝：648 礼包购买失败：" + pr.reason, "warn");
+            await sleep(600);
           }
         }
       }
@@ -7840,19 +7843,28 @@
       var sg = sgTable[shopId] || {};
       var payId = Number(sg.payId || shopId);
       var isPaid = !!payTable[payId] && Number(payTable[payId].cash) > 0;
-      for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
-        if (isPaid) {
-          addLog("160级定制礼包：购买档位 " + (i + 1) + "（payId=" + payId + "，" + (t + 1) + "/" + remain + "）", "success");
-          var res = await voucherPayOnce(payId, 1, "定制礼包" + (i + 1));
-          if (!res.ok) {
+      if (isPaid) {
+        addLog("160级定制礼包：批量购买档位 " + (i + 1) + "（payId=" + payId + "）×" + remain, "success");
+        var res = await voucherPayOnce(payId, remain, "定制礼包" + (i + 1));
+        if (!res.ok) {
+          if (remain > 1 && /批量|数量|上限|超限|count/i.test(res.reason || "")) {
+            for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
+              addLog("160级定制礼包：逐份购买档位 " + (i + 1) + "（payId=" + payId + "，" + (t + 1) + "/" + remain + "）", "success");
+              var rOne = await voucherPayOnce(payId, 1, "定制礼包" + (i + 1));
+              if (!rOne.ok) { addLog("160级定制礼包 " + (i + 1) + " 购买失败：" + rOne.reason, "warn"); break; }
+              await sleep(300);
+            }
+          } else {
             addLog("160级定制礼包 " + (i + 1) + " 购买失败：" + res.reason, "warn");
-            break;
           }
-        } else {
-          addLog("160级定制礼包：领取免费档位 " + (i + 1) + "（" + shopId + "）", "success");
-          try { ob.sendBuyGoods(shopId); } catch (e) {}
         }
         await sleep(320);
+      } else {
+        for (var f = 0; f < remain && dailyTaskStillAlive(token); f++) {
+          addLog("160级定制礼包：领取免费档位 " + (i + 1) + "（" + shopId + "）", "success");
+          try { ob.sendBuyGoods(shopId); } catch (e) {}
+          await sleep(250);
+        }
       }
     }
   }
@@ -8119,19 +8131,19 @@
       // 2. 买光该档定制礼包限购
       var payId = Number(sg.payId || 0);
       var isPaid = payId > 0 && !!payTable[payId] && Number(payTable[payId].cash) > 0;
-      for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
-        if (isPaid) {
-          addLog("160级定制礼包：购买礼包 " + gid + "（" + (t + 1) + "/" + remain + "）", "success");
-          var res = await voucherPayOnce(payId, 1, "定制礼包" + gid);
-          if (!res.ok) {
-            addLog("160级定制礼包 " + gid + " 购买失败（" + res.reason + "）", "warn");
-            break;
-          }
-        } else {
-          addLog("160级定制礼包：领取免费礼包 " + gid, "success");
-          try { ob.sendBuyGoods(gid); } catch (e) {}
+      if (isPaid) {
+        addLog("160级定制礼包：批量购买礼包 " + gid + " ×" + remain, "success");
+        var res = await voucherPayOnce(payId, remain, "定制礼包" + gid);
+        if (!res.ok) {
+          addLog("160级定制礼包 " + gid + " 购买失败（" + res.reason + "）", "warn");
         }
         await sleep(350);
+      } else {
+        for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
+          addLog("160级定制礼包：领取免费礼包 " + gid, "success");
+          try { ob.sendBuyGoods(gid); } catch (e) {}
+          await sleep(250);
+        }
       }
     }
   }
@@ -8190,17 +8202,14 @@
     }
   }
 
-  // M8: 商城特权卡（材料月卡/材料终身卡/代金月卡/高级月卡/捕猎特权令/领地特权）
+  // M8: 商城特权卡（高级月卡/捕猎特权令/领地特权）
   async function buyMallPrivilegeCards(g, token) {
     var ob = g.OpenBoxModel;
     if (!ob) return;
     var cards = [
       { id: 300053, name: "高级月卡", check: function () { return typeof ob.getMonthCardSuperDay === "function" && Number(ob.getMonthCardSuperDay()) > 0; } },
       { id: 300052, name: "捕猎特权令", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300052); } },
-      { id: 300055, name: "领地特权30天", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300055); } },
-      { id: 300061, name: "材料月卡", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300061); } },
-      { id: 300062, name: "材料终身卡", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300062); } },
-      { id: 300063, name: "代金月卡", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300063); } }
+      { id: 300055, name: "领地特权30天", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300055); } }
     ];
     var boughtCount = 0;
     for (var i = 0; i < cards.length && dailyTaskStillAlive(token); i++) {
@@ -9639,8 +9648,8 @@
       group: "mall",
       costTag: "代金券",
       defaultChecked: true,
-      title: "M8. 商城 · 全部特权卡（材料卡/代金卡/高级月卡/领地/捕猎特权）",
-      desc: "自动检测并开通未生效的：高级月卡、捕猎特权令、领地特权30天、材料月卡、材料终身卡、代金月卡。",
+      title: "M8. 商城 · 全部特权卡（高级月卡/领地/捕猎特权）",
+      desc: "自动检测并开通未生效的：高级月卡、捕猎特权令、领地特权30天。",
       run: async function (g, tok) { await buyMallPrivilegeCards(g, tok); }
     },
 
@@ -10159,7 +10168,7 @@
           "<option value='free'" + (cfg.mode === "free" ? " selected" : "") + ">仅消耗已有骰子（不花钻不花代金）</option>" +
           "<option value='diamond'" + (cfg.mode === "diamond" ? " selected" : "") + ">花钻石补骰（受钻石上限限制）</option>" +
           "<option value='voucher'" + (cfg.mode === "voucher" ? " selected" : "") + ">花代金券买 648 礼包（受份数上限限制）</option>" +
-          "<option value='both'" + (cfg.mode === "both" ? " selected" : "") + ">先钻石后 648 代金（双上限限制）</option>" +
+          "<option value='both'" + (cfg.mode === "both" ? " selected" : "") + ">优先 648 代金（每次×99），达上限再用钻石（每次×9999）</option>" +
         "</select></label>" +
         "<label>钻石消耗上限：<input id='ys_d1_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label>648 代金礼包份数上限：<input id='ys_d1_648' type='number' min='0' step='1' value='" + (Number(cfg.max648) || 0) + "' style='width:100px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
