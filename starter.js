@@ -5196,6 +5196,60 @@
     model.sendFight(types[0]);
   }
 
+  var conquestActionAt = 0;
+  function advanceConquestBattle(now) {
+    if (now < conquestActionAt) return;
+    conquestActionAt = now + 800;
+    var Type = window.egret.getDefinitionByName("CardWarBattleManager");
+    var manager = Type && Type.ins();
+    if (!manager) return;
+    var hand = gameViewShown("CardWarBattleChangeHandCardPanel") &&
+      gameView("CardWarBattleChangeHandCardPanel");
+    if (hand) {
+      hand._changeIdxList = manager.getFirsthHandCardDataList(true).reduce(function (indices, card, index) {
+        if (Number(card.cost) > 3) indices.push(index);
+        return indices;
+      }, []);
+      dispatchGameTap(hand.confirmBtn);
+      addLog("群雄争霸：舍弃费用大于3的初始卡牌");
+      return;
+    }
+    var panel = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
+    if (!panel) {
+      window.GameGlobalYDXZ.OpenBoxModel.guideTask(2807);
+      return;
+    }
+    if (!panel.readyBtn || panel.readyBtn.visible === false) return;
+    var cards = manager.selfHandCardDataList || [];
+    var prepared = manager._selfReadyRecordDataList || [];
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (Number(card.cost) >= Number(manager.selfCost) ||
+        prepared.some(function (entry) { return entry.uid === card.uid; })) continue;
+      var target = manager.checkCardTargetUseType(card.id);
+      var sides = target === 2 || target === 102 ? [false] :
+        target === 3 || target === 103 ? [false, true] : [true];
+      for (var sideIndex = 0; sideIndex < sides.length; sideIndex++) {
+        var own = sides[sideIndex];
+        var ground = (own ? panel.selfShip : panel.otherShip).ground;
+        var rows = Object.keys(ground._blockMap || {}).map(Number).sort(function (a,b) { return a-b; });
+        for (var r = 0; r < rows.length; r++) {
+          var row = rows[r];
+          var columns = Object.keys(ground._blockMap[row]).map(Number).sort(function (a,b) { return a-b; });
+          for (var c = 0; c < columns.length; c++) {
+            var col = columns[c];
+            if (!manager.checkReadyCardWithBlockPos(card.id, row, col, own, [])) continue;
+            manager.setReadyCardEffect({ row: row, col: col, uid: card.uid,
+              posIsSelf: own, isSelf: true }, true);
+            return;
+          }
+        }
+      }
+    }
+    dispatchGameTap(panel.readyBtn);
+    addLog("群雄争霸：本轮布阵完成，开始战斗");
+  }
+
   var warlordPrep = { pending: false, nextAt: 0, optimized: false };
   function prepareWarlordConquest(now) {
     var state = warlordPrep;
@@ -7113,7 +7167,7 @@
         nextPopupCloseAt = now + 2500;
       }
       var manualTask = currentMainTask();
-      if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
+      if (Number(manualTask && manualTask.id) === 2802 && Number(manualTask.status) !== 10) {
         updateStarterProgress(manualTask);
         setStatus("等待手动完成：" + mainTaskSummary(manualTask));
         if (Number(manualTask.id) === 2802) {
@@ -7121,6 +7175,12 @@
           else prepareWarlordConquest(now);
         }
         await sleep(1000);
+        continue;
+      }
+      if (Number(manualTask && manualTask.id) === 2807 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        advanceConquestBattle(now);
+        await sleep(400);
         continue;
       }
       if (Number(manualTask && manualTask.id) === 2803 && Number(manualTask.status) !== 10) {
