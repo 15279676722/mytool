@@ -6889,6 +6889,519 @@
     return true;
   }
 
+  // ===== 160级自动任务：秘境寻宝 + 活动礼包 + 定制礼包 + 幸运转盘 =====
+  var lv160State = {
+    running: false,
+    doneActor: "",
+    boughtSecret648: false
+  };
+
+  function voucherPayOnce(payId, count, label) {
+    var g = window.GameGlobalYDXZ;
+    var api = window.VOUCHER_API;
+    var userInfo = window.UserInfo;
+    if (!api || !userInfo || !userInfo.openId) {
+      return Promise.resolve({ ok: false, reason: "未检测到代金券接口 VOUCHER_API" });
+    }
+    var playerId = String((g && g.actorModel && g.actorModel.actorID) || "");
+    var serverId = Number(userInfo.ServerID) || 0;
+    if (!playerId || !serverId) {
+      return Promise.resolve({ ok: false, reason: "缺少角色ID或区服ID" });
+    }
+    var qty = Math.max(1, Math.floor(Number(count) || 1));
+    var controller = window.AbortController ? new window.AbortController() : null;
+    var timeoutId = null;
+    return Promise.race([
+      window.fetch(api, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "pay",
+          key: window.VOUCHER_KEY || "",
+          username: userInfo.openId,
+          playerId: playerId,
+          payId: Number(payId),
+          count: qty,
+          serverId: serverId
+        }),
+        signal: controller ? controller.signal : undefined
+      }).then(function (r) { return r.json(); }),
+      new Promise(function (_, reject) {
+        timeoutId = setTimeout(function () {
+          if (controller) controller.abort();
+          reject(new Error((label || ("礼包 " + payId)) + " 代金券购买超时"));
+        }, 30000);
+      })
+    ]).then(function (reply) {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (!reply || !reply.ok) {
+        return {
+          ok: false,
+          reason: String((reply && reply.msg) || "代金券接口未返回成功")
+        };
+      }
+      var paid = reply.data || {};
+      try {
+        if (g && g.RechargeModel && typeof g.RechargeModel.applyVoucherPayResult === "function") {
+          g.RechargeModel.applyVoucherPayResult(paid);
+        }
+      } catch (e) {}
+      return { ok: true, data: paid };
+    }).catch(function (err) {
+      if (timeoutId) clearTimeout(timeoutId);
+      return { ok: false, reason: errorText(err) };
+    });
+  }
+
+  function sendAct36Rpc(activityModel, actId, mod, idx) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        reject(new Error("秘境活动请求超时"));
+      }, 15000);
+      try {
+        activityModel.sendActivityReward(
+          actId, mod, idx, 0,
+          function (reply) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(reply);
+          },
+          function (err) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+      } catch (e) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+
+  async function claimSecret36Rewards(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var act = actModel && actModel.GetActivityDataByType(36);
+    if (!act) return;
+    // 1. 领取免费骰子
+    for (var f = 0; f < 10 && running && token === runToken; f++) {
+      act = actModel.GetActivityDataByType(36) || act;
+      var poolCount = 0;
+      try { poolCount = Number(act.getPoolSaveDiceCount()) || 0; } catch (e) {}
+      if (poolCount <= 0) break;
+      try {
+        await sendAct36Rpc(actModel, act.id, 5, 0);
+        await sleep(180);
+      } catch (e) { break; }
+    }
+    // 2. 领取所有可领的进度宝箱
+    for (var c = 0; c < 60 && running && token === runToken; c++) {
+      act = actModel.GetActivityDataByType(36) || act;
+      var nextStep = 0;
+      var curStep = 0;
+      try {
+        nextStep = Number(act.getFirstUnclaimedBoxStep()) || 0;
+        curStep = Number(act.getStep()) || 0;
+      } catch (e) {}
+      if (!nextStep || nextStep > curStep) break;
+      try {
+        var r = await sendAct36Rpc(actModel, act.id, 2, nextStep);
+        if (r && r.result !== undefined && Number(r.result) !== 0 &&
+          String(r.message || "") !== "pleasance_milestone_already_claimed") {
+          break;
+        }
+        await sleep(160);
+      } catch (e) {
+        var msg = errorText(e);
+        if (/action_rate_limited/i.test(msg)) { await sleep(2000); continue; }
+        break;
+      }
+    }
+  }
+
+  async function rollSecret36Dice(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(36);
+    if (!act) return 0;
+    var base = null;
+    try { base = act.getBaseConfig(); } catch (e) {}
+    var normalId = Number(base && base.cost && base.cost.id) || 0;
+    var goldId = Number(base && base.goldCost && base.goldCost.id) || 0;
+    var totalRolls = 0;
+
+    // 1. 普通骰子（十连为主，不花钻石补骰）
+    for (var round = 0; round < 400 && running && token === runToken; round++) {
+      act = actModel.GetActivityDataByType(36) || act;
+      await claimSecret36Rewards(g, token);
+      var have = normalId > 0 ? (Number(ob.getItemCountById(normalId)) || 0) : 0;
+      if (have <= 0) break;
+      var draw = have >= 10 ? 10 : have;
+      try {
+        var reply = await sendAct36Rpc(actModel, act.id, 0, draw);
+        if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+          var em = responseMessage(reply, "");
+          if (/rate_limited|频繁|太快/i.test(em)) {
+            await sleep(Number(reply.retryAfterMs) || 2000);
+            continue;
+          }
+          break;
+        }
+        totalRolls += draw;
+        await sleep(150);
+      } catch (e) {
+        if (/rate_limited|频繁|太快/i.test(errorText(e))) {
+          await sleep(2000);
+          continue;
+        }
+        break;
+      }
+    }
+    // 2. 黄金骰子（固定 6 点）
+    for (var gRound = 0; gRound < 200 && running && token === runToken; gRound++) {
+      act = actModel.GetActivityDataByType(36) || act;
+      await claimSecret36Rewards(g, token);
+      var goldHave = goldId > 0 ? (Number(ob.getItemCountById(goldId)) || 0) : 0;
+      if (goldHave <= 0) break;
+      try {
+        var gReply = await sendAct36Rpc(actModel, act.id, 1, 6);
+        if (gReply && gReply.result !== undefined && Number(gReply.result) !== 0) {
+          if (/rate_limited|频繁|太快/i.test(responseMessage(gReply, ""))) {
+            await sleep(Number(gReply.retryAfterMs) || 2000);
+            continue;
+          }
+          break;
+        }
+        totalRolls += 1;
+        await sleep(150);
+      } catch (e) {
+        if (/rate_limited|频繁|太快/i.test(errorText(e))) {
+          await sleep(2000);
+          continue;
+        }
+        break;
+      }
+    }
+    await claimSecret36Rewards(g, token);
+    return totalRolls;
+  }
+
+  async function buySecret36Gift8Once(g, token) {
+    if (lv160State.boughtSecret648) return false;
+    var act = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(36);
+    if (!act) return false;
+    var shopMap = (g.Config && g.Config.KnightsActivityType36ShopConfig &&
+      g.Config.KnightsActivityType36ShopConfig[act.id]) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var candidates = Object.keys(shopMap).map(function (k) { return shopMap[k]; }).filter(function (row) {
+      if (!row || !row.shopId) return false;
+      var sg = sgTable[row.shopId] || {};
+      var pid = Number(sg.payId || row.shopId);
+      var pay = payTable[pid];
+      return pay && Number(pay.cash) === 648;
+    });
+    if (!candidates.length) {
+      addLog("160级秘境：未找到 648 档秘境寻宝礼包", "warn");
+      return false;
+    }
+    // 优先选礼包8（shopId 最大的 648 档，如 460007）
+    candidates.sort(function (a, b) { return Number(b.shopId) - Number(a.shopId); });
+    var target = candidates[0];
+    var sgRow = sgTable[target.shopId] || {};
+    var payId = Number(sgRow.payId || target.shopId);
+    lv160State.boughtSecret648 = true;
+    addLog("160级秘境：骰子不足，购买秘境寻宝礼包8（648档 payId=" + payId + "）× 99 份（仅买一次）", "success");
+    var res = await voucherPayOnce(payId, 99, "秘境寻宝礼包8");
+    if (!res.ok) {
+      addLog("160级秘境：购买秘境寻宝礼包8失败（" + res.reason + "）", "warn");
+      return false;
+    }
+    addLog("160级秘境：秘境寻宝礼包8 × 99 购买成功，等待道具到账后继续跑秘境", "success");
+    await sleep(1200);
+    return true;
+  }
+
+  async function exchangeSecret36Shop(g, token) {
+    var act = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(36);
+    var ob = g.OpenBoxModel;
+    if (!act || !ob || typeof ob.sendBuyGoods !== "function") return;
+    var shopType = g.Config && g.Config.KnightsShopTypeConfig && g.Config.KnightsShopTypeConfig[8];
+    var shopCfg = (g.Config && g.Config.KnightsShopConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var shopIds = (shopType && shopType.shopList) || [];
+    var curStep = 0;
+    try { curStep = Number(act.getStep()) || 0; } catch (e) {}
+
+    var entries = [];
+    for (var i = 0; i < shopIds.length; i++) {
+      var shop = shopCfg[shopIds[i]];
+      var goodsList = (shop && shop.goods) || [];
+      for (var j = 0; j < goodsList.length; j++) {
+        var gid = Number(goodsList[j]);
+        var sg = sgTable[gid];
+        if (!sg || !Array.isArray(sg.costId) || !sg.costId.length) continue;
+        var awardId = Number(sg.showAwardType) || 0;
+        var item = itemTable[awardId] || {};
+        var name = translatedText(item.name, String(awardId));
+        var priority = 99;
+        if (awardId === 14600000 || /至尊神石/.test(name)) priority = 1;
+        else if (/完美.*魔兽蛋/.test(name)) priority = 2;
+        else if (/超凡.*魔兽.*碎片/.test(name)) priority = 3;
+        if (priority === 99) continue;
+        entries.push({ gid: gid, sg: sg, name: name, priority: priority });
+      }
+    }
+    entries.sort(function (a, b) { return a.priority - b.priority || a.gid - b.gid; });
+    for (var k = 0; k < entries.length && running && token === runToken; k++) {
+      var e = entries[k];
+      if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) continue;
+      var costId = Number(e.sg.costId[0]) || 0;
+      var costCount = Number(e.sg.costCount && e.sg.costCount[0]) || 0;
+      if (!costId || costCount <= 0) continue;
+      var have = Number(ob.getItemCountById(costId)) || 0;
+      var affordable = Math.floor(have / costCount);
+      if (affordable <= 0) continue;
+      var limit = Number(e.sg.limit) || 0;
+      var bought = 0;
+      try {
+        var rec = ob.getRechargeRecordInfo(e.gid);
+        bought = rec ? (Number(rec.count) || 0) : 0;
+      } catch (err) {}
+      var remain = limit > 0 ? Math.max(0, limit - bought) : affordable;
+      var buyNum = Math.min(affordable, remain);
+      if (buyNum <= 0) continue;
+      addLog("160级秘境商店兑换：" + e.name + " × " + buyNum, "success");
+      try { ob.sendBuyGoods(e.gid, buyNum); } catch (err) {}
+      await sleep(450);
+    }
+  }
+
+  async function buyLimitedHuankaiGifts(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var targetRe = /限定幻|幻铠|幻凯|江湖侠客|月宫素娥|大话西游|功夫|卡卡|诛仙/;
+    var acts = [];
+    try {
+      var by53 = actModel.GetActivityDataByType(53);
+      if (by53) acts.push(by53);
+    } catch (e) {}
+    // 扫描所有已开启的限时幻铠活动实例
+    try {
+      var pools = [actModel._activityList, actModel.activityList, actModel._activities, actModel.activities];
+      for (var p = 0; p < pools.length; p++) {
+        var pool = pools[p];
+        if (!pool) continue;
+        var values = Array.isArray(pool) ? pool : Object.values(pool);
+        for (var v = 0; v < values.length; v++) {
+          var act = values[v];
+          if (!act || acts.indexOf(act) >= 0) continue;
+          if (Number(act.type) === 53 || typeof act.getSkinStateDatas === "function") {
+            acts.push(act);
+          }
+        }
+      }
+    } catch (e) {}
+    var dressTable = (g.Config && g.Config.KnightsDressConfig) || {};
+    var boughtPayIds = {};
+    for (var i = 0; i < acts.length && running && token === runToken; i++) {
+      var a = acts[i];
+      if (typeof a.getSkinStateDatas !== "function") continue;
+      var skins = [];
+      try { skins = a.getSkinStateDatas() || []; } catch (e) {}
+      for (var j = 0; j < skins.length && running && token === runToken; j++) {
+        var s = skins[j];
+        var payId = Number(s && s.config && s.config.payId) || 0;
+        if (!payId || boughtPayIds[payId]) continue;
+        var dress = dressTable[s.config.itemGroup] || {};
+        var dressName = translatedText(dress.name, "") || ("幻铠#" + payId);
+        // 仅购买目标系列或 type=53 限定幻铠中尚未拥有的礼包
+        if (Number(a.type) !== 53 && !targetRe.test(dressName)) continue;
+        var rec = null;
+        try { rec = ob.getRechargeRecordInfo(payId); } catch (e) {}
+        if (rec && Number(rec.count) > 0) continue;
+        boughtPayIds[payId] = true;
+        addLog("160级活动礼包：购买 " + dressName + "（payId=" + payId + "）", "success");
+        var res = await voucherPayOnce(payId, 1, dressName);
+        if (!res.ok) {
+          addLog("160级活动礼包：" + dressName + " 购买未完成（" + res.reason + "）", "warn");
+        }
+        await sleep(350);
+      }
+    }
+  }
+
+  async function buyHonourCustomGifts(g, token) {
+    var ob = g.OpenBoxModel;
+    var hs = ob && ob.honourSalesData;
+    if (!hs || typeof hs.getGiftConfig !== "function") return;
+    var gifts = hs.getGiftConfig() || {};
+    var chooseCfg = (g.Config && g.Config.KnightsActivityHonourSalesChooseConfig) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+
+    function pickChoiceIndex(optionIds, slotIdx) {
+      if (!Array.isArray(optionIds) || !optionIds.length) return 0;
+      var names = optionIds.map(function (cid) {
+        var row = chooseCfg[cid];
+        var itemId = Number(row && row.item && row.item.id) || 0;
+        var it = itemTable[itemId] || {};
+        return { itemId: itemId, name: translatedText(it.name, String(itemId)) };
+      });
+      if (slotIdx === 0) {
+        for (var a = 0; a < names.length; a++) {
+          if (names[a].itemId === 10400000 || /宝箱/.test(names[a].name)) return a;
+        }
+      } else if (slotIdx === 1) {
+        for (var b = 0; b < names.length; b++) {
+          if (/魔兽蛋/.test(names[b].name)) return b;
+        }
+        for (var c = 0; c < names.length; c++) {
+          if (names[c].itemId === 10900000 || /符文/.test(names[c].name)) return c;
+        }
+      }
+      return 0;
+    }
+
+    var giftIds = Object.keys(gifts).map(Number).sort(function (a, b) { return a - b; });
+    for (var i = 0; i < giftIds.length && running && token === runToken; i++) {
+      var gid = giftIds[i];
+      var gift = gifts[gid];
+      if (!gift) continue;
+      var sg = sgTable[gid] || {};
+      var limit = Number(sg.limit) || 1;
+      var bought = 0;
+      try {
+        var rec = ob.getRechargeRecordInfo(gid);
+        bought = rec ? (Number(rec.count) || 0) : 0;
+      } catch (e) {}
+      var remain = Math.max(0, limit - bought);
+      if (remain <= 0) continue;
+
+      // 1. 先按规则选好定制槽位：第1个选宝箱，第2个选魔兽蛋或符文
+      var slots = Array.isArray(gift.chooseItem) ? gift.chooseItem : [];
+      for (var slotIdx = 0; slotIdx < slots.length; slotIdx++) {
+        var pickIdx = pickChoiceIndex(slots[slotIdx], slotIdx);
+        var curIdx = undefined;
+        try { curIdx = hs.getChooseIndex(gid, slotIdx); } catch (e) {}
+        if (curIdx !== pickIdx && typeof ob.requestChooseHonourGift === "function") {
+          ob.requestChooseHonourGift(gid, slotIdx, pickIdx);
+          await sleep(280);
+        }
+      }
+
+      // 2. 买光该档定制礼包限购
+      var payId = Number(sg.payId || 0);
+      var isPaid = payId > 0 && !!payTable[payId] && Number(payTable[payId].cash) > 0;
+      for (var t = 0; t < remain && running && token === runToken; t++) {
+        if (isPaid) {
+          addLog("160级定制礼包：购买礼包 " + gid + "（" + (t + 1) + "/" + remain + "）", "success");
+          var res = await voucherPayOnce(payId, 1, "定制礼包" + gid);
+          if (!res.ok) {
+            addLog("160级定制礼包 " + gid + " 购买失败（" + res.reason + "）", "warn");
+            break;
+          }
+        } else {
+          addLog("160级定制礼包：领取免费礼包 " + gid, "success");
+          try { ob.sendBuyGoods(gid); } catch (e) {}
+        }
+        await sleep(350);
+      }
+    }
+  }
+
+  async function runLuckyTurntableAll(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(45);
+    if (!act) return;
+    var spun = 0;
+    for (var i = 0; i < 30 && running && token === runToken; i++) {
+      act = actModel.GetActivityDataByType(45) || act;
+      var left = 0;
+      try { left = Number(act.getLastTimes()) || 0; } catch (e) {}
+      if (left <= 0) break;
+      var cfg = null;
+      try { cfg = act.GetConfig()[act.getNowTurn()]; } catch (e) {}
+      if (!cfg || !cfg.cost || !ob.checkItemEnough(cfg.cost.id, cfg.cost.count)) {
+        addLog("160级幸运转盘：钻石不足，停止抽奖（剩余次数 " + left + "）", "warn");
+        break;
+      }
+      addLog("160级幸运转盘：第 " + (spun + 1) + " 次抽奖（剩余 " + left + " 次）", "success");
+      try { actModel.sendActivityReward(act.id, 0, 1, 0); } catch (e) { break; }
+      spun++;
+      await sleep(450);
+    }
+    if (spun > 0) addLog("160级幸运转盘：已全部转完（共 " + spun + " 次）", "success");
+  }
+
+  function triggerLv160MilestoneFlow(token) {
+    if (lv160State.running || !starterOption("ys_lv160_auto")) return;
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    if (!ob || typeof ob.getPlayerLv !== "function") return;
+    var lv = Number(ob.getPlayerLv()) || 0;
+    if (lv < 160) return;
+    var actor = String((g.actorModel && g.actorModel.actorID) || "default");
+    if (lv160State.doneActor === actor) return;
+
+    lv160State.running = true;
+    addLog("已达到 " + lv + " 级，后台启动 160 级活动流程（秘境寻宝 → 活动礼包 → 定制礼包 → 幸运转盘）", "success");
+    (async function () {
+      try {
+        // 1.1 秘境寻宝：先跑现有骰子 -> 无骰子时买1次648礼包8×99 -> 再跑完 -> 商店兑换
+        if (running && token === runToken) {
+          addLog("160级流程[1/4]：开始秘境寻宝（默认领奖，不花钻石补骰）");
+          await rollSecret36Dice(g, token);
+          if (running && token === runToken && !lv160State.boughtSecret648) {
+            var bought = await buySecret36Gift8Once(g, token);
+            if (bought && running && token === runToken) {
+              await rollSecret36Dice(g, token);
+            }
+          }
+          if (running && token === runToken) {
+            await exchangeSecret36Shop(g, token);
+          }
+        }
+        // 1.2.1 活动限定幻铠系列礼包
+        if (running && token === runToken) {
+          addLog("160级流程[2/4]：扫描并购买限定幻铠系列礼包");
+          await buyLimitedHuankaiGifts(g, token);
+        }
+        // 1.2.2 定制礼包 1-9（槽位1选宝箱，槽位2选魔兽蛋/符文，买光限购）
+        if (running && token === runToken) {
+          addLog("160级流程[3/4]：配置并买光定制礼包 1-9");
+          await buyHonourCustomGifts(g, token);
+        }
+        // 1.3 幸运转盘全部转完
+        if (running && token === runToken) {
+          addLog("160级流程[4/4]：检查并转完幸运转盘");
+          await runLuckyTurntableAll(g, token);
+        }
+        if (running && token === runToken) {
+          lv160State.doneActor = actor;
+          addLog("160级活动流程已全部执行完毕！", "success");
+        }
+      } catch (err) {
+        if (!err || err.code !== "STARTER_STOPPED") {
+          addLog("160级活动流程异常：" + errorText(err), "warn");
+        }
+      } finally {
+        lv160State.running = false;
+      }
+    })();
+  }
+
   // ===== 农庄（GrangeModel）主线：#2705 农庄播种 =====
   function isGrangeSowTask(task, config) {
     if (!task) return false;
@@ -8489,6 +9002,7 @@
         nextAutoSellAt = 0;
       }
       if (isLevelUpTask(task, config)) {
+        triggerLv160MilestoneFlow(token);
         ensureFastChestForLevelTask(task, config, token);
         await sleep(500);
         continue;
@@ -8885,6 +9399,7 @@
           "<label><input id='ys_codes' type='checkbox' checked> 自动领取兑换码（起号时）</label>" +
           "<label><input id='ys_buy_gold' type='checkbox' checked> 金币不足自动购买（每轮10万钻石）</label>" +
           "<label><input id='ys_buy_speed' type='checkbox' checked> 加速券不足自动购买（每轮15万钻石）</label>" +
+          "<label><input id='ys_lv160_auto' type='checkbox' checked> 160级自动跑秘境+买活动/定制礼包+幸运转盘</label>" +
         "</div>" +
       "</div>" +
       "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
