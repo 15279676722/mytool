@@ -7178,9 +7178,12 @@
 
   function loadDailyAdvCfg() {
     var def = {
+      c1: { order: [], enabled: {} },
       c2: { order: [], enabled: {} },
       c3: {},
+      d6: { order: [], enabled: {} },
       d7: { order: [], enabled: {} },
+      d9: { order: [], enabled: {} },
       d1: {
         mode: "free", // free | diamond | voucher | both
         maxDiamond: 500000,
@@ -7201,9 +7204,12 @@
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
+          if (parsed.c1) def.c1 = Object.assign(def.c1, parsed.c1);
           if (parsed.c2) def.c2 = Object.assign(def.c2, parsed.c2);
           if (parsed.c3) def.c3 = Object.assign(def.c3, parsed.c3);
+          if (parsed.d6) def.d6 = Object.assign(def.d6, parsed.d6);
           if (parsed.d7) def.d7 = Object.assign(def.d7, parsed.d7);
+          if (parsed.d9) def.d9 = Object.assign(def.d9, parsed.d9);
           if (parsed.d1) def.d1 = Object.assign(def.d1, parsed.d1);
           if (parsed.d3) def.d3 = Object.assign(def.d3, parsed.d3);
         }
@@ -7782,27 +7788,50 @@
   }
 
   // 4.2 赏金任务（Type 35）：优先换购宝箱，再按顺序换购其余项
+  function getBounty35Items(g, act) {
+    var cfg = (g.Config && g.Config.KnightsActivityType35Config &&
+      g.Config.KnightsActivityType35Config[act.id]) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var adv = loadDailyAdvCfg();
+    var c1 = adv.c1 || { order: [], enabled: {} };
+    var rows = Object.keys(cfg).map(function (k) { return cfg[k]; }).filter(Boolean);
+    var list = rows.map(function (row) {
+      var idx = Number(row.index);
+      var rid = Number(row.rewarditem && row.rewarditem.id) || 0;
+      var rcnt = Number(row.rewarditem && row.rewarditem.count) || 1;
+      var rname = translatedText((itemTable[rid] || {}).name, String(rid));
+      var isBox = (rid === 10400000 || /宝箱/.test(rname));
+      var enabled = (c1.enabled && typeof c1.enabled[idx] === "boolean") ? c1.enabled[idx] : true;
+      var orderIdx = Array.isArray(c1.order) ? c1.order.indexOf(idx) : -1;
+      return {
+        idx: idx,
+        row: row,
+        name: rname + "×" + rcnt,
+        costLabel: "积分×" + (Number(row.value) || 0),
+        isBox: isBox,
+        enabled: enabled,
+        orderIdx: orderIdx
+      };
+    });
+    list.sort(function (a, b) {
+      if (a.orderIdx >= 0 && b.orderIdx >= 0) return a.orderIdx - b.orderIdx;
+      if (a.orderIdx >= 0) return -1;
+      if (b.orderIdx >= 0) return 1;
+      if (a.isBox !== b.isBox) return a.isBox ? -1 : 1;
+      return a.idx - b.idx;
+    });
+    return list;
+  }
+
   async function exchangeBountyWelfare(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var act = actModel && actModel.GetActivityDataByType(35);
     if (!act) return;
-    var cfg = (g.Config && g.Config.KnightsActivityType35Config &&
-      g.Config.KnightsActivityType35Config[act.id]) || {};
-    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
-    var rows = Object.keys(cfg).map(function (k) { return cfg[k]; }).filter(Boolean);
-    rows.sort(function (a, b) {
-      var aid = Number(a.rewarditem && a.rewarditem.id) || 0;
-      var bid = Number(b.rewarditem && b.rewarditem.id) || 0;
-      var aname = translatedText((itemTable[aid] || {}).name, "");
-      var bname = translatedText((itemTable[bid] || {}).name, "");
-      var aBox = (aid === 10400000 || /宝箱/.test(aname)) ? 0 : 1;
-      var bBox = (bid === 10400000 || /宝箱/.test(bname)) ? 0 : 1;
-      if (aBox !== bBox) return aBox - bBox;
-      return (Number(a.index) || 0) - (Number(b.index) || 0);
-    });
-    for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
+    var entries = getBounty35Items(g, act).filter(function (e) { return e.enabled; });
+    for (var i = 0; i < entries.length && dailyTaskStillAlive(token); i++) {
       act = actModel.GetActivityDataByType(35) || act;
-      var row = rows[i];
+      var entry = entries[i];
+      var row = entry.row;
       var unitCost = Number(row.value) || 0;
       if (unitCost <= 0) continue;
       var score = Number(act.score) || 0;
@@ -7818,9 +7847,7 @@
       var remain = limit > 0 ? Math.max(0, limit - bought) : affordable;
       var qty = Math.min(affordable, remain);
       if (qty <= 0) continue;
-      var rid = Number(row.rewarditem && row.rewarditem.id) || 0;
-      var rname = translatedText((itemTable[rid] || {}).name, String(rid));
-      addLog("赏金任务换购：" + rname + " × " + qty, "success");
+      addLog("赏金任务换购：" + entry.name + " × " + qty, "success");
       try { actModel.sendActivityReward(act.id, 0, row.index, qty); } catch (e) {}
       await sleep(320);
     }
@@ -8276,10 +8303,12 @@
     addLog("每日转盘：本轮共抽完 " + spun + " 次", spun > 0 ? "success" : "info");
   }
 
-  // A5: 神秘馈赠 (Type 50 免费档)
+  // A5: 神秘馈赠 (Type 50 免费 + 付费全链买光)
   async function runMysteriousGift50(g, token) {
     var actModel = g.OpenBoxActivityModel;
-    if (!actModel) return;
+    var ob = g.OpenBoxModel;
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    if (!actModel || !ob) return;
     var act = null;
     try { act = actModel.GetActivityDataByType(50); } catch (e) {}
     if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
@@ -8287,19 +8316,44 @@
       return;
     }
     var claimed = 0;
-    for (var i = 0; i < 20 && dailyTaskStillAlive(token); i++) {
+    var paidCount = 0;
+    var isSuper = false;
+    try { isSuper = typeof ob.getMonthCardSuperDay === "function" && Number(ob.getMonthCardSuperDay()) > 0; } catch (e) {}
+    for (var i = 0; i < 40 && dailyTaskStillAlive(token); i++) {
+      act = actModel.GetActivityDataByType(50) || act;
       var curId = 0;
       var cfgRow = null;
       try {
         curId = Number(act.getCurId()) || 0;
         cfgRow = act.GetConfig() && act.GetConfig()[curId];
       } catch (e) {}
-      if (!cfgRow || Number(cfgRow.type) !== 3) break;
-      await sendActivityRewardAsync(actModel, act.id, 0, 0, 0);
-      claimed++;
-      await sleep(250);
+      if (!cfgRow) break;
+      var rowType = Number(cfgRow.type);
+      if (rowType === 3) {
+        await sendActivityRewardAsync(actModel, act.id, 0, 0, 0);
+        claimed++;
+        await sleep(250);
+      } else if (rowType === 1) {
+        var sg = sgTable[cfgRow.shopId] || {};
+        var payId = Number(sg.payId || cfgRow.shopId || 0);
+        if (payId <= 0) break;
+        addLog("神秘馈赠：购买第 " + curId + " 档付费礼包（payId=" + payId + "）", "success");
+        var pr = await voucherPayOnce(payId, 1, "神秘馈赠#" + curId);
+        if (!pr.ok) {
+          addLog("神秘馈赠第 " + curId + " 档购买失败：" + pr.reason, "warn");
+          break;
+        }
+        paidCount++;
+        await sleep(500);
+      } else if (rowType === 2 && isSuper) {
+        await sendActivityRewardAsync(actModel, act.id, 0, 0, 0);
+        claimed++;
+        await sleep(250);
+      } else {
+        break;
+      }
     }
-    addLog("神秘馈赠：共领取 " + claimed + " 档免费奖励", claimed > 0 ? "success" : "info");
+    addLog("神秘馈赠：共领取 " + claimed + " 档免费/免广奖励，购买 " + paidCount + " 档付费礼包", (claimed + paidCount) > 0 ? "success" : "info");
   }
 
   // A6: 全新征程 (Type 2001~2003)
@@ -8385,14 +8439,23 @@
     addLog("回归活动：共领取 " + claimed + " 项签到/任务奖励", claimed > 0 ? "success" : "info");
   }
 
-  // C3: 限时兑换 + 宝库兑换 (Type 40 / 1040，含 34040) — 支持分活动优先级与勾选配置
+  // C3: 限时兑换 + 宝库兑换 — 只返回界面真实可见的 3 个活动（限时兑换1 Type40、限时兑换2 Type1040、宝库兑换 34040）
   function getLimitTimeExchangeActs(g) {
     var actModel = g && g.OpenBoxActivityModel;
-    if (!actModel || !actModel.activityData) return [];
-    return Object.values(actModel.activityData || {}).filter(function (a) {
-      return a && (Number(a.type) === 40 || Number(a.type) === 1040) &&
-        (typeof a.isOpenActivity !== "function" || a.isOpenActivity());
-    }).sort(function (a, b) { return Number(a.id) - Number(b.id); });
+    if (!actModel) return [];
+    var out = [];
+    var seen = {};
+    function pushAct(act, displayName) {
+      if (!act || !act.id || seen[act.id]) return;
+      if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) return;
+      seen[act.id] = true;
+      act._displayTabName = displayName;
+      out.push(act);
+    }
+    try { pushAct(actModel.GetActivityDataByType(40), "限时兑换1"); } catch (e) {}
+    try { pushAct(actModel.GetActivityDataByType(1040), "限时兑换2"); } catch (e) {}
+    try { pushAct(actModel.GetActivityDataById(34040), "宝库兑换"); } catch (e) {}
+    return out;
   }
 
   function getLimitTimeExchangeItems(g, act) {
@@ -8917,34 +8980,42 @@
     }
   }
 
-  // 通用活动商店检测与兑换（D6 幸运扭蛋 / D7 飞刀夺宝 / D9 时光宝盒）
+  // 通用活动商店检测与兑换（D6 幸运扭蛋 / D7 飞刀夺宝[2层storey嵌套] / D9 时光宝盒）
   function getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey) {
     var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
     var adv = loadDailyAdvCfg();
     var pCfg = (prioKey && adv[prioKey]) || { order: [], enabled: {} };
     var entries = [];
-    Object.keys(shopCfg || {}).forEach(function (k) {
-      var row = shopCfg[k];
-      if (!row) return;
+
+    function pushRow(row, fallbackIdx, storeyNum) {
+      if (!row || typeof row !== "object") return;
       if (typeof act.isShowShopItem === "function" && !act.isShowShopItem(row)) return;
-      var idx = Number(row.index != null ? row.index : k);
+      var idx = Number(row.index != null ? row.index : fallbackIdx);
+      var st = Number(row.storey != null ? row.storey : (storeyNum || 0));
+      var key = st > 0 ? (st + ":" + idx) : String(idx);
       var rewards = row.rewards || row.rewardItems || row.rewarditems || (row.reward ? [row.reward] : []);
       var pays = row.payItems || row.payitems || row.cost || [];
       var rName = rewards.map(function (r) {
         var it = itemTable[r.id] || {};
         return translatedText(it.name, String(r.id)) + "×" + (r.count || 1);
       }).join("+") || ("商品#" + idx);
+      if (st > 0) rName = "[第" + st + "层] " + rName;
       var pName = (Array.isArray(pays) ? pays : [pays]).filter(Boolean).map(function (p) {
         var it = itemTable[p.id] || {};
         return translatedText(it.name, String(p.id)) + "×" + (p.count || 1);
       }).join("+");
       var limit = Number(row.count != null ? row.count : (row.limit != null ? row.limit : 0));
       var bought = 0;
-      try { bought = Number(getCountFn(idx)) || 0; } catch (e) {}
-      var enabled = (pCfg.enabled && typeof pCfg.enabled[idx] === "boolean") ? pCfg.enabled[idx] : true;
-      var orderIdx = Array.isArray(pCfg.order) ? pCfg.order.indexOf(idx) : -1;
+      try { bought = Number(getCountFn(idx, st)) || 0; } catch (e) {}
+      var enabled = (pCfg.enabled && typeof pCfg.enabled[key] === "boolean")
+        ? pCfg.enabled[key]
+        : ((pCfg.enabled && typeof pCfg.enabled[idx] === "boolean") ? pCfg.enabled[idx] : true);
+      var orderIdx = Array.isArray(pCfg.order) ? pCfg.order.indexOf(key) : -1;
+      if (orderIdx < 0 && Array.isArray(pCfg.order)) orderIdx = pCfg.order.indexOf(idx);
       entries.push({
+        key: key,
         idx: idx,
+        storey: st,
         row: row,
         name: rName,
         costLabel: pName || "活动币",
@@ -8955,11 +9026,28 @@
         enabled: enabled,
         orderIdx: orderIdx
       });
+    }
+
+    Object.keys(shopCfg || {}).forEach(function (k) {
+      var val = shopCfg[k];
+      if (!val || typeof val !== "object") return;
+      // 判断是否为 2 层嵌套结构（如飞刀夺宝 KnightsActivityType54ShopConfig[actId][storey][index]）
+      var isDirectRow = !!(val.rewards || val.rewardItems || val.rewarditems || val.reward || val.payItems || val.payitems || val.cost);
+      if (isDirectRow) {
+        pushRow(val, k, 0);
+      } else {
+        Object.keys(val).forEach(function (subK) {
+          var subRow = val[subK];
+          if (subRow && typeof subRow === "object") pushRow(subRow, subK, Number(k) || 0);
+        });
+      }
     });
+
     entries.sort(function (a, b) {
       if (a.orderIdx >= 0 && b.orderIdx >= 0) return a.orderIdx - b.orderIdx;
       if (a.orderIdx >= 0) return -1;
       if (b.orderIdx >= 0) return 1;
+      if (a.storey !== b.storey) return a.storey - b.storey;
       return a.idx - b.idx;
     });
     return entries;
@@ -8978,6 +9066,7 @@
     var count = 0;
     for (var i = 0; i < list.length && dailyTaskStillAlive(token); i++) {
       var e = list[i];
+      if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) continue;
       var qty = e.remain;
       for (var p = 0; p < e.pays.length; p++) {
         var need = Number(e.pays[p].count || 1);
@@ -8986,15 +9075,16 @@
       }
       if (qty <= 0) continue;
       qty = Math.min(qty, 50);
+      var reqIdx = (e.storey > 0 && typeof act.getShopKey === "function") ? act.getShopKey(e.storey, e.idx) : e.idx;
       addLog(label + "商店兑换：" + e.name + " ×" + qty, "success");
-      await sendActivityRewardAsync(actModel, act.id, moduleId, e.idx, qty);
+      await sendActivityRewardAsync(actModel, act.id, moduleId, reqIdx, qty);
       count += qty;
       await sleep(240);
     }
     return count;
   }
 
-  // D6: 幸运扭蛋 (Type 52) — 一直买礼包直到清空商店
+  // D6: 幸运扭蛋 (Type 52) — 一直买礼包直到勾选商店清空
   async function runGashapon52UntilCleared(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
@@ -9016,9 +9106,9 @@
       act = actModel.GetActivityDataByType(52) || act;
       var shopCfg = (typeof act.getExchangeShopConfig === "function" ? act.getExchangeShopConfig() : null) || {};
       var getCnt = function (idx) { return typeof act.getExchangeCount === "function" ? act.getExchangeCount(idx) : 0; };
-      await exchangeActShop(g, token, act, act.MODULE_EXCHANGE != null ? act.MODULE_EXCHANGE : 1, shopCfg, getCnt, null, "幸运扭蛋");
-      if (isActShopCleared(g, act, shopCfg, getCnt, null)) {
-        addLog("幸运扭蛋（Type 52）：商店已全部清空，自动停止（购包 " + boughtPacks + " 次，扭蛋 " + draws + " 次）", "success");
+      await exchangeActShop(g, token, act, act.MODULE_EXCHANGE != null ? act.MODULE_EXCHANGE : 1, shopCfg, getCnt, "d6", "幸运扭蛋");
+      if (isActShopCleared(g, act, shopCfg, getCnt, "d6")) {
+        addLog("幸运扭蛋（Type 52）：勾选商品已全部清空，自动停止（购包 " + boughtPacks + " 次，扭蛋 " + draws + " 次）", "success");
         break;
       }
       var tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
@@ -9102,7 +9192,9 @@
     // 爬完后按 D7 优先级兑换商店
     act = actModel.GetActivityDataByType(54) || act;
     var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
-    var getCnt = function (idx) { return Number((act.buyRecords && act.buyRecords[idx]) || 0); };
+    var getCnt = function (idx, st) {
+      return typeof act.getShopItemBuyCount === "function" ? act.getShopItemBuyCount(st, idx) : 0;
+    };
     await exchangeActShop(g, token, act, 2, shopCfg, getCnt, "d7", "飞刀夺宝");
     addLog("飞刀夺宝（Type 54）：本轮共飞刀 " + throws + " 次，购包 " + boughtPacks + " 次，已完成商店兑换", "success");
   }
@@ -9179,9 +9271,9 @@
       }
       var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
       var getCnt = function (idx) { return typeof act.getShopBuyItemCount === "function" ? act.getShopBuyItemCount(idx) : 0; };
-      await exchangeActShop(g, token, act, act.MODULE_BUY != null ? act.MODULE_BUY : 2, shopCfg, getCnt, null, "时光宝盒");
-      if (isActShopCleared(g, act, shopCfg, getCnt, null)) {
-        addLog("时光宝盒（Type 57）：商店已全部清空，自动停止（购包 " + boughtPacks + " 次，开盒 " + opened + " 次）", "success");
+      await exchangeActShop(g, token, act, act.MODULE_BUY != null ? act.MODULE_BUY : 2, shopCfg, getCnt, "d9", "时光宝盒");
+      if (isActShopCleared(g, act, shopCfg, getCnt, "d9")) {
+        addLog("时光宝盒（Type 57）：勾选商品已全部清空，自动停止（购包 " + boughtPacks + " 次，开盒 " + opened + " 次）", "success");
         break;
       }
       var avail = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
@@ -9202,7 +9294,7 @@
   }
 
   // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
-  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v3";
+  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v4";
   var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
 
   function dailyTaskStillAlive(token) {
@@ -9276,19 +9368,49 @@
       }
     },
     {
-      id: "mall_regular_other",
+      id: "mall_warlord43",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4c. 日常礼包 · 群雄礼包（Shop 43，默认全部买）",
+      desc: "买光日常礼包「群雄礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [43], "群雄礼包", false); }
+    },
+    {
+      id: "mall_relic47",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4d. 日常礼包 · 秘宝礼包（Shop 47，默认全部买）",
+      desc: "买光日常礼包「秘宝礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [47], "秘宝礼包", false); }
+    },
+    {
+      id: "mall_einherjar42",
       group: "mall",
       costTag: "代金券",
       defaultChecked: false,
-      title: "M4c. 日常礼包 · 其余常规页签（战魂/群雄/魂卡/战宠/秘宝等）",
-      desc: "战魂(42)、群雄(43)、魂卡(44)、战宠(45)、秘宝(47)及每日非宝箱/魔兽非极品矿礼包（默认全部不勾选）。",
-      run: async function (g, tok) {
-        await buyMallShopByIds(g, tok, [41, 42, 43, 44, 45, 46, 47], "其余日常常规礼包", false, function (sid, gid) {
-          if (sid === 41) return !goodsContainsMatcher(g, gid, function (iid, nm) { return iid === 10400000 || /宝箱/.test(nm); });
-          if (sid === 46) return !goodsContainsMatcher(g, gid, function (iid, nm) { return /极品魔能矿/.test(nm); });
-          return true;
-        });
-      }
+      title: "M4e. 日常礼包 · 战魂礼包（Shop 42，默认不勾）",
+      desc: "买光日常礼包「战魂礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [42], "战魂礼包", false); }
+    },
+    {
+      id: "mall_soulcard44",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4f. 日常礼包 · 魂卡礼包（Shop 44，默认不勾）",
+      desc: "买光日常礼包「魂卡礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [44], "魂卡礼包", false); }
+    },
+    {
+      id: "mall_partner45",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4g. 日常礼包 · 战宠礼包（Shop 45，默认不勾）",
+      desc: "买光日常礼包「战宠礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [45], "战宠礼包", false); }
     },
     {
       id: "login_priv33",
@@ -9367,10 +9489,10 @@
     {
       id: "mysterious_gift50",
       group: "free",
-      costTag: "免费",
+      costTag: "代金券",
       defaultChecked: true,
-      title: "A5. 神秘馈赠免费档（Type 50）",
-      desc: "自动领取神秘馈赠链条中所有当前可领的免费档位（遇到付费档自动停止）。",
+      title: "A5. 神秘馈赠（Type 50，免费+付费全链买光）",
+      desc: "自动沿神秘馈赠链条一路领免费档、代金券买光所有付费档直到领完。",
       run: async function (g, tok) { await runMysteriousGift50(g, tok); }
     },
     {
@@ -9439,8 +9561,9 @@
       group: "exchange",
       costTag: "积分",
       defaultChecked: true,
-      title: "C1. 赏金福利换购（Type 35，优先宝箱）",
-      desc: "在赏金福利中优先换光宝箱，剩余积分按顺序换购其余限购道具。",
+      configBtn: "c1",
+      title: "C1. 赏金福利换购（Type 35，可配置材料与优先级）",
+      desc: "点击右侧「⚙ 配置」可勾选并排序赏金福利全部可兑换材料（默认优先换宝箱）。",
       run: async function (g, tok) { await exchangeBountyWelfare(g, tok); }
     },
     {
@@ -9509,8 +9632,9 @@
       group: "events",
       costTag: "代金清店",
       defaultChecked: false,
-      title: "D6. 幸运扭蛋（Type 52，买礼包直到清空商店）",
-      desc: "自动扭蛋、商店兑换，币不足时自动补购 648 礼包，直到商店全部清空自动停止。",
+      configBtn: "d6",
+      title: "D6. 幸运扭蛋（Type 52，按配置优先级清店即停）",
+      desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包扭蛋，勾选商品全部换完即停止。",
       run: async function (g, tok) { await runGashapon52UntilCleared(g, tok); }
     },
     {
@@ -9537,8 +9661,9 @@
       group: "events",
       costTag: "代金清店",
       defaultChecked: false,
-      title: "D9. 时光宝盒（Type 57，买礼包直到清空商店）",
-      desc: "自动开宝盒、选大奖、商店兑换，钥匙不足时自动补购 648 礼包，直到商店全部清空自动停止。",
+      configBtn: "d9",
+      title: "D9. 时光宝盒（Type 57，按配置优先级清店即停）",
+      desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包开盒，勾选商品全部换完即停止。",
       run: async function (g, tok) { await runMoonBox57UntilCleared(g, tok); }
     }
   ];
@@ -9618,7 +9743,8 @@
     // 执行顺序：先领奖白嫖 -> 商城月卡礼包 -> 代金券活动 -> 大活动抽奖 -> 商店兑换 -> 最后 A8 兜底
     var execOrder = [
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
-      "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49", "mall_daily_chest", "mall_pet_ore", "mall_regular_other",
+      "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
+      "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
       "login_priv33", "mall_daily_special", "mall_growth",
       "custom_gifts", "weekfund_huankai", "limited_huankai",
       "secret_roll", "classic_treasury8011", "smashing_eggs39", "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57",
@@ -9751,6 +9877,24 @@
     draw();
   }
 
+  function openC1ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(35);
+    if (!act) { addLog("当前未检测到开启中的赏金福利（Type 35）活动", "warn"); return; }
+    var raw = getBounty35Items(g, act);
+    if (!raw.length) { addLog("赏金福利当前无兑换配置", "warn"); return; }
+    var items = raw.map(function (e) {
+      return { key: e.idx, name: e.name + "（限购 " + (e.row.count || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
+    });
+    openDailySubModal("C1 赏金福利：可兑换材料勾选与优先级配置", "<div id='ys_c1_list'></div>", function (m) {
+      renderPriorityListEditor(m.querySelector("#ys_c1_list"), items, function (order, enabled) {
+        var adv = loadDailyAdvCfg();
+        adv.c1 = { order: order, enabled: enabled };
+        saveDailyAdvCfg(adv);
+      });
+    });
+  }
+
   function openC2ConfigModal() {
     var g = window.GameGlobalYDXZ;
     if (!g || !g.Config) { addLog("游戏配置尚未加载，请先进入主城", "warn"); return; }
@@ -9774,7 +9918,7 @@
     var acts = getLimitTimeExchangeActs(g);
     if (!acts.length) { addLog("当前没有开启中的限时兑换或宝库兑换活动", "warn"); return; }
     var tabsHtml = acts.map(function (a, idx) {
-      var label = Number(a.id) === 34040 ? ("宝库兑换 (" + a.id + ")") : ("限时兑换" + (idx + 1) + " (" + a.id + ")");
+      var label = (a._displayTabName || (Number(a.id) === 34040 ? "宝库兑换" : ("限时兑换" + (idx + 1)))) + " (" + a.id + ")";
       return "<button type='button' data-c3-tab='" + a.id + "' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>" + escapeHtml(label) + "</button>";
     }).join("");
     openDailySubModal(
@@ -9868,21 +10012,63 @@
     });
   }
 
+  function openD6ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(52);
+    if (!act) { addLog("当前未检测到开启中的幸运扭蛋（Type 52）活动", "warn"); return; }
+    var shopCfg = (typeof act.getExchangeShopConfig === "function" ? act.getExchangeShopConfig() : null) || {};
+    var getCnt = function (idx) { return typeof act.getExchangeCount === "function" ? act.getExchangeCount(idx) : 0; };
+    var raw = getActivityShopEntries(g, act, shopCfg, getCnt, "d6");
+    if (!raw.length) { addLog("幸运扭蛋商店当前无商品配置", "warn"); return; }
+    var items = raw.map(function (e) {
+      return { key: e.key, name: e.name + "（限购 " + (e.limit || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
+    });
+    openDailySubModal("D6 幸运扭蛋商店：勾选与优先级配置（勾选清完即停）", "<div id='ys_d6_list'></div>", function (m) {
+      renderPriorityListEditor(m.querySelector("#ys_d6_list"), items, function (order, enabled) {
+        var adv = loadDailyAdvCfg();
+        adv.d6 = { order: order, enabled: enabled };
+        saveDailyAdvCfg(adv);
+      });
+    });
+  }
+
   function openD7ConfigModal() {
     var g = window.GameGlobalYDXZ;
     var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(54);
     if (!act) { addLog("当前未检测到开启中的飞刀夺宝（Type 54）活动", "warn"); return; }
     var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
-    var getCnt = function (idx) { return Number((act.buyRecords && act.buyRecords[idx]) || 0); };
+    var getCnt = function (idx, st) {
+      return typeof act.getShopItemBuyCount === "function" ? act.getShopItemBuyCount(st, idx) : 0;
+    };
     var raw = getActivityShopEntries(g, act, shopCfg, getCnt, "d7");
     if (!raw.length) { addLog("飞刀夺宝商店当前无商品配置", "warn"); return; }
     var items = raw.map(function (e) {
-      return { key: e.idx, name: e.name + "（限购 " + (e.limit || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
+      return { key: e.key, name: e.name + "（限购 " + (e.limit || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
     });
     openDailySubModal("D7 飞刀夺宝商店：勾选与优先级配置", "<div id='ys_d7_list'></div>", function (m) {
       renderPriorityListEditor(m.querySelector("#ys_d7_list"), items, function (order, enabled) {
         var adv = loadDailyAdvCfg();
         adv.d7 = { order: order, enabled: enabled };
+        saveDailyAdvCfg(adv);
+      });
+    });
+  }
+
+  function openD9ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(57);
+    if (!act) { addLog("当前未检测到开启中的时光宝盒（Type 57）活动", "warn"); return; }
+    var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
+    var getCnt = function (idx) { return typeof act.getShopBuyItemCount === "function" ? act.getShopBuyItemCount(idx) : 0; };
+    var raw = getActivityShopEntries(g, act, shopCfg, getCnt, "d9");
+    if (!raw.length) { addLog("时光宝盒商店当前无商品配置", "warn"); return; }
+    var items = raw.map(function (e) {
+      return { key: e.key, name: e.name + "（限购 " + (e.limit || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
+    });
+    openDailySubModal("D9 时光宝盒商店：勾选与优先级配置（勾选清完即停）", "<div id='ys_d9_list'></div>", function (m) {
+      renderPriorityListEditor(m.querySelector("#ys_d9_list"), items, function (order, enabled) {
+        var adv = loadDailyAdvCfg();
+        adv.d9 = { order: order, enabled: enabled };
         saveDailyAdvCfg(adv);
       });
     });
@@ -9988,11 +10174,14 @@
     box.querySelectorAll("button[data-daily-cfg]").forEach(function (btn) {
       btn.onclick = function () {
         var k = btn.getAttribute("data-daily-cfg");
-        if (k === "c2") openC2ConfigModal();
+        if (k === "c1") openC1ConfigModal();
+        else if (k === "c2") openC2ConfigModal();
         else if (k === "c3") openC3ConfigModal();
         else if (k === "d1") openD1ConfigModal();
         else if (k === "d3") openD3ConfigModal();
+        else if (k === "d6") openD6ConfigModal();
         else if (k === "d7") openD7ConfigModal();
+        else if (k === "d9") openD9ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
