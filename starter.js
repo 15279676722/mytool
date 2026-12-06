@@ -5196,6 +5196,30 @@
     model.sendFight(types[0]);
   }
 
+  var cardWarQuestAt = 0;
+  function advanceCardWarLadder(task, now) {
+    if (now < cardWarQuestAt) return;
+    cardWarQuestAt = now + 2500;
+    var battle = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
+    if (battle) {
+      if (clickTextButton(/^确认$/)) return;
+      if (battle.giveUpGr && battle.giveUpGr.visible !== false) {
+        dispatchGameTap(battle.giveUpGr);
+        addLog("群雄逐鹿天梯：进入对局后投降");
+      }
+      return;
+    }
+    if (gameViewShown("CardWarMatchingPanel") || gameViewShown("CardWarMatchedPanel")) return;
+    var setup = gameViewShown("CardWarStartPanel") && gameView("CardWarStartPanel");
+    if (setup && setup.challengeBtn) {
+      dispatchGameTap(setup.challengeBtn);
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("CardWarStartPanel");
+    var manager = gameViewManager();
+    if (Class && manager) manager.open(Class);
+  }
+
   var loopGenreNextAt = 0;
   function advanceLoopSecretTutorial(token) {
     var panel = gameViewShown("LoopDuelGenreWin") && gameView("LoopDuelGenreWin");
@@ -6954,6 +6978,20 @@
       if (now >= nextPopupCloseAt) {
         closeStartupPopups();
         nextPopupCloseAt = now + 2500;
+      }
+      var manualTask = currentMainTask();
+      if (Number(manualTask && manualTask.id) === 2802 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        setStatus("等待手动完成：#2802 通关群雄争霸1-2");
+        await sleep(1000);
+        continue;
+      }
+      if (Number(manualTask && manualTask.id) === 2803 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        setStatus("正在执行主线：#2803 参与群雄逐鹿天梯并投降");
+        advanceCardWarLadder(manualTask, now);
+        await sleep(400);
+        continue;
       }
       if (handleBattleLayers()) {
         await sleep(350);
