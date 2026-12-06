@@ -5231,6 +5231,14 @@
       addLog("循环秘境：战魂数据尚未同步", "warn");
       return;
     }
+    var Manager = window.egret.getDefinitionByName("LoopDuelGameMgr");
+    var StartProcedure = window.egret.getDefinitionByName("LoopDuelProcedureStartGame");
+    var manager = Manager && Manager.ins();
+    if (!manager || !manager._procedureFsm || !StartProcedure) {
+      addLog("循环秘境：等待对局界面加载", "warn");
+      return;
+    }
+    if (manager._procedureFsm.IsRunning()) return;
     state.pending = true;
     addLog("循环秘境：使用战魂 " + hero.id + " 开始第 " + level + " 章挑战");
     gameRpc(model, 11600, { id: level, uid: hero.uid, type: 0 }, 15000)
@@ -5239,8 +5247,19 @@
           addLog("循环秘境启动失败：" + responseMessage(reply, "服务器拒绝挑战"), "warn");
           return;
         }
+        if (!(Number(reply.challengeId) > 0) || !reply.map || !reply.attrs) {
+          addLog("循环秘境未进入：服务器没有返回有效挑战数据：" +
+            responseMessage(reply, "缺少 challengeId、map 或 attrs"), "warn");
+          return;
+        }
+        var data = model.convertStartGameData(reply);
+        manager._procedureFsm.Start(StartProcedure, false, data);
+        if (!manager._procedureFsm.IsRunning()) {
+          addLog("循环秘境未进入：对局流程未启动", "warn");
+          return;
+        }
         state.startedKey = key;
-        addLog("循环秘境挑战已开始，等待主线进度刷新", "success");
+        addLog("循环秘境对局流程已启动，等待主线进度刷新", "success");
         g.OpenBoxModel.refreshTask();
       }).catch(function (error) {
         addLog("循环秘境启动异常：" + errorText(error), "warn");
