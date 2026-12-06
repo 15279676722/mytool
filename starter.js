@@ -5196,6 +5196,25 @@
     model.sendFight(types[0]);
   }
 
+  var loopGenreNextAt = 0;
+  function advanceLoopSecretTutorial(token) {
+    var panel = gameViewShown("LoopDuelGenreWin") && gameView("LoopDuelGenreWin");
+    if (!panel || Date.now() < loopGenreNextAt) return;
+    var guide = guideSnapshot();
+    if (guide && guide.active && driveCurrentGuide(token)) return;
+    var list = panel.list;
+    var provider = list && list.dataProvider;
+    var item = provider && provider.length > 0 && provider.getItemAt(0);
+    var EventType = window.eui && window.eui.ItemTapEvent;
+    if (!item || !EventType || list.touchChildren === false) return;
+    loopGenreNextAt = Date.now() + 3000;
+    var event = new EventType(EventType.ITEM_TAP);
+    event.item = item;
+    event.itemIndex = 0;
+    list.dispatchEvent(event);
+    addLog("循环秘境：自动选择第一个可用祝福");
+  }
+
   var loopSecretState = { nextAt: 0, pending: false, startedKey: "" };
   function isLoopSecretTask(task, config) {
     return Number(task && task.id) === 2602 || Number(config && config.type) === 112;
@@ -6940,6 +6959,7 @@
         await sleep(350);
         continue;
       }
+      advanceLoopSecretTutorial(token);
       var task = currentMainTask();
       var guide = isTwinTowerTask(task, null) && guideSnapshot();
       var guideDriven = (!guide || Number(guide.id) !== 1057) && driveCurrentGuide(token);
