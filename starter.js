@@ -3729,7 +3729,10 @@
         var part = Number(itemConfig.subtype) || 0;
         if (part < 1 || part > 12) return;
         var quality = Number(itemConfig.quality) || 0;
-        if (quality < EQUIP_SUPREME_QUALITY) return;
+        var currentEquip = previousOf(model, part);
+        var currentCfg = currentEquip && g.Config.KnightsItemConfig[currentEquip.id];
+        var currentQuality = Number(currentCfg && currentCfg.quality) || 0;
+        if (currentQuality >= EQUIP_SUPREME_QUALITY && quality < EQUIP_SUPREME_QUALITY) return;
         var lv = Number(equip.lv) || 0;
         var score = quality * 1000000 + lv * 1000 +
           Math.min(999, comparePower);
@@ -3755,7 +3758,7 @@
           }
         }
         if (!stillOpen) continue;
-        var label = "UID " + equip.uid + "（至尊品质 " + best.quality +
+        var label = "UID " + equip.uid + "（品质 " + best.quality +
           "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
         if (lockedEquipParts[best.part]) {
           keptEquipmentUids[equip.uid] = true;
