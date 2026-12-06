@@ -7182,6 +7182,9 @@
         closeSecret36Popups(g);
         if (shouldClaim !== false) await claimSecret36Rewards(g, token);
       }
+      if (totalGold % 50 === 0 && loadDailyAdvCfg().d1.autoClearShop) {
+        await exchangeSecret36Shop(g, token);
+      }
       await sleep(gapMs);
     }
     closeSecret36Popups(g);
@@ -7222,6 +7225,9 @@
         totalRolls += draw;
         if (round % 3 === 0) {
           updateDailyRowBadge("secret_roll", "普通骰×" + totalRolls + " (剩" + Math.max(0, have - draw) + ")", "#ffd27a");
+        }
+        if (round > 0 && round % 30 === 0 && loadDailyAdvCfg().d1.autoClearShop) {
+          await exchangeSecret36Shop(g, token);
         }
         await sleep(140);
       } catch (e) {
@@ -7440,6 +7446,16 @@
     return entries;
   }
 
+  function getGoodsBoughtCount(ob, gid) {
+    var c1 = 0, c2 = 0;
+    try { if (typeof ob.getBuyItemCount === "function") c1 = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+    try {
+      var rec = typeof ob.getRechargeRecordInfo === "function" ? ob.getRechargeRecordInfo(gid) : null;
+      c2 = rec ? (Number(rec.count) || 0) : 0;
+    } catch (e) {}
+    return Math.max(c1, c2);
+  }
+
   function isSecret36ShopCleared(g) {
     var ob = g && g.OpenBoxModel;
     if (!ob) return false;
@@ -7449,11 +7465,7 @@
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       var limit = Number(e.sg.limit) || 0;
-      var bought = 0;
-      try {
-        var rec = ob.getRechargeRecordInfo(e.gid);
-        bought = rec ? (Number(rec.count) || 0) : 0;
-      } catch (err) {}
+      var bought = getGoodsBoughtCount(ob, e.gid);
       if (bought < limit) return false;
     }
     return true;
@@ -7469,34 +7481,41 @@
     var totalBought = 0;
     // 严格优先级保护：高优先级有限购商品未买光前，禁止把同一种货币拿去买低优先级商品（如金币）
     var blockedCostIds = {};
+    var blockReason = "";
     for (var k = 0; k < entries.length && dailyTaskStillAlive(token); k++) {
       var e = entries[k];
       if (!e.costId || e.costCount <= 0) continue;
       if (blockedCostIds[e.costId]) continue;
       var limit = Number(e.sg.limit) || 0;
-      var bought = 0;
-      try {
-        var rec = ob.getRechargeRecordInfo(e.gid);
-        bought = rec ? (Number(rec.count) || 0) : 0;
-      } catch (err) {}
+      var bought = getGoodsBoughtCount(ob, e.gid);
       var remain = limit > 0 ? Math.max(0, limit - bought) : 999999;
       if (remain <= 0) continue;
-      // 若高优先级商品受步数限制尚未解锁，也保留货币不乱花
+      // 若高优先级商品受步数限制尚未解锁，保留货币不乱花
       if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) {
-        if (limit > 0) blockedCostIds[e.costId] = true;
+        if (limit > 0) {
+          blockedCostIds[e.costId] = true;
+          blockReason = e.name + " 需步数 " + e.sg.needStep + "（当前 " + curStep + "）";
+        }
         continue;
       }
       var have = Number(ob.getItemCountById(e.costId)) || 0;
       var affordable = Math.floor(have / e.costCount);
       var buyNum = Math.min(affordable, remain);
       if (buyNum > 0) {
-        addLog("秘境商店兑换：" + e.name + " × " + buyNum, "success");
+        addLog("秘境商店兑换：" + e.name + " × " + buyNum + "（已购 " + bought + "/" + (limit || "不限") + "）", "success");
         try { ob.sendBuyGoods(e.gid, buyNum); totalBought += buyNum; } catch (err) {}
-        await sleep(380);
+        await sleep(450);
       }
       // 如果这个有限购的高优先级商品还没买光，锁住该货币，不继续往后买低优先级商品
       if (limit > 0 && (bought + buyNum) < limit) {
         blockedCostIds[e.costId] = true;
+        if (!blockReason) blockReason = "攒币等待 " + e.name + "（单价 " + e.costCount + "，剩余限购 " + (limit - bought - buyNum) + "）";
+      }
+    }
+    if (totalBought === 0 && blockReason) {
+      var leftCoins = Number(ob.getItemCountById(14800002)) || 0;
+      if (leftCoins >= 500) {
+        addLog("秘境商店暂未兑换（当前秘境币 " + leftCoins + "）：" + blockReason, "info");
       }
     }
     return totalBought;
