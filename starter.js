@@ -7195,76 +7195,90 @@
   async function buyLimitedHuankaiGifts(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
-    if (!actModel || !ob) return;
-    var targetRe = /限定幻|幻铠|幻凯|江湖侠客|月宫素娥|大话西游|功夫|卡卡|诛仙/;
-    var acts = [];
-    function pushAct(act) {
-      if (!act || acts.indexOf(act) >= 0) return;
-      if (Number(act.type) === 53 || typeof act.getSkinStateDatas === "function") {
-        acts.push(act);
+    if (!ob) return;
+    var dressTable = (g.Config && g.Config.KnightsDressConfig) || {};
+    var superSkinModel = g.SuperSkinModel;
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+    var t53Table = (g.Config && g.Config.KnightsActivityType53BaseConfig) || {};
+    var candidates = [];
+    var seenPayId = {};
+
+    function addCandidate(payId, group, sourceLabel) {
+      var pid = Number(payId) || 0;
+      if (!pid || seenPayId[pid]) return;
+      if (payTable && Object.keys(payTable).length && !payTable[pid]) return;
+      seenPayId[pid] = true;
+      var dress = (group && dressTable[group]) || {};
+      var dressName = translatedText(dress.name, "") || ("幻铠#" + pid);
+      candidates.push({ payId: pid, group: Number(group) || 0, name: dressName, source: sourceLabel });
+    }
+
+    // 1. 直接扫描配置表 KnightsActivityType53BaseConfig（覆盖所有限定幻铠：江湖侠客/月宫素娥/大话西游/诛仙/风云/功夫/卡卡等）
+    var actKeys = Object.keys(t53Table);
+    for (var ai = 0; ai < actKeys.length; ai++) {
+      var groupMap = t53Table[actKeys[ai]] || {};
+      var rowKeys = Object.keys(groupMap);
+      for (var ri = 0; ri < rowKeys.length; ri++) {
+        var row = groupMap[rowKeys[ri]];
+        if (row && row.payId) {
+          addCandidate(row.payId, row.itemGroup, "cfg53:" + actKeys[ai]);
+        }
       }
     }
-    try { pushAct(actModel.GetActivityDataByType(53)); } catch (e) {}
-    // 明确拉取常见限定幻铠活动ID（江湖侠客/月宫素娥/大话西游/功夫/卡卡/风云等）
-    var knownIds = [253, 753, 1153, 1753, 2153, 2453];
-    for (var ki = 0; ki < knownIds.length; ki++) {
-      try {
-        if (typeof actModel.GetActivityDataById === "function") {
-          pushAct(actModel.GetActivityDataById(knownIds[ki]));
-        }
-      } catch (e) {}
-    }
-    // 扫描 OpenBoxActivityModel.activityData（游戏真实存放所有活动实例的字典）
-    try {
-      var pools = [
-        actModel.activityData,
-        actModel._activityData,
-        actModel._activityList,
-        actModel.activityList
-      ];
+
+    // 2. 扫描当前活动字典 OpenBoxActivityModel.activityData 中所有带 getSkinStateDatas 的活动
+    if (actModel) {
+      var pools = [actModel.activityData, actModel._activityData, actModel._activityList];
       for (var p = 0; p < pools.length; p++) {
         var pool = pools[p];
         if (!pool) continue;
         var values = Array.isArray(pool) ? pool : Object.values(pool);
-        for (var v = 0; v < values.length; v++) pushAct(values[v]);
-      }
-    } catch (e) {}
-    addLog("160级活动礼包：共扫描到 " + acts.length + " 个幻铠活动（ID: " +
-      acts.map(function (a) { return a.id; }).join(", ") + "）");
-    var dressTable = (g.Config && g.Config.KnightsDressConfig) || {};
-    var superSkinModel = g.SuperSkinModel;
-    var boughtPayIds = {};
-    for (var i = 0; i < acts.length && running && token === runToken; i++) {
-      var a = acts[i];
-      if (typeof a.getSkinStateDatas !== "function") continue;
-      var skins = [];
-      try { skins = a.getSkinStateDatas() || []; } catch (e) {}
-      for (var j = 0; j < skins.length && running && token === runToken; j++) {
-        var s = skins[j];
-        var payId = Number(s && s.config && s.config.payId) || 0;
-        if (!payId || boughtPayIds[payId]) continue;
-        var group = s.config && s.config.itemGroup;
-        var dress = dressTable[group] || {};
-        var dressName = translatedText(dress.name, "") || ("幻铠#" + payId);
-        if (Number(a.type) !== 53 && !targetRe.test(dressName)) continue;
-        var hasSkin = false;
-        try {
-          if (superSkinModel && typeof superSkinModel.getHasSkinByGroup === "function") {
-            hasSkin = !!superSkinModel.getHasSkinByGroup(group);
+        for (var v = 0; v < values.length; v++) {
+          var act = values[v];
+          if (!act || typeof act.getSkinStateDatas !== "function") continue;
+          var skins = [];
+          try { skins = act.getSkinStateDatas() || []; } catch (e) {}
+          for (var si = 0; si < skins.length; si++) {
+            var s = skins[si];
+            if (s && s.config && s.config.payId) {
+              addCandidate(s.config.payId, s.config.itemGroup, "act:" + act.id);
+            }
           }
-        } catch (e) {}
-        if (hasSkin || Number(s.status) === 2) continue;
-        var rec = null;
-        try { rec = ob.getRechargeRecordInfo(payId); } catch (e) {}
-        if (rec && Number(rec.count) > 0) continue;
-        boughtPayIds[payId] = true;
-        addLog("160级活动礼包：购买 " + dressName + "（活动 " + a.id + "，payId=" + payId + "）", "success");
-        var res = await voucherPayOnce(payId, 1, dressName);
-        if (!res.ok) {
-          addLog("160级活动礼包：" + dressName + " 购买未完成（" + res.reason + "）", "warn");
         }
-        await sleep(350);
       }
+    }
+
+    // 3. 兜底：扫描 PayItemsConfig 中 350000~359999 幻铠直购档位
+    var payKeys = Object.keys(payTable);
+    for (var pk = 0; pk < payKeys.length; pk++) {
+      var idNum = Number(payKeys[pk]);
+      if (idNum >= 350000 && idNum < 360000) {
+        addCandidate(idNum, 0, "pay35w");
+      }
+    }
+
+    candidates.sort(function (a, b) { return a.payId - b.payId; });
+    addLog("160级幻铠扫描：共发现 " + candidates.length + " 个可直购幻铠档位");
+
+    for (var i = 0; i < candidates.length && running && token === runToken; i++) {
+      var item = candidates[i];
+      var hasSkin = false;
+      try {
+        if (item.group > 0 && superSkinModel &&
+          typeof superSkinModel.getHasSkinByGroup === "function") {
+          hasSkin = !!superSkinModel.getHasSkinByGroup(item.group);
+        }
+      } catch (e) {}
+      if (hasSkin) continue;
+      var rec = null;
+      try { rec = ob.getRechargeRecordInfo(item.payId); } catch (e) {}
+      if (rec && Number(rec.count) > 0) continue;
+      addLog("160级活动礼包：购买 " + item.name + "（payId=" + item.payId + "，" + item.source + "）", "success");
+      var res = await voucherPayOnce(item.payId, 1, item.name);
+      if (!res.ok) {
+        addLog("160级活动礼包：" + item.name + " 购买未完成（" + res.reason + "）", "warn");
+      }
+      await sleep(350);
     }
   }
 
