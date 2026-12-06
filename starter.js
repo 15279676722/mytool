@@ -4983,6 +4983,137 @@
     return true;
   }
 
+  function soulCardGrowthAction(task, config) {
+    var id = Number(task && task.id);
+    var type = Number(config && config.type);
+    if (id === 2503 || type === 60) return "强化";
+    if (id === 2504 || type === 61) return "突破";
+    return "";
+  }
+
+  function planSoulCardGrowth(g, model, info, action) {
+    var config = g.Config;
+    var cards = info.realSoulCards;
+    var current = new Set(model.getNowPageEquipsUID().map(String));
+    var equipped = new Set();
+    Object.keys(info.pages || {}).forEach(function (page) {
+      var slots = info.pages[page].equips || {};
+      Object.keys(slots).forEach(function (slot) { equipped.add(String(slots[slot])); });
+    });
+    var definitions = config.SoulCardConfig || {};
+    var targets = cards.filter(function (card) {
+      return card && card.uid && definitions[card.id] && !card.temp;
+    }).sort(function (a, b) {
+      return Number(current.has(String(b.uid))) - Number(current.has(String(a.uid))) ||
+        definitions[a.id].quality - definitions[b.id].quality || a.lv - b.lv;
+    });
+    var materials = cards.filter(function (card) {
+      return card && card.uid && !equipped.has(String(card.uid)) &&
+        !card.lock && !card.isLock && !card.temp &&
+        Number(card.lv) === 0 && Number(card.starLv) === 0 &&
+        !(card.baseQuenchAttr || []).length && !(card.awakeQuenchAttr || []).length &&
+        !(card.divineQuenchAttr || []).length && !(card.evolveAttrList || []).length;
+    });
+    for (var i = 0; i < targets.length; i++) {
+      var card = targets[i];
+      var row = definitions[card.id];
+      var level = Number(card.lv) || 0;
+      var star = Number(card.starLv) || 0;
+      if (action === "强化") {
+        var limits = config.SoulCardEnhanceLimitConfig || {};
+        var limit = (limits[row.quality] || {})[star];
+        if (!limit || level >= limit.levelLimit) continue;
+        var cost = model.getStrengthenMaterial(card.id, level);
+        if (cost && Object.keys(cost).length) {
+          return { card: card, field: "lv", before: level, tag: 11101,
+            payload: { uid: card.uid, costMap: cost, equipped: false }, materials: [] };
+        }
+        continue;
+      }
+      if (star >= Number(row.maxStar)) continue;
+      var top = Number(row.quality) >= 8;
+      var duplicateId = top ? model.getBeforeCardId(card.id) : card.id;
+      var requirements = (config.SoulCardStarUpCostConfig || {})[star];
+      if (top && (!requirements || g.OpenBoxModel.getPlayerLv() < requirements.openLevel ||
+        (requirements.starUpItemCost || []).some(function (item) {
+          return g.OpenBoxModel.getItemCountById(item.id) < item.count;
+        }))) continue;
+      var counts = top ? requirements.starUpCardCost : [1, 0];
+      var same = materials.filter(function (item) {
+        return String(item.uid) !== String(card.uid) && Number(item.id) === Number(duplicateId);
+      }).slice(0, counts[0]).map(function (item) { return item.uid; });
+      if (same.length < counts[0]) continue;
+      var other = materials.filter(function (item) {
+        return String(item.uid) !== String(card.uid) && same.indexOf(item.uid) < 0 &&
+          definitions[item.id] && definitions[duplicateId] &&
+          definitions[item.id].quality === definitions[duplicateId].quality;
+      }).slice(0, counts[1]).map(function (item) { return item.uid; });
+      if (other.length < counts[1]) continue;
+      return { card: card, field: "starLv", before: star, tag: 11102,
+        payload: { uid: card.uid, costUIds: same, other: other, equipped: false },
+        materials: same.concat(other) };
+    }
+    return null;
+  }
+
+  var soulCardGrowthState = { running: false, nextAt: 0, completedKey: "" };
+
+  function startSoulCardGrowthTask(task, action, token) {
+    var state = soulCardGrowthState;
+    var now = Date.now();
+    if (state.running || now < state.nextAt) return;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.SoulCardModel;
+    var info = model && model.getBaseInfo();
+    var key = token + ":" + task.id + ":" + (Number(task.progress) || 0);
+    state.nextAt = now + 5000;
+    if (state.completedKey === key) {
+      g.OpenBoxModel.refreshTask();
+      return;
+    }
+    if (!info || !Array.isArray(info.realSoulCards)) {
+      soulCardInlayLog(now, "等待魂卡数据加载");
+      return;
+    }
+    var plan = planSoulCardGrowth(g, model, info, action);
+    if (!plan) {
+      soulCardInlayLog(now, action === "强化" ?
+        "魂卡强化等待：魂尘不足或魂卡已达到当前强化上限" :
+        "魂卡突破等待：缺少符合条件的闲置同名魂卡或突破材料");
+      return;
+    }
+    state.running = true;
+    addLog("魂卡" + action + "：魂卡 " + plan.card.id);
+    gameRpc(model, plan.tag, plan.payload, 15000).then(function (reply) {
+      if (!rpcSucceeded(reply)) {
+        addLog("魂卡" + action + "失败：" + responseMessage(reply, "未知原因"), "warn");
+        return;
+      }
+      state.completedKey = key;
+      var data = model.getBaseInfo();
+      var cards = data && data.realSoulCards;
+      if (Array.isArray(cards)) {
+        var index = cards.findIndex(function (card) { return card.uid === plan.card.uid; });
+        if (index >= 0) {
+          if (reply.card && reply.card.uid === plan.card.uid) cards[index] = reply.card;
+          else cards[index][plan.field] = Math.max(Number(cards[index][plan.field]) || 0, plan.before + 1);
+        }
+        plan.materials.forEach(function (uid) {
+          var index = cards.findIndex(function (card) { return card.uid === uid; });
+          if (index >= 0) cards.splice(index, 1);
+        });
+      }
+      addLog("魂卡" + action + "完成，等待任务进度刷新", "success");
+      g.OpenBoxModel.refreshTask();
+    }).catch(function (error) {
+      addLog("魂卡" + action + "请求异常：" + errorText(error), "warn");
+    }).finally(function () {
+      state.running = false;
+      state.nextAt = Date.now() + 3000;
+    });
+  }
+
+
   var huntTaskState = {
     nextAt: 0,
     nextLogAt: 0,
@@ -5888,6 +6019,7 @@
       isArtifactMineTask(task, config) ||
       isArtifactForgeTask(task, config) ||
       isSoulCardSummonTask(task, config) || isSoulCardInlayTask(task, config) ||
+      !!soulCardGrowthAction(task, config) ||
       isLairBossTask(task, config) ||
       isWarcraftTask(task, config);
   }
@@ -6879,6 +7011,12 @@
           startArtifactForgeTask(task, config, token);
           nextArtifactForgeAt = now + 2000;
         }
+        await sleep(400);
+        continue;
+      }
+      var soulGrowthAction = soulCardGrowthAction(task, config);
+      if (soulGrowthAction) {
+        startSoulCardGrowthTask(task, soulGrowthAction, token);
         await sleep(400);
         continue;
       }
