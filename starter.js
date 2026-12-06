@@ -6935,61 +6935,73 @@
     boughtSecret648: false
   };
 
-  function voucherPayOnce(payId, count, label) {
+  var lastVoucherPayAt = 0;
+
+  async function voucherPayOnce(payId, count, label) {
     var g = window.GameGlobalYDXZ;
     var api = window.VOUCHER_API;
     var userInfo = window.UserInfo;
     if (!api || !userInfo || !userInfo.openId) {
-      return Promise.resolve({ ok: false, reason: "未检测到代金券接口 VOUCHER_API" });
+      return { ok: false, reason: "未检测到代金券接口 VOUCHER_API" };
     }
     var playerId = String((g && g.actorModel && g.actorModel.actorID) || "");
     var serverId = Number(userInfo.ServerID) || 0;
     if (!playerId || !serverId) {
-      return Promise.resolve({ ok: false, reason: "缺少角色ID或区服ID" });
+      return { ok: false, reason: "缺少角色ID或区服ID" };
     }
     var qty = Math.max(1, Math.floor(Number(count) || 1));
-    var controller = window.AbortController ? new window.AbortController() : null;
-    var timeoutId = null;
-    return Promise.race([
-      window.fetch(api, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "pay",
-          key: window.VOUCHER_KEY || "",
-          username: userInfo.openId,
-          playerId: playerId,
-          payId: Number(payId),
-          count: qty,
-          serverId: serverId
-        }),
-        signal: controller ? controller.signal : undefined
-      }).then(function (r) { return r.json(); }),
-      new Promise(function (_, reject) {
-        timeoutId = setTimeout(function () {
-          if (controller) controller.abort();
-          reject(new Error((label || ("礼包 " + payId)) + " 代金券购买超时"));
-        }, 30000);
-      })
-    ]).then(function (reply) {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (!reply || !reply.ok) {
-        return {
-          ok: false,
-          reason: String((reply && reply.msg) || "代金券接口未返回成功")
-        };
-      }
-      var paid = reply.data || {};
+    for (var attempt = 0; attempt < 4; attempt++) {
+      // 强制两次代金券下单至少间隔 1350ms，避免触发“购买过于频繁”
+      var waitMs = Math.max(0, 1350 - (Date.now() - lastVoucherPayAt));
+      if (waitMs > 0) await sleep(waitMs);
+      lastVoucherPayAt = Date.now();
+      var controller = window.AbortController ? new window.AbortController() : null;
+      var timeoutId = null;
       try {
-        if (g && g.RechargeModel && typeof g.RechargeModel.applyVoucherPayResult === "function") {
-          g.RechargeModel.applyVoucherPayResult(paid);
+        var reply = await Promise.race([
+          window.fetch(api, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "pay",
+              key: window.VOUCHER_KEY || "",
+              username: userInfo.openId,
+              playerId: playerId,
+              payId: Number(payId),
+              count: qty,
+              serverId: serverId
+            }),
+            signal: controller ? controller.signal : undefined
+          }).then(function (r) { return r.json(); }),
+          new Promise(function (_, reject) {
+            timeoutId = setTimeout(function () {
+              if (controller) controller.abort();
+              reject(new Error((label || ("礼包 " + payId)) + " 代金券购买超时"));
+            }, 30000);
+          })
+        ]);
+        if (timeoutId) clearTimeout(timeoutId);
+        if (reply && reply.ok) {
+          var paid = reply.data || {};
+          try {
+            if (g && g.RechargeModel && typeof g.RechargeModel.applyVoucherPayResult === "function") {
+              g.RechargeModel.applyVoucherPayResult(paid);
+            }
+          } catch (e) {}
+          return { ok: true, data: paid };
         }
-      } catch (e) {}
-      return { ok: true, data: paid };
-    }).catch(function (err) {
-      if (timeoutId) clearTimeout(timeoutId);
-      return { ok: false, reason: errorText(err) };
-    });
+        var reason = String((reply && reply.msg) || "代金券接口未返回成功");
+        if (/频繁|稍后再试|rate/i.test(reason) && attempt < 3) {
+          await sleep(2500);
+          continue;
+        }
+        return { ok: false, reason: reason };
+      } catch (err) {
+        if (timeoutId) clearTimeout(timeoutId);
+        return { ok: false, reason: errorText(err) };
+      }
+    }
+    return { ok: false, reason: "购买过于频繁，重试后仍失败" };
   }
 
   function sendActivityRewardAsync(activityModel, actId, mod, idx, param) {
@@ -7342,12 +7354,12 @@
   function isSecret36ShopCleared(g) {
     var ob = g && g.OpenBoxModel;
     if (!ob) return false;
-    var entries = getSecret36ShopItems(g).filter(function (e) { return e.enabled; });
+    // 只要求有限购（limit > 0）的已勾选商品全部买光，不限购商品（如金币）不阻塞结束
+    var entries = getSecret36ShopItems(g).filter(function (e) { return e.enabled && Number(e.sg.limit) > 0; });
     if (!entries.length) return true;
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       var limit = Number(e.sg.limit) || 0;
-      if (limit <= 0) return false;
       var bought = 0;
       try {
         var rec = ob.getRechargeRecordInfo(e.gid);
@@ -7366,25 +7378,37 @@
     try { curStep = Number(act.getStep()) || 0; } catch (e) {}
     var entries = getSecret36ShopItems(g).filter(function (e) { return e.enabled; });
     var totalBought = 0;
+    // 严格优先级保护：高优先级有限购商品未买光前，禁止把同一种货币拿去买低优先级商品（如金币）
+    var blockedCostIds = {};
     for (var k = 0; k < entries.length && dailyTaskStillAlive(token); k++) {
       var e = entries[k];
-      if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) continue;
       if (!e.costId || e.costCount <= 0) continue;
-      var have = Number(ob.getItemCountById(e.costId)) || 0;
-      var affordable = Math.floor(have / e.costCount);
-      if (affordable <= 0) continue;
+      if (blockedCostIds[e.costId]) continue;
       var limit = Number(e.sg.limit) || 0;
       var bought = 0;
       try {
         var rec = ob.getRechargeRecordInfo(e.gid);
         bought = rec ? (Number(rec.count) || 0) : 0;
       } catch (err) {}
-      var remain = limit > 0 ? Math.max(0, limit - bought) : affordable;
+      var remain = limit > 0 ? Math.max(0, limit - bought) : 999999;
+      if (remain <= 0) continue;
+      // 若高优先级商品受步数限制尚未解锁，也保留货币不乱花
+      if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) {
+        if (limit > 0) blockedCostIds[e.costId] = true;
+        continue;
+      }
+      var have = Number(ob.getItemCountById(e.costId)) || 0;
+      var affordable = Math.floor(have / e.costCount);
       var buyNum = Math.min(affordable, remain);
-      if (buyNum <= 0) continue;
-      addLog("秘境商店兑换：" + e.name + " × " + buyNum, "success");
-      try { ob.sendBuyGoods(e.gid, buyNum); totalBought += buyNum; } catch (err) {}
-      await sleep(380);
+      if (buyNum > 0) {
+        addLog("秘境商店兑换：" + e.name + " × " + buyNum, "success");
+        try { ob.sendBuyGoods(e.gid, buyNum); totalBought += buyNum; } catch (err) {}
+        await sleep(380);
+      }
+      // 如果这个有限购的高优先级商品还没买光，锁住该货币，不继续往后买低优先级商品
+      if (limit > 0 && (bought + buyNum) < limit) {
+        blockedCostIds[e.costId] = true;
+      }
     }
     return totalBought;
   }
@@ -7474,7 +7498,7 @@
         if (dg && dg.price > 0) {
           var canSpend = Math.max(0, Number(cfg.maxDiamond || 0) - diamondSpent);
           var haveDia = Number(ob.getItemCountById(10300000)) || 0;
-          var buyQty = Math.min(dg.remain, Math.floor(Math.min(canSpend, haveDia) / dg.price), 20);
+          var buyQty = Math.min(dg.remain, Math.floor(Math.min(canSpend, haveDia) / dg.price), 200);
           if (buyQty > 0) {
             addLog("秘境寻宝：花钻石购买骰子礼包 ×" + buyQty + "（约 " + (buyQty * dg.price) + " 钻）", "success");
             try { ob.sendBuyGoods(dg.shopId, buyQty); } catch (e) {}
@@ -7783,10 +7807,13 @@
         act = actModel.GetActivityDataByType(41) || act;
         var chosen = act.chooseMap && act.chooseMap[shopId] && act.chooseMap[shopId][slotIdx];
         var wantPid = pickPoolId(slots[slotIdx], slotIdx);
+        var choiceIdx = Array.isArray(slots[slotIdx]) ? slots[slotIdx].indexOf(wantPid) : 0;
+        if (choiceIdx < 0) choiceIdx = 0;
         if (wantPid > 0 && Number(chosen) !== wantPid) {
           var key = 10 * shopId + slotIdx;
           try {
-            await sendActivityRewardAsync(actModel, act.id, 0, key, wantPid);
+            // OptionalGiftPackSelectWin 第4参数必须传数组下标 choiceIdx（0,1,2...），不是 poolId
+            await sendActivityRewardAsync(actModel, act.id, 0, key, choiceIdx);
           } catch (e) {}
           // 等待本地 chooseMap 同步（最多 1.5s）
           var syncEnd = Date.now() + 1500;
@@ -8612,28 +8639,38 @@
     for (var i = 0; i < acts.length && dailyTaskStillAlive(token); i++) {
       var act = acts[i];
       var entries = getLimitTimeExchangeItems(g, act).filter(function (e) { return e.enabled; });
+      var blockedCostIds = {};
       for (var j = 0; j < entries.length && dailyTaskStillAlive(token); j++) {
         var entry = entries[j];
         var row = entry.row;
         var idx = entry.idx;
         if (!Number.isFinite(idx)) continue;
+        var pays = Array.isArray(row.payitems) ? row.payitems : [];
+        if (pays.some(function (p) { return p && blockedCostIds[p.id]; })) continue;
+        var maxCount = Number(row.count || 0);
+        var bought = 0;
+        try { bought = typeof act.getBuyTimes === "function" ? Number(act.getBuyTimes(idx)) || 0 : 0; } catch (e) {}
+        var remain = maxCount > 0 ? Math.max(0, maxCount - bought) : 999999;
+        if (remain <= 0) continue;
         var canOne = false;
         try {
           canOne = typeof act.isCanExchangeByIndex === "function" && !!act.isCanExchangeByIndex(idx, 1);
           if (canOne && typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, 1, false)) canOne = false;
         } catch (e) {}
-        if (!canOne) continue;
-        var maxCount = Number(row.count || 1);
-        var bought = 0;
-        try { bought = typeof act.getBuyTimes === "function" ? Number(act.getBuyTimes(idx)) || 0 : 0; } catch (e) {}
-        var qty = Math.max(0, maxCount - bought);
-        var pays = Array.isArray(row.payitems) ? row.payitems : [];
+        if (!canOne) {
+          if (maxCount > 0) pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
+          continue;
+        }
+        var qty = remain;
         for (var p = 0; p < pays.length; p++) {
           var need = Number(pays[p].count || 1);
           var have = Number(ob.getItemCountById(pays[p].id)) || 0;
           if (need > 0) qty = Math.min(qty, Math.floor(have / need));
         }
-        if (qty <= 0) continue;
+        if (qty <= 0) {
+          if (maxCount > 0) pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
+          continue;
+        }
         qty = Math.min(qty, 50);
         try {
           if (typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, qty, false)) qty = 1;
@@ -8641,6 +8678,9 @@
         addLog("兑换[" + act.id + "]：" + entry.name + " ×" + qty, "success");
         await sendActivityRewardAsync(actModel, act.id, 0, idx, qty);
         totalExchanged += qty;
+        if (maxCount > 0 && (bought + qty) < maxCount) {
+          pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
+        }
         await sleep(220);
       }
     }
@@ -9130,21 +9170,29 @@
     var ob = g.OpenBoxModel;
     var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) { return e.enabled && e.remain > 0; });
     var count = 0;
+    var blockedCostIds = {};
     for (var i = 0; i < list.length && dailyTaskStillAlive(token); i++) {
       var e = list[i];
       if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) continue;
+      if (e.pays.some(function (p) { return p && blockedCostIds[p.id]; })) continue;
       var qty = e.remain;
       for (var p = 0; p < e.pays.length; p++) {
         var need = Number(e.pays[p].count || 1);
         var have = Number(ob.getItemCountById(e.pays[p].id)) || 0;
         if (need > 0) qty = Math.min(qty, Math.floor(have / need));
       }
-      if (qty <= 0) continue;
+      if (qty <= 0) {
+        if (e.limit > 0) e.pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
+        continue;
+      }
       qty = Math.min(qty, 50);
       var reqIdx = (e.storey > 0 && typeof act.getShopKey === "function") ? act.getShopKey(e.storey, e.idx) : e.idx;
       addLog(label + "商店兑换：" + e.name + " ×" + qty, "success");
       await sendActivityRewardAsync(actModel, act.id, moduleId, reqIdx, qty);
       count += qty;
+      if (e.limit > 0 && qty < e.remain) {
+        e.pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
+      }
       await sleep(240);
     }
     return count;
