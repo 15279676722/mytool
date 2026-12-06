@@ -10148,10 +10148,12 @@
         "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>支持单选、按组全选、恢复推荐默认，以及 C2/C3 优先级配置与 D1/D3 跑前上限配置。</div></div>" +
         "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
       "</div>" +
-      "<div style='display:flex;gap:8px;margin-bottom:10px'>" +
+      "<div style='display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap'>" +
         "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部勾选</button>" +
         "<button id='ys_daily_rec' type='button' style='flex:1;padding:6px;border:1px solid #7aa68b;border-radius:6px;background:#244432;color:#eaffed'>恢复推荐默认</button>" +
         "<button id='ys_daily_none' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部清空</button>" +
+        "<button id='ys_daily_export' type='button' style='flex:1;padding:6px;border:1px solid #d7b46a;border-radius:6px;background:#3a2f18;color:#ffe6a8'>导出配置</button>" +
+        "<button id='ys_daily_import' type='button' style='flex:1;padding:6px;border:1px solid #6b9dc4;border-radius:6px;background:#1e3346;color:#d6eeff'>导入配置</button>" +
       "</div>" +
       "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
       "<button id='ys_daily_run' type='button' style='display:block;width:100%;margin-top:10px;padding:11px;" +
@@ -10212,6 +10214,74 @@
     box.querySelector("#ys_daily_none").onclick = function () {
       box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = false; });
       collectAndSave();
+    };
+    box.querySelector("#ys_daily_export").onclick = function () {
+      var payload = {
+        version: 4,
+        exportedAt: new Date().toISOString(),
+        selection: collectAndSave(),
+        advCfg: loadDailyAdvCfg()
+      };
+      var jsonStr = JSON.stringify(payload, null, 2);
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonStr); } catch (e) {}
+      openDailySubModal(
+        "导出全部日常任务配置（已尝试自动复制到剪贴板）",
+        "<div style='font-size:12px;color:#9fb3a7;margin-bottom:6px'>包含所有主勾选项、C1/C2/C3/D6/D7/D9 商店优先级与勾选、D1/D3 上限策略。直接复制或下载发给助手即可设为默认配置。</div>" +
+        "<textarea id='ys_exp_ta' readonly style='width:100%;height:260px;box-sizing:border-box;padding:8px;background:#0d1611;color:#dff7ef;border:1px solid #4c6858;border-radius:6px;font:12px/1.4 monospace'></textarea>" +
+        "<div style='display:flex;gap:8px;margin-top:8px'>" +
+          "<button id='ys_exp_copy' type='button' style='flex:1;padding:8px;border:1px solid #8ecf9b;border-radius:6px;background:#28653e;color:#eaffed;font-weight:bold'>一键复制 JSON</button>" +
+          "<button id='ys_exp_dl' type='button' style='flex:1;padding:8px;border:1px solid #d7b46a;border-radius:6px;background:#3a2f18;color:#ffe6a8;font-weight:bold'>下载 .json 文件</button>" +
+        "</div>",
+        function (m) {
+          var ta = m.querySelector("#ys_exp_ta");
+          ta.value = jsonStr;
+          m.querySelector("#ys_exp_copy").onclick = function () {
+            ta.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonStr); } catch (e) {}
+            addLog("已复制日常任务配置 JSON 到剪贴板", "success");
+          };
+          m.querySelector("#ys_exp_dl").onclick = function () {
+            try {
+              var blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement("a");
+              a.href = url;
+              a.download = "yd_daily_config_" + Date.now() + ".json";
+              a.click();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+            } catch (e) {}
+          };
+        }
+      );
+    };
+    box.querySelector("#ys_daily_import").onclick = function () {
+      openDailySubModal(
+        "导入日常任务配置 JSON",
+        "<textarea id='ys_imp_ta' placeholder='把导出的 JSON 粘贴到这里...' style='width:100%;height:240px;box-sizing:border-box;padding:8px;background:#0d1611;color:#dff7ef;border:1px solid #4c6858;border-radius:6px;font:12px/1.4 monospace'></textarea>" +
+        "<button id='ys_imp_apply' type='button' style='width:100%;margin-top:8px;padding:8px;border:1px solid #8ecf9b;border-radius:6px;background:#28653e;color:#eaffed;font-weight:bold'>应用并保存配置</button>",
+        function (m) {
+          m.querySelector("#ys_imp_apply").onclick = function () {
+            try {
+              var obj = JSON.parse(m.querySelector("#ys_imp_ta").value || "");
+              if (obj && obj.selection && typeof obj.selection === "object") {
+                saveDailySelection(obj.selection);
+                box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+                  var id = inp.getAttribute("data-daily-id");
+                  if (typeof obj.selection[id] === "boolean") inp.checked = obj.selection[id];
+                });
+              }
+              if (obj && obj.advCfg && typeof obj.advCfg === "object") {
+                saveDailyAdvCfg(obj.advCfg);
+              }
+              addLog("已成功导入并保存日常任务配置", "success");
+              m.remove();
+            } catch (err) {
+              addLog("导入失败：JSON 格式不正确（" + errorText(err) + "）", "warn");
+            }
+          };
+        }
+      );
     };
     box.querySelector("#ys_daily_close").onclick = function () {
       box.style.display = "none";
