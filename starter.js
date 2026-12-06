@@ -1874,6 +1874,19 @@
     });
   }
 
+  function currentChestOpenStrategy() {
+    var g = window.GameGlobalYDXZ;
+    var task = null;
+    try { task = currentMainTask(); } catch (e) {}
+    var config = null;
+    if (task && g && g.Config && g.Config.KnightsMainTaskConfig) {
+      try { config = g.Config.KnightsMainTaskConfig[task.id] || null; } catch (e) {}
+    }
+    if (isEquipTask(task, config)) return "equip";
+    if (isSellEquipTask(task, config)) return "sell";
+    return fastOpenEnabled() ? "fast" : "normal";
+  }
+
   function isEquipTask(task, config) {
     if (!task) return false;
     if (Number(task.id) === 1003) return true;
@@ -3903,8 +3916,23 @@
           setTimeout(function () {
             if (!requestStillActive()) return;
             closeStartupPopups();
+            var strategy = currentChestOpenStrategy();
+            // 穿戴装备主线（如 #1003）：绝不自动出售刚开出的装备，交给 equipTaskItems 优先穿戴
+            if (strategy === "equip") {
+              chestNeedsAutoSell = false;
+              return;
+            }
             chestNeedsAutoSell = true;
-            if (fastOpenEnabled()) {
+            if (strategy === "fast") {
+              // 新号身上装备未满 12 件时先穿戴高战力装备，避免极速开箱把装备全卖光导致裸奔
+              if (equippedCountAtQuality(model, 1) < 12) {
+                keepHighPowerEquipment(requestRunToken).then(function () {
+                  if (!sellRequestRunning && currentChestOpenStrategy() === "fast") {
+                    autoSellOpenList(requestRunToken, true, true).catch(function () {});
+                  }
+                }).catch(function () {});
+                return;
+              }
               if (!sellRequestRunning) {
                 autoSellOpenList(requestRunToken, true, true).catch(
                   function () {}
@@ -7994,7 +8022,7 @@
           continue;
         }
       }
-      if (openListNow.length > 0 && !battleTask) {
+      if (openListNow.length > 0 && !battleTask && !isEquipTask(task, config)) {
         if (!openListBlockedSince) openListBlockedSince = now;
         if (now - openListBlockedSince > 6000 && !sellRequestRunning &&
           !keepEquipRunning && !chestRequestRunning) {
