@@ -2905,7 +2905,7 @@
         }
         try { model.refreshTask(); } catch (e) {}
         equipped++;
-        await sleep(150);
+        await sleep(40);
       } catch (error) {
         if (error && error.code === "STARTER_STOPPED") throw error;
         addLog("穿戴装备失败：" + errorText(error), "error");
@@ -2947,7 +2947,7 @@
       typeof model.getOpenList !== "function") return false;
     try {
       var kept = await keepHighPowerEquipment(token);
-      if (kept > 0) await sleep(400);
+      if (kept > 0) await sleep(80);
     } catch (e) {}
     refreshComparePower(model);
     var candidates = (model.getOpenList() || []).filter(function (equip) {
@@ -2973,23 +2973,19 @@
         (Number(rightConfig.quality) || 0) ||
         (Number(left.lv) || 0) - (Number(right.lv) || 0);
     });
-    var item = candidates[0];
     ensureRunning(token);
     addLog(
-      "自动出售任务装备 UID " + item.uid +
-      "（品质 " +
-      Number((g.Config.KnightsItemConfig[item.id] || {}).quality || 0) +
-      "）"
+      "自动批量出售任务装备 " + candidates.length + " 件"
     );
     sellRequestRunning = true;
     try {
-      var started = model.sendSellEquip([item], 0, []);
+      var started = model.sendSellEquip(candidates, 0, []);
       if (started === false) {
         sellRequestRunning = false;
         addLog("装备出售正在处理中，稍后重试", "warn");
         return false;
       }
-      await sleep(1000);
+      await sleep(150);
       try { model.refreshTask(); } catch (e) {}
       sellRequestRunning = false;
       return true;
@@ -3092,7 +3088,7 @@
         );
       }
       addParallelStat("chest", "items", candidates.length);
-      await sleep(fast ? 120 : 900);
+      await sleep(fast ? 60 : 180);
       try { model.refreshTask(); } catch (e) {}
       sellRequestRunning = false;
       return true;
@@ -3782,7 +3778,7 @@
             "保留高战力装备 部位 " + best.part + " " + label +
             "，该部位暂不可穿戴", "success");
         }
-        await sleep(300);
+        await sleep(50);
       }
       if (equippedCount > 0) refreshComparePower(model);
     } catch (error) {
@@ -7976,7 +7972,7 @@
           }
         }
         claimMainTask(task);
-        await sleep(700);
+        await sleep(200);
         continue;
       }
       if (mainTaskChainComplete(task, g.OpenBoxModel.info.taskinfo.tasks)) {
@@ -8070,9 +8066,9 @@
         var equippedSomething = await equipTaskItems(
           task, config, token
         );
-        nextEquipAt = now + (equippedSomething ? 900 : 2500);
+        nextEquipAt = now + (equippedSomething ? 150 : 300);
         if (equippedSomething) {
-          await sleep(350);
+          await sleep(80);
           continue;
         }
       }
@@ -8082,9 +8078,9 @@
         var soldSomething = await sellTaskEquipment(
           task, config, token
         );
-        nextSellAt = now + (soldSomething ? 1200 : 2500);
+        nextSellAt = now + (soldSomething ? 200 : 350);
         if (soldSomething) {
-          await sleep(350);
+          await sleep(80);
           continue;
         }
       }
@@ -8093,7 +8089,7 @@
         !fastMode &&
         now >= nextAutoSellAt) {
         var autoSold = await autoSellOpenList(token);
-        nextAutoSellAt = now + (autoSold ? 1500 : 4000);
+        nextAutoSellAt = now + (autoSold ? 250 : 600);
       }
       if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
         startElementTrial(task);
@@ -8311,7 +8307,7 @@
           clickTextButton(/^(采集|采集资源|前往|前往采集|立即前往|立即采集)$/);
         } catch (e) {}
       }
-      await sleep(450);
+      await sleep(150);
     }
     return { complete: false };
   }
