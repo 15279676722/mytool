@@ -129,8 +129,8 @@
   }
 
   function starterVersionText() {
-    var build = window.__YD_STARTER_BUILD__ ||
-      window.__YD_RUNTIME_BUILD__ || "未知";
+    var build = window.__YD_RUNTIME_BUILD__ ||
+      window.__YD_STARTER_BUILD__ || "未知";
     var loaderVersion = window.__YD_STARTER_LOADER_VERSION__ || "未知";
     return "起号包：" + build + " · 加载器：" + loaderVersion;
   }
