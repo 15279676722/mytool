@@ -5127,7 +5127,7 @@
     });
   }
 
-  function startTwinTowerTask(task, guideDriven, now, retryAt) {
+  function startTwinTowerTask(task, now, retryAt) {
     if (now < retryAt) return retryAt;
     var g = window.GameGlobalYDXZ;
     var result = twinTowerPanel("DefenceTowerBattleEndPanel");
@@ -5143,7 +5143,6 @@
     if (twinTowerPanel("DefenceTowerBattleMatchingPanel") ||
       twinTowerPanel("DefenceTowerBattleMatchedPanel") ||
       twinTowerPanel("DefenceTowerBattleLayer")) return now + 1500;
-    if (guideDriven) return now + 1000;
     var setup = twinTowerPanel("DefenceTowerStartBattlePanel");
     if (setup && setup.battleBtn && setup.battleBtn.enabled !== false &&
       dispatchGameTap(setup.battleBtn)) {
@@ -5153,7 +5152,14 @@
     var lobby = twinTowerPanel("DefenceTowerMainPanel");
     if (lobby && lobby.mateBtn && lobby.mateBtn.enabled !== false &&
       dispatchGameTap(lobby.mateBtn)) return now + 2500;
-    g.OpenBoxModel.guideTask(task.id);
+    var util = window.OpenBoxUtil || g.OpenBoxUtil;
+    if (util && typeof util.gotoViewBySceneId === "function") {
+      addLog("双塔奇兵：打开匹配大厅");
+      util.gotoViewBySceneId(201000);
+    } else {
+      addLog("双塔奇兵：尝试任务入口");
+      g.OpenBoxModel.guideTask(task.id);
+    }
     return now + 4000;
   }
 
@@ -6828,8 +6834,9 @@
         await sleep(350);
         continue;
       }
-      var guideDriven = driveCurrentGuide(token);
       var task = currentMainTask();
+      var guide = isTwinTowerTask(task, null) && guideSnapshot();
+      var guideDriven = (!guide || Number(guide.id) !== 1057) && driveCurrentGuide(token);
       updateStarterProgress(task);
       if (!task) {
         if (now >= nextGuideStartAt) {
@@ -7067,7 +7074,7 @@
       }
       if (isTwinTowerTask(task, config)) {
         try {
-          nextTwinTowerAt = startTwinTowerTask(task, guideDriven, now, nextTwinTowerAt);
+          nextTwinTowerAt = startTwinTowerTask(task, now, nextTwinTowerAt);
         } catch (error) {
           addLog("双塔奇兵匹配处理异常：" + errorText(error), "warn");
           nextTwinTowerAt = now + 5000;
