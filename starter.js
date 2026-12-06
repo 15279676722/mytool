@@ -8468,7 +8468,13 @@
     if (selOpened > 0) addLog("宝石自动化：已打开宝石选择包（选蓝）×" + selOpened, "success");
 
     // 3. 把宝石券（10800000）全部买完宝石包（goodsId=1003，每批 99）
+    var initTk = Number(ob.getItemCountById(10800000)) || 0;
     var ticketBought = 0;
+    if (initTk > 0) {
+      addLog("宝石自动化：检测到 " + initTk + " 张宝石券，开始按每批 99 购买宝石包", "success");
+    } else {
+      addLog("宝石自动化：当前背包无宝石券（10800000），跳过买券");
+    }
     for (var tb = 0; tb < 500 && dailyTaskStillAlive(token); tb++) {
       var haveTk = Number(ob.getItemCountById(10800000)) || 0;
       if (haveTk <= 0) break;
@@ -8476,11 +8482,18 @@
       try {
         ob.sendBuyGoods(1003, buyN);
         ticketBought += buyN;
-        if (tb % 5 === 0) updateDailyRowBadge("gem_auto_upgrade", "买券×" + ticketBought + " (剩" + Math.max(0, haveTk - buyN) + ")", "#ffd27a");
-      } catch (e) { break; }
+        var leftTk = Math.max(0, haveTk - buyN);
+        updateDailyRowBadge("gem_auto_upgrade", "买券×" + ticketBought + " (剩" + leftTk + ")", "#ffd27a");
+        if (tb === 0 || (tb + 1) % 10 === 0 || leftTk === 0) {
+          addLog("宝石自动化：宝石券已购宝石包 ×" + ticketBought + "（剩余宝石券 " + leftTk + "）", "info");
+        }
+      } catch (e) {
+        addLog("宝石自动化：宝石券购买异常：" + errorText(e), "warn");
+        break;
+      }
       await sleep(320);
     }
-    if (ticketBought > 0) addLog("宝石自动化：已用宝石券购买宝石包 ×" + ticketBought, "success");
+    if (ticketBought > 0) addLog("宝石自动化：宝石券购买完毕，共购宝石包 ×" + ticketBought, "success");
 
     // 4. 一键合成全部低级宝石到 6 级（Rpc 10014）
     for (var ac = 0; ac < 2 && dailyTaskStillAlive(token); ac++) {
@@ -8489,7 +8502,7 @@
       } catch (e) {}
       await sleep(450);
     }
-    addLog("宝石自动化：已完成一键合成至 6 级，开始 20 孔平均升阶", "success");
+    addLog("宝石自动化：已完成一键合成至 6 级，开始 25 孔平均升阶（优先消耗蓝色宝石）", "success");
 
     // 辅助：读取各宝石的背包空闲数（总库存 - 已镶嵌数）
     function getEquippedCountMap() {
@@ -8508,13 +8521,13 @@
       return Math.max(0, total - eq);
     }
 
-    // 辅助：用背包里更高级宝石替换 1..20 孔中最低级孔位
-    var SLOT_COUNT = 20;
-    async function equipBestTo20Slots() {
+    // 辅助：用背包里更高级宝石替换 1..25 孔中最低级孔位（同级 6 级时优先穿非蓝色，把蓝色留在背包装配 7 级）
+    var SLOT_COUNT = 25;
+    async function equipBestToSlots() {
       var changed = 0;
-      for (var k = 0; k < 40 && dailyTaskStillAlive(token); k++) {
+      for (var k = 0; k < 50 && dailyTaskStillAlive(token); k++) {
         var eqMap = getEquippedCountMap();
-        // 找 1..20 孔里等级最低的槽位
+        // 找 1..25 孔里等级最低的槽位
         var lowestPos = -1;
         var lowestLv = 999;
         for (var pos = 1; pos <= SLOT_COUNT; pos++) {
@@ -8522,17 +8535,21 @@
           var curLv = cur && gemCfg[cur.id] ? Number(gemCfg[cur.id].quality || 0) : 0;
           if (curLv < lowestLv) { lowestLv = curLv; lowestPos = pos; }
         }
-        // 找背包空闲宝石里等级最高的
+        // 找背包空闲宝石里等级最高的（同为 6 级时优先选非蓝色，把蓝色 40100002 留给 7 级合成）
         var bestId = 0;
         var bestLv = lowestLv;
+        var bestIsBlue6 = true;
         var gIds = Object.keys(gemCfg);
         for (var gi = 0; gi < gIds.length; gi++) {
           var gid = Number(gIds[gi]);
           var gRow = gemCfg[gid];
           var ql = Number(gRow && gRow.quality) || 0;
-          if (ql > bestLv && getBagCount(gid, eqMap) > 0) {
+          if (ql <= lowestLv || getBagCount(gid, eqMap) <= 0) continue;
+          var isBlue6 = (ql === 6 && Number(gRow.colour) === 2);
+          if (ql > bestLv || (ql === bestLv && bestIsBlue6 && !isBlue6)) {
             bestLv = ql;
             bestId = gid;
+            bestIsBlue6 = isBlue6;
           }
         }
         if (!bestId || lowestPos <= 0) break;
@@ -8551,10 +8568,10 @@
       return changed;
     }
 
-    // 5. 水位线平均升阶循环（先全 6 → 全 7 → 全 8 → 全 9 → 全 10，绝不拆身上宝石）
+    // 5. 水位线平均升阶循环（25 孔先全 6 → 全 7 → 全 8 → 全 9 → 全 10，优先消耗蓝色宝石）
     var crafted = 0;
-    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
-      await equipBestTo20Slots();
+    for (var step = 0; step < 350 && dailyTaskStillAlive(token); step++) {
+      await equipBestToSlots();
       var eqMap = getEquippedCountMap();
       var minLv = 999;
       for (var pos = 1; pos <= SLOT_COUNT; pos++) {
@@ -8563,12 +8580,12 @@
         if (lv < minLv) minLv = lv;
       }
       if (minLv < 6) {
-        addLog("宝石自动化：20 孔尚未全达 6 级（当前最低 " + minLv + " 级），已铺满最高级宝石并停止", "info");
+        addLog("宝石自动化：25 孔尚未全达 6 级（当前最低 " + minLv + " 级），已铺满最高级宝石并停止", "info");
         break;
       }
       var targetLv = minLv + 1;
       if (targetLv > 10) {
-        addLog("宝石自动化：20 孔已全部满阶（" + minLv + " 级）！", "success");
+        addLog("宝石自动化：25 孔已全部满阶（" + minLv + " 级）！", "success");
         break;
       }
       // 找所有 targetLv 级可由背包空闲宝石合成的配方
@@ -8579,11 +8596,20 @@
         return costs.every(function (c) { return getBagCount(c.id, eqMap) >= Number(c.count || 1); });
       });
       if (!candidates.length) {
-        addLog("宝石自动化：背包材料不足以继续把 20 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
+        addLog("宝石自动化：背包材料不足以继续把 25 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
         break;
       }
-      // 优先选：该 targetLv 宝石总数 % 3 !== 0（方便后续凑 3 颗升下一级）且材料最充裕的配方
+      // 优先选：1) 消耗蓝色 6 级宝石（40100002 / colour===2）的配方；2) 总数 % 3 !== 0；3) 材料最充裕
+      function usesBlueGem(row) {
+        return (row.composeCost || []).some(function (c) {
+          var cg = gemCfg[c.id];
+          return Number(c.id) === 40100002 || (cg && Number(cg.colour) === 2);
+        });
+      }
       candidates.sort(function (a, b) {
+        var ab = usesBlueGem(a) ? 0 : 1;
+        var bb = usesBlueGem(b) ? 0 : 1;
+        if (ab !== bb) return ab - bb;
         var aMod = (Number(ob.getItemCountById(a.id)) || 0) % 3 !== 0 ? 0 : 1;
         var bMod = (Number(ob.getItemCountById(b.id)) || 0) % 3 !== 0 ? 0 : 1;
         if (aMod !== bMod) return aMod - bMod;
@@ -10458,8 +10484,8 @@
       group: "events",
       costTag: "宝石养成",
       defaultChecked: true,
-      title: "E1. 宝石全自动（开包+买券99+合6级+20孔平均升阶）",
-      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批99买光 → 一键合6级 → 20孔平均推7/8/9/10级并激活共鸣。",
+      title: "E1. 宝石全自动（开包+买券99+合6级+25孔平均升阶）",
+      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批99买光 → 一键合6级 → 优先耗蓝宝石、25孔平均推7/8/9/10级并激活共鸣。",
       run: async function (g, tok) { await runGemAutoPipeline(g, tok); }
     }
   ];
