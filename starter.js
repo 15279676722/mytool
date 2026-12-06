@@ -6985,17 +6985,17 @@
     });
   }
 
-  function sendAct36Rpc(activityModel, actId, mod, idx) {
+  function sendActivityRewardAsync(activityModel, actId, mod, idx, param) {
     return new Promise(function (resolve, reject) {
       var settled = false;
       var timer = setTimeout(function () {
         if (settled) return;
         settled = true;
-        reject(new Error("秘境活动请求超时"));
+        reject(new Error("活动请求超时"));
       }, 15000);
       try {
         activityModel.sendActivityReward(
-          actId, mod, idx, 0,
+          actId, mod, idx, param == null ? 0 : param,
           function (reply) {
             if (settled) return;
             settled = true;
@@ -7018,12 +7018,16 @@
     });
   }
 
+  function sendAct36Rpc(activityModel, actId, mod, idx) {
+    return sendActivityRewardAsync(activityModel, actId, mod, idx, 0);
+  }
+
   async function claimSecret36Rewards(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var act = actModel && actModel.GetActivityDataByType(36);
     if (!act) return;
     // 1. 领取免费骰子
-    for (var f = 0; f < 10 && running && token === runToken; f++) {
+    for (var f = 0; f < 10 && dailyTaskStillAlive(token); f++) {
       act = actModel.GetActivityDataByType(36) || act;
       var poolCount = 0;
       try { poolCount = Number(act.getPoolSaveDiceCount()) || 0; } catch (e) {}
@@ -7034,7 +7038,7 @@
       } catch (e) { break; }
     }
     // 2. 领取所有可领的进度宝箱
-    for (var c = 0; c < 60 && running && token === runToken; c++) {
+    for (var c = 0; c < 60 && dailyTaskStillAlive(token); c++) {
       act = actModel.GetActivityDataByType(36) || act;
       var nextStep = 0;
       var curStep = 0;
@@ -7071,7 +7075,7 @@
     var totalRolls = 0;
 
     // 1. 普通骰子（十连为主，不花钻石补骰）
-    for (var round = 0; round < 1000 && running && token === runToken; round++) {
+    for (var round = 0; round < 1000 && dailyTaskStillAlive(token); round++) {
       act = actModel.GetActivityDataByType(36) || act;
       await claimSecret36Rewards(g, token);
       var have = normalId > 0 ? (Number(ob.getItemCountById(normalId)) || 0) : 0;
@@ -7098,7 +7102,7 @@
       }
     }
     // 2. 黄金骰子（固定 6 点）
-    for (var gRound = 0; gRound < 3000 && running && token === runToken; gRound++) {
+    for (var gRound = 0; gRound < 3000 && dailyTaskStillAlive(token); gRound++) {
       act = actModel.GetActivityDataByType(36) || act;
       await claimSecret36Rewards(g, token);
       var goldHave = goldId > 0 ? (Number(ob.getItemCountById(goldId)) || 0) : 0;
@@ -7201,7 +7205,7 @@
       }
     }
     entries.sort(function (a, b) { return a.priority - b.priority || a.gid - b.gid; });
-    for (var k = 0; k < entries.length && running && token === runToken; k++) {
+    for (var k = 0; k < entries.length && dailyTaskStillAlive(token); k++) {
       var e = entries[k];
       if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) continue;
       var costId = Number(e.sg.costId[0]) || 0;
@@ -7293,7 +7297,7 @@
     candidates.sort(function (a, b) { return a.payId - b.payId; });
     addLog("160级幻铠扫描：共发现 " + candidates.length + " 个可直购幻铠档位");
 
-    for (var i = 0; i < candidates.length && running && token === runToken; i++) {
+    for (var i = 0; i < candidates.length && dailyTaskStillAlive(token); i++) {
       var item = candidates[i];
       var hasSkin = false;
       try {
@@ -7321,7 +7325,7 @@
     var ob = g.OpenBoxModel;
     if (!actModel || !ob) return;
     var types = [42, 1042];
-    for (var i = 0; i < types.length && running && token === runToken; i++) {
+    for (var i = 0; i < types.length && dailyTaskStillAlive(token); i++) {
       var act = null;
       try { act = actModel.GetActivityDataByType(types[i]); } catch (e) {}
       if (!act) continue;
@@ -7344,7 +7348,7 @@
     // 打开背包中所有幻铠自选宝箱（useType === 5）
     var items = (g.Config && g.Config.KnightsItemConfig) || {};
     var ids = Object.keys(items);
-    for (var k = 0; k < ids.length && running && token === runToken; k++) {
+    for (var k = 0; k < ids.length && dailyTaskStillAlive(token); k++) {
       var item = items[ids[k]];
       if (!item || Number(item.useType) !== 5) continue;
       var count = Number(ob.getItemCountById(item.id)) || 0;
@@ -7370,7 +7374,8 @@
     }
     var cfgMap = (g.Config && g.Config.KnightsActivityType41Config &&
       g.Config.KnightsActivityType41Config[act.id]) || (act.GetConfig && act.GetConfig()) || {};
-    var poolCfg = (g.Config && g.Config.KnightsActivityType41PoolConfig) || {};
+    var poolRoot = (g.Config && g.Config.KnightsActivityType41PoolConfig) || {};
+    var poolCfg = poolRoot[act.id] || poolRoot;
     var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
     var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
     var payTable = (g.Config && g.Config.PayItemsConfig) || {};
@@ -7390,7 +7395,8 @@
         }
       } else if (slotIdx === 1) {
         for (var b = 0; b < list.length; b++) {
-          if (/魔兽蛋/.test(list[b].name)) return list[b].pid;
+          if (list[b].itemId === 301000002 || list[b].itemId === 301000003 ||
+            /魔兽蛋/.test(list[b].name)) return list[b].pid;
         }
         for (var c = 0; c < list.length; c++) {
           if (list[c].itemId === 10900000 || /符文/.test(list[c].name)) return list[c].pid;
@@ -7404,7 +7410,8 @@
       .sort(function (a, b) { return Number(a.shopId) - Number(b.shopId); });
 
     addLog("160级定制礼包：扫描到 " + rows.length + " 档定制礼包（活动 " + act.id + "）");
-    for (var i = 0; i < rows.length && running && token === runToken; i++) {
+    for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
+      act = actModel.GetActivityDataByType(41) || act;
       var row = rows[i];
       var shopId = Number(row.shopId);
       var limit = Number(row.limit) || 1;
@@ -7412,22 +7419,38 @@
       var remain = Math.max(0, limit - bought);
       if (remain <= 0) continue;
 
-      // 选定所有槽位：第1个选宝箱，第2个选魔兽蛋或符文
+      // 逐个槽位发送选奖并等待服务端回包确认，确保不会出现“请先选择完奖励”
       var slots = Array.isArray(row.chooseItem) ? row.chooseItem : [];
-      for (var slotIdx = 0; slotIdx < slots.length; slotIdx++) {
+      for (var slotIdx = 0; slotIdx < slots.length && dailyTaskStillAlive(token); slotIdx++) {
+        act = actModel.GetActivityDataByType(41) || act;
         var chosen = act.chooseMap && act.chooseMap[shopId] && act.chooseMap[shopId][slotIdx];
         var wantPid = pickPoolId(slots[slotIdx], slotIdx);
         if (wantPid > 0 && Number(chosen) !== wantPid) {
           var key = 10 * shopId + slotIdx;
-          try { actModel.sendActivityReward(act.id, 0, key, wantPid); } catch (e) {}
-          await sleep(220);
+          try {
+            await sendActivityRewardAsync(actModel, act.id, 0, key, wantPid);
+          } catch (e) {}
+          // 等待本地 chooseMap 同步（最多 1.5s）
+          var syncEnd = Date.now() + 1500;
+          while (Date.now() < syncEnd && dailyTaskStillAlive(token)) {
+            act = actModel.GetActivityDataByType(41) || act;
+            if (act.chooseMap && act.chooseMap[shopId] &&
+              Number(act.chooseMap[shopId][slotIdx]) === wantPid) break;
+            await sleep(100);
+          }
         }
+      }
+      // 购买前最后确认是否全部槽位都已选完
+      act = actModel.GetActivityDataByType(41) || act;
+      if (typeof act.isExsitNoSelect === "function" && act.isExsitNoSelect(shopId)) {
+        addLog("160级定制礼包：档位 " + (i + 1) + "（" + shopId + "）仍有未保存的自选槽，已跳过避免退款", "warn");
+        continue;
       }
 
       var sg = sgTable[shopId] || {};
       var payId = Number(sg.payId || shopId);
       var isPaid = !!payTable[payId] && Number(payTable[payId].cash) > 0;
-      for (var t = 0; t < remain && running && token === runToken; t++) {
+      for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
         if (isPaid) {
           addLog("160级定制礼包：购买档位 " + (i + 1) + "（payId=" + payId + "，" + (t + 1) + "/" + remain + "）", "success");
           var res = await voucherPayOnce(payId, 1, "定制礼包" + (i + 1));
@@ -7453,7 +7476,7 @@
     var score = Number(act.score) || 0;
     var claimed = 0;
     var keys = Object.keys(cfg).sort(function (a, b) { return Number(a) - Number(b); });
-    for (var i = 0; i < keys.length && running && token === runToken; i++) {
+    for (var i = 0; i < keys.length && dailyTaskStillAlive(token); i++) {
       var row = cfg[keys[i]];
       if (!row) continue;
       var idx = Number(row.index != null ? row.index : keys[i]);
@@ -7491,7 +7514,7 @@
       if (aBox !== bBox) return aBox - bBox;
       return (Number(a.index) || 0) - (Number(b.index) || 0);
     });
-    for (var i = 0; i < rows.length && running && token === runToken; i++) {
+    for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
       act = actModel.GetActivityDataByType(35) || act;
       var row = rows[i];
       var unitCost = Number(row.value) || 0;
@@ -7523,7 +7546,7 @@
     var ob = g.OpenBoxModel;
     if (!model || !ob) return;
     // 确保格子尽量解锁
-    for (var u = 0; u < 30 && running && token === runToken && !warcraftUnlockState.done; u++) {
+    for (var u = 0; u < 30 && dailyTaskStillAlive(token) && !warcraftUnlockState.done; u++) {
       if (!warcraftUnlockAllSlots(model, token)) break;
       await sleep(180);
     }
@@ -7544,7 +7567,7 @@
     var api = window.PetAutoCompose;
     var inventory = function (id) { return Number(ob.getItemCountById(id)) || 0; };
     addLog("160级魔兽：开始自动开蛋与合成（目标最高品质）", "success");
-    for (var step = 0; step < 600 && running && token === runToken; step++) {
+    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
       if (api && typeof api.nextAction === "function") {
         var action = null;
         try {
@@ -7580,7 +7603,7 @@
     var totalClaimed = 0;
     totalClaimed += await claimAddupRechargeRewards(g, token);
     var acts = Object.values(actModel.activityData || {});
-    for (var i = 0; i < acts.length && running && token === runToken; i++) {
+    for (var i = 0; i < acts.length && dailyTaskStillAlive(token); i++) {
       var act = acts[i];
       if (!act || !act.id) continue;
       if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
@@ -7597,7 +7620,7 @@
       try { cfg = typeof act.GetConfig === "function" ? act.GetConfig() : null; } catch (e) {}
       if (!cfg || typeof cfg !== "object") continue;
       var keys = Object.keys(cfg);
-      for (var k = 0; k < keys.length && running && token === runToken; k++) {
+      for (var k = 0; k < keys.length && dailyTaskStillAlive(token); k++) {
         var row = cfg[keys[k]];
         if (!row) continue;
         var idx = Number(row.index != null ? row.index : (row.id != null ? row.id : keys[k]));
@@ -7656,7 +7679,7 @@
     }
 
     var giftIds = Object.keys(gifts).map(Number).sort(function (a, b) { return a - b; });
-    for (var i = 0; i < giftIds.length && running && token === runToken; i++) {
+    for (var i = 0; i < giftIds.length && dailyTaskStillAlive(token); i++) {
       var gid = giftIds[i];
       var gift = gifts[gid];
       if (!gift) continue;
@@ -7685,7 +7708,7 @@
       // 2. 买光该档定制礼包限购
       var payId = Number(sg.payId || 0);
       var isPaid = payId > 0 && !!payTable[payId] && Number(payTable[payId].cash) > 0;
-      for (var t = 0; t < remain && running && token === runToken; t++) {
+      for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
         if (isPaid) {
           addLog("160级定制礼包：购买礼包 " + gid + "（" + (t + 1) + "/" + remain + "）", "success");
           var res = await voucherPayOnce(payId, 1, "定制礼包" + gid);
@@ -7708,7 +7731,7 @@
     var act = actModel && actModel.GetActivityDataByType(45);
     if (!act) return;
     var spun = 0;
-    for (var i = 0; i < 30 && running && token === runToken; i++) {
+    for (var i = 0; i < 30 && dailyTaskStillAlive(token); i++) {
       act = actModel.GetActivityDataByType(45) || act;
       var left = 0;
       try { left = Number(act.getLastTimes()) || 0; } catch (e) {}
@@ -7727,8 +7750,270 @@
     if (spun > 0) addLog("160级幸运转盘：已全部转完（共 " + spun + " 次）", "success");
   }
 
+  // ===== 日常/160级批量任务清单与可视化单选配置页 =====
+  var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v1";
+  var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
+
+  function dailyTaskStillAlive(token) {
+    if (typeof token === "string" && token.indexOf("daily:") === 0) {
+      return dailyBatchState.running && token === ("daily:" + dailyBatchState.token);
+    }
+    return running && token === runToken;
+  }
+
+  var DAILY_TASK_CATALOG = [
+    {
+      id: "secret_roll",
+      title: "1. 秘境寻宝：跑普通/黄金骰子 + 自动领奖",
+      desc: "消耗背包现有普通骰子（十连）与黄金骰子（固定6点），自动领免费骰子与进度宝箱；不花钻石补骰。",
+      run: async function (g, tok) { await rollSecret36Dice(g, tok); }
+    },
+    {
+      id: "secret_buy648",
+      title: "2. 秘境寻宝礼包8（648档 × 99 份，仅买一次）",
+      desc: "走代金券购买 1 次秘境寻宝礼包8（648×99），若已买过会自动跳过；买完后自动把新到账的骰子全部跑完。",
+      run: async function (g, tok) {
+        if (await buySecret36Gift8Once(g, tok)) await rollSecret36Dice(g, tok);
+      }
+    },
+    {
+      id: "secret_shop",
+      title: "3. 秘境寻宝商店兑换",
+      desc: "用秘境活动币（14800002）按优先级自动换光限购：至尊神石 > 完美级魔兽蛋 > 超凡魔兽碎片。",
+      run: async function (g, tok) { await exchangeSecret36Shop(g, tok); }
+    },
+    {
+      id: "weekfund_huankai",
+      title: "4. 幻铠特惠（周基金 Type 42 / 1042）并选幻铠",
+      desc: "代金券购买当期未购的幻铠特惠/周基金（648/198档），并自动打开背包里收到的幻铠自选宝箱。",
+      run: async function (g, tok) { await buyWeekFundAndOpenHuankaiChest(g, tok); }
+    },
+    {
+      id: "limited_huankai",
+      title: "5. 限定幻铠全量直购（35xxxx 系列）",
+      desc: "全量扫描限定幻铠配置（江湖侠客、月宫素娥、大话西游、诛仙、风云、功夫、卡卡等），未拥有的全部代金券买下。",
+      run: async function (g, tok) { await buyLimitedHuankaiGifts(g, tok); }
+    },
+    {
+      id: "custom_gifts",
+      title: "6. 定制礼包 1-9 自选并买光限购",
+      desc: "为每档定制礼包（Type 41）自动保存自选奖励（第1槽宝箱、第2槽魔兽蛋/符文、其余槽选首项），确认保存后再买光限购。",
+      run: async function (g, tok) {
+        await buyOptionalGiftPack41(g, tok);
+        await buyHonourCustomGifts(g, tok);
+      }
+    },
+    {
+      id: "lucky_wheel",
+      title: "7. 幸运转盘全部转完",
+      desc: "检测幸运转盘（Type 45）剩余次数，在钻石足够时自动把剩余次数全部抽完。",
+      run: async function (g, tok) { await runLuckyTurntableAll(g, tok); }
+    },
+    {
+      id: "addup_recharge",
+      title: "8. 累充回馈一键领取",
+      desc: "领取累充回馈（Type 7）中所有已达标且尚未领取的档位奖励。",
+      run: async function (g, tok) { await claimAddupRechargeRewards(g, tok); }
+    },
+    {
+      id: "bounty_shop",
+      title: "9. 赏金任务换购（优先宝箱）",
+      desc: "在赏金任务（Type 35）里优先用积分换光宝箱，剩余积分按顺序换购其余限购道具。",
+      run: async function (g, tok) { await exchangeBountyWelfare(g, tok); }
+    },
+    {
+      id: "pet_eggs_compose",
+      title: "10. 魔兽买蛋（999个）并自动合成",
+      desc: "若背包没有魔兽蛋则购买 999 个，随后自动解锁格子、开蛋并调用内置合成器一路合到最高品质。",
+      run: async function (g, tok) { await buyEggsAndComposeWarcraft(g, tok); }
+    },
+    {
+      id: "claim_all_acts",
+      title: "11. 全局活动红点一键领奖",
+      desc: "扫描所有已开启且带红点的无消耗活动，自动批量领取全部可领奖励。",
+      run: async function (g, tok) { await claimAllClaimableActivities(g, tok); }
+    }
+  ];
+
+  function loadDailySelection() {
+    var map = {};
+    DAILY_TASK_CATALOG.forEach(function (t) { map[t.id] = true; });
+    try {
+      var raw = window.localStorage.getItem(DAILY_SELECTION_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          DAILY_TASK_CATALOG.forEach(function (t) {
+            if (typeof parsed[t.id] === "boolean") map[t.id] = parsed[t.id];
+          });
+        }
+      }
+    } catch (e) {}
+    return map;
+  }
+
+  function saveDailySelection(map) {
+    try { window.localStorage.setItem(DAILY_SELECTION_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+
+  function updateDailyRowBadge(id, text, color) {
+    dailyBatchState.statusMap[id] = { text: text, color: color };
+    if (!dailyBatchState.panel) return;
+    var el = dailyBatchState.panel.querySelector("[data-daily-status='" + id + "']");
+    if (el) {
+      el.textContent = text;
+      el.style.color = color || "#9fb3a7";
+    }
+  }
+
+  function refreshDailyRunButton() {
+    if (!dailyBatchState.panel) return;
+    var btn = dailyBatchState.panel.querySelector("#ys_daily_run");
+    if (!btn) return;
+    if (dailyBatchState.running) {
+      btn.textContent = "停止当前批量任务";
+      btn.style.background = "#752f29";
+      btn.style.borderColor = "#e07368";
+    } else {
+      btn.textContent = "按顺序执行已勾选任务";
+      btn.style.background = "#28653e";
+      btn.style.borderColor = "#8ecf9b";
+    }
+  }
+
+  async function runSelectedDailyTasks(selectedIds, externalToken) {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel) {
+      addLog("游戏数据尚未就绪，请先进入主城", "warn");
+      return;
+    }
+    var useOwnToken = externalToken === undefined;
+    var tok = externalToken;
+    if (useOwnToken) {
+      if (dailyBatchState.running) return;
+      dailyBatchState.running = true;
+      dailyBatchState.token += 1;
+      tok = "daily:" + dailyBatchState.token;
+      refreshDailyRunButton();
+    }
+    var sel = selectedIds || loadDailySelection();
+    var queue = DAILY_TASK_CATALOG.filter(function (t) { return !!sel[t.id]; });
+    DAILY_TASK_CATALOG.forEach(function (t) {
+      updateDailyRowBadge(t.id, sel[t.id] ? "排队中" : "未勾选", sel[t.id] ? "#9fd8ff" : "#6c786e");
+    });
+    addLog("批量日常任务开始：共勾选 " + queue.length + " 项，按顺序执行", "success");
+    try {
+      for (var i = 0; i < queue.length && dailyTaskStillAlive(tok); i++) {
+        var taskItem = queue[i];
+        updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
+        addLog("【批量任务 " + (i + 1) + "/" + queue.length + "】" + taskItem.title);
+        try {
+          await taskItem.run(g, tok);
+          updateDailyRowBadge(taskItem.id, dailyTaskStillAlive(tok) ? "已完成" : "已停止",
+            dailyTaskStillAlive(tok) ? "#a8df9b" : "#ff9c8d");
+        } catch (err) {
+          updateDailyRowBadge(taskItem.id, "异常跳过", "#ff9c8d");
+          addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "warn");
+        }
+        await sleep(250);
+      }
+      if (dailyTaskStillAlive(tok)) {
+        addLog("已勾选的批量日常任务全部执行完毕！", "success");
+      } else {
+        addLog("批量日常任务已停止", "warn");
+      }
+    } finally {
+      if (useOwnToken) {
+        dailyBatchState.running = false;
+        refreshDailyRunButton();
+      }
+    }
+  }
+
+  function openDailyTasksPanel() {
+    if (dailyBatchState.panel) {
+      dailyBatchState.panel.style.display = "block";
+      refreshDailyRunButton();
+      return;
+    }
+    var sel = loadDailySelection();
+    var box = document.createElement("div");
+    box.id = "yd_daily_tasks_panel";
+    box.style.cssText =
+      "position:fixed;top:40px;left:16px;z-index:2147483610;" +
+      "width:min(660px,calc(100vw - 32px));max-height:88vh;overflow:auto;" +
+      "box-sizing:border-box;padding:14px;border:2px solid #d7b46a;" +
+      "border-radius:12px;background:rgba(15,24,18,.995);color:#e8e1d0;" +
+      "font:13px/1.45 sans-serif;box-shadow:0 12px 42px #000d";
+    var rowsHtml = DAILY_TASK_CATALOG.map(function (t) {
+      var st = dailyBatchState.statusMap[t.id] || { text: "待执行", color: "#9fb3a7" };
+      return "<label style='display:flex;align-items:flex-start;gap:10px;padding:9px 10px;" +
+        "margin-bottom:7px;border:1px solid #3c5446;border-radius:8px;background:#16241b;cursor:pointer'>" +
+        "<input type='checkbox' data-daily-id='" + t.id + "' " + (sel[t.id] ? "checked" : "") +
+        " style='margin-top:3px;transform:scale(1.15)'>" +
+        "<div style='flex:1;min-width:0'>" +
+          "<div style='font-weight:bold;color:#ffe6a8'>" + escapeHtml(t.title) + "</div>" +
+          "<div style='font-size:11px;color:#b8c7bc;margin-top:3px'>" + escapeHtml(t.desc) + "</div>" +
+        "</div>" +
+        "<span data-daily-status='" + t.id + "' style='font-size:11px;white-space:nowrap;color:" +
+        st.color + "'>" + st.text + "</span>" +
+      "</label>";
+    }).join("");
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<div><b style='font-size:18px;color:#ffe6a8'>日常 / 160级任务清单与批量执行</b>" +
+        "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>自由勾选需要执行的项目，点击底部按钮即可严格按编号顺序依次执行（勾选状态自动记忆）。</div></div>" +
+        "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin-bottom:10px'>" +
+        "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全选</button>" +
+        "<button id='ys_daily_none' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全不选</button>" +
+      "</div>" +
+      "<div id='ys_daily_list'>" + rowsHtml + "</div>" +
+      "<button id='ys_daily_run' type='button' style='display:block;width:100%;margin-top:10px;padding:11px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font:bold 15px sans-serif'>" +
+      "按顺序执行已勾选任务</button>";
+    document.body.appendChild(box);
+    dailyBatchState.panel = box;
+
+    function collectAndSave() {
+      var next = {};
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+        next[inp.getAttribute("data-daily-id")] = !!inp.checked;
+      });
+      saveDailySelection(next);
+      return next;
+    }
+    box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+      inp.onchange = collectAndSave;
+    });
+    box.querySelector("#ys_daily_all").onclick = function () {
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = true; });
+      collectAndSave();
+    };
+    box.querySelector("#ys_daily_none").onclick = function () {
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = false; });
+      collectAndSave();
+    };
+    box.querySelector("#ys_daily_close").onclick = function () {
+      box.style.display = "none";
+    };
+    box.querySelector("#ys_daily_run").onclick = function () {
+      if (dailyBatchState.running) {
+        dailyBatchState.running = false;
+        dailyBatchState.token += 1;
+        refreshDailyRunButton();
+        addLog("已请求停止批量日常任务", "warn");
+        return;
+      }
+      var picked = collectAndSave();
+      runSelectedDailyTasks(picked);
+    };
+    refreshDailyRunButton();
+  }
+
   function triggerLv160MilestoneFlow(token, forceRun) {
-    if (lv160State.running) return;
+    if (lv160State.running || dailyBatchState.running) return;
     if (!forceRun && !starterOption("ys_lv160_auto")) return;
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
@@ -7739,63 +8024,10 @@
     if (!forceRun && lv160State.doneActor === actor) return;
 
     lv160State.running = true;
-    addLog("已启动 160 级活动流程（秘境寻宝 → 幻铠特惠/限定幻铠 → 定制礼包1-9 → 幸运转盘 → 累充/赏金/魔兽/活动领奖）", "success");
     (async function () {
       try {
-        // 1.1 秘境寻宝：先跑现有普通+黄金骰子 -> 无骰子时买1次648礼包8×99 -> 再跑完 -> 商店兑换
-        if (running && token === runToken) {
-          addLog("160级流程[1/7]：开始秘境寻宝（普通十连 + 黄金6点 + 领奖，不花钻石补骰）");
-          await rollSecret36Dice(g, token);
-          if (running && token === runToken && !lv160State.boughtSecret648) {
-            var bought = await buySecret36Gift8Once(g, token);
-            if (bought && running && token === runToken) {
-              await rollSecret36Dice(g, token);
-            }
-          }
-          if (running && token === runToken) {
-            await exchangeSecret36Shop(g, token);
-          }
-        }
-        // 1.2.1 幻铠特惠（Type 42 / 1042）+ 限定幻铠系列礼包
-        if (running && token === runToken) {
-          addLog("160级流程[2/7]：购买幻铠特惠与限定幻铠系列礼包");
-          await buyWeekFundAndOpenHuankaiChest(g, token);
-          await buyLimitedHuankaiGifts(g, token);
-        }
-        // 1.2.2 定制礼包 1-9（Type 41 OptionalGiftPack + HonourSales 兜底）
-        if (running && token === runToken) {
-          addLog("160级流程[3/7]：配置并买光定制礼包 1-9");
-          await buyOptionalGiftPack41(g, token);
-          await buyHonourCustomGifts(g, token);
-        }
-        // 1.3 幸运转盘全部转完
-        if (running && token === runToken) {
-          addLog("160级流程[4/7]：检查并转完幸运转盘");
-          await runLuckyTurntableAll(g, token);
-        }
-        // 4.1 & 4.4 累充回馈 + 扫描所有活动可领取奖励
-        if (running && token === runToken) {
-          addLog("160级流程[5/7]：领取累充回馈与全部活动可领奖励");
-          await claimAllClaimableActivities(g, token);
-        }
-        // 4.3 赏金任务换购（优先宝箱，后按顺序）
-        if (running && token === runToken) {
-          addLog("160级流程[6/7]：赏金任务换购（优先宝箱）");
-          await exchangeBountyWelfare(g, token);
-        }
-        // 4.2 魔兽蛋不足买 999 个并自动魔兽合成
-        if (running && token === runToken) {
-          addLog("160级流程[7/7]：检查魔兽蛋并执行自动魔兽合成");
-          await buyEggsAndComposeWarcraft(g, token);
-        }
-        if (running && token === runToken) {
-          lv160State.doneActor = actor;
-          addLog("160级全套活动流程已全部执行完毕！", "success");
-        }
-      } catch (err) {
-        if (!err || err.code !== "STARTER_STOPPED") {
-          addLog("160级活动流程异常：" + errorText(err), "warn");
-        }
+        await runSelectedDailyTasks(loadDailySelection(), token);
+        if (running && token === runToken) lv160State.doneActor = actor;
       } finally {
         lv160State.running = false;
       }
@@ -9825,7 +10057,7 @@
           "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
           "<button id='ys_lv160_run' type='button' style='padding:7px 11px;" +
           "border:1px solid #d7b46a;border-radius:6px;background:#59391e;" +
-          "color:#ffe6a8;font:bold 12px sans-serif'>立即跑160级活动</button>" +
+          "color:#ffe6a8;font:bold 12px sans-serif'>日常任务清单与批量执行</button>" +
         "</div>" +
         "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
         "这里的按钮可单独启动或关闭并行任务。符文连抽严格独立于主线；" +
@@ -9884,14 +10116,7 @@
     };
     var lv160Btn = panel.querySelector("#ys_lv160_run");
     if (lv160Btn) {
-      lv160Btn.onclick = function () {
-        if (!running) {
-          addLog("请先点击「开始起号」后再手动触发 160 级活动", "warn");
-          return;
-        }
-        lv160State.doneActor = "";
-        triggerLv160MilestoneFlow(runToken, true);
-      };
+      lv160Btn.onclick = openDailyTasksPanel;
     }
     startButton.onclick = async function () {
       if (running) {
