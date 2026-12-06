@@ -8404,6 +8404,223 @@
     addLog("幻铠升阶：本轮共升阶 " + upgraded + " 次", upgraded > 0 ? "success" : "info");
   }
 
+  // E1: 宝石全自动（开随机包 + 开选择包选蓝 + 宝石券每批99买光 + 一键合6级 + 20孔平均升阶7/8/9/10级）
+  async function runGemAutoPipeline(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var jm = g && g.JewelModel;
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var gemCfg = (g && g.Config && g.Config.KnightsGemConfig) || {};
+    if (!ob || !jm) {
+      addLog("宝石自动化：宝石模块未就绪");
+      return;
+    }
+
+    // 1. 打开背包里所有宝石随机包
+    var randOpened = 0;
+    var allItemIds = Object.keys(itemsCfg);
+    for (var i = 0; i < allItemIds.length && dailyTaskStillAlive(token); i++) {
+      var it = itemsCfg[allItemIds[i]];
+      if (!it || Number(it.useType) === 5 || Number(it.useType) === 0) continue;
+      var nm = translatedText(it.name, "");
+      if (!/宝石/.test(nm) || !/包|箱|袋/.test(nm)) continue;
+      for (var tries = 0; tries < 20 && dailyTaskStillAlive(token); tries++) {
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) break;
+        var batch = Math.min(cnt, 999);
+        try {
+          await gameRpc(ob, 10025, { index: it.id, count: batch, selects: null }, 15000);
+          randOpened += batch;
+          await sleep(220);
+        } catch (e) { break; }
+      }
+    }
+    if (randOpened > 0) addLog("宝石自动化：已打开宝石随机包 ×" + randOpened, "success");
+
+    // 2. 打开背包里所有宝石选择包（全部选蓝色宝石）
+    var selOpened = 0;
+    for (var j = 0; j < allItemIds.length && dailyTaskStillAlive(token); j++) {
+      var sit = itemsCfg[allItemIds[j]];
+      if (!sit || Number(sit.useType) !== 5) continue;
+      var snm = translatedText(sit.name, "");
+      if (!/宝石/.test(snm)) continue;
+      var sRow = selectCfg[sit.useArg];
+      var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+      if (!rewards.length) continue;
+      var blueIdx = rewards.findIndex(function (r) {
+        var gc = gemCfg[r.id];
+        if (gc && Number(gc.colour) === 2) return true;
+        var rit = itemsCfg[r.id] || {};
+        return /蓝/.test(translatedText(rit.name, ""));
+      });
+      if (blueIdx < 0) blueIdx = 0;
+      for (var st = 0; st < 20 && dailyTaskStillAlive(token); st++) {
+        var scnt = Number(ob.getItemCountById(sit.id)) || 0;
+        if (scnt <= 0) break;
+        var sbatch = Math.min(scnt, 999);
+        try {
+          await gameRpc(ob, 10025, { index: sit.id, count: sbatch, selects: [blueIdx] }, 15000);
+          selOpened += sbatch;
+          await sleep(220);
+        } catch (e) { break; }
+      }
+    }
+    if (selOpened > 0) addLog("宝石自动化：已打开宝石选择包（选蓝）×" + selOpened, "success");
+
+    // 3. 把宝石券（10800000）全部买完宝石包（goodsId=1003，每批 99）
+    var ticketBought = 0;
+    for (var tb = 0; tb < 500 && dailyTaskStillAlive(token); tb++) {
+      var haveTk = Number(ob.getItemCountById(10800000)) || 0;
+      if (haveTk <= 0) break;
+      var buyN = Math.min(haveTk, 99);
+      try {
+        ob.sendBuyGoods(1003, buyN);
+        ticketBought += buyN;
+        if (tb % 5 === 0) updateDailyRowBadge("gem_auto_upgrade", "买券×" + ticketBought + " (剩" + Math.max(0, haveTk - buyN) + ")", "#ffd27a");
+      } catch (e) { break; }
+      await sleep(320);
+    }
+    if (ticketBought > 0) addLog("宝石自动化：已用宝石券购买宝石包 ×" + ticketBought, "success");
+
+    // 4. 一键合成全部低级宝石到 6 级（Rpc 10014）
+    for (var ac = 0; ac < 2 && dailyTaskStillAlive(token); ac++) {
+      try {
+        await gameRpc(jm, 10014, { level: 6 }, 15000);
+      } catch (e) {}
+      await sleep(450);
+    }
+    addLog("宝石自动化：已完成一键合成至 6 级，开始 20 孔平均升阶", "success");
+
+    // 辅助：读取各宝石的背包空闲数（总库存 - 已镶嵌数）
+    function getEquippedCountMap() {
+      var map = {};
+      var setList = (typeof jm.getSetJewels === "function" ? jm.getSetJewels() : jm._setJewelList) || [];
+      for (var s = 0; s < setList.length; s++) {
+        var id = Number(setList[s] && setList[s].id) || 0;
+        if (id > 0) map[id] = (map[id] || 0) + 1;
+      }
+      return map;
+    }
+
+    function getBagCount(gemId, eqMap) {
+      var total = Number(ob.getItemCountById(gemId)) || 0;
+      var eq = (eqMap && eqMap[gemId]) || 0;
+      return Math.max(0, total - eq);
+    }
+
+    // 辅助：用背包里更高级宝石替换 1..20 孔中最低级孔位
+    var SLOT_COUNT = 20;
+    async function equipBestTo20Slots() {
+      var changed = 0;
+      for (var k = 0; k < 40 && dailyTaskStillAlive(token); k++) {
+        var eqMap = getEquippedCountMap();
+        // 找 1..20 孔里等级最低的槽位
+        var lowestPos = -1;
+        var lowestLv = 999;
+        for (var pos = 1; pos <= SLOT_COUNT; pos++) {
+          var cur = typeof jm.getSetJewelByPos === "function" ? jm.getSetJewelByPos(pos) : null;
+          var curLv = cur && gemCfg[cur.id] ? Number(gemCfg[cur.id].quality || 0) : 0;
+          if (curLv < lowestLv) { lowestLv = curLv; lowestPos = pos; }
+        }
+        // 找背包空闲宝石里等级最高的
+        var bestId = 0;
+        var bestLv = lowestLv;
+        var gIds = Object.keys(gemCfg);
+        for (var gi = 0; gi < gIds.length; gi++) {
+          var gid = Number(gIds[gi]);
+          var gRow = gemCfg[gid];
+          var ql = Number(gRow && gRow.quality) || 0;
+          if (ql > bestLv && getBagCount(gid, eqMap) > 0) {
+            bestLv = ql;
+            bestId = gid;
+          }
+        }
+        if (!bestId || lowestPos <= 0) break;
+        var unid = 0;
+        var allList = (typeof jm.getAllJewel === "function" ? jm.getAllJewel() : jm._jewelList) || [];
+        for (var ui = 0; ui < allList.length; ui++) {
+          if (Number(allList[ui].id) === bestId && Number(allList[ui].status) === 0) {
+            unid = Number(allList[ui].unid) || 0;
+            break;
+          }
+        }
+        try { jm.sendSetJewel(unid, lowestPos, bestId); } catch (e) { break; }
+        changed++;
+        await sleep(260);
+      }
+      return changed;
+    }
+
+    // 5. 水位线平均升阶循环（先全 6 → 全 7 → 全 8 → 全 9 → 全 10，绝不拆身上宝石）
+    var crafted = 0;
+    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
+      await equipBestTo20Slots();
+      var eqMap = getEquippedCountMap();
+      var minLv = 999;
+      for (var pos = 1; pos <= SLOT_COUNT; pos++) {
+        var cur = typeof jm.getSetJewelByPos === "function" ? jm.getSetJewelByPos(pos) : null;
+        var lv = cur && gemCfg[cur.id] ? Number(gemCfg[cur.id].quality || 0) : 0;
+        if (lv < minLv) minLv = lv;
+      }
+      if (minLv < 6) {
+        addLog("宝石自动化：20 孔尚未全达 6 级（当前最低 " + minLv + " 级），已铺满最高级宝石并停止", "info");
+        break;
+      }
+      var targetLv = minLv + 1;
+      if (targetLv > 10) {
+        addLog("宝石自动化：20 孔已全部满阶（" + minLv + " 级）！", "success");
+        break;
+      }
+      // 找所有 targetLv 级可由背包空闲宝石合成的配方
+      var candidates = Object.keys(gemCfg).map(function (id) { return gemCfg[id]; }).filter(function (row) {
+        if (!row || Number(row.quality) !== targetLv) return false;
+        var costs = Array.isArray(row.composeCost) ? row.composeCost : [];
+        if (!costs.length) return false;
+        return costs.every(function (c) { return getBagCount(c.id, eqMap) >= Number(c.count || 1); });
+      });
+      if (!candidates.length) {
+        addLog("宝石自动化：背包材料不足以继续把 20 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
+        break;
+      }
+      // 优先选：该 targetLv 宝石总数 % 3 !== 0（方便后续凑 3 颗升下一级）且材料最充裕的配方
+      candidates.sort(function (a, b) {
+        var aMod = (Number(ob.getItemCountById(a.id)) || 0) % 3 !== 0 ? 0 : 1;
+        var bMod = (Number(ob.getItemCountById(b.id)) || 0) % 3 !== 0 ? 0 : 1;
+        if (aMod !== bMod) return aMod - bMod;
+        var aMin = Math.min.apply(null, a.composeCost.map(function (c) { return Math.floor(getBagCount(c.id, eqMap) / Number(c.count || 1)); }));
+        var bMin = Math.min.apply(null, b.composeCost.map(function (c) { return Math.floor(getBagCount(c.id, eqMap) / Number(c.count || 1)); }));
+        return bMin - aMin;
+      });
+      var pick = candidates[0];
+      try {
+        var reply = await gameRpc(jm, 10015, { id: Number(pick.id) }, 12000);
+        if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+          addLog("宝石进阶合成失败（id=" + pick.id + "）：" + responseMessage(reply, "result=" + reply.result), "warn");
+          break;
+        }
+        crafted++;
+        updateDailyRowBadge("gem_auto_upgrade", "均阶Lv" + minLv + "→" + targetLv + " (已合×" + crafted + ")", "#ffd27a");
+      } catch (e) {
+        addLog("宝石进阶合成异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(200);
+    }
+
+    // 6. 激活所有可点亮的宝石共鸣行
+    var awoke = 0;
+    for (var row = 1; row <= 5 && dailyTaskStillAlive(token); row++) {
+      try {
+        if (typeof jm.getAwakeStatusByRow === "function" && Number(jm.getAwakeStatusByRow(row)) === 2) {
+          jm.sendJewelActiveFetterRequest(row);
+          awoke++;
+          await sleep(280);
+        }
+      } catch (e) {}
+    }
+    if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
+  }
+
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
 
   // M1: 月卡 (300050) + 终身卡 (300051)
@@ -10235,6 +10452,15 @@
       title: "D9. 时光宝盒（Type 57，按配置优先级清店即停）",
       desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包开盒，勾选商品全部换完即停止。",
       run: async function (g, tok) { await runMoonBox57UntilCleared(g, tok); }
+    },
+    {
+      id: "gem_auto_upgrade",
+      group: "events",
+      costTag: "宝石养成",
+      defaultChecked: true,
+      title: "E1. 宝石全自动（开包+买券99+合6级+20孔平均升阶）",
+      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批99买光 → 一键合6级 → 20孔平均推7/8/9/10级并激活共鸣。",
+      run: async function (g, tok) { await runGemAutoPipeline(g, tok); }
     }
   ];
 
@@ -10327,7 +10553,7 @@
       "login_priv33", "mall_daily_special", "mall_growth",
       "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
-    var postOrder = ["bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "claim_mails", "claim_all_acts"];
+    var postOrder = ["bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "gem_auto_upgrade", "claim_mails", "claim_all_acts"];
     var byId = {};
     DAILY_TASK_CATALOG.forEach(function (t) { byId[t.id] = t; });
     var preQueue = preOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
