@@ -8449,9 +8449,9 @@
       if (!rewards.length) continue;
       var blueIdx = rewards.findIndex(function (r) {
         var gc = gemCfg[r.id];
-        if (gc && Number(gc.colour) === 2) return true;
+        if (gc && Number(gc.colour) === 3) return true;
         var rit = itemsCfg[r.id] || {};
-        return /蓝/.test(translatedText(rit.name, ""));
+        return /lanbaoshi/i.test(String(rit.icon || "")) || /蓝/.test(translatedText(rit.name, ""));
       });
       if (blueIdx < 0) blueIdx = 0;
       for (var st = 0; st < 20 && dailyTaskStillAlive(token); st++) {
@@ -8545,7 +8545,7 @@
           var gRow = gemCfg[gid];
           var ql = Number(gRow && gRow.quality) || 0;
           if (ql <= lowestLv || getBagCount(gid, eqMap) <= 0) continue;
-          var isBlue6 = (ql === 6 && Number(gRow.colour) === 2);
+          var isBlue6 = (ql === 6 && Number(gRow.colour) === 3);
           if (ql > bestLv || (ql === bestLv && bestIsBlue6 && !isBlue6)) {
             bestLv = ql;
             bestId = gid;
@@ -8599,11 +8599,11 @@
         addLog("宝石自动化：背包材料不足以继续把 25 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
         break;
       }
-      // 优先选：1) 消耗蓝色 6 级宝石（40100002 / colour===2）的配方；2) 总数 % 3 !== 0；3) 材料最充裕
+      // 优先选：1) 消耗蓝色 6 级宝石（40100003 / colour===3）的配方；2) 总数 % 3 !== 0；3) 材料最充裕
       function usesBlueGem(row) {
         return (row.composeCost || []).some(function (c) {
           var cg = gemCfg[c.id];
-          return Number(c.id) === 40100002 || (cg && Number(cg.colour) === 2);
+          return Number(c.id) === 40100003 || (cg && Number(cg.colour) === 3);
         });
       }
       candidates.sort(function (a, b) {
