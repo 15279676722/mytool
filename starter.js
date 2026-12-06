@@ -7180,6 +7180,7 @@
     var def = {
       c2: { order: [], enabled: {} },
       c3: {},
+      d7: { order: [], enabled: {} },
       d1: {
         mode: "free", // free | diamond | voucher | both
         maxDiamond: 500000,
@@ -7202,6 +7203,7 @@
         if (parsed && typeof parsed === "object") {
           if (parsed.c2) def.c2 = Object.assign(def.c2, parsed.c2);
           if (parsed.c3) def.c3 = Object.assign(def.c3, parsed.c3);
+          if (parsed.d7) def.d7 = Object.assign(def.d7, parsed.d7);
           if (parsed.d1) def.d1 = Object.assign(def.d1, parsed.d1);
           if (parsed.d3) def.d3 = Object.assign(def.d3, parsed.d3);
         }
@@ -7332,6 +7334,22 @@
     var bought648Count = 0;
 
     function findDiamondDiceGoods() {
+      // 优先检查官方基础配置 base.shop（单颗钻石骰子）
+      var baseCfg = g.Config && g.Config.KnightsActivityType36BaseConfig && g.Config.KnightsActivityType36BaseConfig[act.id];
+      if (baseCfg && baseCfg.shop) {
+        var bsg = sgTable[baseCfg.shop];
+        if (bsg && Array.isArray(bsg.costId) && Number(bsg.costId[0]) === 10300000) {
+          var blim = Number(bsg.limit || 0);
+          var bbought = 0;
+          try {
+            var brec = ob.getRechargeRecordInfo(baseCfg.shop);
+            bbought = brec ? (Number(brec.count) || 0) : 0;
+          } catch (e) {}
+          if (blim <= 0 || bbought < blim) {
+            return { shopId: Number(baseCfg.shop), price: Number(bsg.costCount && bsg.costCount[0]) || 0, remain: blim > 0 ? (blim - bbought) : 999 };
+          }
+        }
+      }
       var keys = Object.keys(shopMap);
       for (var i = 0; i < keys.length; i++) {
         var row = shopMap[keys[i]];
@@ -7877,7 +7895,7 @@
       if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
       var t = Number(act.type);
       // 跳过需要花资源/自选/抽奖类的活动（已在专用流程里处理）
-      if ([7, 11, 33, 35, 36, 40, 41, 45, 50, 53, 59, 1040, 2001, 2002, 2003, 2101, 2103, 2104].indexOf(t) >= 0) continue;
+      if ([7, 11, 33, 35, 36, 39, 40, 41, 45, 48, 50, 52, 53, 54, 55, 57, 59, 1040, 2001, 2002, 2003, 2101, 2103, 2104].indexOf(t) >= 0) continue;
       var hasRed = false;
       try {
         if (typeof act.isShowRedPoint === "function") hasRed = !!act.isShowRedPoint();
@@ -8558,6 +8576,631 @@
     addLog("经典宝库（8011）：本轮共抽取 " + totalDraws + " 次（消耗钻石约 " + diaSpent + "）", totalDraws > 0 ? "success" : "info");
   }
 
+  // ===== 第2批大活动：D4 一锤定音 / D5 珍宝塔+超凡战魂洗练 / D6 幸运扭蛋 / D7 飞刀夺宝 / D8 魔术狂欢 / D9 时光宝盒 =====
+
+  function findActivity648Pack(g, act, tableName, itemId) {
+    var table = g.Config && g.Config[tableName];
+    var rows = table && table[act.id];
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+    var lootTable = (g.Config && g.Config.KnightsLootConfig) || {};
+    if (!rows) return null;
+    var found = [];
+    Object.keys(rows).forEach(function (k) {
+      var row = rows[k];
+      var goods = row && sgTable[row.shopId];
+      var pay = goods && payTable[goods.payId];
+      if (!goods || !goods.switch || (goods.costId && goods.costId.length) || !pay || Number(pay.cash) !== 648) return;
+      var amount = 0;
+      (goods.lootId || []).forEach(function (lid) {
+        var loot = lootTable[lid];
+        if (!loot || !Array.isArray(loot.randomItemId)) return;
+        loot.randomItemId.forEach(function (iid, idx) {
+          if (Number(iid) === Number(itemId)) amount += Number(loot.randomItemNum && loot.randomItemNum[idx]) || 0;
+        });
+      });
+      if (amount > 0) found.push({ payId: Number(goods.payId), shopId: Number(row.shopId), amount: amount, limit: Number(row.limit != null ? row.limit : -1) });
+    });
+    if (!found.length) return null;
+    found.sort(function (a, b) { return b.amount - a.amount || b.shopId - a.shopId; });
+    return found[0];
+  }
+
+  function getActivityPackRemain(act, pack) {
+    if (!pack) return 0;
+    if (pack.limit < 0) return 99;
+    var map = (Number(act.type) === 54 ? ((act._extra || act.extra || {}).packMap || {}) : (act.buyRecords || {}));
+    var bought = Number(map[pack.shopId] || 0);
+    return Math.max(0, pack.limit - bought);
+  }
+
+  // D4: 一锤定音 (Type 39) — 完美魔兽蛋 > 符文碎片 > 战宠炼魂果 > 传说剑石 > 荣耀之血
+  async function runSmashingEggs39(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    if (!actModel || !ob) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(39); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("一锤定音（Type 39）：当前未开启");
+      return;
+    }
+
+    function pickGrandPrize(d) {
+      var rows = (g.Config && g.Config.KnightsActivityType39ChooseConfig && g.Config.KnightsActivityType39ChooseConfig[d.id]) || {};
+      var round = Number(d.extra && d.extra.round) || 1;
+      var rewardMap = (d.extra && d.extra.rewardMap) || {};
+      var list = Object.keys(rows).map(function (k) { return rows[k]; }).filter(function (c) {
+        if (!c || Number(c.openTurn) > round) return false;
+        if (Number(c.limit) >= 0 && Number(rewardMap[c.rewardId] || 0) >= Number(c.limit)) return false;
+        return true;
+      });
+      if (!list.length) return null;
+      function prio(c) {
+        var r = (Array.isArray(c.reward) ? c.reward[0] : c.reward) || {};
+        var id = Number(r.id || c.itemId || 0);
+        var it = itemTable[id] || {};
+        var nm = translatedText(it.name, String(id));
+        if (id === 301000003 || /完美.*魔兽蛋/.test(nm)) return 1;
+        if (id === 10900000 || /符文碎片/.test(nm)) return 2;
+        if (/战宠炼魂果|炼魂果/.test(nm)) return 3;
+        if (/传说剑石/.test(nm)) return 4;
+        if (id === 11000000 || /荣耀之血/.test(nm)) return 5;
+        return 20;
+      }
+      list.sort(function (a, b) { return prio(a) - prio(b) || Number(b.openTurn) - Number(a.openTurn); });
+      return list[0];
+    }
+
+    var smashed = 0;
+    for (var step = 0; step < 200 && dailyTaskStillAlive(token); step++) {
+      act = actModel.GetActivityDataByType(39) || act;
+      // 1. 领每日签到免费锤子
+      var signCfg = (g.Config && g.Config.KnightsActivityType39SignInConfig && g.Config.KnightsActivityType39SignInConfig[act.id]) || {};
+      var signDays = Object.keys(signCfg).map(Number).sort(function (a, b) { return a - b; });
+      for (var sd = 0; sd < signDays.length && dailyTaskStillAlive(token); sd++) {
+        var day = signDays[sd];
+        if (day <= Number(act.score || 0) && (act.recordList || []).indexOf(day) < 0) {
+          await sendActivityRewardAsync(actModel, act.id, 0, day, 0);
+          await sleep(220);
+        }
+      }
+      var round = Number(act.extra && act.extra.round) || 1;
+      var conf = (g.Config && g.Config.KnightsActivityType39Config && g.Config.KnightsActivityType39Config[act.id] && g.Config.KnightsActivityType39Config[act.id][round]) || null;
+      if (!conf) break;
+      var records = act.records || {};
+      var selected = Number(act.extra && act.extra.selectId) || 0;
+      var complete = Object.keys(records).some(function (k) { return selected > 0 && Number(records[k]) === selected; }) || Object.keys(records).length >= 16;
+      if (complete) {
+        await sendActivityRewardAsync(actModel, act.id, 3, 0, 0);
+        await sleep(280);
+        continue;
+      }
+      if (!selected) {
+        var wanted = pickGrandPrize(act);
+        if (!wanted) break;
+        await sendActivityRewardAsync(actModel, act.id, 2, Number(wanted.rewardId), 0);
+        await sleep(260);
+        continue;
+      }
+      var hasFree = conf.itemCosts && Number(ob.getItemCountById(conf.itemCosts.id)) >= Number(conf.itemCosts.count || 1);
+      var hasPaid = conf.costs && Number(ob.getItemCountById(conf.costs.id)) >= Number(conf.costs.count || 1);
+      if (!hasFree && !hasPaid) break;
+      var targetEgg = -1;
+      for (var ei = 0; ei < 16; ei++) {
+        if (!Object.prototype.hasOwnProperty.call(records, ei)) { targetEgg = ei; break; }
+      }
+      if (targetEgg < 0) break;
+      await sendActivityRewardAsync(actModel, act.id, 1, targetEgg, 0);
+      smashed++;
+      await sleep(220);
+    }
+    addLog("一锤定音（Type 39）：本轮共砸蛋 " + smashed + " 次", smashed > 0 ? "success" : "info");
+  }
+
+  // D5 辅助：判断超凡战魂与红星/彩星洗练状态
+  function getTranscendentEinherjars(g) {
+    var em = g && g.EinherjarModel;
+    var heroMap = em && em.einherjarInfo && em.einherjarInfo.heroList;
+    if (!heroMap) return [];
+    var qCfg = (g.Config && g.Config.EinherjarQualityConfig) || {};
+    var maxQ = 7;
+    Object.keys(qCfg).forEach(function (k) { var n = Number(k); if (n > maxQ) maxQ = n; });
+    return Object.values(heroMap).filter(function (h) { return h && Number(h.quality) >= maxQ; });
+  }
+
+  function isTranscendentAllRedOrColor(g) {
+    var list = getTranscendentEinherjars(g);
+    if (!list.length) return false;
+    return list.some(function (hero) {
+      var attrs = hero.attrLocal || [];
+      var maxLv = Number(hero.refineMaxLevel) || 10;
+      if (attrs.length < maxLv) return false;
+      return attrs.every(function (a) { return Number(a.starLv) >= 7; }); // 7=红星, 8=彩星
+    });
+  }
+
+  async function refineEinherjarKeepRedOrColor(g, token, heroUid) {
+    var em = g && g.EinherjarModel;
+    var ob = g && g.OpenBoxModel;
+    if (!em || !ob || typeof em.getHero !== "function") return;
+    function isAllowed(attr) { return Number(attr && attr.starLv) >= 7; } // 红星7 / 彩星8
+    function hasCost(cost) {
+      return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 && (Number(ob.getItemCountById(cost.id)) || 0) >= Number(cost.count);
+    }
+    function getRefCost(hero) {
+      try { return g.Config.EinherjarRefineConfig[(hero.attrLocal || []).length][hero.quality].refineCost[0]; } catch (e) { return null; }
+    }
+    function buildBackMap(hero, attrs) {
+      var map = {};
+      attrs.forEach(function (attr) {
+        var cfg = g.Config.EinherjarRefineStarConfig && g.Config.EinherjarRefineStarConfig[attr.starLv] &&
+          g.Config.EinherjarRefineStarConfig[attr.starLv][hero.quality];
+        var normalCost = cfg && cfg.rollBackCost && cfg.rollBackCost[0];
+        map[attr.serverAttrIndex] = hasCost(normalCost) ? 0 : 1;
+      });
+      return map;
+    }
+    async function waitCond(fn, ms) {
+      var end = Date.now() + (ms || 4000);
+      while (Date.now() < end && dailyTaskStillAlive(token)) {
+        try { if (fn()) return true; } catch (e) {}
+        await sleep(100);
+      }
+      return false;
+    }
+
+    var rounds = 0;
+    for (var step = 0; step < 400 && dailyTaskStillAlive(token); step++) {
+      var hero = em.getHero(heroUid);
+      if (!hero) break;
+      var attrs = hero.attrLocal || [];
+      var maxLv = Number(hero.refineMaxLevel) || 10;
+      if (attrs.length >= maxLv) {
+        var low = attrs.filter(function (a) { return !isAllowed(a); });
+        if (!low.length) {
+          addLog("超凡战魂洗练完成：全部 " + attrs.length + " 条已为红星/彩星！", "success");
+          break;
+        }
+        // 解锁非红/彩星属性
+        var lockedLow = low.filter(function (a) { return a.isLock; });
+        for (var li = 0; li < lockedLow.length && dailyTaskStillAlive(token); li++) {
+          em.clickChangeRefiningLock(heroUid, lockedLow[li].serverAttrIndex);
+          await waitCond(function () {
+            var r = (em.getHero(heroUid).attrLocal || []).find(function (x) { return Number(x.serverAttrIndex) === Number(lockedLow[li].serverAttrIndex); });
+            return r && !r.isLock;
+          }, 2500);
+        }
+        hero = em.getHero(heroUid);
+        low = (hero.attrLocal || []).filter(function (a) { return !isAllowed(a) && !a.isLock; });
+        if (!low.length) break;
+        var beforeBack = hero.attrLocal.length;
+        em.requestBackRefining(heroUid, buildBackMap(hero, low));
+        var backed = await waitCond(function () {
+          var next = em.getHero(heroUid);
+          return next && next.attrLocal.length < beforeBack;
+        }, 6000);
+        if (!backed) break;
+        continue;
+      }
+      var cost = getRefCost(hero);
+      if (!hasCost(cost)) {
+        addLog("超凡战魂洗练：魂核/洗练材料不足，已停止（本轮洗练 " + rounds + " 次）", "info");
+        break;
+      }
+      var beforeLen = hero.attrLocal.length;
+      em.requestRefining(heroUid);
+      var added = await waitCond(function () {
+        var next = em.getHero(heroUid);
+        return next && next.attrLocal.length > beforeLen;
+      }, 6000);
+      if (!added) break;
+      var addedAttr = em.getHero(heroUid).attrLocal[beforeLen];
+      rounds++;
+      if (addedAttr && isAllowed(addedAttr) && !addedAttr.isLock) {
+        em.clickChangeRefiningLock(heroUid, addedAttr.serverAttrIndex);
+        await waitCond(function () {
+          var r = (em.getHero(heroUid).attrLocal || []).find(function (x) { return Number(x.serverAttrIndex) === Number(addedAttr.serverAttrIndex); });
+          return r && r.isLock;
+        }, 2500);
+      }
+      await sleep(160);
+    }
+  }
+
+  // D5: 珍宝塔 (Type 48) -> 开完美战魂选择包 -> 合成超凡战魂或拿60000魂核洗练
+  async function runPagoda48AndEinherjar(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var em = g.EinherjarModel;
+    if (!actModel || !ob) return;
+    if (isTranscendentAllRedOrColor(g)) {
+      addLog("珍宝塔（D5）：检测到超凡战魂已全红星/彩星，跳过执行", "info");
+      return;
+    }
+    // 1. 跑珍宝塔抽奖与领积分奖
+    var act = null;
+    try { act = actModel.GetActivityDataByType(48); } catch (e) {}
+    if (act && (typeof act.isOpenActivity !== "function" || act.isOpenActivity())) {
+      var base = (g.Config && g.Config.KnightsActivityType48BaseConfig && g.Config.KnightsActivityType48BaseConfig[act.id]) || {};
+      var paidCost = base.cost;
+      var freeCost = base.freeCost || base.itemCost;
+      var draws = 0;
+      for (var step = 0; step < 120 && dailyTaskStillAlive(token); step++) {
+        act = actModel.GetActivityDataByType(48) || act;
+        // 领积分奖
+        var credits = (g.Config && g.Config.KnightsActivityType48CreditConfig && g.Config.KnightsActivityType48CreditConfig[act.id]) || {};
+        var eligible = Object.keys(credits).map(Number).sort(function (a, b) { return a - b; }).filter(function (n) {
+          return n <= Number(act.score || 0) && (act.recordList || []).indexOf(n) < 0;
+        });
+        if (eligible.length) {
+          await sendActivityRewardAsync(actModel, act.id, 0, eligible[0], 0);
+          await sleep(220);
+          continue;
+        }
+        var avail = (paidCost ? Math.floor((Number(ob.getItemCountById(paidCost.id)) || 0) / Number(paidCost.count || 1)) : 0) +
+          (freeCost ? Math.floor((Number(ob.getItemCountById(freeCost.id)) || 0) / Number(freeCost.count || 1)) : 0);
+        if (avail <= 0) break;
+        var batch = avail >= 10 ? 10 : 1;
+        await sendActivityRewardAsync(actModel, act.id, 1, batch, 0);
+        draws += batch;
+        await sleep(260);
+      }
+      addLog("珍宝塔（Type 48）：本轮爬塔抽奖 " + draws + " 次并领取全部积分奖", draws > 0 ? "success" : "info");
+    }
+
+    // 2. 开背包里的「完美战魂选择包」
+    var items = (g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var hasTrans = getTranscendentEinherjars(g).length > 0;
+    var boxIds = Object.keys(items).filter(function (id) {
+      var it = items[id];
+      return it && Number(it.useType) === 5 && /完美战魂.*选择|战魂选择/.test(translatedText(it.name, ""));
+    });
+    for (var bi = 0; bi < boxIds.length && dailyTaskStillAlive(token); bi++) {
+      var boxItem = items[boxIds[bi]];
+      var cnt = Number(ob.getItemCountById(boxItem.id)) || 0;
+      if (cnt <= 0) continue;
+      var selRow = selectCfg[boxItem.useArg];
+      var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
+      if (!rewards.length) continue;
+      if (!hasTrans) {
+        // 没有超凡战魂：开最多 6 个死神
+        var sishenIdx = rewards.findIndex(function (r) {
+          var it = items[r.id] || {};
+          return /死神/.test(translatedText(it.name, ""));
+        });
+        if (sishenIdx >= 0) {
+          var openNum = Math.min(cnt, 6);
+          addLog("珍宝塔（D5）：无超凡战魂，开启 " + openNum + " 个死神准备合成", "success");
+          try { await gameRpc(ob, 10025, { index: boxItem.id, count: openNum, selects: [sishenIdx] }, 15000); } catch (e) {}
+          await sleep(600);
+        }
+      } else {
+        // 已有超凡战魂：全部选 60000 魂核
+        var coreIdx = rewards.findIndex(function (r) {
+          var id = Number(r.id) || 0;
+          var it = items[id] || {};
+          return id === 14200000 || /魂核/.test(translatedText(it.name, ""));
+        });
+        if (coreIdx >= 0) {
+          addLog("珍宝塔（D5）：已有超凡战魂，开启 " + cnt + " 个选择包领取 60000 魂核", "success");
+          try { await gameRpc(ob, 10025, { index: boxItem.id, count: cnt, selects: [coreIdx] }, 15000); } catch (e) {}
+          await sleep(600);
+        }
+      }
+    }
+
+    // 3. 若无超凡战魂且背包有 >= 6 个死神（完美品质），尝试合成超凡战魂
+    if (!getTranscendentEinherjars(g).length && em && em.einherjarInfo && em.einherjarInfo.heroList && typeof em.requestCompose === "function") {
+      var allHeroes = Object.values(em.einherjarInfo.heroList || {}).filter(Boolean);
+      var sishens = allHeroes.filter(function (h) {
+        var eCfg = g.Config && g.Config.EinherjarConfig && g.Config.EinherjarConfig[h.id];
+        return eCfg && /死神/.test(translatedText(eCfg.name, ""));
+      });
+      if (sishens.length >= 6) {
+        var mainHero = sishens[0];
+        var subIds = sishens.slice(1, 6).map(function (h) { return Number(h.uid); });
+        addLog("珍宝塔（D5）：使用 6 个死神合成超凡战魂（mainUid=" + mainHero.uid + "）", "success");
+        try { em.requestCompose(Number(mainHero.uid), subIds); } catch (e) {}
+        await sleep(1200);
+      }
+    }
+
+    // 4. 若已有超凡战魂，自动执行红星/彩星保留洗练
+    var transList = getTranscendentEinherjars(g);
+    if (transList.length && dailyTaskStillAlive(token)) {
+      var targetHero = transList[0];
+      addLog("珍宝塔（D5）：开始对超凡战魂（uid=" + targetHero.uid + "）执行红星/彩星洗练", "success");
+      await refineEinherjarKeepRedOrColor(g, token, Number(targetHero.uid));
+    }
+  }
+
+  // 通用活动商店检测与兑换（D6 幸运扭蛋 / D7 飞刀夺宝 / D9 时光宝盒）
+  function getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey) {
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var adv = loadDailyAdvCfg();
+    var pCfg = (prioKey && adv[prioKey]) || { order: [], enabled: {} };
+    var entries = [];
+    Object.keys(shopCfg || {}).forEach(function (k) {
+      var row = shopCfg[k];
+      if (!row) return;
+      if (typeof act.isShowShopItem === "function" && !act.isShowShopItem(row)) return;
+      var idx = Number(row.index != null ? row.index : k);
+      var rewards = row.rewards || row.rewardItems || row.rewarditems || (row.reward ? [row.reward] : []);
+      var pays = row.payItems || row.payitems || row.cost || [];
+      var rName = rewards.map(function (r) {
+        var it = itemTable[r.id] || {};
+        return translatedText(it.name, String(r.id)) + "×" + (r.count || 1);
+      }).join("+") || ("商品#" + idx);
+      var pName = (Array.isArray(pays) ? pays : [pays]).filter(Boolean).map(function (p) {
+        var it = itemTable[p.id] || {};
+        return translatedText(it.name, String(p.id)) + "×" + (p.count || 1);
+      }).join("+");
+      var limit = Number(row.count != null ? row.count : (row.limit != null ? row.limit : 0));
+      var bought = 0;
+      try { bought = Number(getCountFn(idx)) || 0; } catch (e) {}
+      var enabled = (pCfg.enabled && typeof pCfg.enabled[idx] === "boolean") ? pCfg.enabled[idx] : true;
+      var orderIdx = Array.isArray(pCfg.order) ? pCfg.order.indexOf(idx) : -1;
+      entries.push({
+        idx: idx,
+        row: row,
+        name: rName,
+        costLabel: pName || "活动币",
+        pays: Array.isArray(pays) ? pays : (pays ? [pays] : []),
+        limit: limit,
+        bought: bought,
+        remain: limit > 0 ? Math.max(0, limit - bought) : 999,
+        enabled: enabled,
+        orderIdx: orderIdx
+      });
+    });
+    entries.sort(function (a, b) {
+      if (a.orderIdx >= 0 && b.orderIdx >= 0) return a.orderIdx - b.orderIdx;
+      if (a.orderIdx >= 0) return -1;
+      if (b.orderIdx >= 0) return 1;
+      return a.idx - b.idx;
+    });
+    return entries;
+  }
+
+  function isActShopCleared(g, act, shopCfg, getCountFn, prioKey) {
+    var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) { return e.enabled && e.limit > 0; });
+    if (!list.length) return true;
+    return list.every(function (e) { return e.remain <= 0; });
+  }
+
+  async function exchangeActShop(g, token, act, moduleId, shopCfg, getCountFn, prioKey, label) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) { return e.enabled && e.remain > 0; });
+    var count = 0;
+    for (var i = 0; i < list.length && dailyTaskStillAlive(token); i++) {
+      var e = list[i];
+      var qty = e.remain;
+      for (var p = 0; p < e.pays.length; p++) {
+        var need = Number(e.pays[p].count || 1);
+        var have = Number(ob.getItemCountById(e.pays[p].id)) || 0;
+        if (need > 0) qty = Math.min(qty, Math.floor(have / need));
+      }
+      if (qty <= 0) continue;
+      qty = Math.min(qty, 50);
+      addLog(label + "商店兑换：" + e.name + " ×" + qty, "success");
+      await sendActivityRewardAsync(actModel, act.id, moduleId, e.idx, qty);
+      count += qty;
+      await sleep(240);
+    }
+    return count;
+  }
+
+  // D6: 幸运扭蛋 (Type 52) — 一直买礼包直到清空商店
+  async function runGashapon52UntilCleared(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(52); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("幸运扭蛋（Type 52）：当前未开启");
+      return;
+    }
+    var base = (g.Config && g.Config.KnightsActivityType52BaseConfig && g.Config.KnightsActivityType52BaseConfig[act.id]) || {};
+    var costId = Number(base.cost && base.cost.id) || 15400001;
+    var costCnt = Number(base.cost && base.cost.count) || 1;
+    var freeId = Number(base.freeCost && base.freeCost.id) || 0;
+    var pack = findActivity648Pack(g, act, "KnightsActivityType52ShopConfig", costId);
+    var boughtPacks = 0;
+    var draws = 0;
+    for (var round = 0; round < 200 && dailyTaskStillAlive(token); round++) {
+      act = actModel.GetActivityDataByType(52) || act;
+      var shopCfg = (typeof act.getExchangeShopConfig === "function" ? act.getExchangeShopConfig() : null) || {};
+      var getCnt = function (idx) { return typeof act.getExchangeCount === "function" ? act.getExchangeCount(idx) : 0; };
+      await exchangeActShop(g, token, act, act.MODULE_EXCHANGE != null ? act.MODULE_EXCHANGE : 1, shopCfg, getCnt, null, "幸运扭蛋");
+      if (isActShopCleared(g, act, shopCfg, getCnt, null)) {
+        addLog("幸运扭蛋（Type 52）：商店已全部清空，自动停止（购包 " + boughtPacks + " 次，扭蛋 " + draws + " 次）", "success");
+        break;
+      }
+      var tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+      if (tickets <= 0) {
+        if (!pack || boughtPacks >= 50 || getActivityPackRemain(act, pack) <= 0) break;
+        addLog("幸运扭蛋：道具不足，买 648 扭蛋礼包（第 " + (boughtPacks + 1) + " 次）", "success");
+        var pr = await voucherPayOnce(pack.payId, 1, "幸运扭蛋648礼包");
+        if (!pr.ok) { addLog("幸运扭蛋买礼包失败：" + pr.reason, "warn"); break; }
+        boughtPacks++;
+        await sleep(800);
+        continue;
+      }
+      var pity = Number(act.record || 0) >= Math.max(1, Number(base.basePoint) || 350);
+      var mult = pity ? 1 : Math.min(3, tickets);
+      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
+      draws += mult;
+      await sleep(220);
+    }
+  }
+
+  // D7: 飞刀夺宝 (Type 54) — 一直买礼包爬到 100 层，然后按优先级兑换商店
+  async function runKnife54To100AndShop(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(54); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("飞刀夺宝（Type 54）：当前未开启");
+      return;
+    }
+    var base = (g.Config && g.Config.KnightsActivityType54BaseConfig && g.Config.KnightsActivityType54BaseConfig[act.id]) || {};
+    var costId = Number(base.cost && base.cost.id) || 15454003;
+    var costCnt = Number(base.cost && base.cost.count) || 1;
+    var freeId = Number(base.freeCost && base.freeCost.id) || 0;
+    var pack = findActivity648Pack(g, act, "KnightsActivityType54PackageConfig", costId);
+    var boughtPacks = 0;
+    var throws = 0;
+    for (var step = 0; step < 900 && dailyTaskStillAlive(token); step++) {
+      act = actModel.GetActivityDataByType(54) || act;
+      // 领任务奖与次数奖
+      try {
+        var tasks = typeof act.getTaskDatas === "function" ? (act.getTaskDatas() || []) : [];
+        if (tasks.some(function (t) { return Number(t.status) === 10; })) {
+          await sendActivityRewardAsync(actModel, act.id, 3, 0, 0);
+          await sleep(200);
+        }
+        var timesCfg = (g.Config && g.Config.KnightsActivityType54TimesConfig && g.Config.KnightsActivityType54TimesConfig[act.id] && g.Config.KnightsActivityType54TimesConfig[act.id][1]) || {};
+        var extra = act._extra || act.extra || {};
+        if (Object.keys(timesCfg).some(function (k) { return Number(k) > Number(extra.timesGot || 0) && Number(k) <= Number(act.score || 0); })) {
+          await sendActivityRewardAsync(actModel, act.id, 4, 0, 0);
+          await sleep(200);
+        }
+      } catch (e) {}
+      var curLv = 0;
+      try { curLv = Number(typeof act.getLevel === "function" ? act.getLevel(true) : ((act._extra || act.extra || {}).round || 0)) || 0; } catch (e) {}
+      if (curLv >= 100) {
+        addLog("飞刀夺宝（Type 54）：已爬到第 " + curLv + " 层，停止飞刀进入商店兑换", "success");
+        break;
+      }
+      var have = (Number(ob.getItemCountById(costId)) || 0) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+      if (have < costCnt) {
+        if (!pack || boughtPacks >= 60 || getActivityPackRemain(act, pack) <= 0) break;
+        addLog("飞刀夺宝：飞刀不足（当前第 " + curLv + " 层），买 648 礼包（第 " + (boughtPacks + 1) + " 次）", "success");
+        var pr = await voucherPayOnce(pack.payId, 1, "飞刀夺宝648礼包");
+        if (!pr.ok) { addLog("飞刀夺宝买礼包失败：" + pr.reason, "warn"); break; }
+        boughtPacks++;
+        await sleep(800);
+        continue;
+      }
+      var hit = ((act._extra || act.extra || {}).hitIndexes) || [];
+      var targetIdx = -1;
+      for (var hi = 0; hi < 7; hi++) {
+        if (hit.indexOf(hi) < 0) { targetIdx = hi; break; }
+      }
+      if (targetIdx < 0) { await sleep(300); continue; }
+      await sendActivityRewardAsync(actModel, act.id, 1, targetIdx, 0);
+      throws++;
+      await sleep(160);
+    }
+    // 爬完后按 D7 优先级兑换商店
+    act = actModel.GetActivityDataByType(54) || act;
+    var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
+    var getCnt = function (idx) { return Number((act.buyRecords && act.buyRecords[idx]) || 0); };
+    await exchangeActShop(g, token, act, 2, shopCfg, getCnt, "d7", "飞刀夺宝");
+    addLog("飞刀夺宝（Type 54）：本轮共飞刀 " + throws + " 次，购包 " + boughtPacks + " 次，已完成商店兑换", "success");
+  }
+
+  // D8: 魔术狂欢 (Type 55) — 有东西领取就全点领完
+  async function runMagicCarnival55(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(55); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("魔术狂欢（Type 55）：当前未开启");
+      return;
+    }
+    var claimed = 0;
+    for (var step = 0; step < 60 && dailyTaskStillAlive(token); step++) {
+      act = actModel.GetActivityDataByType(55) || act;
+      var did = false;
+      // 1. 领各层可开帽子
+      var base = (typeof act.getBaseConfig === "function" ? act.getBaseConfig() : null) || {};
+      var layers = Object.keys(base.type || {}).map(Number);
+      for (var i = 0; i < layers.length && dailyTaskStillAlive(token); i++) {
+        if (typeof act.getStateByLayer === "function" && Number(act.getStateByLayer(layers[i])) === 1) {
+          await sendActivityRewardAsync(actModel, act.id, 0, layers[i], 0);
+          claimed++; did = true;
+          await sleep(220);
+        }
+      }
+      // 2. 领次数进度箱
+      var nextT = typeof act.getNextRewardTimes === "function" ? Number(act.getNextRewardTimes()) || 0 : 0;
+      var openC = typeof act.getOpenHatCount === "function" ? Number(act.getOpenHatCount()) || 0 : 0;
+      if (nextT > 0 && openC >= nextT) {
+        await sendActivityRewardAsync(actModel, act.id, 1, nextT, 0);
+        claimed++; did = true;
+        await sleep(220);
+      }
+      // 3. 领最后一天额外帽子
+      if (typeof act.isLastDay === "function" && act.isLastDay() && typeof act.isReceivedAll === "function" && act.isReceivedAll() &&
+        typeof act.getHaveExHatCount === "function" && Number(act.getHaveExHatCount()) > 0) {
+        await sendActivityRewardAsync(actModel, act.id, 2, 0, 0);
+        claimed++; did = true;
+        await sleep(220);
+      }
+      if (!did) break;
+    }
+    addLog("魔术狂欢（Type 55）：本轮共领取 " + claimed + " 项奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // D9: 时光宝盒 (Type 57) — 一直买礼包直到清空商店
+  async function runMoonBox57UntilCleared(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(57); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("时光宝盒（Type 57）：当前未开启");
+      return;
+    }
+    var base = (g.Config && g.Config.KnightsActivityType57BaseConfig && g.Config.KnightsActivityType57BaseConfig[act.id]) || {};
+    var costId = Number(base.cost && base.cost.id) || 15457002;
+    var costCnt = Number(base.cost && base.cost.count) || 1;
+    var freeId = Number(base.freeCost && base.freeCost.id) || 0;
+    var pack = findActivity648Pack(g, act, "KnightsActivityType57ShopConfig", costId);
+    var boughtPacks = 0;
+    var opened = 0;
+    for (var round = 0; round < 200 && dailyTaskStillAlive(token); round++) {
+      act = actModel.GetActivityDataByType(57) || act;
+      // 若有待选大奖，默认领第 1 项
+      if (Array.isArray(act.recordList) && act.recordList.length > 0) {
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_SELECT != null ? act.MODULE_SELECT : 1, 0, 0);
+        await sleep(260);
+        continue;
+      }
+      var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
+      var getCnt = function (idx) { return typeof act.getShopBuyItemCount === "function" ? act.getShopBuyItemCount(idx) : 0; };
+      await exchangeActShop(g, token, act, act.MODULE_BUY != null ? act.MODULE_BUY : 2, shopCfg, getCnt, null, "时光宝盒");
+      if (isActShopCleared(g, act, shopCfg, getCnt, null)) {
+        addLog("时光宝盒（Type 57）：商店已全部清空，自动停止（购包 " + boughtPacks + " 次，开盒 " + opened + " 次）", "success");
+        break;
+      }
+      var avail = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+      if (avail <= 0) {
+        if (!pack || boughtPacks >= 50 || getActivityPackRemain(act, pack) <= 0) break;
+        addLog("时光宝盒：钥匙不足，买 648 宝盒礼包（第 " + (boughtPacks + 1) + " 次）", "success");
+        var pr = await voucherPayOnce(pack.payId, 1, "时光宝盒648礼包");
+        if (!pr.ok) { addLog("时光宝盒买礼包失败：" + pr.reason, "warn"); break; }
+        boughtPacks++;
+        await sleep(800);
+        continue;
+      }
+      var batch = avail >= 10 ? 10 : 1;
+      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, batch, 0);
+      opened += batch;
+      await sleep(240);
+    }
+  }
+
   // ===== 日常/160级批量任务清单与 5 分组可视化单选配置页 =====
   var DAILY_SELECTION_KEY = "yd_starter_daily_tasks_v3";
   var dailyBatchState = { running: false, token: 0, panel: null, statusMap: {} };
@@ -8841,12 +9484,73 @@
       title: "D3. 经典宝库（Activity 8011，可配钻石上限与清完自动停）",
       desc: "点击右侧「⚙ 配置」设置是否消耗钻石与上限，并按宝库兑换（34040）优先级清空后自动停止跑经典宝库。",
       run: async function (g, tok) { await runClassicTreasury8011(g, tok); }
+    },
+    {
+      id: "smashing_eggs39",
+      group: "events",
+      costTag: "已有锤子",
+      defaultChecked: true,
+      title: "D4. 一锤定音（Type 39，自动选大奖+砸蛋）",
+      desc: "自动领免费锤子，按「完美魔兽蛋 > 符文碎片 > 战宠炼魂果 > 传说剑石 > 荣耀之血」选大奖并砸蛋换轮。",
+      run: async function (g, tok) { await runSmashingEggs39(g, tok); }
+    },
+    {
+      id: "pagoda_einherjar48",
+      group: "events",
+      costTag: "战魂养成",
+      defaultChecked: true,
+      smartDefault: function () { return !isTranscendentAllRedOrColor(window.GameGlobalYDXZ); },
+      title: "D5. 珍宝塔（Type 48）+ 超凡战魂合成与红/彩星洗练",
+      desc: "已有超凡战魂且全红/彩星时默认不勾；否则爬塔领积分奖→开完美战魂选择包（无超凡开6死神合成；有超凡拿60000魂核洗红/彩星）。",
+      run: async function (g, tok) { await runPagoda48AndEinherjar(g, tok); }
+    },
+    {
+      id: "gashapon52",
+      group: "events",
+      costTag: "代金清店",
+      defaultChecked: false,
+      title: "D6. 幸运扭蛋（Type 52，买礼包直到清空商店）",
+      desc: "自动扭蛋、商店兑换，币不足时自动补购 648 礼包，直到商店全部清空自动停止。",
+      run: async function (g, tok) { await runGashapon52UntilCleared(g, tok); }
+    },
+    {
+      id: "knife54",
+      group: "events",
+      costTag: "代金+可配",
+      defaultChecked: false,
+      configBtn: "d7",
+      title: "D7. 飞刀夺宝（Type 54，买礼包爬到100层+优先级换店）",
+      desc: "自动买 648 礼包飞刀直到 100 层并领任务/次数奖，随后按右侧「⚙ 配置」优先级兑换飞刀商店。",
+      run: async function (g, tok) { await runKnife54To100AndShop(g, tok); }
+    },
+    {
+      id: "magic55",
+      group: "events",
+      costTag: "免费领奖",
+      defaultChecked: true,
+      title: "D8. 魔术狂欢（Type 55，可领奖励全点）",
+      desc: "自动领取魔术狂欢中所有已解锁帽子、次数宝箱及最后一天额外帽子奖励。",
+      run: async function (g, tok) { await runMagicCarnival55(g, tok); }
+    },
+    {
+      id: "moonbox57",
+      group: "events",
+      costTag: "代金清店",
+      defaultChecked: false,
+      title: "D9. 时光宝盒（Type 57，买礼包直到清空商店）",
+      desc: "自动开宝盒、选大奖、商店兑换，钥匙不足时自动补购 648 礼包，直到商店全部清空自动停止。",
+      run: async function (g, tok) { await runMoonBox57UntilCleared(g, tok); }
     }
   ];
 
   function getDefaultDailySelection() {
     var map = {};
-    DAILY_TASK_CATALOG.forEach(function (t) { map[t.id] = t.defaultChecked !== false; });
+    DAILY_TASK_CATALOG.forEach(function (t) {
+      if (typeof t.smartDefault === "function") {
+        try { map[t.id] = !!t.smartDefault(); return; } catch (e) {}
+      }
+      map[t.id] = t.defaultChecked !== false;
+    });
     return map;
   }
 
@@ -8913,11 +9617,11 @@
     var sel = selectedIds || loadDailySelection();
     // 执行顺序：先领奖白嫖 -> 商城月卡礼包 -> 代金券活动 -> 大活动抽奖 -> 商店兑换 -> 最后 A8 兜底
     var execOrder = [
-      "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101",
+      "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49", "mall_daily_chest", "mall_pet_ore", "mall_regular_other",
       "login_priv33", "mall_daily_special", "mall_growth",
       "custom_gifts", "weekfund_huankai", "limited_huankai",
-      "secret_roll", "classic_treasury8011",
+      "secret_roll", "classic_treasury8011", "smashing_eggs39", "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57",
       "bounty_shop", "secret_shop", "limit_exchange40",
       "claim_all_acts"
     ];
@@ -9164,6 +9868,26 @@
     });
   }
 
+  function openD7ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(54);
+    if (!act) { addLog("当前未检测到开启中的飞刀夺宝（Type 54）活动", "warn"); return; }
+    var shopCfg = (typeof act.getShopConfig === "function" ? act.getShopConfig() : null) || {};
+    var getCnt = function (idx) { return Number((act.buyRecords && act.buyRecords[idx]) || 0); };
+    var raw = getActivityShopEntries(g, act, shopCfg, getCnt, "d7");
+    if (!raw.length) { addLog("飞刀夺宝商店当前无商品配置", "warn"); return; }
+    var items = raw.map(function (e) {
+      return { key: e.idx, name: e.name + "（限购 " + (e.limit || "不限") + "）", costLabel: e.costLabel, enabled: e.enabled };
+    });
+    openDailySubModal("D7 飞刀夺宝商店：勾选与优先级配置", "<div id='ys_d7_list'></div>", function (m) {
+      renderPriorityListEditor(m.querySelector("#ys_d7_list"), items, function (order, enabled) {
+        var adv = loadDailyAdvCfg();
+        adv.d7 = { order: order, enabled: enabled };
+        saveDailyAdvCfg(adv);
+      });
+    });
+  }
+
   function openDailyTasksPanel() {
     if (dailyBatchState.panel) {
       dailyBatchState.panel.style.display = "block";
@@ -9268,6 +9992,7 @@
         else if (k === "c3") openC3ConfigModal();
         else if (k === "d1") openD1ConfigModal();
         else if (k === "d3") openD3ConfigModal();
+        else if (k === "d7") openD7ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
