@@ -4522,6 +4522,16 @@
     return candidates[0] || null;
   }
 
+  function isArtifactEquipOnlyTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 57) return true;
+    if (type === 55) return false;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /穿戴.*神器/.test(desc) && !/打造/.test(desc);
+  }
+
   function tryEquipPurpleArtifact(g, model, task) {
     var equipped = null;
     try { equipped = model.getEquipArtifact(); } catch (e) {}
@@ -4531,28 +4541,25 @@
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
       return false;
     }
-    artifactForgeState.running = true;
     addLog("穿戴神器：品质 " + artifactQuality(g, candidate) +
       "，UID " + candidate.uid, "success");
-    gameRpc(model, 10904, { uid: candidate.uid }, 15000)
-      .then(function (reply) {
-        artifactForgeState.running = false;
-        if (!rpcSucceeded(reply)) {
-          addLog("神器穿戴失败：" +
-            responseMessage(reply, "未知原因"), "warn");
-          artifactForgeState.nextAt = Date.now() + 5000;
-          return;
-        }
+    // 10904 是单向通知包，服务端不回包；直接调用游戏自身 sendArtifactEquip 或发包后立即同步本地状态
+    try {
+      if (typeof model.sendArtifactEquip === "function") {
+        model.sendArtifactEquip(candidate.uid);
+      } else {
+        model.Rpc(10904, { uid: candidate.uid });
         try { model._info.artifactData.equipUid = candidate.uid; } catch (e) {}
-        addLog("紫色以上神器已穿戴", "success");
         try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-        artifactForgeState.nextAt = Date.now() + 1200;
-      }).catch(function (error) {
-        artifactForgeState.running = false;
-        artifactForgeState.nextAt = Date.now() + 5000;
-        addLog("神器穿戴请求异常：" + errorText(error), "error");
-      });
-    return true;
+      }
+      addLog("紫色以上神器已穿戴", "success");
+      artifactForgeState.nextAt = Date.now() + 300;
+      return true;
+    } catch (error) {
+      artifactForgeState.nextAt = Date.now() + 2000;
+      addLog("神器穿戴请求异常：" + errorText(error), "error");
+      return false;
+    }
   }
 
   function displayVisibleText(display) {
@@ -4771,12 +4778,15 @@
     var isFull = false;
     try { canForge = !!model.checkMaterialEnough(); } catch (e) {}
     try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
-    if (equippedPurpleArtifact(g, model)) {
-      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-      artifactForgeState.nextAt = now + 2000;
-      return false;
+    var isEquipOnly = isArtifactEquipOnlyTask(task, config);
+    if (isEquipOnly) {
+      if (equippedPurpleArtifact(g, model)) {
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        artifactForgeState.nextAt = now + 800;
+        return false;
+      }
+      if (tryEquipPurpleArtifact(g, model, task)) return true;
     }
-    if (tryEquipPurpleArtifact(g, model, task)) return true;
     if (isFull) {
       if (now >= artifactForgeState.nextLogAt) {
         artifactForgeState.nextLogAt = now + 30000;
@@ -4824,11 +4834,11 @@
       } catch (e) {}
       addLog("神器打造完成", "success");
       try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-      if (artifactQuality(g, reply.artifact) >= ARTIFACT_PURPLE_QUALITY) {
-        artifactForgeState.nextAt = Date.now() + 300;
+      if (isEquipOnly && artifactQuality(g, reply.artifact) >= ARTIFACT_PURPLE_QUALITY) {
+        artifactForgeState.nextAt = Date.now() + 200;
         tryEquipPurpleArtifact(g, model, task);
       } else {
-        artifactForgeState.nextAt = Date.now() + 900;
+        artifactForgeState.nextAt = Date.now() + 180;
       }
     }).catch(function (error) {
       artifactForgeState.running = false;
@@ -4981,7 +4991,7 @@
         } catch (e) {}
         addLog("神器转盘抽取完成，等待秘晶辉石进度刷新", "success");
         try { g.OpenBoxModel.refreshTask(); } catch (e) {}
-        artifactTurntableState.nextAt = Date.now() + 1200;
+        artifactTurntableState.nextAt = Date.now() + 120;
       }).catch(function (error) {
         artifactTurntableState.running = false;
         artifactTurntableState.nextAt = Date.now() + 6000;
@@ -6768,7 +6778,7 @@
         addLog("魔兽格子已解锁到 " + (current + 1) + " 格", "success");
       }
     }, token);
-    warcraftUnlockState.nextAt = now + (started ? 1800 : 2500);
+    warcraftUnlockState.nextAt = now + (started ? 150 : 500);
     return started;
   }
 
@@ -7019,7 +7029,7 @@
       return false;
     }
     if (!warcraftUnlockState.done && warcraftUnlockAllSlots(model, token)) {
-      warcraftTaskState.nextAt = now + 1800;
+      warcraftTaskState.nextAt = now + 150;
       return true;
     }
     var kind = warcraftTaskKind(config);
@@ -8168,25 +8178,25 @@
       if (isArtifactTurntableTask(task, config)) {
         if (now >= nextArtifactAt) {
           startArtifactTurntableTask(task, config, token);
-          nextArtifactAt = now + 2000;
+          nextArtifactAt = now + 150;
         }
-        await sleep(400);
+        await sleep(100);
         continue;
       }
       if (isArtifactMineTask(task, config)) {
         if (now >= nextArtifactMineAt) {
           startArtifactMineTask(task, config, token);
-          nextArtifactMineAt = now + 2500;
+          nextArtifactMineAt = now + 1000;
         }
-        await sleep(400);
+        await sleep(250);
         continue;
       }
       if (isArtifactForgeTask(task, config)) {
         if (now >= nextArtifactForgeAt) {
           startArtifactForgeTask(task, config, token);
-          nextArtifactForgeAt = now + 2000;
+          nextArtifactForgeAt = now + 250;
         }
-        await sleep(400);
+        await sleep(150);
         continue;
       }
       if (isTwinTowerTask(task, config)) {
@@ -8247,9 +8257,9 @@
       if (isWarcraftTask(task, config)) {
         if (now >= nextWarcraftAt) {
           var warcraftActed = startWarcraftTask(task, config, token);
-          nextWarcraftAt = now + (warcraftActed ? 2500 : 3000);
+          nextWarcraftAt = now + (warcraftActed ? 200 : 800);
         }
-        await sleep(400);
+        await sleep(120);
         continue;
       }
       if (isManorCollectTask(task, config)) {
