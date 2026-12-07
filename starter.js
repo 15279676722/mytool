@@ -10862,6 +10862,8 @@
     var startStr = ch0.chapter + "-" + ch0.level;
     var climbed = 0;
     var fails = 0;
+    var rateLimitHits = 0;
+    var lastFightAt = 0;
     addLog("挑战试炼自动爬塔开始：当前 " + startStr, "info");
 
     for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
@@ -10871,7 +10873,7 @@
         if (rew && rew.show && typeof advM.SendChapterGetReward === "function") {
           advM.SendChapterGetReward(rew.chapter);
           addLog("挑战试炼：领取第 " + rew.chapter + " 章通关奖励", "success");
-          await sleep(300);
+          await sleep(650);
         }
       } catch (e) {}
 
@@ -10887,8 +10889,16 @@
         addLog("挑战试炼：未读取到 " + ch.chapter + "-" + ch.level + " 怪物配置，停止爬塔", "warn");
         break;
       }
+      // 控制连续出战最小间隔，避免服务端触发 action_rate_limited
+      var sinceLast = Date.now() - lastFightAt;
+      if (lastFightAt > 0 && sinceLast < 1800) {
+        await sleep(1800 - sinceLast);
+      }
+      if (!dailyTaskStillAlive(token)) break;
+
       var enemyModel = createWildBossEnemyModel(g, monsterId);
       var beforeKey = curKey();
+      lastFightAt = Date.now();
       var fightResult = await new Promise(function (resolve) {
         var settled = false;
         function finish(val) {
@@ -10898,6 +10908,11 @@
           clearTimeout(timer);
           resolve(val);
         }
+        function isRateLimitedPayload(obj) {
+          if (!obj) return false;
+          var txt = typeof obj === "string" ? obj : (String(obj.result || "") + " " + String(obj.msg || obj.message || obj.error || ""));
+          return /action_rate_limited|rate_limit|频繁|太快/i.test(txt);
+        }
         var timer = setTimeout(function () { finish("timeout"); }, 35000);
         var poll = setInterval(function () {
           if (!dailyTaskStillAlive(token)) { finish("stop"); return; }
@@ -10906,37 +10921,259 @@
         try {
           fm.sendFight(101, String(monsterId), enemyModel, 0, false,
             function (reply) {
+              if (isRateLimitedPayload(reply)) { finish("rate_limited"); return; }
               setTimeout(function () {
                 if (curKey() > beforeKey || (reply && reply.win)) finish("win");
+                else if (isRateLimitedPayload(reply)) finish("rate_limited");
                 else finish(reply && reply.result ? ("err:" + reply.result) : "defeat");
               }, 700);
             },
-            function () { finish("fail"); });
+            function (err) {
+              if (isRateLimitedPayload(err)) finish("rate_limited");
+              else finish("fail");
+            });
         } catch (e) {
-          finish("error");
+          finish(isRateLimitedPayload(e && e.message) ? "rate_limited" : "error");
         }
       });
-      await sleep(420);
+      await sleep(1100);
       var afterKey = curKey();
       if (afterKey > beforeKey) {
         climbed++;
         fails = 0;
+        rateLimitHits = 0;
         var nc = ob.info.raidinfo.chapterinfo;
         updateDailyRowBadge("trial_tower_climb", nc.chapter + "-" + nc.level + " (+" + climbed + ")", "#ffd27a");
         if (climbed === 1 || climbed % 5 === 0) {
           addLog("挑战试炼：已推进至 " + nc.chapter + "-" + nc.level + "（本轮 +" + climbed + " 关）", "success");
         }
+      } else if (fightResult === "rate_limited") {
+        rateLimitHits++;
+        var waitMs = Math.min(8000, 3200 + rateLimitHits * 1500);
+        addLog("挑战试炼：触发频率限制(action_rate_limited)，退避等待 " + (waitMs / 1000).toFixed(1) + " 秒后重试 " + ch.chapter + "-" + ch.level, "warn");
+        await sleep(waitMs);
+        lastFightAt = Date.now();
+        continue;
       } else {
         fails++;
+        rateLimitHits = 0;
         if (fails >= 2 || fightResult === "stop") {
           addLog("挑战试炼：" + ch.chapter + "-" + ch.level + " 未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
           break;
         }
-        await sleep(600);
+        await sleep(1200);
       }
     }
     var endCh = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
     addLog("挑战试炼自动爬塔完成：" + startStr + " → " + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "（共推进 " + climbed + " 关）", "success");
+  }
+
+  // E12: 战宠培养（所有果子全部喂猪 + 成长值满自动进阶，直到 3-9）
+  async function runPartnerPigAuto(g, token) {
+    var pm = g && g.PartnerModel;
+    var ob = g && g.OpenBoxModel;
+    var pCfg = (g && g.Config && g.Config.PartnerConfig) || {};
+    var feedCfg = (g && g.Config && g.Config.PartnerFeedConfig) || {};
+    var baseCfg = (g && g.Config && g.Config.PartnerBaseConfig) || {};
+    var lvCfg = (g && g.Config && g.Config.PartnerLevelConfig) || {};
+    if (!pm || !ob || !pm.partners) {
+      addLog("战宠培养：PartnerModel 未就绪", "warn");
+      return;
+    }
+
+    function isReached39(p) {
+      var c = p && pCfg[p.id];
+      if (!c) return false;
+      return Number(c.quality || 0) >= 8 && Number(c.star || 0) >= 3 && Number(p.elementLayer || 0) >= 9;
+    }
+    function isElemEvolve(p) {
+      var c = p && pCfg[p.id];
+      if (!c) return false;
+      var th = Array.isArray(baseCfg.elementEvolve) && baseCfg.elementEvolve.length >= 2 ? baseCfg.elementEvolve : [7, 2];
+      return Number(c.quality || 0) > th[0] || (Number(c.quality || 0) === th[0] && Number(c.star || 0) >= th[1]);
+    }
+    function pigStageLabel(p) {
+      var c = (p && pCfg[p.id]) || {};
+      var qNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "神赐" };
+      var qTxt = qNames[Number(c.quality || 0)] || ("Q" + (c.quality || 0));
+      var starTxt = Number(c.star || 0) + "星";
+      var layerTxt = Number(p && p.elementLayer || 0) > 0 ? ("-" + p.elementLayer + "层") : "";
+      return qTxt + starTxt + layerTxt + " Lv." + Number(p && p.lv || 1);
+    }
+
+    // 挑选所有猪（PartnerType.Pig = 1），优先选尚未到 3-9 的最高进度猪
+    var pigs = Object.keys(pm.partners).map(function (k) { return pm.partners[k]; }).filter(function (p) {
+      var c = p && pCfg[p.id];
+      return p && c && Number(c.type) === 1;
+    });
+    if (!pigs.length) {
+      addLog("战宠培养：未找到战宠【猪】(type=1)，跳过", "info");
+      return;
+    }
+    pigs.sort(function (a, b) {
+      var aDone = isReached39(a) ? 1 : 0;
+      var bDone = isReached39(b) ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      var ca = pCfg[a.id] || {}, cb = pCfg[b.id] || {};
+      return (Number(cb.quality || 0) - Number(ca.quality || 0)) ||
+        (Number(cb.star || 0) - Number(ca.star || 0)) ||
+        (Number(b.elementLayer || 0) - Number(a.elementLayer || 0)) ||
+        (Number(b.lv || 0) - Number(a.lv || 0)) ||
+        (Number(b.growth || 0) - Number(a.growth || 0));
+    });
+    var targetUid = Number(pigs[0].uid);
+    var curPig = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+    if (!curPig) return;
+    if (isReached39(curPig)) {
+      addLog("战宠培养：猪(uid=" + targetUid + ") 已达到 3-9 满阶（" + pigStageLabel(curPig) + "），无需继续培养", "success");
+      updateDailyRowBadge("partner_pig_auto", "猪已3-9", "#8ef2a8");
+      return;
+    }
+
+    var allFruitIds = Object.keys(feedCfg).map(Number).filter(function (id) {
+      return id > 0 && Number(feedCfg[id] && feedCfg[id].growth || 0) > 0;
+    }).sort(function (a, b) {
+      return (Number(feedCfg[b].growth || 0) - Number(feedCfg[a].growth || 0)) || (a - b);
+    });
+
+    var fedCount = 0;
+    var evolveCount = 0;
+    var rlHits = 0;
+    addLog("战宠培养开始：目标猪 uid=" + targetUid + "（" + pigStageLabel(curPig) + "），目标进阶至 3-9", "info");
+
+    function updatePartnerFromResp(respPartner) {
+      if (!respPartner || !pm._partners) return;
+      try {
+        var oldP = pm._partners[targetUid];
+        if (oldP && typeof oldP.constructor === "function" && oldP.constructor !== Object) {
+          pm._partners[targetUid] = new oldP.constructor(respPartner);
+        } else {
+          pm._partners[targetUid] = Object.assign(oldP || {}, respPartner);
+        }
+      } catch (e) {}
+    }
+
+    for (var step = 0; step < 20000 && dailyTaskStillAlive(token); step++) {
+      var p = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+      var c = p && pCfg[p.id];
+      if (!p || !c) break;
+
+      if (isReached39(p)) {
+        addLog("战宠培养：猪已成功进阶到 3-9（" + pigStageLabel(p) + "）！", "success");
+        break;
+      }
+
+      // 1. 处理待确认变异技能 p.temp（有空槽填入，槽满放弃）
+      if (p.temp && Number(p.temp.type) > 0) {
+        var unlockArr = Array.isArray(baseCfg.mutationUnlock) ? baseCfg.mutationUnlock : [3, 4, 5, 6, 7, 7, 8, 8];
+        var maxSlots = unlockArr.filter(function (q) { return Number(c.quality || 0) >= Number(q); }).length;
+        var mList = Array.isArray(p.mutationList) ? p.mutationList : [];
+        var hasDup = mList.some(function (m) { return m && Number(m.type) === Number(p.temp.type); });
+        var chooseIdx = (!hasDup && mList.length < maxSlots) ? mList.length : -1;
+        try {
+          var mRes = await gameRpc(pm, 13203, { uid: targetUid, index: chooseIdx, candidateType: Number(p.temp.type) }, 10000);
+          if (mRes && mRes.partner) updatePartnerFromResp(mRes.partner);
+          await sleep(160);
+          continue;
+        } catch (e) {
+          if (/action_rate_limited/i.test(errorText(e))) { await sleep(2500); continue; }
+          addLog("战宠培养：处理待选技能异常：" + errorText(e), "warn");
+          break;
+        }
+      }
+
+      // 2. 查背包还有没有果子
+      var pickedFruit = 0;
+      for (var fi = 0; fi < allFruitIds.length; fi++) {
+        if (Number(ob.getItemCountById(allFruitIds[fi])) > 0) {
+          pickedFruit = allFruitIds[fi];
+          break;
+        }
+      }
+
+      // 3. 成长值满（growth >= growthValue，或无果子但已达最低进阶门槛 growthLimit）则自动进阶
+      var fullGrowth = Number(c.growthValue || 0) > 0 && Number(p.growth || 0) >= Number(c.growthValue);
+      var minGrowth = Number(c.growthLimit || 0) > 0 && Number(p.growth || 0) >= Number(c.growthLimit);
+      if (fullGrowth || (!pickedFruit && minGrowth)) {
+        var useElem = isElemEvolve(p);
+        var cmd = useElem ? 13206 : 13201;
+        var payload = useElem ? { uid: targetUid, items: [] } : { uid: targetUid };
+        try {
+          var eRes = await gameRpc(pm, cmd, payload, 12000);
+          if (eRes && !eRes.result && eRes.partner) {
+            updatePartnerFromResp(eRes.partner);
+            evolveCount++;
+            rlHits = 0;
+            var np = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+            addLog("战宠培养：猪进阶成功 → " + pigStageLabel(np) + "（累计进阶 ×" + evolveCount + "）", "success");
+            updateDailyRowBadge("partner_pig_auto", pigStageLabel(np), "#ffd27a");
+            await sleep(320);
+            continue;
+          } else {
+            var eTxt = eRes ? String(eRes.result || eRes.msg || "fail") : "empty";
+            if (/action_rate_limited/i.test(eTxt)) {
+              rlHits++;
+              await sleep(Math.min(6000, 2200 + rlHits * 1000));
+              continue;
+            }
+            addLog("战宠培养：进阶返回异常（" + eTxt + "），停止进阶", "warn");
+            break;
+          }
+        } catch (e) {
+          if (/action_rate_limited/i.test(errorText(e))) {
+            rlHits++;
+            await sleep(Math.min(6000, 2200 + rlHits * 1000));
+            continue;
+          }
+          addLog("战宠培养：进阶请求异常：" + errorText(e), "warn");
+          break;
+        }
+      }
+
+      // 4. 喂果子
+      if (!pickedFruit) {
+        addLog("战宠培养：背包果子已全部喂完（当前 " + pigStageLabel(p) + "，成长 " + Number(p.growth || 0) + "/" + Number(c.growthValue || 0) + "）", "info");
+        break;
+      }
+      if (Object.keys(lvCfg).length > 0 && !lvCfg[p.lv]) {
+        addLog("战宠培养：猪已达等级上限 Lv." + p.lv + "，停止喂果", "info");
+        break;
+      }
+      try {
+        var fRes = await gameRpc(pm, 13200, { uid: targetUid, itemId: pickedFruit }, 10000);
+        if (fRes && fRes.partner) {
+          updatePartnerFromResp(fRes.partner);
+          fedCount++;
+          rlHits = 0;
+          if (fedCount === 1 || fedCount % 30 === 0) {
+            var fp = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+            updateDailyRowBadge("partner_pig_auto", "喂果×" + fedCount + " " + pigStageLabel(fp), "#ffd27a");
+          }
+          await sleep(160);
+          continue;
+        } else {
+          var fTxt = fRes ? String(fRes.result || fRes.msg || "fail") : "empty";
+          if (/action_rate_limited/i.test(fTxt)) {
+            rlHits++;
+            await sleep(Math.min(6000, 2200 + rlHits * 1000));
+            continue;
+          }
+          addLog("战宠培养：喂果失败（" + fTxt + "），停止", "warn");
+          break;
+        }
+      } catch (e) {
+        if (/action_rate_limited/i.test(errorText(e))) {
+          rlHits++;
+          await sleep(Math.min(6000, 2200 + rlHits * 1000));
+          continue;
+        }
+        addLog("战宠培养：喂果异常：" + errorText(e), "warn");
+        break;
+      }
+    }
+    var endPig = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+    addLog("战宠培养完成：共喂果 ×" + fedCount + "，进阶 ×" + evolveCount + "，当前猪状态=" + pigStageLabel(endPig), "success");
+    updateDailyRowBadge("partner_pig_auto", pigStageLabel(endPig), "#8ef2a8");
   }
 
   // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
@@ -13139,6 +13376,15 @@
       title: "E11. 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽）",
       desc: "自动抽完免费次数并消耗背包全部符文石（10900000，每十连 100 个）进行连抽。",
       run: async function (g, tok) { await runRuneAutoDraw(g, tok); }
+    },
+    {
+      id: "partner_pig_auto",
+      group: "growth",
+      costTag: "战宠喂猪",
+      defaultChecked: true,
+      title: "E12. 战宠培养（所有果子喂猪 + 成长值满自动进阶至 3-9）",
+      desc: "自动将背包全部战宠果子喂给猪，成长值满后持续自动进阶（普通+元素进阶），直到达到神赐 3 星 9 层（3-9）。",
+      run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
     }
   ];
 
@@ -13244,7 +13490,8 @@
       ["rarity_auto_train"],
       ["equip_auto_refine"],
       ["trial_tower_climb"],
-      ["rune_auto_draw", "four_slots_auto"]
+      ["rune_auto_draw", "four_slots_auto"],
+      ["partner_pig_auto"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
