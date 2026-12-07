@@ -5902,9 +5902,39 @@
     }
     var plan = planSoulCardGrowth(g, model, info, action);
     if (!plan) {
+      if (action === "突破") {
+        var canDrawCard = true;
+        try {
+          if (typeof model.checkSoulCardNumber === "function") {
+            canDrawCard = !!model.checkSoulCardNumber(1);
+          }
+        } catch (e) { canDrawCard = true; }
+        var drawPlan = canDrawCard ? soulCardDrawPlan(g) : null;
+        if (drawPlan) {
+          var canTen = soulCardItemCount(g, drawPlan.costId) >= drawPlan.costCount * 10 &&
+            (typeof model.checkSoulCardNumber !== "function" || !!model.checkSoulCardNumber(10));
+          var drawTimes = canTen ? 10 : 1;
+          state.running = true;
+          addLog("魂卡突破缺同名卡：自动召唤 " + drawTimes + " 次（使用" +
+            (drawPlan.useDiamond ? "钻石" : "召唤券") + "，池 " + drawPlan.poolId + "）凑突破材料");
+          gameRpc(model, 11105, { type: drawPlan.poolId, times: drawTimes }, 15000).then(function (reply) {
+            if (!rpcSucceeded(reply)) {
+              addLog("魂卡突破补抽失败：" + responseMessage(reply, "未知原因"), "warn");
+              return;
+            }
+            addLog("魂卡突破补抽 " + drawTimes + " 次完成，重新检测可突破魂卡", "success");
+          }).catch(function (error) {
+            addLog("魂卡突破补抽异常：" + errorText(error), "warn");
+          }).finally(function () {
+            state.running = false;
+            state.nextAt = Date.now() + 1000;
+          });
+          return;
+        }
+      }
       soulCardInlayLog(now, action === "强化" ?
         "魂卡强化等待：魂尘不足或魂卡已达到当前强化上限" :
-        "魂卡突破等待：缺少符合条件的闲置同名魂卡或突破材料");
+        "魂卡突破等待：缺少符合条件的闲置同名魂卡或突破材料（且召唤券/钻石不足或背包已满）");
       return;
     }
     state.running = true;
