@@ -8821,6 +8821,11 @@
     return false;
   }
 
+  var PET_ENHANCE_ORE_PACK_DEFS = [
+    { id: 400043, name: "高级强化礼包1(魔兽强化1)", cash: 328, desc: "1极品矿+20魔能矿+3280钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false },
+    { id: 400044, name: "高级强化礼包2(魔兽强化2)", cash: 648, desc: "2极品矿+40魔能矿+6480钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false }
+  ];
+
   var PET_LIMIT_PACK_DEFS = [
     { id: 608061, name: "魔兽限时礼包1", cash: 30,  desc: "4蓝蛋+300钻+20宝箱", defBatch: 99, defTimes: 1, defEn: true },
     { id: 608062, name: "魔兽限时礼包2", cash: 68,  desc: "9蓝蛋+680钻+40宝箱", defBatch: 99, defTimes: 1, defEn: true },
@@ -9656,6 +9661,12 @@
     var maxLv = Number(cfg.maxLv || 25);
     addLog("魔兽步骤4[强化开始]：选中【" + petName + "】(uid=" + petUid + "，" + pickReason + ")，当前 Lv." + startLv + "，上限 Lv." + maxLv, "info");
 
+    var orePlans = buildPackPlans(PET_ENHANCE_ORE_PACK_DEFS, cfg.orePackPlans);
+    var oreUsed = {};
+    var oreFailed = {};
+    var orePackExhausted = false;
+    var orePacksBought = 0;
+
     var attempts = 0;
     for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
       var pet = getPetByUid(petUid);
@@ -9696,15 +9707,27 @@
       var enoughMain = costs.every(function (c) {
         return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
       });
-      if (!enoughMain) {
-        addLog("魔兽强化：魔能矿不足，停止强化（当前【" + petName + "】Lv." + curLv + "，共强化 " + attempts + " 次）", "info");
-        break;
-      }
       var addItemId = 0;
       var mat = enhCfg.material;
       var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
+      var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+      var needBuyOre = !enoughMain || (needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper);
+      if (needBuyOre && cfg.buyEnhanceOrePack !== false && !orePackExhausted) {
+        var oRes = await buyNextConfiguredPack(g, PET_ENHANCE_ORE_PACK_DEFS, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
+          !enoughMain ? "魔能矿不足" : ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")"));
+        if (oRes.ok) {
+          orePacksBought += oRes.qty;
+          continue;
+        } else {
+          orePackExhausted = true;
+        }
+      }
+      if (!enoughMain) {
+        addLog("魔兽强化：魔能矿不足，停止强化（当前【" + petName + "】Lv." + curLv + "，共强化 " + attempts + " 次" + (orePacksBought ? ("，购矿包 " + orePacksBought + " 份") : "") + "）", "info");
+        break;
+      }
       if (needSuper > 0 && cfg.useSuperOre) {
-        var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+        haveSuper = Number(ob.getItemCountById(304000002)) || 0;
         if (haveSuper < needSuper) {
           addLog("魔兽强化：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
           break;
@@ -14054,6 +14077,7 @@
         escapeHtml(nm + tag + " · 等级Lv." + Number(p.lv || 1) + " (uid=" + p.uid + ")") + "</option>";
     });
     var packPlans = getPetPackPlans(cfg);
+    var orePlansE2 = buildPackPlans(PET_ENHANCE_ORE_PACK_DEFS, cfg.orePackPlans);
     var packRowsHtml = PET_LIMIT_PACK_DEFS.map(function (d) {
       var p = packPlans[d.id];
       return "<tr>" +
@@ -14076,6 +14100,10 @@
         "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
         "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
+        "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
+          "<label><input id='ys_e2_ore_en' type='checkbox' " + (cfg.buyEnhanceOrePack !== false ? "checked" : "") + "> 强化材料（魔能矿/极品矿）不足时，自动买魔兽强化礼包1~2（默认每次买1个）</label>" +
+          renderPackPlanTable(PET_ENHANCE_ORE_PACK_DEFS, orePlansE2, "ys_e2_ore", "魔兽强化礼包（严禁买保级花/回溯石）") +
+        "</div>" +
         "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
           "<label><input id='ys_e2_dia_en' type='checkbox' " + (cfg.buyDiamondEgg ? "checked" : "") + "> 背包无蛋时允许「钻石买蛋」（蓝蛋 150钻/个）</label>" +
           "<label>钻石买蛋上限：<input id='ys_e2_dia_max' type='number' min='0' step='15000' value='" + (Number(cfg.maxDiamondEgg) || 300000) + "' style='width:120px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
@@ -14121,6 +14149,8 @@
           buyDiamondEgg: !!m.querySelector("#ys_e2_dia_en").checked,
           maxDiamondEgg: Math.max(0, Number(m.querySelector("#ys_e2_dia_max").value) || 0),
           buyPackEgg: !!m.querySelector("#ys_e2_pack_en").checked,
+          buyEnhanceOrePack: !!m.querySelector("#ys_e2_ore_en").checked,
+          orePackPlans: readPackPlanTable(m, PET_ENHANCE_ORE_PACK_DEFS, "ys_e2_ore"),
           packPlans: nextPlans,
           packEggBatch: nextPlans[608066].batch,
           maxPackEggBatches: nextPlans[608066].maxTimes
