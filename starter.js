@@ -8886,6 +8886,15 @@
     { id: 400027, name: "战宠每日礼包2", cash: 648, desc: "8金果+战宠蛋+6480钻(限4)",  defBatch: 4,  defTimes: 1, defEn: true, isLimit: false }
   ];
 
+  var PAGODA48_PACK_DEFS = [
+    { id: 450001, name: "珍宝礼包1", cash: 6,   desc: "2珍宝令+60钻(限5)",     defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450002, name: "珍宝礼包2", cash: 30,  desc: "8珍宝令+300钻(限5)",    defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450003, name: "珍宝礼包3", cash: 98,  desc: "20珍宝令+980钻(限5)",   defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450004, name: "珍宝礼包4", cash: 198, desc: "40珍宝令+1980钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 450005, name: "珍宝礼包5", cash: 328, desc: "60珍宝令+3280钻",       defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 450006, name: "珍宝礼包6", cash: 648, desc: "120珍宝令+6480钻",      defBatch: 10, defTimes: 5, defEn: true, isLimit: false }
+  ];
+
   function buildPackPlans(defs, savedMap) {
     var saved = (savedMap && typeof savedMap === "object") ? savedMap : null;
     var plans = {};
@@ -12404,11 +12413,12 @@
     });
   }
 
-  async function refineEinherjarKeepRedOrColor(g, token, heroUid) {
+  async function refineEinherjarKeepRedOrColor(g, token, heroUid, minStarLv) {
     var em = g && g.EinherjarModel;
     var ob = g && g.OpenBoxModel;
     if (!em || !ob || typeof em.getHero !== "function") return;
-    function isAllowed(attr) { return Number(attr && attr.starLv) >= 7; } // 红星7 / 彩星8
+    var targetStar = Number(minStarLv) === 8 ? 8 : 7;
+    function isAllowed(attr) { return Number(attr && attr.starLv) >= targetStar; } // 红星7 / 彩星8
     function hasCost(cost) {
       return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 && (Number(ob.getItemCountById(cost.id)) || 0) >= Number(cost.count);
     }
@@ -12496,25 +12506,54 @@
     }
   }
 
-  // D5: 珍宝塔 (Type 48) -> 开完美战魂选择包 -> 合成超凡战魂或拿60000魂核洗练
+  // D5: 珍宝塔 (Type 48) -> 领免费令/买珍宝礼包爬塔 -> 开完美战魂选择包 -> 合成超凡战魂或拿60000魂核洗练
   async function runPagoda48AndEinherjar(g, token) {
     var actModel = g.OpenBoxActivityModel;
     var ob = g.OpenBoxModel;
     var em = g.EinherjarModel;
-    if (!actModel || !ob) return;
-    if (isTranscendentAllRedOrColor(g)) {
-      addLog("珍宝塔（D5）：检测到超凡战魂已全红星/彩星，跳过执行", "info");
+    if (!actModel || !ob) {
+      setDailyStopReason("pagoda_einherjar48", "停：模块未就绪", "#ffd27a");
       return;
     }
-    // 1. 跑珍宝塔抽奖与领积分奖
+    var d5Cfg = Object.assign({
+      buyPack: true,
+      minStarLv: 7,
+      skipIfDone: false,
+      packPlans: null
+    }, loadDailyAdvCfg().d5 || {});
+    if (d5Cfg.skipIfDone && isTranscendentAllRedOrColor(g)) {
+      addLog("珍宝塔（D5）：检测到超凡战魂已全红星/彩星，按配置跳过执行", "info");
+      setDailyStopReason("pagoda_einherjar48", "停：战魂已全红/彩星(跳过)", "#a8df9b");
+      return;
+    }
+    var pPlans = buildPackPlans(PAGODA48_PACK_DEFS, d5Cfg.packPlans);
+    var pUsed = {};
+    var pFailed = {};
+    var packsBought = 0;
+    var draws = 0;
+
+    // 1. 跑珍宝塔领免费礼 + 买珍宝礼包 + 抽奖与领积分奖
     var act = null;
     try { act = actModel.GetActivityDataByType(48); } catch (e) {}
     if (act && (typeof act.isOpenActivity !== "function" || act.isOpenActivity())) {
+      var shop48 = (g.Config && g.Config.KnightsActivityType48ShopConfig && g.Config.KnightsActivityType48ShopConfig[act.id]) || {};
+      // 1a. 先领免费每日珍宝令 (450000)
+      try {
+        var boughtFree = (act.buyRecords && Number(act.buyRecords[450000])) || 0;
+        var limFree = (shop48[450000] && Number(shop48[450000].limit)) || 1;
+        if (boughtFree < limFree && typeof ob.sendBuyGoods === "function") {
+          ob.sendBuyGoods(450000, limFree - boughtFree);
+          addLog("珍宝塔（D5）：已领取免费珍宝令(450000)", "success");
+          await sleep(360);
+        }
+      } catch (e) {}
+
       var base = (g.Config && g.Config.KnightsActivityType48BaseConfig && g.Config.KnightsActivityType48BaseConfig[act.id]) || {};
       var paidCost = base.cost;
       var freeCost = base.freeCost || base.itemCost;
-      var draws = 0;
-      for (var step = 0; step < 120 && dailyTaskStillAlive(token); step++) {
+      var packExhausted = false;
+
+      for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
         act = actModel.GetActivityDataByType(48) || act;
         // 领积分奖
         var credits = (g.Config && g.Config.KnightsActivityType48CreditConfig && g.Config.KnightsActivityType48CreditConfig[act.id]) || {};
@@ -12528,14 +12567,34 @@
         }
         var avail = (paidCost ? Math.floor((Number(ob.getItemCountById(paidCost.id)) || 0) / Number(paidCost.count || 1)) : 0) +
           (freeCost ? Math.floor((Number(ob.getItemCountById(freeCost.id)) || 0) / Number(freeCost.count || 1)) : 0);
-        if (avail <= 0) break;
+        if (avail <= 0) {
+          if (d5Cfg.buyPack && !packExhausted) {
+            // 同步活动内单档限购到 pFailed
+            PAGODA48_PACK_DEFS.forEach(function (d) {
+              var sRow = shop48[d.id];
+              var sLim = sRow ? Number(sRow.limit || 0) : 0;
+              var sBought = (act.buyRecords && Number(act.buyRecords[d.id])) || 0;
+              if (sLim > 0 && sLim < 9000 && sBought >= sLim) pFailed[d.id] = true;
+            });
+            var bRes = await buyNextConfiguredPack(g, PAGODA48_PACK_DEFS, pPlans, pUsed, pFailed, "珍宝塔(D5)", "珍宝令不足");
+            if (bRes.ok) {
+              packsBought += bRes.qty;
+              continue;
+            } else {
+              packExhausted = true;
+            }
+          }
+          break;
+        }
         var batch = avail >= 10 ? 10 : 1;
         await sendActivityRewardAsync(actModel, act.id, 1, batch, 0);
         draws += batch;
-        updateDailyRowBadge("pagoda_einherjar48", "爬塔×" + draws, "#ffd27a");
+        updateDailyRowBadge("pagoda_einherjar48", "爬塔×" + draws + (packsBought ? (" 购包" + packsBought) : ""), "#ffd27a");
         await sleep(260);
       }
-      addLog("珍宝塔（Type 48）：本轮爬塔抽奖 " + draws + " 次并领取全部积分奖", draws > 0 ? "success" : "info");
+      addLog("珍宝塔（Type 48）：本轮爬塔抽奖 " + draws + " 次，购珍宝礼包 " + packsBought + " 份，并领取全部积分奖", (draws + packsBought) > 0 ? "success" : "info");
+    } else {
+      addLog("珍宝塔（D5）：当前未开启 Type 48 珍宝塔活动，跳过爬塔直接检查战魂箱/洗练", "info");
     }
 
     // 2. 开背包里的「完美战魂选择包」
@@ -12600,9 +12659,12 @@
     var transList = getTranscendentEinherjars(g);
     if (transList.length && dailyTaskStillAlive(token)) {
       var targetHero = transList[0];
-      addLog("珍宝塔（D5）：开始对超凡战魂（uid=" + targetHero.uid + "）执行红星/彩星洗练", "success");
-      await refineEinherjarKeepRedOrColor(g, token, Number(targetHero.uid));
+      addLog("珍宝塔（D5）：开始对超凡战魂（uid=" + targetHero.uid + "）执行洗练（目标=" + (Number(d5Cfg.minStarLv) === 8 ? "全彩星" : "红/彩星") + "）", "success");
+      await refineEinherjarKeepRedOrColor(g, token, Number(targetHero.uid), d5Cfg.minStarLv);
     }
+    setDailyStopReason("pagoda_einherjar48",
+      "停：爬塔×" + draws + (packsBought ? (" 购包" + packsBought) : "") + (transList.length ? " 已洗超凡" : " 无超凡战魂"),
+      "#a8df9b");
   }
 
   // 通用活动商店检测与兑换（D6 幸运扭蛋 / D7 飞刀夺宝[2层storey嵌套] / D9 时光宝盒）
@@ -13459,9 +13521,9 @@
       group: "events",
       costTag: "战魂养成",
       defaultChecked: true,
-      smartDefault: function () { return !isTranscendentAllRedOrColor(window.GameGlobalYDXZ); },
-      title: "D5. 珍宝塔（Type 48）+ 超凡战魂合成与红/彩星洗练",
-      desc: "已有超凡战魂且全红/彩星时默认不勾；否则爬塔领积分奖→开完美战魂选择包（无超凡开6死神合成；有超凡拿60000魂核洗红/彩星）。",
+      configBtn: "d5",
+      title: "D5. 珍宝塔（Type 48，领免费令+买珍宝礼包+合超凡+洗星）",
+      desc: "点击右侧「⚙ 配置」可配珍宝礼包1~6（450001~450006）单次份数与次数、以及洗练目标（红/彩星或全彩星）；自动爬塔领积分奖→开完美战魂包→6死神合超凡→洗星。",
       run: async function (g, tok) { await runPagoda48AndEinherjar(g, tok); }
     },
     {
@@ -14159,6 +14221,38 @@
     });
   }
 
+  function openD5ConfigModal() {
+    var cfg = Object.assign({
+      buyPack: true, minStarLv: 7, skipIfDone: false, packPlans: null
+    }, loadDailyAdvCfg().d5 || {});
+    var pPlans = buildPackPlans(PAGODA48_PACK_DEFS, cfg.packPlans);
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
+        "<label>超凡战魂洗练目标：<select id='ys_d5_star' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='7'" + (Number(cfg.minStarLv) !== 8 ? " selected" : "") + ">红星及以上（红星7 / 彩星8 保留）</option>" +
+          "<option value='8'" + (Number(cfg.minStarLv) === 8 ? " selected" : "") + ">全彩星（仅彩星8 保留）</option>" +
+        "</select></label>" +
+        "<label><input id='ys_d5_skip' type='checkbox' " + (cfg.skipIfDone ? "checked" : "") + "> 已有超凡战魂全红/彩星时跳过整项（含珍宝塔）</label>" +
+        "<label><input id='ys_d5_buy' type='checkbox' " + (cfg.buyPack !== false ? "checked" : "") + "> 珍宝令不足时花代金自动购买下方勾选的珍宝礼包（450000免费令始终自动领）</label>" +
+        renderPackPlanTable(PAGODA48_PACK_DEFS, pPlans, "ys_d5_pk", "珍宝塔礼包（450001~450006）") +
+        "<button id='ys_d5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存珍宝塔配置</button>" +
+      "</div>";
+    openDailySubModal("D5 珍宝塔（Type 48）配置", html, function (m) {
+      m.querySelector("#ys_d5_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.d5 = {
+          minStarLv: Number(m.querySelector("#ys_d5_star").value) === 8 ? 8 : 7,
+          skipIfDone: !!m.querySelector("#ys_d5_skip").checked,
+          buyPack: !!m.querySelector("#ys_d5_buy").checked,
+          packPlans: readPackPlanTable(m, PAGODA48_PACK_DEFS, "ys_d5_pk")
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 D5 珍宝塔配置", "success");
+        m.remove();
+      };
+    });
+  }
+
   function openE12ConfigModal() {
     var cfg = Object.assign({
       buyFruitPack: true, trainAssistsTo31: true, packPlans: null
@@ -14599,6 +14693,7 @@
         else if (k === "e8") openE8ConfigModal();
         else if (k === "e10") openE10ConfigModal();
         else if (k === "e12") openE12ConfigModal();
+        else if (k === "d5") openD5ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
