@@ -10816,35 +10816,12 @@
       addLog("四部位[战旗]：自动升级/进阶 ×" + wUp, wUp > 0 ? "success" : "info");
     }
 
-    // 4. 神器（MythicModel：免费/抽奖券抽取 + 全部升星升级 + 自动装备最高战力神器）
+    // 4. 神器（MythicModel：全部升星升级 + 自动装备最高战力神器；符文连抽已独立为 E11）
     if (cfg.mythic && g.MythicModel && dailyTaskStillAlive(token)) {
       var mm = g.MythicModel;
       var mapCfg = (g.Config && g.Config.KnightsMythicsMapConfig) || {};
-      var baseCfg = (g.Config && g.Config.KnightsMythicsBaseConfig) || {};
-      var mDraw = 0;
       var mUp = 0;
-      // 4a. 消耗免费次数或神器抽奖券
-      var drawCost = baseCfg.drawCost || baseCfg.cost;
-      var drawItemId = (Array.isArray(drawCost) && drawCost[0] && drawCost[0].id) || (drawCost && drawCost.id) || 0;
-      var drawItemCnt = (Array.isArray(drawCost) && drawCost[0] && drawCost[0].count) || (drawCost && drawCost.count) || 1;
-      for (var md = 0; md < 100 && dailyTaskStillAlive(token); md++) {
-        if (typeof mm.checkFreeDrawRed === "function" && mm.checkFreeDrawRed()) {
-          try { mm.sendKnightMythicDraw(true, 1); mDraw++; } catch (e) { break; }
-          await sleep(300);
-          continue;
-        }
-        if (drawItemId > 0) {
-          var haveT = Number(ob.getItemCountById(drawItemId)) || 0;
-          var canN = Math.floor(haveT / drawItemCnt);
-          if (canN <= 0) break;
-          var batchN = canN >= 10 ? 10 : 1;
-          try { mm.sendKnightMythicDraw(false, batchN); mDraw += batchN; } catch (e) { break; }
-          await sleep(300);
-          continue;
-        }
-        break;
-      }
-      // 4b. 全部可升级神器自动升星升级
+      // 4a. 全部可升级神器自动升星升级
       for (var mu = 0; mu < 300 && dailyTaskStillAlive(token); mu++) {
         var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
         var upgradedOne = false;
@@ -10862,7 +10839,7 @@
         }
         if (!upgradedOne) break;
       }
-      // 4c. 自动切换战力最高神器
+      // 4b. 自动切换战力最高神器
       var bestMId = 0;
       var bestMPower = -1;
       (mm.mythicJackpotInfos || []).forEach(function (item) {
@@ -10875,8 +10852,45 @@
       if (bestMId > 0 && mm.mythicInfo && Number(mm.mythicInfo.equipId) !== bestMId && typeof mm.sendKnightMythicSwitch === "function") {
         try { mm.sendKnightMythicSwitch(bestMId); await sleep(240); } catch (e) {}
       }
-      addLog("四部位[神器]：抽奖 ×" + mDraw + "，升星升级 ×" + mUp + (bestMId ? ("，已装备最高战力神器(" + bestMId + ")") : ""), (mDraw + mUp) > 0 ? "success" : "info");
+      addLog("四部位[神器]：升星升级 ×" + mUp + (bestMId ? ("，已装备最高战力神器(" + bestMId + ")") : ""), mUp > 0 ? "success" : "info");
     }
+  }
+
+  // E11: 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽，抽完顺手升级神器）
+  async function runRuneAutoDraw(g, token) {
+    var mm = g && g.MythicModel;
+    var ob = g && g.OpenBoxModel;
+    if (!mm || !ob || typeof mm.sendKnightMythicDraw !== "function") {
+      addLog("符文连抽：神器/符文模块未就绪", "warn");
+      return;
+    }
+    var initRune = Number(ob.getItemCountById(10900000)) || 0;
+    var drawn = 0;
+    var freeDrawn = 0;
+    addLog("符文连抽开始：当前符文石(10900000) = " + initRune + "（每抽消耗10，十连消耗100）", "info");
+    for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
+      var freeLeft = typeof mm.surFreeDrawCount === "function" ? Number(mm.surFreeDrawCount() || 0) : 0;
+      if (freeLeft > 0) {
+        try { mm.sendKnightMythicDraw(true, 1); freeDrawn++; drawn++; } catch (e) { break; }
+        await sleep(220);
+        continue;
+      }
+      var have = Number(ob.getItemCountById(10900000)) || 0;
+      if (have < 10) break;
+      var cnt = have >= 100 ? 10 : 1;
+      try {
+        mm.sendKnightMythicDraw(false, cnt);
+        drawn += cnt;
+        if (drawn === cnt || drawn % 100 === 0) {
+          updateDailyRowBadge("rune_auto_draw", "已抽×" + drawn + " (剩" + Math.max(0, have - cnt * 10) + ")", "#ffd27a");
+        }
+      } catch (e) {
+        addLog("符文连抽异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(200);
+    }
+    addLog("符文连抽完成：共抽 " + drawn + " 次（含免费 " + freeDrawn + " 次），剩余符文石 " + Number(ob.getItemCountById(10900000) || 0), "success");
   }
 
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
@@ -12383,14 +12397,15 @@
       group: "mall",
       costTag: "代金券",
       defaultChecked: true,
-      title: "M4a. 日常礼包 · 每日礼包（宝箱 + 战鹰未满时买辉晶宝珠）",
-      desc: "买光每日礼包（Shop 41）中的宝箱礼包；同时检测战鹰是否已满，未满时一并买光辉晶宝珠（30100005）礼包，战鹰满阶后自动跳过。",
+      title: "M4a. 日常礼包 · 每日礼包（宝箱 + 符文 + 战鹰未满时辉晶宝珠）",
+      desc: "买光每日礼包（Shop 41）中的宝箱礼包与符文（10900000）礼包；同时检测战鹰是否已满，未满时一并买光辉晶宝珠（30100005）礼包。",
       run: async function (g, tok) {
         var elfMax = isElfinMaxed(g);
         if (elfMax) addLog("每日礼包：检测到战鹰已满阶，跳过辉晶宝珠礼包", "info");
-        await buyMallShopByIds(g, tok, [41], "每日宝箱/辉晶宝珠礼包", false, function (sid, gid) {
+        await buyMallShopByIds(g, tok, [41], "每日宝箱/符文/辉晶宝珠礼包", false, function (sid, gid) {
           return goodsContainsMatcher(g, gid, function (iid, nm) {
             if (iid === 10400000 || /宝箱/.test(nm)) return true;
+            if (iid === 10900000 || /符文/.test(nm)) return true;
             if (!elfMax && (iid === 30100005 || /辉晶宝珠/.test(nm))) return true;
             return false;
           });
@@ -12830,8 +12845,17 @@
       defaultChecked: true,
       configBtn: "e10",
       title: "E10. 坐骑 / 战鹰 / 战旗 / 神器 四部位全自动",
-      desc: "点击右侧「⚙ 配置」可分别开关 4 个部位：坐骑领寻宝+升级（不买商店）、战鹰一键升级升阶、战旗耗材全进阶、神器抽奖+升星+装最高战力。",
+      desc: "点击右侧「⚙ 配置」可分别开关 4 个部位：坐骑领寻宝+升级（不买商店）、战鹰一键升级升阶、战旗耗材全进阶、神器升星+装最高战力。",
       run: async function (g, tok) { await runFourSlotsAuto(g, tok); }
+    },
+    {
+      id: "rune_auto_draw",
+      group: "growth",
+      costTag: "符文连抽",
+      defaultChecked: true,
+      title: "E11. 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽）",
+      desc: "自动抽完免费次数并消耗背包全部符文石（10900000，每十连 100 个）进行连抽。",
+      run: async function (g, tok) { await runRuneAutoDraw(g, tok); }
     }
   ];
 
@@ -12927,7 +12951,7 @@
     var midOrder = [
       "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
     ];
-    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 四部位 全并行
+    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 符文连抽→四部位 全并行
     var parallelGrowthPipelines = [
       ["gem_auto_upgrade"],
       ["pet_auto_enhance"],
@@ -12937,7 +12961,7 @@
       ["rarity_auto_train"],
       ["equip_auto_refine"],
       ["trial_tower_climb"],
-      ["four_slots_auto"]
+      ["rune_auto_draw", "four_slots_auto"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
