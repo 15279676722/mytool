@@ -14672,9 +14672,9 @@
       "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
     var midOrder = [
-      "bounty_shop", "secret_shop", "limit_exchange40", "discount_shop_buy", "huankai_upgrade", "backpack_auto_open"
+      "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
     ];
-    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 符文连抽→四部位 全并行
+    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 符文连抽→四部位 / 战宠 / 宝箱 / 折扣商店 全并行
     var parallelGrowthPipelines = [
       ["gem_auto_upgrade"],
       ["pet_auto_enhance"],
@@ -14686,7 +14686,8 @@
       ["trial_tower_climb"],
       ["rune_auto_draw", "four_slots_auto"],
       ["partner_pig_auto"],
-      ["chest_auto_open"]
+      ["chest_auto_open"],
+      ["discount_shop_buy"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
