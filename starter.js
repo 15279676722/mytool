@@ -9436,6 +9436,13 @@
       }
 
       for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+        var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
+        var priorityPet = priorityUid && getPetByUid(priorityUid);
+        if (priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) {
+          addLog("魔兽步骤2：已有可强化目标，优先进入强化流程", "info");
+          break;
+        }
         // 2a. 先合并/喂食经验精灵，时刻腾出格子
         var fedOrMerged = await handleExpSpirits(false);
         if (fedOrMerged > 0) continue;
