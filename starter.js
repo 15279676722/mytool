@@ -10670,10 +10670,11 @@
     } catch (e) { return false; }
   }
 
-  // E9: 挑战试炼自动爬塔（无三选一，一直爬塔并正常领通关奖励，连败 2 次或通关即停）
+  // E9: 挑战试炼自动爬塔（爬塔前切换李寻欢/关闭重特效，无三选一一直爬到打不过即停）
   async function runTrialTowerAutoClimb(g, token) {
     var fm = g && g.CkFightingModel;
     var ob = g && g.OpenBoxModel;
+    var skinM = g && g.OpenBoxEquipmentSkinModel;
     if (!fm || typeof fm.sendFight !== "function" || !ob) {
       addLog("挑战试炼：战斗模块未就绪", "warn");
       return;
@@ -10683,6 +10684,40 @@
       addLog("挑战试炼：野外试炼数据未就绪，请先进入主城", "warn");
       return;
     }
+
+    // 爬塔前把重特效幻铠换成「李寻欢」（若未拥有李寻欢则切回默认普通外观，大幅缩短战斗动画）
+    if (skinM) {
+      try {
+        var dressCfg = (g.Config && g.Config.KnightsDressConfig) || {};
+        var ic = (g.Config && g.Config.KnightsItemConfig) || {};
+        var liCfg = null;
+        Object.keys(dressCfg).forEach(function (k) {
+          if (liCfg) return;
+          var row = dressCfg[k];
+          if (!row || !Array.isArray(row.show) || !row.show.length) return;
+          var nm = translatedText(row.name || (ic[row.id] && ic[row.id].name) || "", "");
+          if (/李寻欢/.test(nm)) {
+            var unlocked = Number(ob.getItemCountById(row.id)) > 0 ||
+              row.show.every(function (sid) { return !!(ob.unLockSkinMap && ob.unLockSkinMap[sid]); });
+            if (unlocked) liCfg = row;
+          }
+        });
+        if (liCfg && typeof skinM.sendWearSkin === "function") {
+          for (var si = 0; si < liCfg.show.length; si++) {
+            var sid = Number(liCfg.show[si]);
+            skinM.sendWearSkin(Math.floor(sid / 10000), sid);
+          }
+          if (typeof skinM.sendKnightSelectEquipSkin === "function") skinM.sendKnightSelectEquipSkin(1);
+          addLog("挑战试炼：已自动换装【李寻欢】减少战斗特效耗时", "success");
+          await sleep(300);
+        } else if (typeof skinM.sendKnightSelectEquipSkin === "function") {
+          skinM.sendKnightSelectEquipSkin(0);
+          addLog("挑战试炼：已关闭幻铠特效（切回普通外观）减少战斗耗时", "info");
+          await sleep(260);
+        }
+      } catch (e) {}
+    }
+
     var startId = Number(info0.id) || 1;
     var maxId = wildBossMaxId(g) || 99999;
     var climbed = 0;
@@ -10704,29 +10739,51 @@
       }
       var enemyModel = createWildBossEnemyModel(g, monsterId);
       var beforeId = bossId;
-      var ok = await new Promise(function (resolve) {
-        var done = false;
-        var timer = setTimeout(function () { if (!done) { done = true; resolve(false); } }, 12000);
+      var fightResult = await new Promise(function (resolve) {
+        var settled = false;
+        function finish(val) {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          resolve(val);
+        }
+        var timer = setTimeout(function () { finish("timeout"); }, 35000);
+        var poll = setInterval(function () {
+          if (!dailyTaskStillAlive(token)) { finish("stop"); return; }
+          var cur = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
+          if (cur > beforeId) finish("win");
+        }, 400);
         try {
           fm.sendFight(102, String(monsterId), enemyModel, undefined, undefined,
-            function () { if (!done) { done = true; clearTimeout(timer); resolve(true); } },
-            function () { if (!done) { done = true; clearTimeout(timer); resolve(false); } });
+            function () {
+              // 战斗回包成功后再稍等 wildbossinfo.id 刷新
+              setTimeout(function () {
+                var cur = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
+                finish(cur > beforeId ? "win" : "ok_no_advance");
+              }, 800);
+            },
+            function () { finish("fail"); });
         } catch (e) {
-          if (!done) { done = true; clearTimeout(timer); resolve(false); }
+          finish("error");
         }
       });
-      await sleep(320);
+      await sleep(450);
       var afterId = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
-      if (ok && afterId > beforeId) {
+      if (afterId > beforeId) {
         climbed++;
         fails = 0;
         updateDailyRowBadge("trial_tower_climb", "第" + afterId + "关 (+" + climbed + ")", "#ffd27a");
+        if (climbed === 1 || climbed % 5 === 0) {
+          addLog("挑战试炼：已推进至第 " + afterId + " 关（本轮 +" + climbed + " 关）", "success");
+        }
       } else {
         fails++;
-        if (fails >= 2) {
-          addLog("挑战试炼：第 " + beforeId + " 关挑战未通过（连败 2 次），停止爬塔（本轮共推进 " + climbed + " 关）", "info");
+        if (fails >= 2 || fightResult === "stop") {
+          addLog("挑战试炼：第 " + beforeId + " 关未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
           break;
         }
+        await sleep(600);
       }
     }
     var endId = Number((wildBossInfo(g) && wildBossInfo(g).id) || startId);
@@ -10740,7 +10797,7 @@
     if (!ob) return;
     var cfg = Object.assign({ horse: true, elfin: true, wing: true, mythic: true }, loadDailyAdvCfg().e10 || {});
 
-    // 1. 坐骑（领寻宝+派寻宝+上阵最高品+升级，绝不刷/买坐骑商店）
+    // 1. 坐骑（HorseModel.horseInfos：领寻宝 + 自动骑乘最高品 + 消耗材料升级，绝不刷/买坐骑商店）
     if (cfg.horse && g.HorseModel && dailyTaskStillAlive(token)) {
       var hm = g.HorseModel;
       try {
@@ -10749,35 +10806,45 @@
           await sleep(260);
         }
       } catch (e) {}
-      var horses = Array.isArray(hm.horseList) ? hm.horseList.slice() : [];
+      var rawHorses = Array.isArray(hm.horseInfos) ? hm.horseInfos : (Array.isArray(hm.horseList) ? hm.horseList : []);
+      var horses = rawHorses.filter(function (h) { return h && Number(h.uid) > 0 && Number(h.id) > 0 && !h.isLock; });
       if (horses.length) {
+        var mountCfgMap = (g.Config && g.Config.KnightsMountsConfig) || {};
         horses.sort(function (a, b) {
-          var qa = Number((ic[a.id] && ic[a.id].quality) || a.quality || 0);
-          var qb = Number((ic[b.id] && ic[b.id].quality) || b.quality || 0);
+          var qa = Number((ic[a.id] && ic[a.id].quality) || (mountCfgMap[a.id] && mountCfgMap[a.id].quality) || a.quality || 0);
+          var qb = Number((ic[b.id] && ic[b.id].quality) || (mountCfgMap[b.id] && mountCfgMap[b.id].quality) || b.quality || 0);
           return (qb - qa) || (Number(b.lv || 0) - Number(a.lv || 0)) || (Number(a.uid) - Number(b.uid));
         });
         var bestH = horses[0];
-        var eqHUid = Number((hm.horseInfo && hm.horseInfo.uid) || (hm.equipHorse && hm.equipHorse.uid) || 0);
+        var eqHUid = Number((hm.drawHorseInfo && hm.drawHorseInfo.uid) || 0);
         if (bestH && Number(bestH.uid) > 0 && Number(bestH.uid) !== eqHUid && typeof hm.sendKnightSwitchHorse === "function") {
-          try { hm.sendKnightSwitchHorse(bestH.uid); await sleep(260); } catch (e) {}
+          try {
+            if (g.OpenBoxEquipmentSkinModel && typeof g.OpenBoxEquipmentSkinModel.checkNeedEquipSkin === "function") {
+              g.OpenBoxEquipmentSkinModel.checkNeedEquipSkin(17, bestH.id);
+            }
+            hm.sendKnightSwitchHorse(bestH.uid);
+            addLog("四部位[坐骑]：已自动骑乘最高品坐骑（id=" + bestH.id + ", Lv." + Number(bestH.lv || 1) + "）", "success");
+            await sleep(300);
+          } catch (e) {}
         }
         var hUp = 0;
-        var hLvCfg = (g.Config && g.Config.KnightsHorseLevelUpConfig) || {};
-        for (var hi = 0; hi < 200 && dailyTaskStillAlive(token); hi++) {
-          var curH = (hm.horseList || []).find(function (x) { return Number(x.uid) === Number(bestH.uid); }) || bestH;
-          var curLv = Number(curH.lv || 0);
-          var row = hLvCfg[curLv];
-          if (!row) break;
-          var costId = Array.isArray(row.costType) ? row.costType[0] : (row.cost && row.cost[0] && row.cost[0].id);
-          var costCnt = Array.isArray(row.costCount) ? row.costCount[0] : (row.cost && row.cost[0] && row.cost[0].count);
-          if (!costId || !costCnt || Number(ob.getItemCountById(costId)) < Number(costCnt)) break;
+        for (var hi = 0; hi < 300 && dailyTaskStillAlive(token); hi++) {
+          var curH = (typeof hm.getHorseByUid === "function" ? hm.getHorseByUid(bestH.uid) : null) || bestH;
+          var mCfg = mountCfgMap[curH.id];
+          if (!mCfg || !Array.isArray(mCfg.levelUpCostValue) || !mCfg.levelUpCostType) break;
+          var rank = typeof hm.getHorseRankByLv === "function" ? Number(hm.getHorseRankByLv(curH.id, curH.lv) || 1) : 1;
+          var costCnt = Number(mCfg.levelUpCostValue[rank - 1] || 0);
+          if (costCnt <= 0 || Number(ob.getItemCountById(mCfg.levelUpCostType)) < costCnt) break;
           try {
             hm.sendKnightUpgradeHorse(curH.uid);
             hUp++;
           } catch (e) { break; }
           await sleep(180);
         }
-        addLog("四部位[坐骑]：已领寻宝并上阵最高品坐骑，升级 ×" + hUp, hUp > 0 ? "success" : "info");
+        var finalH = (typeof hm.getHorseByUid === "function" ? hm.getHorseByUid(bestH.uid) : bestH) || bestH;
+        addLog("四部位[坐骑]：升级 ×" + hUp + "（当前 Lv." + Number(finalH.lv || 1) + "）", hUp > 0 ? "success" : "info");
+      } else {
+        addLog("四部位[坐骑]：未读取到已拥有坐骑", "info");
       }
     }
 
