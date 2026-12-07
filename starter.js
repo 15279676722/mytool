@@ -12635,8 +12635,36 @@
       var selRow = selectCfg[boxItem.useArg];
       var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
       if (!rewards.length) continue;
+      var einherjarConfigs = (g.Config && g.Config.EinherjarConfig) || {};
+      var unlocked = em && em.einherjarInfo && em.einherjarInfo.activatedCardIds;
+      if (Array.isArray(unlocked)) {
+        var acquired = unlocked.map(Number);
+        for (var rewardIndex = 0; rewardIndex < rewards.length && cnt > 0 &&
+          dailyTaskStillAlive(token); rewardIndex++) {
+          var rewardItem = items[rewards[rewardIndex].id];
+          if (!rewardItem) continue;
+          var rewardName = translatedText(rewardItem.name, "");
+          var heroId = Object.keys(einherjarConfigs).find(function (id) {
+            var heroName = translatedText(einherjarConfigs[id].name, "");
+            return heroName && (rewardName === heroName ||
+              rewardName === heroName + "战魂");
+          });
+          if (!heroId || acquired.indexOf(Number(heroId)) >= 0) continue;
+          addLog("珍宝塔（D5）：优先开启未解锁图鉴战魂 " + rewardName, "info");
+          var atlasReply = await gameRpc(ob, 10025, {
+            index: boxItem.id, count: 1, selects: [rewardIndex]
+          }, 15000);
+          if (!rpcSucceeded(atlasReply)) {
+            throw new Error("战魂图鉴选择包开启失败：" + responseMessage(atlasReply, "未知原因"));
+          }
+          acquired.push(Number(heroId));
+          cnt--;
+          await sleep(600);
+        }
+      }
+      if (cnt <= 0) continue;
       if (!hasTrans) {
-        // 没有超凡战魂：开最多 6 个死神
+        // 图鉴优先补齐后，再准备死神合成材料
         var sishenIdx = rewards.findIndex(function (r) {
           var it = items[r.id] || {};
           return /死神/.test(translatedText(it.name, ""));
@@ -13546,7 +13574,7 @@
       defaultChecked: true,
       configBtn: "d5",
       title: "D5. 珍宝塔（Type 48，领免费令+买珍宝礼包+合超凡+洗星）",
-      desc: "点击右侧「⚙ 配置」可配珍宝礼包1~6（450001~450006）单次份数与次数、以及洗练目标（红/彩星或全彩星）；自动爬塔领积分奖→开完美战魂包→6死神合超凡→洗星。",
+      desc: "点击右侧「⚙ 配置」可配珍宝礼包1~6（450001~450006）单次份数与次数、以及洗练目标（红/彩星或全彩星）；自动爬塔领积分奖→优先补战魂图鉴→剩余包准备6死神合超凡→洗星。",
       run: async function (g, tok) { await runPagoda48AndEinherjar(g, tok); }
     },
     {
