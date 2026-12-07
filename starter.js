@@ -7227,6 +7227,14 @@
               g.RechargeModel.applyVoucherPayResult(paid);
             }
           } catch (e) {}
+          try {
+            dailyBatchState.packPurchaseHistory = dailyBatchState.packPurchaseHistory || {};
+            var ph = dailyBatchState.packPurchaseHistory[payId] || { count: 0, times: 0, label: label || "" };
+            ph.count += qty;
+            ph.times += 1;
+            ph.lastAt = Date.now();
+            dailyBatchState.packPurchaseHistory[payId] = ph;
+          } catch (e) {}
           return { ok: true, data: paid };
         }
         var reason = String((reply && reply.msg) || "代金券接口未返回成功");
@@ -9279,6 +9287,45 @@
     return plans;
   }
 
+  function getPackPurchasedStatusHtml(d) {
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var actMap = getActiveLimitPackMap(g);
+    var hist = (dailyBatchState.packPurchaseHistory && dailyBatchState.packPurchaseHistory[d.id]) || null;
+    var sessionTxt = (hist && hist.count > 0) ? ("(本轮+" + hist.count + ")") : "";
+    var sg = sgTbl[d.id] || {};
+    var lim = Number(sg.limit || 0);
+    // Type 48 珍宝塔活动内限购优先读 act.buyRecords
+    var bought = 0;
+    try {
+      if (d.id >= 450000 && d.id <= 450010 && g && g.OpenBoxActivityModel) {
+        var act48 = g.OpenBoxActivityModel.GetActivityDataByType(48);
+        var shop48 = act48 && g.Config && g.Config.KnightsActivityType48ShopConfig && g.Config.KnightsActivityType48ShopConfig[act48.id];
+        if (shop48 && shop48[d.id]) lim = Number(shop48[d.id].limit || lim);
+        bought = Number(act48 && act48.buyRecords && act48.buyRecords[d.id]) || 0;
+      } else if (ob && typeof ob.getBuyItemCount === "function") {
+        bought = Number(ob.getBuyItemCount(d.id)) || 0;
+      }
+    } catch (e) {}
+    if (!d.isLimit && lim > 0 && lim < 9000) {
+      if (bought >= lim) return "<span style='color:#8ef2a8;white-space:nowrap'>已买满 " + bought + "/" + lim + sessionTxt + "</span>";
+      if (bought > 0) return "<span style='color:#ffd27a;white-space:nowrap'>已购 " + bought + "/" + lim + sessionTxt + "</span>";
+      return "<span style='color:#93a89b;white-space:nowrap'>未购 0/" + lim + sessionTxt + "</span>";
+    }
+    if (d.isLimit) {
+      if (hist && hist.count > 0) {
+        return "<span style='color:#8ef2a8;white-space:nowrap'>已购 ×" + hist.count + (actMap[d.id] ? "·可续" : "") + "</span>";
+      }
+      if (actMap[d.id]) return "<span style='color:#7ce6ff;white-space:nowrap'>已触发(未购)</span>";
+      return "<span style='color:#7d8f84;white-space:nowrap'>未触发</span>";
+    }
+    if (bought > 0 || (hist && hist.count > 0)) {
+      return "<span style='color:#8ef2a8;white-space:nowrap'>已购 ×" + Math.max(bought, (hist && hist.count) || 0) + "</span>";
+    }
+    return "<span style='color:#93a89b;white-space:nowrap'>未购</span>";
+  }
+
   function renderPackPlanTable(defs, plans, clsPrefix, colTitle) {
     var rows = defs.map(function (d) {
       var p = plans[d.id];
@@ -9286,8 +9333,9 @@
         "<td style='padding:3px 4px;white-space:nowrap'><label><input class='" + clsPrefix + "_en' data-id='" + d.id + "' type='checkbox' " + (p.enabled ? "checked" : "") + "> " + escapeHtml(d.name) + "</label></td>" +
         "<td style='padding:3px 4px;color:#ffd27a;white-space:nowrap'>¥" + d.cash + "</td>" +
         "<td style='padding:3px 4px;color:#b8d4c2;font-size:11px'>" + escapeHtml(d.desc) + "</td>" +
-        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
-        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px;font-size:11px'>" + getPackPurchasedStatusHtml(d) + "</td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
       "</tr>";
     }).join("");
     return "<table style='width:100%;border-collapse:collapse;font-size:12px;background:#111d16;border:1px solid #354c3e;border-radius:4px'>" +
@@ -9295,6 +9343,7 @@
         "<th style='text-align:left;padding:3px 4px'>" + escapeHtml(colTitle || "礼包名称") + "</th>" +
         "<th style='text-align:left;padding:3px 4px'>单价</th>" +
         "<th style='text-align:left;padding:3px 4px'>每份内容</th>" +
+        "<th style='text-align:left;padding:3px 4px'>已购状态</th>" +
         "<th style='text-align:left;padding:3px 4px'>单次份数</th>" +
         "<th style='text-align:left;padding:3px 4px'>购买次数</th>" +
       "</tr></thead><tbody>" + rows + "</tbody></table>";
@@ -14956,8 +15005,9 @@
         "<td style='padding:3px 4px;white-space:nowrap'><label><input class='ys_e2_pk_en' data-id='" + d.id + "' type='checkbox' " + (p.enabled ? "checked" : "") + "> " + escapeHtml(d.name) + "</label></td>" +
         "<td style='padding:3px 4px;color:#ffd27a;white-space:nowrap'>¥" + d.cash + "</td>" +
         "<td style='padding:3px 4px;color:#b8d4c2;font-size:11px'>" + escapeHtml(d.desc) + "</td>" +
-        "<td style='padding:3px 4px'><input class='ys_e2_pk_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
-        "<td style='padding:3px 4px'><input class='ys_e2_pk_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px;font-size:11px'>" + getPackPurchasedStatusHtml(Object.assign({ isLimit: true }, d)) + "</td>" +
+        "<td style='padding:3px 4px'><input class='ys_e2_pk_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px'><input class='ys_e2_pk_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
       "</tr>";
     }).join("");
     var html =
@@ -14985,6 +15035,7 @@
               "<th style='text-align:left;padding:3px 4px'>魔兽限时礼包</th>" +
               "<th style='text-align:left;padding:3px 4px'>单价</th>" +
               "<th style='text-align:left;padding:3px 4px'>每份内容</th>" +
+              "<th style='text-align:left;padding:3px 4px'>已购状态</th>" +
               "<th style='text-align:left;padding:3px 4px'>单次份数</th>" +
               "<th style='text-align:left;padding:3px 4px'>购买次数</th>" +
             "</tr></thead>" +
