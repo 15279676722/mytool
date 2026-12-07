@@ -7366,6 +7366,32 @@
         maxDiamond: 500000,
         autoClearShop: true,
         stopOnShopCleared: true
+      },
+      b1: {
+        order: [],
+        enabled: {}
+      },
+      e2: {
+        targetUid: 0,
+        useSuperOre: true,
+        autoBacktrack: true,
+        maxLv: 25
+      },
+      e3: {
+        allowDiamond: true,
+        maxDiamond: 500000,
+        buyLimitPack: true,
+        packBatch: 10,
+        maxPackBatches: 20,
+        useCampSelectBox: true
+      },
+      e5: {
+        poolId: 101,
+        allowDiamond: true,
+        maxDiamond: 500000,
+        buyLimitPack: true,
+        packBatch: 10,
+        maxPackBatches: 20
       }
     };
   }
@@ -7385,6 +7411,10 @@
           if (parsed.d9) def.d9 = Object.assign(def.d9, parsed.d9);
           if (parsed.d1) def.d1 = Object.assign(def.d1, parsed.d1);
           if (parsed.d3) def.d3 = Object.assign(def.d3, parsed.d3);
+          if (parsed.b1) def.b1 = Object.assign(def.b1, parsed.b1);
+          if (parsed.e2) def.e2 = Object.assign(def.e2, parsed.e2);
+          if (parsed.e3) def.e3 = Object.assign(def.e3, parsed.e3);
+          if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
         }
       }
     } catch (e) {}
@@ -7887,6 +7917,10 @@
     var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
     var payTable = (g.Config && g.Config.PayItemsConfig) || {};
 
+    var b1Cfg = (loadDailyAdvCfg().b1) || { order: [], enabled: {} };
+    var b1Order = Array.isArray(b1Cfg.order) ? b1Cfg.order.map(function (x) { return Number(x); }) : [];
+    var b1Enabled = b1Cfg.enabled || {};
+
     function pickPoolId(poolIds, slotIdx) {
       if (!Array.isArray(poolIds) || !poolIds.length) return 0;
       var list = poolIds.map(function (pid) {
@@ -7896,6 +7930,20 @@
         var it = itemTable[itemId] || {};
         return { pid: Number(pid), itemId: itemId, name: translatedText(it.name, String(itemId)) };
       });
+      if (b1Order.length) {
+        var best = null;
+        var bestRank = 999999;
+        for (var p = 0; p < list.length; p++) {
+          var keyStr = String(list[p].itemId);
+          if (b1Enabled[keyStr] === false) continue;
+          var rIdx = b1Order.indexOf(list[p].itemId);
+          if (rIdx >= 0 && rIdx < bestRank) {
+            bestRank = rIdx;
+            best = list[p];
+          }
+        }
+        if (best) return best.pid;
+      }
       if (slotIdx === 0) {
         for (var a = 0; a < list.length; a++) {
           if (list[a].itemId === 10400000 || /宝箱/.test(list[a].name)) return list[a].pid;
@@ -8467,18 +8515,18 @@
     }
     if (selOpened > 0) addLog("宝石自动化：已打开宝石选择包（选蓝）×" + selOpened, "success");
 
-    // 3. 把宝石券（10800000）全部买完宝石包（goodsId=1003，每批 99）
+    // 3. 把宝石券（10800000）全部买完宝石包（goodsId=1003，每批 999）
     var initTk = Number(ob.getItemCountById(10800000)) || 0;
     var ticketBought = 0;
     if (initTk > 0) {
-      addLog("宝石自动化：检测到 " + initTk + " 张宝石券，开始按每批 99 购买宝石包", "success");
+      addLog("宝石自动化：检测到 " + initTk + " 张宝石券，开始按每批 999 购买宝石包", "success");
     } else {
       addLog("宝石自动化：当前背包无宝石券（10800000），跳过买券");
     }
     for (var tb = 0; tb < 500 && dailyTaskStillAlive(token); tb++) {
       var haveTk = Number(ob.getItemCountById(10800000)) || 0;
       if (haveTk <= 0) break;
-      var buyN = Math.min(haveTk, 99);
+      var buyN = Math.min(haveTk, 999);
       try {
         ob.sendBuyGoods(1003, buyN);
         ticketBought += buyN;
@@ -8645,6 +8693,669 @@
       } catch (e) {}
     }
     if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
+  }
+
+  // ===== 通用：按目标道具 ID 查找最高性价比限时礼包 payId =====
+  function findLimitPackPayIdForItem(g, targetItemId, preferPayIds) {
+    var pkgCfg = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    if (Array.isArray(preferPayIds)) {
+      for (var i = 0; i < preferPayIds.length; i++) {
+        var pid = Number(preferPayIds[i]);
+        if (pkgCfg[pid] || payTbl[pid]) return pid;
+      }
+    }
+    var bestId = 0;
+    var bestCnt = -1;
+    var bestCash = -1;
+    Object.keys(pkgCfg).forEach(function (k) {
+      var row = pkgCfg[k];
+      if (!row || !Array.isArray(row.item)) return;
+      var idx = row.item.indexOf(Number(targetItemId));
+      if (idx < 0) return;
+      var pid = Number(row.ShopGoodsId || row.id || k);
+      var pay = payTbl[pid];
+      if (!pay || Number(pay.cash || 0) <= 0) return;
+      var cnt = Array.isArray(row.count) ? Number(row.count[idx] || 0) : 0;
+      var cash = Number(pay.cash || 0);
+      if (cnt > bestCnt || (cnt === bestCnt && cash > bestCash)) {
+        bestCnt = cnt;
+        bestCash = cash;
+        bestId = pid;
+      }
+    });
+    return bestId;
+  }
+
+  // E2: 魔兽自动强化（用极品魔能矿 304000002 自动强化上阵魔兽或指定魔兽）
+  async function runPetAutoEnhance(g, token) {
+    var pm = g && g.PetModel;
+    var ob = g && g.OpenBoxModel;
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!pm || !ob) {
+      addLog("魔兽强化：魔兽模块未就绪", "warn");
+      return;
+    }
+    var cfg = (loadDailyAdvCfg().e2) || { targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25 };
+    var wantUid = Number(cfg.targetUid || 0);
+    if (!wantUid) {
+      wantUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+    }
+    function getPetByUid(uid) {
+      var list = Array.isArray(pm.petList) ? pm.petList : [];
+      if (uid > 0) {
+        for (var i = 0; i < list.length; i++) {
+          if (Number(list[i].uid) === uid) return list[i];
+        }
+      }
+      return list[0] || null;
+    }
+    var pet = getPetByUid(wantUid);
+    if (!pet) {
+      addLog("魔兽强化：未找到可强化的魔兽（请先上阵或拥有魔兽）", "warn");
+      return;
+    }
+    var petUid = Number(pet.uid);
+    var petName = translatedText((itemsCfg[pet.id] && itemsCfg[pet.id].name) || "", "魔兽#" + pet.id);
+    var startLv = Number(pet.enhanceLv || 0);
+    var maxLv = Number(cfg.maxLv || 25);
+    addLog("魔兽强化：目标【" + petName + "】(uid=" + petUid + ")，当前强化 Lv." + startLv + "，目标上限 Lv." + maxLv, "info");
+
+    var attempts = 0;
+    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
+      pet = getPetByUid(petUid);
+      if (!pet) break;
+      var curLv = Number(pet.enhanceLv || 0);
+      if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
+        try {
+          pm.sendBacktrack(petUid, true);
+          await sleep(280);
+          pet = getPetByUid(petUid);
+          if (!pet) break;
+          curLv = Number(pet.enhanceLv || 0);
+        } catch (e) {}
+      }
+      if (curLv >= maxLv) {
+        addLog("魔兽强化：【" + petName + "】已达目标等级 Lv." + curLv + "，共强化 " + attempts + " 次", "success");
+        break;
+      }
+      var enhCfg = typeof pm.getKnightsWarcraftEnhanceConfig === "function"
+        ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
+      var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
+      if (!enhCfg || !costs.length) {
+        addLog("魔兽强化：【" + petName + "】已满级（Lv." + curLv + "），共强化 " + attempts + " 次", "success");
+        break;
+      }
+      var enoughMain = costs.every(function (c) {
+        return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+      });
+      if (!enoughMain) {
+        addLog("魔兽强化：魔能矿不足，停止强化（当前【" + petName + "】Lv." + curLv + "，共强化 " + attempts + " 次）", "info");
+        break;
+      }
+      var addItemId = 0;
+      var mat = enhCfg.material;
+      var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
+      if (needSuper > 0 && cfg.useSuperOre) {
+        var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+        if (haveSuper < needSuper) {
+          addLog("魔兽强化：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
+          break;
+        }
+        addItemId = 304000002;
+      }
+      try {
+        pm.sendUpgrade(petUid, addItemId);
+        attempts++;
+        updateDailyRowBadge("pet_auto_enhance", petName + " Lv." + curLv + " (×" + attempts + ")", "#ffd27a");
+      } catch (e) {
+        addLog("魔兽强化异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(320);
+    }
+    pet = getPetByUid(petUid);
+    if (pet) {
+      addLog("魔兽强化完成：【" + petName + "】Lv." + startLv + " → Lv." + Number(pet.enhanceLv || 0) + "（共执行 " + attempts + " 次）", "success");
+    }
+  }
+
+  // E3: 群雄招募（阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 择低 + 允许耗钻 + 缺高级招募令买限时礼包×10）
+  async function runWarlordAutoRecruit(g, token) {
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    var base = g && g.Config && g.Config.WarlordBaseConfig;
+    var tokCfgMap = (g && g.Config && g.Config.WarlordTokenRefreshConfig) || {};
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    if (!wm || !ob || !base) {
+      addLog("群雄招募：群雄模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(71, false)) {
+      addLog("群雄招募：群雄系统尚未解锁", "warn");
+      return;
+    }
+    var cfg = (loadDailyAdvCfg().e3) || {
+      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, useCampSelectBox: true
+    };
+    var CAMP_NAMES = { 1: "魏", 2: "蜀", 3: "吴", 4: "群" };
+    var CAMP_WEIGHTS = { 1: 1.5, 2: 1.5, 3: 1.5, 4: 1.0 };
+
+    function getLowestRatioCamp() {
+      var bestCamp = 1;
+      var bestRatio = Infinity;
+      var parts = [];
+      for (var c = 1; c <= 4; c++) {
+        var sc = typeof wm.getWarlordlistFilterScore === "function" ? Number(wm.getWarlordlistFilterScore(c) || 0) : 0;
+        var ratio = sc / CAMP_WEIGHTS[c];
+        parts.push(CAMP_NAMES[c] + ":" + sc + "(" + ratio.toFixed(1) + ")");
+        if (ratio < bestRatio) {
+          bestRatio = ratio;
+          bestCamp = c;
+        }
+      }
+      return { camp: bestCamp, summary: parts.join(" / ") };
+    }
+
+    // 扫描背包中的阵营自选刷新令箱子（useType === 5 且奖励包含 4 阵营刷新令）
+    function findCampSelectBox() {
+      var keys = Object.keys(itemsCfg);
+      for (var i = 0; i < keys.length; i++) {
+        var it = itemsCfg[keys[i]];
+        if (!it || Number(it.useType) !== 5) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        var sRow = selectCfg[it.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (rewards.length < 4) continue;
+        var campMap = {};
+        for (var r = 0; r < rewards.length; r++) {
+          var rid = Number(rewards[r].id);
+          var tc = tokCfgMap[rid];
+          if (tc && Array.isArray(tc.camp) && tc.camp.length === 1 && tc.camp[0] >= 1 && tc.camp[0] <= 4) {
+            campMap[tc.camp[0]] = r;
+          }
+        }
+        if (campMap[1] !== undefined && campMap[2] !== undefined && campMap[3] !== undefined && campMap[4] !== undefined) {
+          return { itemId: Number(it.id), name: translatedText(it.name, String(it.id)), campMap: campMap, count: cnt };
+        }
+      }
+      return null;
+    }
+
+    // 查找背包里可用的群雄刷新令（优先匹配最低比例阵营 + 高品质）
+    function findBagRefreshToken(preferCamp) {
+      var cands = [];
+      Object.keys(tokCfgMap).forEach(function (k) {
+        var tc = tokCfgMap[k];
+        if (!tc) return;
+        var id = Number(tc.id || k);
+        var cnt = Number(ob.getItemCountById(id)) || 0;
+        if (cnt <= 0) return;
+        // 仅自动使用无需额外选将的刷新令（type === 3）
+        if (Number(tc.type) !== 3) return;
+        var camp = (Array.isArray(tc.camp) && tc.camp.length) ? Number(tc.camp[0]) : 0;
+        var q = (Array.isArray(tc.quality) && tc.quality.length) ? Number(tc.quality[0]) : 0;
+        cands.push({ id: id, type: Number(tc.type), camp: camp, quality: q });
+      });
+      if (!cands.length) return null;
+      cands.sort(function (a, b) {
+        var ap = a.camp === preferCamp ? 0 : 1;
+        var bp = b.camp === preferCamp ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+        return b.quality - a.quality;
+      });
+      return cands[0];
+    }
+
+    var packPayId = findLimitPackPayIdForItem(g, 15500001, [611066, 611065, 611064]);
+    var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
+    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
+    var batchesBought = 0;
+    var diaSpent = 0;
+    var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
+    var drawTotal = 0;
+    var boxOpened = 0;
+
+    async function tryBuyWarlordPack(reason) {
+      if (!cfg.buyLimitPack || !packPayId || batchesBought >= maxBatches) return false;
+      addLog("群雄招募：" + reason + "，购买群雄限时礼包（payId=" + packPayId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
+      var res = await voucherPayOnce(packPayId, packBatch, "群雄限时礼包");
+      if (!res.ok) {
+        addLog("群雄限时礼包购买失败：" + res.reason, "warn");
+        return false;
+      }
+      batchesBought++;
+      await sleep(450);
+      return true;
+    }
+
+    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+      var pool = wm.warlordPoolData;
+      if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
+        addLog("群雄招募：卡池数据尚未同步，请先打开一次群雄界面", "warn");
+        break;
+      }
+      var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
+      var drawnCount = pool.pool.length - available.length;
+
+      if (!available.length) {
+        // 本轮已抽完，刷新卡池
+        var low = getLowestRatioCamp();
+        if (cfg.useCampSelectBox) {
+          var box = findCampSelectBox();
+          if (box) {
+            var selIdx = box.campMap[low.camp];
+            try {
+              await gameRpc(ob, 10025, { index: box.itemId, count: 1, selects: [selIdx] }, 12000);
+              boxOpened++;
+              addLog("群雄招募：打开【" + box.name + "】→ 选【" + CAMP_NAMES[low.camp] + "】阵营（当前积分 " + low.summary + "）", "success");
+              await sleep(260);
+            } catch (e) {}
+          }
+        }
+        var tok = findBagRefreshToken(low.camp);
+        if (tok) {
+          wm.sendPoolRefreshRequest(tok.type, tok.id, 0);
+          await sleep(360);
+          continue;
+        }
+        var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
+        var canFree = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) ||
+          (Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 && nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime));
+        if (canFree) {
+          wm.sendPoolRefreshRequest(1, 0, 0);
+          await sleep(360);
+          continue;
+        }
+        var refCosts = Array.isArray(base.refreshCost) ? base.refreshCost : [];
+        var canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+        if (!canRef && refCosts.some(function (c) { return Number(c.id) === 15500001; })) {
+          if (await tryBuyWarlordPack("刷新卡池缺少高级招募令")) {
+            canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+          }
+        }
+        if (!canRef) {
+          addLog("群雄招募：刷新材料不足，停止招募（本轮共抽 " + drawTotal + " 次）", "info");
+          break;
+        }
+        wm.sendPoolRefreshRequest(2, 0, 0);
+        await sleep(360);
+        continue;
+      }
+
+      // 抽取当前池子
+      var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
+      var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
+      var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
+      var diaCost = diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      if (!cost) break;
+
+      var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      if (haveCost < Number(cost.count || 0)) {
+        if (Number(cost.id) === 15500001 && await tryBuyWarlordPack("高级招募令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
+          haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+        }
+      }
+      var useDia = false;
+      if (haveCost < Number(cost.count || 0)) {
+        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia &&
+          Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
+          useDia = true;
+        } else {
+          addLog("群雄招募：招募令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批，开阵营箱 " + boxOpened + " 个）", "success");
+          break;
+        }
+      }
+      wm.sendPoolDrawRequest(1);
+      drawTotal++;
+      if (useDia && diaCost) diaSpent += Number(diaCost.count || 0);
+      if (drawTotal === 1 || drawTotal % 20 === 0) {
+        updateDailyRowBadge("warlord_auto_recruit", "已抽×" + drawTotal + (batchesBought ? (" 礼包" + batchesBought + "批") : ""), "#ffd27a");
+      }
+      await sleep(320);
+    }
+    addLog("群雄招募完成：共招募 " + drawTotal + " 次，阵营自选箱 " + boxOpened + " 个，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
+  }
+
+  // E4: 群雄培养（激活全部武将 + 优先升级/升星吕布、司马懿、周瑜、诸葛亮，再培养其余武将）
+  async function runWarlordAutoTrain(g, token) {
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    if (!wm || !ob || typeof wm.getWarlordList !== "function") {
+      addLog("群雄培养：群雄模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(71, false)) {
+      addLog("群雄培养：群雄系统尚未解锁", "warn");
+      return;
+    }
+    function hasEnough(costs) {
+      if (!Array.isArray(costs) || !costs.length) return false;
+      return costs.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+    }
+    function isCoreHero(w) {
+      var c = w && (w.Config || w.config);
+      var nm = c ? translatedText(c.name, "") : "";
+      return /吕布|司马懿|周瑜|诸葛亮/.test(nm);
+    }
+
+    var activated = 0;
+    var starred = 0;
+    var upgraded = 0;
+
+    // 1. 先激活全部可激活武将
+    var list0 = wm.getWarlordList() || [];
+    for (var i = 0; i < list0.length && dailyTaskStillAlive(token); i++) {
+      var w0 = list0[i];
+      var c0 = w0 && (w0.Config || w0.config);
+      if (!c0 || Number(w0.uid) > 0) continue;
+      var canAct = false;
+      if (Number(c0.activateType) === 1) canAct = hasEnough(c0.activateCost);
+      else if (Number(c0.activateType) === 2) {
+        var tk = ob.getTask && ob.getTask(8, c0.activateTask);
+        canAct = !!tk && Number(tk.status) === 10;
+      }
+      if (canAct) {
+        wm.sendWarlordActive(w0.id);
+        activated++;
+        await sleep(260);
+      }
+    }
+
+    // 2. 排序：优先吕布/司马懿/周瑜/诸葛亮，其次按品质降序
+    for (var round = 0; round < 400 && dailyTaskStillAlive(token); round++) {
+      var list = (wm.getWarlordList() || []).filter(function (w) { return w && Number(w.uid) > 0; });
+      list.sort(function (a, b) {
+        var ap = isCoreHero(a) ? 0 : 1;
+        var bp = isCoreHero(b) ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+        return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id));
+      });
+      var did = false;
+      for (var j = 0; j < list.length && dailyTaskStillAlive(token); j++) {
+        var w = list[j];
+        var c = w.Config || w.config;
+        if (!c) continue;
+        // 优先升星
+        if (typeof w.IsMaxStar === "function" && !w.IsMaxStar() && typeof w.IsCanStarUp === "function" && w.IsCanStarUp()) {
+          var canStar = false;
+          if (Array.isArray(c.starUpTask) && c.starUpTask.length) {
+            var stk = ob.getTask && ob.getTask(8, c.starUpTask[w.star]);
+            canStar = !!stk && Number(stk.status) === 10;
+          } else if (typeof w.getStarUpCost === "function") {
+            canStar = hasEnough(w.getStarUpCost());
+          }
+          if (canStar) {
+            wm.sendWarlordStarUp(w.uid);
+            starred++;
+            did = true;
+            await sleep(220);
+            break;
+          }
+        }
+        // 其次升级
+        if (typeof w.IsLimitMaxLevel === "function" && !w.IsLimitMaxLevel() && typeof w.getLevelUpCost === "function") {
+          if (hasEnough(w.getLevelUpCost())) {
+            wm.sendWarlordUpgrade(w.uid);
+            upgraded++;
+            did = true;
+            await sleep(200);
+            break;
+          }
+        }
+      }
+      if (!did) break;
+      if ((starred + upgraded) % 15 === 0) {
+        updateDailyRowBadge("warlord_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+      }
+    }
+    addLog("群雄培养完成（优先吕布/司马懿/周瑜/诸葛亮）：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+  }
+
+  // E5: 秘宝招募（允许耗钻 + 缺高级寻宝令买限时礼包×10）
+  async function runRarityAutoRecruit(g, token) {
+    var rm = g && g.RarityModel;
+    var ob = g && g.OpenBoxModel;
+    var base = g && g.Config && g.Config.RarityBaseConfig;
+    if (!rm || !ob || !base) {
+      addLog("秘宝招募：秘宝模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(98, false)) {
+      addLog("秘宝招募：秘宝系统尚未解锁", "warn");
+      return;
+    }
+    var cfg = (loadDailyAdvCfg().e5) || {
+      poolId: 101, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
+    };
+    var selectedPool = Number(cfg.poolId) === 102 ? 102 : 101;
+    var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
+    var advTokenId = (drawCosts[1] && Number(drawCosts[1].id)) || (drawCosts[0] && Number(drawCosts[0].id)) || 0;
+    var packPayId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
+    var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
+    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
+    var batchesBought = 0;
+    var diaSpent = 0;
+    var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
+    var drawTotal = 0;
+
+    async function tryBuyRarityPack(reason) {
+      if (!cfg.buyLimitPack || !packPayId || batchesBought >= maxBatches) return false;
+      addLog("秘宝招募：" + reason + "，购买秘宝限时礼包（payId=" + packPayId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
+      var res = await voucherPayOnce(packPayId, packBatch, "秘宝限时礼包");
+      if (!res.ok) {
+        addLog("秘宝限时礼包购买失败：" + res.reason, "warn");
+        return false;
+      }
+      batchesBought++;
+      await sleep(450);
+      return true;
+    }
+
+    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+      var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
+      var pool = rawPool && (rawPool.poolData || rawPool);
+      if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
+        addLog("秘宝招募：秘宝卡池(" + selectedPool + ")数据未同步，请先打开一次秘宝界面", "warn");
+        break;
+      }
+      var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
+      var drawnCount = Number(pool.drawCount) || (pool.pool.length - available.length);
+
+      if (!available.length) {
+        var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
+        var canFree = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) ||
+          (Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 && nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime));
+        var refFn = rm.sendPoolRefreshRequest || rm.sendRefresh;
+        if (!refFn) break;
+        if (canFree) {
+          refFn.call(rm, 1, 0, 0, pool.poolId);
+          await sleep(360);
+          continue;
+        }
+        var refCosts = Array.isArray(base.refreshCost) ? base.refreshCost : [];
+        var canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+        if (!canRef && advTokenId && refCosts.some(function (c) { return Number(c.id) === advTokenId; })) {
+          if (await tryBuyRarityPack("刷新卡池缺少高级寻宝令")) {
+            canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+          }
+        }
+        if (!canRef) {
+          addLog("秘宝招募：刷新材料不足，停止（共招募 " + drawTotal + " 次）", "info");
+          break;
+        }
+        refFn.call(rm, 2, 0, 0, pool.poolId);
+        await sleep(360);
+        continue;
+      }
+
+      var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
+      var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
+      var diaCost = diaCosts[drawnCount] || diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      if (!cost) break;
+
+      var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      if (haveCost < Number(cost.count || 0) && advTokenId && Number(cost.id) === advTokenId) {
+        if (await tryBuyRarityPack("高级寻宝令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
+          haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+        }
+      }
+      var useDia = false;
+      if (haveCost < Number(cost.count || 0)) {
+        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia &&
+          Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
+          useDia = true;
+        } else {
+          addLog("秘宝招募：寻宝令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批）", "success");
+          break;
+        }
+      }
+      var drawFn = rm.sendPoolDrawRequest || rm.sendDraw;
+      if (!drawFn) break;
+      drawFn.call(rm, pool.poolId, 1);
+      drawTotal++;
+      if (useDia && diaCost) diaSpent += Number(diaCost.count || 0);
+      if (drawTotal === 1 || drawTotal % 20 === 0) {
+        updateDailyRowBadge("rarity_auto_recruit", "已抽×" + drawTotal + (batchesBought ? (" 礼包" + batchesBought + "批") : ""), "#ffd27a");
+      }
+      await sleep(320);
+    }
+    addLog("秘宝招募完成（卡池 " + selectedPool + "）：共招募 " + drawTotal + " 次，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
+  }
+
+  // E6: 秘宝培养（激活 + 升星 + 升级，高品质优先）
+  async function runRarityAutoTrain(g, token) {
+    var rm = g && g.RarityModel;
+    var ob = g && g.OpenBoxModel;
+    if (!rm || !ob || !rm.rarityDataMap) {
+      addLog("秘宝培养：秘宝模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(98, false)) {
+      addLog("秘宝培养：秘宝系统尚未解锁", "warn");
+      return;
+    }
+    function enoughCostList(list) {
+      if (!Array.isArray(list) || !list.length) return false;
+      return list.every(function (c) { return Number(ob.getItemCountById(c.costId || c.id)) >= Number(c.costCount || c.count || 0); });
+    }
+    var activated = 0;
+    var starred = 0;
+    var upgraded = 0;
+    var fnAct = rm.sendActiveRequest || rm.sendActive;
+    var fnStar = rm.sendStarUpRequest || rm.sendStarUp;
+    var fnUp = rm.sendUpgradeRequest || rm.sendUpgrade;
+
+    for (var round = 0; round < 500 && dailyTaskStillAlive(token); round++) {
+      var rows = Object.keys(rm.rarityDataMap || {}).map(function (k) { return rm.rarityDataMap[k]; })
+        .filter(Boolean)
+        .sort(function (a, b) { return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id)); });
+      var did = false;
+      for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
+        var p = rows[i];
+        if (!p.isActive && fnAct && typeof p.getActiveCostDataList === "function" && enoughCostList(p.getActiveCostDataList())) {
+          fnAct.call(rm, p.id);
+          activated++;
+          did = true;
+          await sleep(220);
+          break;
+        }
+      }
+      if (did) continue;
+      for (var j = 0; j < rows.length && dailyTaskStillAlive(token); j++) {
+        var p2 = rows[j];
+        if (p2.isActive && fnStar && typeof p2.isMaxStar === "function" && !p2.isMaxStar() &&
+          typeof p2.getStarUpCostDataList === "function" && enoughCostList(p2.getStarUpCostDataList())) {
+          fnStar.call(rm, p2.id);
+          starred++;
+          did = true;
+          await sleep(220);
+          break;
+        }
+        if (p2.isActive && fnUp && typeof p2.isMaxLevel === "function" && !p2.isMaxLevel() &&
+          typeof p2.getLevelUpCostDataList === "function" && enoughCostList(p2.getLevelUpCostDataList())) {
+          fnUp.call(rm, p2.id);
+          upgraded++;
+          did = true;
+          await sleep(200);
+          break;
+        }
+      }
+      if (!did) break;
+      if ((activated + starred + upgraded) % 15 === 0) {
+        updateDailyRowBadge("rarity_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+      }
+    }
+    addLog("秘宝培养完成：激活 " + activated + " 件，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+  }
+
+  // E7: 精炼自动化（一键平均精炼 12 部位，消耗至尊神石 14600000，优先冲精炼共鸣阶数）
+  async function runEquipAutoRefine(g, token) {
+    var em = g && g.EquipModel;
+    var ob = g && g.OpenBoxModel;
+    var refCfgMap = (g && g.Config && g.Config.KnightsRefineConfig) || {};
+    if (!em || !ob) {
+      addLog("精炼自动化：装备精炼模块未就绪", "warn");
+      return;
+    }
+    var initStone = Number(ob.getItemCountById(14600000)) || 0;
+    var startTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : 0;
+    addLog("精炼自动化：当前精炼共鸣 " + startTier + " 阶，至尊神石 " + initStone + " 个，开始平均一键精炼", "info");
+
+    var refined = 0;
+    for (var step = 0; step < 3000 && dailyTaskStillAlive(token); step++) {
+      var bestPart = 0;
+      var bestLv = 9999;
+      var bestSum = Infinity;
+      var bestCost = null;
+
+      for (var part = 1; part <= 12; part++) {
+        var eq = typeof ob.getEquipByPart === "function" ? ob.getEquipByPart(part) : null;
+        if (!eq) continue;
+        if (typeof em.checkRefineOpenById === "function" && !em.checkRefineOpenById(eq.id)) continue;
+        var lv = typeof em.getLvBySlot === "function" ? Number(em.getLvBySlot(part) || 0) : 0;
+        var rCfg = refCfgMap[lv];
+        if (!rCfg || !Array.isArray(rCfg.cost) || !rCfg.cost.length) continue;
+        var proto = typeof eq.getProtoData === "function" ? eq.getProtoData() : eq;
+        var rMap = (proto && proto.refineMap) || {};
+        var sum = 0;
+        Object.keys(rMap).forEach(function (k) { sum += Number(rMap[k] || 0); });
+        if (lv < bestLv || (lv === bestLv && sum < bestSum)) {
+          bestLv = lv;
+          bestSum = sum;
+          bestPart = part;
+          bestCost = rCfg.cost;
+        }
+      }
+
+      if (!bestPart || !bestCost) {
+        addLog("精炼自动化：全部已开启精炼部位均已满级！", "success");
+        break;
+      }
+      var enough = bestCost.every(function (c) {
+        return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+      });
+      if (!enough) {
+        addLog("精炼自动化：至尊神石不足，停止精炼（剩余 " + Number(ob.getItemCountById(14600000) || 0) + " 个）", "info");
+        break;
+      }
+      try {
+        em.sendEquipRefine(bestPart);
+        refined++;
+        if (refined === 1 || refined % 25 === 0) {
+          var curTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
+          updateDailyRowBadge("equip_auto_refine", "已精炼×" + refined + " (" + curTier + "阶)", "#ffd27a");
+        }
+      } catch (e) {
+        addLog("精炼自动化异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(160);
+    }
+    var endTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
+    addLog("精炼自动化完成：共精炼 " + refined + " 次，共鸣 " + startTier + " 阶 → " + endTier + " 阶，剩余至尊神石 " + Number(ob.getItemCountById(14600000) || 0), "success");
   }
 
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
@@ -10111,7 +10822,8 @@
     { id: "free", title: "二、零成本领奖 & 白嫖钻石组" },
     { id: "voucher", title: "三、代金券活动直购 & 幻铠收集组" },
     { id: "exchange", title: "四、积分 / 钻石定向兑换商店组（支持优先级配置）" },
-    { id: "events", title: "五、核心大活动抽奖 & 养成组" }
+    { id: "events", title: "五、核心大活动抽奖组（并发执行）" },
+    { id: "growth", title: "六、养成自动化组（宝石 / 魔兽 / 群雄 / 秘宝 / 精炼）" }
   ];
 
   var DAILY_TASK_CATALOG = [
@@ -10349,8 +11061,9 @@
       group: "voucher",
       costTag: "代金券",
       defaultChecked: true,
+      configBtn: "b1",
       title: "B1. 定制礼包 1-9 自选并买光限购（Type 41）",
-      desc: "自动保存每档自选奖励（第1槽宝箱、第2槽魔兽蛋/符文、其余槽选首项），确认保存后再买光 1-9 档限购。",
+      desc: "点击右侧「⚙ 配置」可自定义各槽位选奖优先级；自动保存每档自选奖励并买光 1-9 档限购。",
       run: async function (g, tok) {
         await buyOptionalGiftPack41(g, tok);
         await buyHonourCustomGifts(g, tok);
@@ -10495,14 +11208,72 @@
       desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包开盒，勾选商品全部换完即停止。",
       run: async function (g, tok) { await runMoonBox57UntilCleared(g, tok); }
     },
+    // 六、养成自动化组（宝石 / 魔兽 / 群雄 / 秘宝 / 精炼）
     {
       id: "gem_auto_upgrade",
-      group: "events",
+      group: "growth",
       costTag: "宝石养成",
       defaultChecked: true,
-      title: "E1. 宝石全自动（开包+买券99+合6级+25孔平均升阶）",
-      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批99买光 → 一键合6级 → 优先耗蓝宝石、25孔平均推7/8/9/10级并激活共鸣。",
+      title: "E1. 宝石全自动（开包+买券999+合6级+25孔平均升阶）",
+      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批999买光 → 一键合6级 → 优先耗蓝宝石、25孔平均推7/8/9/10级并激活共鸣。",
       run: async function (g, tok) { await runGemAutoPipeline(g, tok); }
+    },
+    {
+      id: "pet_auto_enhance",
+      group: "growth",
+      costTag: "魔兽强化",
+      defaultChecked: true,
+      configBtn: "e2",
+      title: "E2. 魔兽自动强化（极品魔能矿，默认上阵魔兽）",
+      desc: "点击右侧「⚙ 配置」可指定具体魔兽（默认上阵魔兽）；使用极品魔能矿自动强化，极品矿不足立即停手防掉级。",
+      run: async function (g, tok) { await runPetAutoEnhance(g, tok); }
+    },
+    {
+      id: "warlord_auto_recruit",
+      group: "growth",
+      costTag: "群雄招募",
+      defaultChecked: true,
+      configBtn: "e3",
+      title: "E3. 群雄招募（阵营1.5:1.5:1.5:1自选 + 耗钻 + 限时礼包×10）",
+      desc: "点击右侧「⚙ 配置」可调策略；阵营自选刷新令按魏:蜀:吴:群=1.5:1.5:1.5:1择低开启，允许耗钻，缺高级招募令自动买限时礼包（每批10个）。",
+      run: async function (g, tok) { await runWarlordAutoRecruit(g, tok); }
+    },
+    {
+      id: "warlord_auto_train",
+      group: "growth",
+      costTag: "群雄培养",
+      defaultChecked: true,
+      title: "E4. 群雄培养（激活 + 优先吕布/司马懿/周瑜/诸葛亮）",
+      desc: "先激活全部未激活武将，再优先升级/升星吕布、司马懿、周瑜、诸葛亮，最后培养其余武将。",
+      run: async function (g, tok) { await runWarlordAutoTrain(g, tok); }
+    },
+    {
+      id: "rarity_auto_recruit",
+      group: "growth",
+      costTag: "秘宝招募",
+      defaultChecked: true,
+      configBtn: "e5",
+      title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
+      desc: "点击右侧「⚙ 配置」可选常驻/限时卡池与预算；允许耗钻补抽，缺高级寻宝令自动买限时礼包（每批10个）。",
+      run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
+    },
+    {
+      id: "rarity_auto_train",
+      group: "growth",
+      costTag: "秘宝培养",
+      defaultChecked: true,
+      title: "E6. 秘宝培养（激活 + 升星 + 升级）",
+      desc: "按高品质优先顺序，自动激活全部秘宝并批量升星、升级。",
+      run: async function (g, tok) { await runRarityAutoTrain(g, tok); }
+    },
+    {
+      id: "equip_auto_refine",
+      group: "growth",
+      costTag: "装备精炼",
+      defaultChecked: true,
+      title: "E7. 精炼自动化（一键精炼至尊神石）",
+      desc: "消耗至尊神石（14600000），自动在 12 部位间平均精炼（优先最低阶部位），最大化精炼共鸣加成。",
+      run: async function (g, tok) { await runEquipAutoRefine(g, tok); }
     }
   ];
 
@@ -10595,7 +11366,12 @@
       "login_priv33", "mall_daily_special", "mall_growth",
       "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
-    var postOrder = ["bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "gem_auto_upgrade", "claim_mails", "claim_all_acts"];
+    var postOrder = [
+      "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade",
+      "gem_auto_upgrade", "pet_auto_enhance", "warlord_auto_recruit", "warlord_auto_train",
+      "rarity_auto_recruit", "rarity_auto_train", "equip_auto_refine",
+      "claim_mails", "claim_all_acts"
+    ];
     var byId = {};
     DAILY_TASK_CATALOG.forEach(function (t) { byId[t.id] = t; });
     var preQueue = preOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
@@ -10733,6 +11509,162 @@
       });
     }
     draw();
+  }
+
+  function openB1ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(41);
+    if (!act) { addLog("当前未检测到开启中的定制礼包（Type 41）活动", "warn"); return; }
+    var cfgMap = (g.Config && g.Config.KnightsActivityType41Config &&
+      g.Config.KnightsActivityType41Config[act.id]) || (act.GetConfig && act.GetConfig()) || {};
+    var poolRoot = (g.Config && g.Config.KnightsActivityType41PoolConfig) || {};
+    var poolCfg = poolRoot[act.id] || poolRoot;
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var seen = {};
+    var rawList = [];
+    Object.keys(cfgMap).forEach(function (k) {
+      var row = cfgMap[k];
+      var slots = (row && Array.isArray(row.chooseItem)) ? row.chooseItem : [];
+      slots.forEach(function (poolIds) {
+        if (!Array.isArray(poolIds)) return;
+        poolIds.forEach(function (pid) {
+          var pRow = poolCfg[pid] || {};
+          var itemObj = pRow.reward || pRow.item || {};
+          var itemId = Number(itemObj.id || pRow.itemId) || 0;
+          if (!itemId || seen[itemId]) return;
+          seen[itemId] = true;
+          var it = itemTable[itemId] || {};
+          rawList.push({ key: itemId, name: translatedText(it.name, String(itemId)), costLabel: "ID:" + itemId });
+        });
+      });
+    });
+    if (!rawList.length) { addLog("定制礼包当前无可选奖励配置", "warn"); return; }
+    var b1 = (loadDailyAdvCfg().b1) || { order: [], enabled: {} };
+    var order = Array.isArray(b1.order) ? b1.order.map(Number) : [];
+    var enabledMap = b1.enabled || {};
+    rawList.sort(function (a, b) {
+      var ia = order.indexOf(a.key);
+      var ib = order.indexOf(b.key);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.key - b.key;
+    });
+    var items = rawList.map(function (it) {
+      return { key: it.key, name: it.name, costLabel: it.costLabel, enabled: enabledMap[String(it.key)] !== false };
+    });
+    openDailySubModal("B1 定制礼包 1-9：自选奖励优先级配置（靠前优先选中）", "<div id='ys_b1_list'></div>", function (m) {
+      renderPriorityListEditor(m.querySelector("#ys_b1_list"), items, function (ord, en) {
+        var adv = loadDailyAdvCfg();
+        adv.b1 = { order: ord, enabled: en };
+        saveDailyAdvCfg(adv);
+      });
+    });
+  }
+
+  function openE2ConfigModal() {
+    var g = window.GameGlobalYDXZ;
+    var pm = g && g.PetModel;
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var cfg = (loadDailyAdvCfg().e2) || { targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25 };
+    var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
+    var eqUid = Number(pm && pm.petSlot && pm.petSlot.uid) || 0;
+    var opts = "<option value='0'" + (!Number(cfg.targetUid) ? " selected" : "") + ">默认：当前上阵魔兽" + (eqUid ? (" (uid=" + eqUid + ")") : "") + "</option>";
+    petList.forEach(function (p) {
+      var nm = translatedText((itemsCfg[p.id] && itemsCfg[p.id].name) || "", "魔兽#" + p.id);
+      var tag = Number(p.uid) === eqUid ? " [上阵]" : "";
+      opts += "<option value='" + p.uid + "'" + (Number(cfg.targetUid) === Number(p.uid) ? " selected" : "") + ">" +
+        escapeHtml(nm + tag + " · 强化Lv." + Number(p.enhanceLv || 0) + " (uid=" + p.uid + ")") + "</option>";
+    });
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label>强化目标魔兽：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:300px'>" + opts + "</select></label>" +
+        "<label>强化目标上限等级：<input id='ys_e2_lv' type='number' min='1' max='30' value='" + (Number(cfg.maxLv) || 25) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足时停手防掉级）</label>" +
+        "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
+        "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽强化配置</button>" +
+      "</div>";
+    openDailySubModal("E2 魔兽自动强化配置", html, function (m) {
+      m.querySelector("#ys_e2_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e2 = {
+          targetUid: Number(m.querySelector("#ys_e2_pet").value) || 0,
+          maxLv: Math.max(1, Number(m.querySelector("#ys_e2_lv").value) || 25),
+          useSuperOre: !!m.querySelector("#ys_e2_super").checked,
+          autoBacktrack: !!m.querySelector("#ys_e2_bt").checked
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E2 魔兽强化配置", "success");
+        m.remove();
+      };
+    });
+  }
+
+  function openE3ConfigModal() {
+    var cfg = (loadDailyAdvCfg().e3) || {
+      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, useCampSelectBox: true
+    };
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label><input id='ys_e3_box' type='checkbox' " + (cfg.useCampSelectBox !== false ? "checked" : "") + "> 阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 自动选最低阵营</label>" +
+        "<label><input id='ys_e3_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
+        "<label>钻石消耗上限：<input id='ys_e3_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时自动买群雄限时礼包</label>" +
+        "<label>每次购买礼包数：<input id='ys_e3_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label>最多购买批数上限：<input id='ys_e3_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<button id='ys_e3_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存群雄招募配置</button>" +
+      "</div>";
+    openDailySubModal("E3 群雄招募配置", html, function (m) {
+      m.querySelector("#ys_e3_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e3 = {
+          useCampSelectBox: !!m.querySelector("#ys_e3_box").checked,
+          allowDiamond: !!m.querySelector("#ys_e3_dia_en").checked,
+          maxDiamond: Math.max(0, Number(m.querySelector("#ys_e3_dia").value) || 0),
+          buyLimitPack: !!m.querySelector("#ys_e3_pack_en").checked,
+          packBatch: Math.max(1, Number(m.querySelector("#ys_e3_batch").value) || 10),
+          maxPackBatches: Math.max(0, Number(m.querySelector("#ys_e3_maxb").value) || 20)
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E3 群雄招募配置", "success");
+        m.remove();
+      };
+    });
+  }
+
+  function openE5ConfigModal() {
+    var cfg = (loadDailyAdvCfg().e5) || {
+      poolId: 101, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
+    };
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label>秘宝卡池：<select id='ys_e5_pool' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='101'" + (Number(cfg.poolId) !== 102 ? " selected" : "") + ">常驻秘宝池（101）</option>" +
+          "<option value='102'" + (Number(cfg.poolId) === 102 ? " selected" : "") + ">限时秘宝池（102）</option>" +
+        "</select></label>" +
+        "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
+        "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时自动买秘宝限时礼包</label>" +
+        "<label>每次购买礼包数：<input id='ys_e5_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label>最多购买批数上限：<input id='ys_e5_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
+      "</div>";
+    openDailySubModal("E5 秘宝招募配置", html, function (m) {
+      m.querySelector("#ys_e5_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e5 = {
+          poolId: Number(m.querySelector("#ys_e5_pool").value) === 102 ? 102 : 101,
+          allowDiamond: !!m.querySelector("#ys_e5_dia_en").checked,
+          maxDiamond: Math.max(0, Number(m.querySelector("#ys_e5_dia").value) || 0),
+          buyLimitPack: !!m.querySelector("#ys_e5_pack_en").checked,
+          packBatch: Math.max(1, Number(m.querySelector("#ys_e5_batch").value) || 10),
+          maxPackBatches: Math.max(0, Number(m.querySelector("#ys_e5_maxb").value) || 20)
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E5 秘宝招募配置", "success");
+        m.remove();
+      };
+    });
   }
 
   function openC1ConfigModal() {
@@ -11052,7 +11984,8 @@
     box.querySelectorAll("button[data-daily-cfg]").forEach(function (btn) {
       btn.onclick = function () {
         var k = btn.getAttribute("data-daily-cfg");
-        if (k === "c1") openC1ConfigModal();
+        if (k === "b1") openB1ConfigModal();
+        else if (k === "c1") openC1ConfigModal();
         else if (k === "c2") openC2ConfigModal();
         else if (k === "c3") openC3ConfigModal();
         else if (k === "d1") openD1ConfigModal();
@@ -11060,6 +11993,9 @@
         else if (k === "d6") openD6ConfigModal();
         else if (k === "d7") openD7ConfigModal();
         else if (k === "d9") openD9ConfigModal();
+        else if (k === "e2") openE2ConfigModal();
+        else if (k === "e3") openE3ConfigModal();
+        else if (k === "e5") openE5ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
