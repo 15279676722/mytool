@@ -11643,6 +11643,7 @@
       var levels = (g.Config && g.Config.KnightsWingsLevelUpConfig) || {};
       var wUp = 0;
       var unchangedWing = 0;
+      var wingRateRetries = 0;
       while (dailyTaskStillAlive(token)) {
         var p = wm.drawWingInfo;
         if (!p || Number(p.id) <= 0) { wingStop = "战旗数据未就绪"; break; }
@@ -11666,12 +11667,22 @@
             wingStop = "战旗升级回包异常"; break;
           }
           wUp++;
-        } catch (e) { wingStop = errorText(e); break; }
+        } catch (e) {
+          var wingError = errorText(e);
+          if (/action_rate_limited/i.test(wingError) && wingRateRetries < 6) {
+            wingRateRetries++;
+            addLog("四部位[战旗]：请求限流，等待后继续（" + wingRateRetries + "/6）", "info");
+            await sleep(Math.min(5000, 1000 * wingRateRetries));
+            continue;
+          }
+          wingStop = wingError; break;
+        }
+        wingRateRetries = 0;
         var afterWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
         unchangedWing = beforeWing === afterWing ? unchangedWing + 1 : 0;
         if (unchangedWing >= 3) { wingStop = "战旗连续3次无变化，已停止重试"; break; }
         if (wUp % 100 === 0) addLog("四部位[战旗]：已提升 ×" + wUp + "，当前 " + p.rank + "阶" + p.lv + "级，经验 " + p.exp + "/100", "info");
-        await sleep(Math.max(0, 50 - (Date.now() - sentAt)));
+        await sleep(Math.max(0, 300 - (Date.now() - sentAt)));
       }
       if (typeof wm.isMaxLv === "function" && wm.isMaxLv() && typeof wm.sendKnightUpgradeTopAllWing === "function") {
         try { wm.sendKnightUpgradeTopAllWing(); await sleep(260); } catch (e) {}
