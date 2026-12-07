@@ -7110,7 +7110,7 @@
         "<button id='ms_close' type='button' style='padding:5px 9px'>关闭</button>" +
       "</div>" +
       "<div style='color:#9fb3a7;font-size:11px;margin-bottom:8px'>" +
-        "直接调用商店购买接口，不逐次弹出确认。每批最多 999 个。" +
+        "直接调用商店购买接口，不逐次弹出确认。每批最多 99999 个。" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:82px 1fr 100px 1fr;" +
       "gap:7px;align-items:center;padding:8px;border:1px solid #40584a;" +
@@ -7123,7 +7123,7 @@
             escapeHtml(group.name || ("商店" + group.id)) + "</option>";
         }).join("") + "</select>" +
         "<span>每件目标</span><input id='ms_target' type='number' min='1' " +
-        "max='1000000' step='999' value='" + targetInputValue + "' " +
+        "max='10000000' step='99999' value='" + targetInputValue + "' " +
         "style='width:100%;padding:6px;box-sizing:border-box;background:#111a13;" +
         "color:#fff;border:1px solid #587064;border-radius:6px'>" +
       "</div>" +
@@ -7152,7 +7152,7 @@
     var stopButton = box.querySelector("#ms_stop");
 
     function readTarget() {
-      return Math.max(1, Math.min(1000000,
+      return Math.max(1, Math.min(10000000,
         Math.floor(Number(targetInput.value) || 1000000)));
     }
     function saveSettings() {
@@ -7192,7 +7192,7 @@
           escapeHtml(row.costs.map(function(cost) {
             return cost.name + "×" + cost.count;
           }).join(" + ")) + " · " + limitText + "</small></span>" +
-          "<span style='text-align:right;color:#8fc6ff'>每批≤999</span></label>";
+          "<span style='text-align:right;color:#8fc6ff'>每批≤99999</span></label>";
       }).join("");
       saveSettings();
     }
@@ -7259,7 +7259,7 @@
       startButton.style.borderColor = "#e07368";
       uiLog(
         "开始自动购买功勋商店：" + selectedGroupValue().name +
-        "，每件目标 " + target + "，每批最多999",
+        "，每件目标 " + target + "，每批最多99999",
         "info"
       );
       for (var ri = 0; ri < rows.length && running &&
@@ -7270,7 +7270,7 @@
           var remainLimit = remainingLimit(row);
           var remainTarget = Math.max(0, target - purchased);
           var affordable = affordableCount(row);
-          var quantity = Math.min(999, remainLimit, remainTarget, affordable);
+          var quantity = Math.min(99999, remainLimit, remainTarget, affordable);
           if (quantity <= 0) {
             status.textContent = row.name + "跳过：剩余限购 " +
               (remainLimit === Infinity ? "不限" : remainLimit) +
@@ -7305,9 +7305,7 @@
           addUiMetric(
             "giftBuy",
             quantity,
-            purchased === quantity || purchased % 9990 === 0
-              ? "功勋商店购买：" + row.name + "，累计 " + purchased
-              : "",
+            "功勋商店购买：" + row.name + "，累计 " + purchased,
             "success"
           );
           await sleep(90);
@@ -8903,7 +8901,7 @@
     ] },
     { name: "福利", icon: "码", color: "#ffcf70", note: "一键领取兑换码 · 失败自动继续", buttons: [
       { key: "redeemCodes", text: "领取全部兑换码", note: "按固定顺序领取 · 已领取/失效会记录提示" },
-      { key: "meritShop", text: "功勋商店自动购买", note: "整店商品 · 每批999 · 自动连续购买" }
+      { key: "meritShop", text: "功勋商店自动购买", note: "整店商品 · 每批99999 · 自动连续购买" }
     ] }
   ];
   var activeFeature = -1;
