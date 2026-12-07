@@ -12592,7 +12592,21 @@
     var draws = 0;
 
     async function checkPagodaSouls() {
-      if (isTranscendentAllRedOrColor(g)) return true;
+      async function refineOwned() {
+        var owned = getTranscendentEinherjars(g);
+        if (!owned.length) return false;
+        var hero = owned[0];
+        if (String(em.einherjarInfo.wearUid) !== String(hero.uid)) {
+          var worn = await gameRpc(em, 11505, { uid: hero.uid }, 15000);
+          if (!rpcSucceeded(worn)) throw new Error("超凡战魂出战失败");
+          em.einherjarInfo.wearUid = hero.uid;
+          addLog("珍宝塔（D5）：超凡战魂已出战", "success");
+        }
+        if (isTranscendentAllRedOrColor(g)) return true;
+        await refineEinherjarKeepRedOrColor(g, token, Number(hero.uid), 7);
+        return isTranscendentAllRedOrColor(g);
+      }
+      if (await refineOwned()) return true;
       var items = g.Config.KnightsItemConfig || {};
       var selections = g.Config.KnightsUseItemSelectConfig || {};
       var definitions = g.Config.EinherjarConfig || {};
@@ -12610,10 +12624,22 @@
         var heroes = perfectHeroes();
         if (heroes.length < 6) return;
         addLog("珍宝塔（D5）：已有6个完美战魂，尝试合成超凡战魂", "info");
-        em.requestCompose(Number(heroes[0].uid), heroes.slice(1, 6).map(function (hero) {
-          return Number(hero.uid);
-        }));
-        await sleep(1200);
+        var materialIds = heroes.slice(1, 6).map(function (hero) { return Number(hero.uid); });
+        var reply = await gameRpc(em, 11504, {
+          mainId: Number(heroes[0].uid), subIds: materialIds
+        }, 15000);
+        if (!rpcSucceeded(reply)) throw new Error("超凡战魂合成请求失败");
+        materialIds.forEach(function (uid) { delete em.einherjarInfo.heroList[uid]; });
+        if (reply.isSuccess && reply.hero) {
+          delete em.einherjarInfo.heroList[heroes[0].uid];
+          em.einherjarInfo.heroList[reply.hero.uid] = reply.hero;
+          em.parseHeroData(reply.hero);
+          em.checkIsNewEinherjar(reply.hero.id);
+          addLog("珍宝塔（D5）：服务器确认超凡战魂合成成功", "success");
+          await refineOwned();
+        } else {
+          addLog("珍宝塔（D5）：服务器返回合成未成功，重新检查剩余材料", "warn");
+        }
       }
       await composeIfReady();
       for (var i = 0; i < boxes.length && dailyTaskStillAlive(token); i++) {
@@ -12653,10 +12679,7 @@
           if (!rpcSucceeded(reply)) throw new Error("完美战魂选择包开启失败");
           await sleep(600);
           await composeIfReady();
-          if (getTranscendentEinherjars(g).length) {
-            var hero = getTranscendentEinherjars(g)[0];
-            await refineEinherjarKeepRedOrColor(g, token, Number(hero.uid), 7);
-          }
+          if (await refineOwned()) return true;
         }
       }
       var list = getTranscendentEinherjars(g);
