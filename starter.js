@@ -11484,6 +11484,25 @@
     // 1. 坐骑（HorseModel.horseInfos：领寻宝 + 自动骑乘最高品 + 消耗材料升级，绝不刷/买坐骑商店）
     if (cfg.horse && g.HorseModel && dailyTaskStillAlive(token)) {
       var hm = g.HorseModel;
+      var slotCost = Number(g.Config.KnightsSettingConfig.mountSlotUnlockCost);
+      for (var unlockAttempt = 0; unlockAttempt < 100 && dailyTaskStillAlive(token); unlockAttempt++) {
+        var slotList = hm.horseInfos || [];
+        var currentSlots = Number(hm.slotUnlockCount) || 0;
+        if (!Array.isArray(slotList) || !slotList.some(function (slot) { return slot && slot.isLock; })) break;
+        if (!(slotCost >= 0) || (Number(ob.getItemCountById(10300000)) || 0) < slotCost) {
+          addLog("四部位[坐骑]：钻石不足以继续解锁格子，每格需要 " + slotCost, "warn");
+          break;
+        }
+        var slotReply = await gameRpc(hm, 10067, { count: currentSlots + 1 }, 15000);
+        if (!rpcSucceeded(slotReply) || Number(slotReply.count) !== currentSlots + 1) {
+          addLog("四部位[坐骑]：格子解锁未成功，停止继续扣费", "warn");
+          break;
+        }
+        hm.slotUnlockCount = Number(slotReply.count);
+        if (hm.horseInfos[hm.slotUnlockCount - 1]) hm.horseInfos[hm.slotUnlockCount - 1].isLock = false;
+        addLog("四部位[坐骑]：钻石解锁格子，当前 " + hm.slotUnlockCount + " 格", "success");
+        await sleep(200);
+      }
       try {
         if (typeof hm.sendKnightHorseSearchReward === "function") {
           hm.sendKnightHorseSearchReward();
