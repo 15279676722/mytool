@@ -10756,7 +10756,7 @@
     var stat = { rand: 0, shard: 0, petRand: 0, soulRand: 0, sel: 0, skipped: 0 };
 
     // 多轮扫描（因为开出来的箱子可能套娃出新箱子，如 15310002 -> 103000007）
-    for (var pass = 0; pass < 3 && dailyTaskStillAlive(token); pass++) {
+    for (var pass = 0; pass < 1000 && dailyTaskStillAlive(token); pass++) {
       var passActed = 0;
       var allIds = Object.keys(ic);
 
@@ -10861,7 +10861,42 @@
         var category = "";
 
         // 3a. 魔兽自选箱（如 302010007：魔兽随机箱 vs 魂核）
-        if (isPetRelatedItem(bit)) {
+        if (rewards.every(function (reward) {
+          return !!(g.Config.PartnerConfig && g.Config.PartnerConfig[reward.id]);
+        })) {
+          category = "战宠自选包";
+          var partnerModel = g.PartnerModel;
+          if (!partnerModel || !Array.isArray(partnerModel.atlas)) continue;
+          var atlas = partnerModel.atlas.map(Number);
+          var owned = Object.values(partnerModel._partners || {});
+          var bestOwned = Infinity;
+          for (var partnerIndex = 0; partnerIndex < rewards.length; partnerIndex++) {
+            var partnerId = Number(rewards[partnerIndex].id);
+            if (atlas.indexOf(partnerId) < 0) {
+              pickIdx = partnerIndex;
+              break;
+            }
+            var ownedCount = owned.filter(function (partner) {
+              return Number(partner.id) === partnerId;
+            }).length + Number(ob.getItemCountById(partnerId) || 0);
+            if (ownedCount < bestOwned) {
+              bestOwned = ownedCount;
+              pickIdx = partnerIndex;
+            }
+          }
+        } else if (/亲和石/.test(bnm) && rewards.every(function (reward) {
+          return /亲和石/.test(translatedText((ic[reward.id] || {}).name, ""));
+        })) {
+          category = "亲和石自选箱";
+          var leastStock = Infinity;
+          rewards.forEach(function (reward, index) {
+            var stock = Number(ob.getItemCountById(reward.id)) || 0;
+            if (stock < leastStock) {
+              leastStock = stock;
+              pickIdx = index;
+            }
+          });
+        } else if (isPetRelatedItem(bit)) {
           category = "魔兽自选箱";
           if (cfg.petSelectPref === "soulcore") {
             pickIdx = rewards.findIndex(function (r) { return Number(r.id) === 14200000; });
@@ -10982,7 +11017,8 @@
         var chosenName = translatedText((ic[chosenR.id] && ic[chosenR.id].name) || "", String(chosenR.id));
         try {
           // 外观/神器/称号/群雄阵营自选箱逐个开（开完一个后更新拥有状态或阵营积分）
-          var singleOpen = category === "外观/坐骑自选箱" || category === "神器自选箱" ||
+          var singleOpen = category === "战宠自选包" || category === "亲和石自选箱" ||
+            category === "外观/坐骑自选箱" || category === "神器自选箱" ||
             category === "群雄阵营随机包自选" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044);
           var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
           await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
