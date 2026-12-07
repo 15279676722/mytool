@@ -36,6 +36,15 @@
   var lastClickedAt = 0;
   var clickStrikes = {};
   var logLines = [];
+  // 热重载时停止旧实例，避免两个后台循环重复刷新购买。
+  if (window.__YD_DISCOUNT_SHOP_STATE__) {
+    window.__YD_DISCOUNT_SHOP_STATE__.enabled = false;
+    clearTimeout(window.__YD_DISCOUNT_SHOP_STATE__.timer);
+  }
+  var discountShop = window.__YD_DISCOUNT_SHOP_STATE__ = {
+    enabled: false, busy: false, timer: null, gem: true, rune: true,
+    refreshes: 0, gemCount: 0, runeCount: 0, buys: 0, buyCost: 0, refreshCost: 0, errors: 0
+  };
   var OPEN_BOX_ITEM_ID = 10400000;
   var chestRequestRunning = false;
   var sellRequestRunning = false;
@@ -3298,6 +3307,105 @@
   function rpcSucceeded(reply) {
     return !!reply &&
       (reply.result === undefined || Number(reply.result) === 0);
+  }
+
+  function discountShopSummary() {
+    return "刷新 " + discountShop.refreshes + " 次，购买 " + discountShop.buys + " 笔，宝石券×" + discountShop.gemCount +
+      "，符文石×" + discountShop.runeCount + "，共耗钻 " + (discountShop.buyCost + discountShop.refreshCost) +
+      "（购买 " + discountShop.buyCost + " / 刷新 " + discountShop.refreshCost + "）";
+  }
+
+  function updateDiscountShopButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_discount_toggle");
+    if (button) {
+      button.textContent = "折扣商店：" + (discountShop.enabled ? "后台运行中（点击停止）" : "关闭");
+      button.style.background = discountShop.enabled ? "#245d67" : "#303a32";
+    }
+    var stats = panel.querySelector("#ys_discount_stats");
+    if (stats) stats.textContent = discountShopSummary();
+  }
+
+  function stopDiscountShop(reason) {
+    discountShop.enabled = false;
+    clearTimeout(discountShop.timer);
+    updateDiscountShopButton();
+    addLog("折扣商店已停止：" + reason + "；" + discountShopSummary(), "info");
+  }
+
+  async function discountShopTick() {
+    if (!discountShop.enabled || discountShop.busy) return;
+    discountShop.busy = true;
+    var delay = 350;
+    try {
+      var g = window.GameGlobalYDXZ;
+      var ob = g && g.OpenBoxModel;
+      var activity = ob && typeof ob.getActivityInfo === "function" && ob.getActivityInfo();
+      var market = activity && activity.activity_market;
+      var rows = g && g.Config && g.Config.KnightsActivityBlackMarketConfig;
+      if (!market || !Array.isArray(market.ids) || !market.ids.length || !Array.isArray(market.records) || !rows) {
+        stopDiscountShop("折扣商店数据未就绪，请先进入游戏福利页"); return;
+      }
+      if (!discountShop.gem && !discountShop.rune) { stopDiscountShop("未选择宝石券或符文石"); return; }
+      var records = market.records.map(Number);
+      var purchase = null;
+      for (var i = 0; i < market.ids.length; i++) {
+        var row = rows[market.ids[i]];
+        if (!row) throw new Error("折扣商品配置缺失：" + market.ids[i]);
+        if (records.indexOf(i + 1) >= 0) continue;
+        if ((discountShop.gem && Number(row.itemId) === 10800000) ||
+            (discountShop.rune && Number(row.itemId) === 10900000)) {
+          purchase = { index: i + 1, row: row }; break;
+        }
+      }
+      var cost = purchase ? Number(purchase.row.cost) : Number(g.Config.KnightsSettingConfig.BlackMarketRefreshCost);
+      if (!Number.isFinite(cost) || cost < 0) throw new Error("折扣商店费用配置异常");
+      if (Number(ob.getItemCountById(DIAMOND_ITEM_ID)) < cost) { stopDiscountShop("钻石不足"); return; }
+      var reply;
+      if (purchase) {
+        reply = await gameRpc(ob, 10502, { index: purchase.index }, 12000);
+        if (!rpcSucceeded(reply) || Number(reply.index) !== purchase.index) throw new Error("购买未确认：" + JSON.stringify(reply));
+        if (market.records.map(Number).indexOf(purchase.index) < 0) market.records.push(purchase.index);
+        discountShop.buys++;
+        discountShop.buyCost += cost;
+        if (Number(purchase.row.itemId) === 10800000) discountShop.gemCount += Number(purchase.row.itemCount) || 0;
+        else discountShop.runeCount += Number(purchase.row.itemCount) || 0;
+      } else {
+        reply = await gameRpc(ob, 10503, {}, 12000);
+        if (!rpcSucceeded(reply) || !Array.isArray(reply.ids) || !reply.ids.length ||
+            !reply.ids.every(function (id) { return !!rows[id]; })) throw new Error("刷新未确认：" + JSON.stringify(reply));
+        market.ids = reply.ids;
+        market.records = [];
+        discountShop.refreshes++;
+        discountShop.refreshCost += cost;
+        if (discountShop.refreshes % 10 === 0) addLog("折扣商店累计：" + discountShopSummary(), "success");
+      }
+      discountShop.errors = 0;
+      try {
+        var shopView = gameView("NewServerCeleShopPanel");
+        if (shopView && typeof shopView.refreshUI === "function") shopView.refreshUI();
+      } catch (e) {}
+    } catch (e) {
+      var message = errorText(e);
+      if (/action_rate_limited/i.test(message) && discountShop.errors < 6) {
+        discountShop.errors++;
+        delay = Math.min(6000, discountShop.errors * 1000);
+      } else stopDiscountShop(message);
+    } finally {
+      discountShop.busy = false;
+      updateDiscountShopButton();
+      if (discountShop.enabled) discountShop.timer = setTimeout(discountShopTick, delay);
+    }
+  }
+
+  function toggleDiscountShop() {
+    if (discountShop.enabled) { stopDiscountShop("用户点击停止"); return; }
+    if (discountShop.busy) return;
+    discountShop.enabled = true;
+    discountShop.errors = 0;
+    updateDiscountShopButton();
+    addLog("折扣商店后台已开启：购买已勾选的宝石券/符文石，买完刷新，每10次刷新统计累计；独立于主线与日常", "success");
+    discountShopTick();
   }
 
   function itemAliases(itemId) {
@@ -9052,6 +9160,12 @@
     return Number(wc.quality) >= 9 || (Number(wc.quality) === 8 && Number(wc.star) >= 1);
   }
 
+  function getPetLevelLimit(g, pet) {
+    var wc = pet && g.Config.KnightsWarcraftConfig[pet.id];
+    var quality = wc && g.Config.KnightsWarcraftQualityConfig[wc.quality];
+    return Number(quality && quality.gradeLimit) || (wc && Number(wc.quality) >= 9 ? 500 : 300);
+  }
+
   function getPetDisplayName(g, pet) {
     if (!pet) return "";
     var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
@@ -9228,8 +9342,7 @@
         // 检查喂食目标是否已达等级上限（超凡300级 / 璀璨500级）
         var feedTarget = getFeedTargetPet();
         var ftCfg = feedTarget && wcMap[feedTarget.id];
-        var ftQ = ftCfg && qMap[ftCfg.quality];
-        var gradeLimit = Number(ftQ && ftQ.gradeLimit) || (ftCfg && Number(ftCfg.quality) >= 9 ? 500 : 300);
+        var gradeLimit = getPetLevelLimit(g, feedTarget);
         var targetReachedMax = !!(feedTarget && ftCfg && Number(feedTarget.lv || 0) >= gradeLimit);
         if (targetReachedMax && !feedTargetMaxLogged) {
           feedTargetMaxLogged = true;
@@ -9413,7 +9526,6 @@
     }
 
     // 2. 参考助手逻辑：开红蛋/蓝蛋/绿蛋 + 5超凡碎片 + 超凡箱 + 全自动合成到超凡 + 喂经验精灵 + 可选买蛋
-    if (cfg.autoComposeAndShard) {
       var shardCrafted = 0;
       var hatchedTotal = 0;
       var hatchedRed = 0;
@@ -9426,6 +9538,8 @@
       var packBoughtSummary = [];
       var petPackDisabled = false;
 
+    async function runPetEggPipeline() {
+      if (!cfg.autoComposeAndShard) return;
       function pickEggToHatch() {
         if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
         if (cfg.hatchAllEggs !== false) {
@@ -9438,9 +9552,13 @@
       for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
         var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
         var priorityPet = priorityUid && getPetByUid(priorityUid);
-        if (priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
-          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) {
-          addLog("魔兽步骤2：已有可强化目标，优先进入强化流程", "info");
+        var feedingPet = getFeedTargetPet();
+        var feedingCfg = feedingPet && wcMap[feedingPet.id];
+        var needsBrilliantFeed = feedingCfg && Number(feedingCfg.quality) >= 9 &&
+          Number(feedingPet.lv || 0) < getPetLevelLimit(g, feedingPet);
+        if (!needsBrilliantFeed && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+          (Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25) || Number((wcMap[priorityPet.id] || {}).quality) >= 9)) {
+          addLog("魔兽步骤2：等级补充已完成或已有可强化目标，进入强化目标检查", "info");
           break;
         }
         // 2a. 先合并/喂食经验精灵，时刻腾出格子
@@ -9634,8 +9752,15 @@
         (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
     }
 
+    await runPetEggPipeline();
     await tryAwakeBases(Number(cfg.targetUid || 0), true);
     await ensureBestPetEquipped("觉醒后检查");
+    await handleExpSpirits(false);
+    var postAwakeFeed = getFeedTargetPet();
+    if (postAwakeFeed && Number((wcMap[postAwakeFeed.id] || {}).quality) >= 9 &&
+        Number(postAwakeFeed.lv || 0) < getPetLevelLimit(g, postAwakeFeed)) {
+      await runPetEggPipeline();
+    }
 
     // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
     var wantUid = Number(cfg.targetUid || 0);
@@ -9677,7 +9802,8 @@
     var orePacksBought = 0;
 
     var attempts = 0;
-    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
+    var enhanceStop = "";
+    for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
       var pet = getPetByUid(petUid);
       if (!pet || !isPetEnhanceUnlocked(g, pet)) break;
       var curLv = Number(pet.enhanceLv || 0);
@@ -9700,9 +9826,15 @@
           petName = getPetDisplayName(g, pet);
           curLv = Number(pet.enhanceLv || 0);
           addLog("魔兽步骤4[满20联动觉醒]：目标已升阶为【" + petName + "】(Lv." + curLv + ")，继续强化", "success");
+          await handleExpSpirits(false);
+          if (Number((wcMap[pet.id] || {}).quality) >= 9 && Number(pet.lv || 0) < getPetLevelLimit(g, pet)) {
+            addLog("魔兽璀璨培养：等级上限已提升，继续开蛋补充经验精灵至 " + getPetLevelLimit(g, pet) + " 级，再继续强化", "info");
+            await runPetEggPipeline();
+          }
         }
       }
       if (curLv >= maxLv) {
+        enhanceStop = "强化已达目标 +" + curLv;
         addLog("魔兽强化：【" + petName + "】已达目标等级 Lv." + curLv + "，共强化 " + attempts + " 次", "success");
         break;
       }
@@ -9710,6 +9842,7 @@
         ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
       var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
       if (!enhCfg || !costs.length) {
+        enhanceStop = "当前品阶强化配置上限 +" + curLv;
         addLog("魔兽强化：【" + petName + "】已达当前星级最高强化（Lv." + curLv + "），共强化 " + attempts + " 次", "success");
         break;
       }
@@ -9732,12 +9865,14 @@
         }
       }
       if (!enoughMain) {
+        enhanceStop = "魔能矿不足，强化未完成 +" + curLv + "/" + maxLv;
         addLog("魔兽强化：魔能矿不足，停止强化（当前【" + petName + "】Lv." + curLv + "，共强化 " + attempts + " 次" + (orePacksBought ? ("，购矿包 " + orePacksBought + " 份") : "") + "）", "info");
         break;
       }
       if (needSuper > 0 && cfg.useSuperOre) {
         haveSuper = Number(ob.getItemCountById(304000002)) || 0;
         if (haveSuper < needSuper) {
+          enhanceStop = "极品魔能矿不足，强化未完成 +" + curLv + "/" + maxLv;
           addLog("魔兽强化：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
           break;
         }
@@ -9748,6 +9883,7 @@
         attempts++;
         updateDailyRowBadge("pet_auto_enhance", petName + " Lv." + curLv + " (×" + attempts + ")", "#ffd27a");
       } catch (e) {
+        enhanceStop = "强化异常：" + errorText(e);
         addLog("魔兽强化异常：" + errorText(e), "warn");
         break;
       }
@@ -9836,7 +9972,14 @@
     }
     var leftEggNow = (Number(ob.getItemCountById(301000003)) || 0) + (Number(ob.getItemCountById(301000002)) || 0) + (Number(ob.getItemCountById(301000001)) || 0);
     var leftOreNow = Number(ob.getItemCountById(304000002)) || 0;
-    setDailyStopReason("pet_auto_enhance", "停：蛋(" + leftEggNow + ")/矿(" + leftOreNow + ")或已达目标", "#a8df9b");
+    var finalPet = getPetByUid(petUid);
+    var finalLimit = getPetLevelLimit(g, finalPet);
+    var finalEnhance = Number(finalPet && finalPet.enhanceLv || 0);
+    var finalLevel = Number(finalPet && finalPet.lv || 0);
+    var petGoalDone = finalEnhance >= maxLv && finalLevel >= finalLimit;
+    setDailyStopReason("pet_auto_enhance", "停：等级 " + finalLevel + "/" + finalLimit + "，强化 +" + finalEnhance + "/" + maxLv +
+      (petGoalDone ? "（已达目标）" : "；" + (enhanceStop || "本轮结束，目标未完成")) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
+      petGoalDone ? "#a8df9b" : "#ffd27a");
   }
 
   // 辅助：读取卡池奖励品质（完全对齐原生助手 poolRewardQuality：7=红, 6=橙/黄）
@@ -11243,7 +11386,7 @@
     }
   }
 
-  // E12: 战宠培养（主战猪喂到 3-9 + 其余 3 战宠设助战并各喂到 3-1，果子不够自动买果子礼包）
+  // E12: 每类只选最高品阶的一只，猪 3-9，兔/狗/猫 3-3。
   async function runPartnerPigAuto(g, token) {
     var pm = g && g.PartnerModel;
     var ob = g && g.OpenBoxModel;
@@ -11270,7 +11413,8 @@
     function reachedStage(p, targetLayer) {
       var c = p && pCfg[p.id];
       if (!c) return false;
-      return Number(c.quality || 0) >= 8 && Number(c.star || 0) >= 3 && Number(p.elementLayer || 0) >= targetLayer;
+      var quality = Number(c.quality || 0), star = Number(c.star || 0);
+      return quality > 8 || (quality === 8 && (star > 3 || (star === 3 && Number(p.elementLayer || 0) >= targetLayer)));
     }
     function isElemEvolve(p) {
       var c = p && pCfg[p.id];
@@ -11300,7 +11444,7 @@
           (Number(cb.star || 0) - Number(ca.star || 0)) ||
           (Number(b.elementLayer || 0) - Number(a.elementLayer || 0)) ||
           (Number(b.lv || 0) - Number(a.lv || 0)) ||
-          (Number(b.growth || 0) - Number(a.growth || 0));
+          (Number(b.growth || 0) - Number(a.growth || 0)) || (Number(a.uid) - Number(b.uid));
       });
       return arr[0];
     }
@@ -11475,23 +11619,23 @@
 
     // 2. 先喂主战猪到 3-9
     var pigResult = mainPig ? await trainOnePartnerTo(Number(mainPig.uid), 9, "3-9") : "missing";
-    // 3. 再依次把 3 个助战战宠喂到 3-1
+    // 3. 只培养选定的兔、狗、猫，不轮换培养同类其他战宠。
     var assistDone = 0;
     if (e12Cfg.trainAssistsTo31 !== false && dailyTaskStillAlive(token)) {
       for (var k = 0; k < assistTargets.length && dailyTaskStillAlive(token); k++) {
-        var ar = await trainOnePartnerTo(Number(assistTargets[k].uid), 1, "3-1");
+        var ar = await trainOnePartnerTo(Number(assistTargets[k].uid), 3, "3-3");
         if (ar === "reached") assistDone++;
         else if (ar === "no_fruit") break;
       }
     }
     var endPig = mainPig ? (pm.getPartner ? pm.getPartner(mainPig.uid) : pm.partners[mainPig.uid]) : null;
-    var allGoalDone = (!mainPig || reachedStage(endPig, 9)) && (e12Cfg.trainAssistsTo31 === false || assistDone >= assistTargets.length);
+    var allGoalDone = !!mainPig && reachedStage(endPig, 9) && (e12Cfg.trainAssistsTo31 === false || (assistTargets.length === 3 && assistDone === 3));
     addLog("战宠培养完成：喂果 ×" + fedTotal + "，进阶 ×" + evolveTotal +
       (fruitPacksBought ? ("，购果子包 " + fruitPacksBought + " 份") : "") +
       "，猪=" + (endPig ? stageLabel(endPig) : "无") +
-      "，助战达3-1=" + assistDone + "/" + assistTargets.length, "success");
+      "，兔/狗/猫达3-3=" + assistDone + "/3", "success");
     setDailyStopReason("partner_pig_auto",
-      allGoalDone ? ("停：猪3-9且助战" + assistDone + "/3达3-1") : ("停：果子/礼包耗尽(猪" + (endPig ? (Number(endPig.elementLayer || 0) + "层") : "-") + " 助" + assistDone + "/3)"),
+      allGoalDone ? ("停：猪3-9且兔/狗/猫达3-3") : ("停：目标未完成(猪" + (endPig ? (Number(endPig.elementLayer || 0) + "层") : "缺少") + " 兔/狗/猫" + assistDone + "/3)"),
       allGoalDone ? "#a8df9b" : "#ffd27a");
   }
 
@@ -13890,8 +14034,8 @@
       costTag: "战宠养成",
       defaultChecked: true,
       configBtn: "e12",
-      title: "E12. 战宠培养（主战猪喂至3-9 + 3助战喂至3-1，缺果买礼包）",
-      desc: "自动上阵猪为主战、其余3战宠为助战；全果喂猪并进阶至3-9，再喂3助战各至3-1；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
+      title: "E12. 战宠培养（猪3-9，兔/狗/猫3-3，每类仅最高品阶1只）",
+      desc: "每类只选最高品阶1只：猪为主战至3-9，兔/狗/猫为助战各至3-3，达到目标即停；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
       run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
     }
   ];
@@ -14481,7 +14625,7 @@
     var fPlans = buildPackPlans(PARTNER_FRUIT_PACK_DEFS, cfg.packPlans);
     var html =
       "<div style='display:flex;flex-direction:column;gap:8px'>" +
-        "<label><input id='ys_e12_assist' type='checkbox' " + (cfg.trainAssistsTo31 !== false ? "checked" : "") + "> 自动将猪设为主战、其余 3 战宠设为助战并各喂到 3-1（主战猪喂到 3-9）</label>" +
+        "<label><input id='ys_e12_assist' type='checkbox' " + (cfg.trainAssistsTo31 !== false ? "checked" : "") + "> 每类只养最高品阶1只：猪主战3-9，兔/狗/猫助战各3-3，达标即停</label>" +
         "<label><input id='ys_e12_buy' type='checkbox' " + (cfg.buyFruitPack !== false ? "checked" : "") + "> 果子用完仍未达目标时，花代金自动买下方勾选的战宠果子礼包</label>" +
         renderPackPlanTable(PARTNER_FRUIT_PACK_DEFS, fPlans, "ys_e12_pk", "战宠果子礼包（限时1~6 + 商城45）") +
         "<button id='ys_e12_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存战宠培养配置</button>" +
@@ -17086,10 +17230,13 @@
           "<button id='ys_speed_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #d7b46a;border-radius:6px;background:#493d20;" +
           "color:#ffe6a8;font:bold 12px sans-serif'>开箱倍速：5x</button>" +
+          "<button id='ys_discount_toggle' type='button' style='padding:7px 11px;border:1px solid #718277;border-radius:6px;background:#303a32;color:#dff7ef;font:bold 12px sans-serif'>折扣商店：关闭</button>" +
           "<button id='ys_lv160_run' type='button' style='padding:7px 11px;" +
           "border:1px solid #d7b46a;border-radius:6px;background:#59391e;" +
           "color:#ffe6a8;font:bold 12px sans-serif'>日常任务清单与批量执行</button>" +
         "</div>" +
+        "<div style='margin-top:8px;color:#cfd8ca;font-size:11px'>折扣商店购买：<label><input id='ys_discount_gem' type='checkbox' checked> 宝石券</label> <label><input id='ys_discount_rune' type='checkbox' checked> 符文石</label>（刷新耗钻，钻石不足自动停）</div>" +
+        "<div id='ys_discount_stats' style='margin-top:6px;color:#9fd8ff;font-size:11px'></div>" +
         "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
         "这里的按钮可单独启动或关闭并行任务；" +
         "兑换码点击后会打开独立领取窗口并输出明细日志。" +
@@ -17140,6 +17287,12 @@
       toggleParallelOpenButton;
     panel.querySelector("#ys_speed_toggle").onclick =
       cycleChestSpeedButton;
+    panel.querySelector("#ys_discount_toggle").onclick = toggleDiscountShop;
+    panel.querySelector("#ys_discount_gem").checked = discountShop.gem;
+    panel.querySelector("#ys_discount_rune").checked = discountShop.rune;
+    panel.querySelector("#ys_discount_gem").onchange = function () { discountShop.gem = this.checked; };
+    panel.querySelector("#ys_discount_rune").onchange = function () { discountShop.rune = this.checked; };
+    updateDiscountShopButton();
     var lv160Btn = panel.querySelector("#ys_lv160_run");
     if (lv160Btn) {
       lv160Btn.onclick = openDailyTasksPanel;
@@ -17207,6 +17360,7 @@
       running = false;
       stopParallelChestLoop();
       stopMythicParallelLoop();
+      if (discountShop.enabled) stopDiscountShop("面板已关闭");
       redeemRunToken += 1;
       redeemIndependentRunning = false;
       redeemStopped = true;
