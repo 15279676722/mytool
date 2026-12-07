@@ -9874,6 +9874,9 @@
     function getBaseTypeKey(p) {
       var wc = p && wcMap[p.id];
       if (!wc) return String(p && p.id || 0);
+      if (Number(wc.quality) >= 8 && Number(p.id) >= 70000) {
+        return "sp_" + Math.floor((Number(p.id) % 10000) / 100);
+      }
       return String(wc.name || Math.floor(Number(p.id) / 100));
     }
 
@@ -10490,15 +10493,35 @@
     // 4a. 先强化满出战魔兽
     var mainRes = await enhanceSinglePetToMax(petUid, "出战");
 
-    // 4b. 出战魔兽强化达标/封顶后，自动走另外 3 个助战魔兽的强化 & 觉醒升阶
-    if ((mainRes === "maxed" || mainRes === "cap") && dailyTaskStillAlive(token)) {
+    // 4b. 无论出战魔兽是强满/封顶还是暂时缺高阶矿(如缺极品矿)，都继续尝试对其他 璀璨/助战底子 执行觉醒升阶与强化（优先璀璨，且单只缺矿不中断其余低级璀璨强化）
+    if (mainRes !== "stopped" && dailyTaskStillAlive(token)) {
       await tryAwakeBases(petUid, false);
       var stAssist = splitBasesAndFodders();
-      var assistBases = stAssist.bases.filter(function (b) {
-        return b && Number(b.uid) > 0 && Number(b.uid) !== petUid && !b.inBag;
+      var assistMap = {};
+      var assistBases = [];
+      var pushAssistCand = function (b) {
+        if (!b || Number(b.uid) <= 0 || Number(b.uid) === petUid || b.inBag) return;
+        if (assistMap[b.uid]) return;
+        assistMap[b.uid] = true;
+        assistBases.push(b);
+      };
+      // 先收录全部已解锁的璀璨魔兽（防止同种多只璀璨漏掉），再收录其余底子
+      (pm.petList || []).forEach(function (p) {
+        var wc = p && wcMap[p.id];
+        if (wc && Number(wc.type) === 1 && Number(wc.quality) >= 9) pushAssistCand(p);
+      });
+      stAssist.bases.forEach(pushAssistCand);
+      assistBases.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        var aa = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(a.uid)) ? 1 : 0;
+        var ba = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid)) ? 1 : 0;
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (ba - aa) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0));
       });
       if (assistBases.length) {
-        addLog("魔兽步骤4b[助战强化升阶]：出战魔兽已强满，开始依次对 " + assistBases.length + " 只助战底子执行觉醒升阶与强化", "success");
+        addLog("魔兽步骤4b[助战/璀璨强化升阶]：出战结果=" + mainRes + "，开始按璀璨优先依次检查 " + assistBases.length + " 只魔兽觉醒与强化", "success");
         for (var abi = 0; abi < assistBases.length && dailyTaskStillAlive(token); abi++) {
           var abPet = getPetByUid(assistBases[abi].uid);
           if (!abPet) continue;
@@ -10507,8 +10530,9 @@
             abPet = getPetByUid(assistBases[abi].uid);
           }
           if (!abPet || !isPetEnhanceUnlocked(g, abPet)) continue;
+          if (Number(abPet.enhanceLv || 0) >= maxLv) continue;
           var aRes = await enhanceSinglePetToMax(Number(abPet.uid), "助战#" + (abi + 1));
-          if (aRes === "no_ore" || aRes === "no_super" || aRes === "stopped") break;
+          if (aRes === "stopped") break;
         }
       }
     }
