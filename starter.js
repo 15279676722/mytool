@@ -3077,6 +3077,32 @@
       return true;
     });
     if (!candidates.length) {
+      var stuckOpen = (model.getOpenList() || []).filter(function (equip) {
+        return equip && Number(equip.uid) > 0;
+      });
+      if (stuckOpen.length) {
+        // 开箱位已被保留/保护装备占满（无法继续开箱），先解除保留重试穿戴；若仍占着开箱位则直接出售破除死锁
+        stuckOpen.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+          try {
+            var ic = g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id];
+            var pt = Number(ic && ic.subtype) || 0;
+            if (pt >= 1 && pt <= 12 && previousOf(model, pt)) delete lockedEquipParts[pt];
+          } catch (e) {}
+        });
+        try {
+          var retryKept = await keepHighPowerEquipment(token);
+          if (retryKept > 0) await sleep(120);
+        } catch (e) {}
+        candidates = (model.getOpenList() || []).filter(function (equip) {
+          return equip && Number(equip.uid) > 0;
+        });
+        if (candidates.length) {
+          addLog("开箱位残留 " + candidates.length + " 件阻塞装备，强制出售以推进主线任务", "warn");
+        }
+      }
+    }
+    if (!candidates.length) {
       if (!chestRequestRunning) {
         addLog("没有可出售装备，继续开箱补充装备", "warn");
         openTaskChest(task, { type: 1 }, true);
@@ -4089,6 +4115,10 @@
         if (!stillOpen) continue;
         var label = "UID " + equip.uid + "（品质 " + best.quality +
           "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
+        var curPrev = previousOf(model, best.part);
+        if (curPrev && lockedEquipParts[best.part]) {
+          delete lockedEquipParts[best.part];
+        }
         if (lockedEquipParts[best.part]) {
           keptEquipmentUids[equip.uid] = true;
           addParallelLog("chest",
@@ -4096,19 +4126,22 @@
             "，该部位未解锁，留在背包", "success");
           continue;
         }
-        var worn = await equipKeptItem(model, equip, best.part, previousOf(
-          model, best.part));
+        var worn = await equipKeptItem(model, equip, best.part, curPrev);
         if (worn) {
           equippedCount++;
           addParallelLog("chest",
             "已穿戴高战力装备 部位 " + best.part + " " + label,
             "success");
-        } else {
+        } else if (!curPrev) {
           lockedEquipParts[best.part] = true;
           keptEquipmentUids[equip.uid] = true;
           addParallelLog("chest",
             "保留高战力装备 部位 " + best.part + " " + label +
             "，该部位暂不可穿戴", "success");
+        } else {
+          addParallelLog("chest",
+            "穿戴高战力装备 部位 " + best.part + " 暂未生效，稍后重试（不锁定该部位）",
+            "warn");
         }
         await sleep(50);
       }
