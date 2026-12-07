@@ -8723,25 +8723,35 @@
     if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
   }
 
-  // ===== 通用：按目标道具 ID 查找最高性价比限时礼包 payId =====
+  // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
   function findLimitPackPayIdForItem(g, targetItemId, preferPayIds) {
+    var ob = g && g.OpenBoxModel;
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var activeList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
     var pkgCfg = (g && g.Config && g.Config.KnightsPackageConfig) || {};
     var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var activeIds = {};
+    activeList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) {
+        activeIds[Number(pkg.id)] = true;
+      }
+    });
     if (Array.isArray(preferPayIds)) {
       for (var i = 0; i < preferPayIds.length; i++) {
         var pid = Number(preferPayIds[i]);
-        if (pkgCfg[pid] || payTbl[pid]) return pid;
+        if (activeIds[pid] && (pkgCfg[pid] || payTbl[pid])) return pid;
       }
     }
     var bestId = 0;
     var bestCnt = -1;
     var bestCash = -1;
-    Object.keys(pkgCfg).forEach(function (k) {
-      var row = pkgCfg[k];
+    Object.keys(activeIds).forEach(function (k) {
+      var pid = Number(k);
+      var row = pkgCfg[pid];
       if (!row || !Array.isArray(row.item)) return;
       var idx = row.item.indexOf(Number(targetItemId));
       if (idx < 0) return;
-      var pid = Number(row.ShopGoodsId || row.id || k);
       var pay = payTbl[pid];
       if (!pay || Number(pay.cash || 0) <= 0) return;
       var cnt = Array.isArray(row.count) ? Number(row.count[idx] || 0) : 0;
@@ -8813,6 +8823,43 @@
       }
       return null;
     }
+
+    // 自动上阵：找到当前星级最高、强化/等级最高的战斗魔兽自动上阵，默认做满这只魔兽
+    async function ensureBestPetEquipped(reasonTag) {
+      if (typeof pm.sendWarcraftChangeSlotRequest !== "function") return;
+      var battlePets = (pm.petList || []).filter(function (p) {
+        var wc = p && wcMap[p.id];
+        if (!wc || Number(wc.type) !== 1 || p.inBag || Number(p.uid) <= 0) return false;
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+        return true;
+      });
+      if (!battlePets.length) return;
+      function petRankTuple(p) {
+        var wc = wcMap[p.id] || {};
+        return [Number(wc.quality || 0), Number(wc.star || 0), Number(p.enhanceLv || 0), Number(p.lv || 0)];
+      }
+      function cmpPetDesc(a, b) {
+        var ra = petRankTuple(a), rb = petRankTuple(b);
+        for (var i = 0; i < ra.length; i++) if (rb[i] !== ra[i]) return rb[i] - ra[i];
+        return Number(a.uid) - Number(b.uid);
+      }
+      battlePets.sort(cmpPetDesc);
+      var best = battlePets[0];
+      var curUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var curPet = curUid > 0 ? getPetByUid(curUid) : null;
+      if (curPet && Number(curPet.uid) === Number(best.uid)) return;
+      if (curPet && cmpPetDesc(curPet, best) <= 0) return;
+      try {
+        pm.sendWarcraftChangeSlotRequest(best.uid, -1);
+        addLog("魔兽自动上阵[" + reasonTag + "]：【" + getPetDisplayName(g, best) + "】(强化Lv." + Number(best.enhanceLv || 0) +
+          ", 等级Lv." + Number(best.lv || 1) + ", uid=" + best.uid + ")", "success");
+        await sleep(280);
+      } catch (e) {
+        addLog("魔兽自动上阵异常：" + errorText(e), "warn");
+      }
+    }
+
+    await ensureBestPetEquipped("启动检查");
 
     // 确定经验精灵喂食目标超凡魔兽（优先配置 feedUid → 当前上阵超凡 → 首只超凡）
     function getFeedTargetPet() {
@@ -9053,7 +9100,7 @@
       var packEggBatches = 0;
       var packEggBatch = Math.max(1, Number(cfg.packEggBatch) || 10);
       var maxPackEggBatches = Math.max(0, Number(cfg.maxPackEggBatches) || 10);
-      var petPackPayId = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064]);
+      var petPackDisabled = false;
 
       function pickEggToHatch() {
         if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
@@ -9177,16 +9224,23 @@
         }
 
         // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
-        if (cfg.buyPackEgg && petPackPayId && packEggBatches < maxPackEggBatches) {
-          addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买魔兽限时礼包（payId=" + petPackPayId + "）×" + packEggBatch +
-            "（第 " + (packEggBatches + 1) + "/" + maxPackEggBatches + " 批）", "success");
-          var pRes = await voucherPayOnce(petPackPayId, packEggBatch, "魔兽限时礼包");
-          if (pRes.ok) {
-            packEggBatches++;
-            await sleep(450);
-            continue;
+        if (cfg.buyPackEgg && !petPackDisabled && packEggBatches < maxPackEggBatches) {
+          var livePetPack = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064, 608063]);
+          if (!livePetPack) {
+            petPackDisabled = true;
+            addLog("魔兽步骤2[礼包买蛋]：当前无已触发的魔兽限时礼包（未触发或已过期），跳过购包", "info");
           } else {
-            addLog("魔兽步骤2[礼包买蛋] 失败：" + pRes.reason, "warn");
+            addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买魔兽限时礼包（payId=" + livePetPack + "）×" + packEggBatch +
+              "（第 " + (packEggBatches + 1) + "/" + maxPackEggBatches + " 批）", "success");
+            var pRes = await voucherPayOnce(livePetPack, packEggBatch, "魔兽限时礼包");
+            if (pRes.ok) {
+              packEggBatches++;
+              await sleep(450);
+              continue;
+            } else {
+              petPackDisabled = true;
+              addLog("魔兽步骤2[礼包买蛋] 失败（本轮不再重试）：" + pRes.reason, "warn");
+            }
           }
         }
         if (cfg.buyDiamondEgg && diaSpentEgg < maxDiaEgg) {
@@ -9215,6 +9269,7 @@
     }
 
     await tryAwakeBases(Number(cfg.targetUid || 0), true);
+    await ensureBestPetEquipped("觉醒后检查");
 
     // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
     var wantUid = Number(cfg.targetUid || 0);
@@ -9495,21 +9550,28 @@
       return cands[0];
     }
 
-    var packPayId = findLimitPackPayIdForItem(g, 15500001, [611066, 611065, 611064]);
     var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
     var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
     var batchesBought = 0;
+    var packDisabled = false;
     var diaSpent = 0;
     var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
     var boxOpened = 0;
 
     async function tryBuyWarlordPack(reason) {
-      if (!cfg.buyLimitPack || !packPayId || batchesBought >= maxBatches) return false;
-      addLog("群雄招募：" + reason + "，购买群雄限时礼包（payId=" + packPayId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
-      var res = await voucherPayOnce(packPayId, packBatch, "群雄限时礼包");
+      if (!cfg.buyLimitPack || packDisabled || batchesBought >= maxBatches) return false;
+      var livePackId = findLimitPackPayIdForItem(g, 15500001, [611066, 611065, 611064, 611063, 611062, 611061]);
+      if (!livePackId) {
+        packDisabled = true;
+        addLog("群雄招募：当前无已触发的群雄限时礼包（未触发或已过期），本轮不再尝试购包，改用已有道具/钻石继续", "info");
+        return false;
+      }
+      addLog("群雄招募：" + reason + "，购买群雄限时礼包（payId=" + livePackId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
+      var res = await voucherPayOnce(livePackId, packBatch, "群雄限时礼包");
       if (!res.ok) {
-        addLog("群雄限时礼包购买失败：" + res.reason, "warn");
+        packDisabled = true;
+        addLog("群雄限时礼包购买失败（本轮不再重试）：" + res.reason, "warn");
         return false;
       }
       batchesBought++;
@@ -9728,20 +9790,27 @@
     var selectedPool = Number(cfg.poolId) === 102 ? 102 : 101;
     var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
     var advTokenId = (drawCosts[1] && Number(drawCosts[1].id)) || (drawCosts[0] && Number(drawCosts[0].id)) || 0;
-    var packPayId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
     var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
     var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
     var batchesBought = 0;
+    var packDisabled = false;
     var diaSpent = 0;
     var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
 
     async function tryBuyRarityPack(reason) {
-      if (!cfg.buyLimitPack || !packPayId || batchesBought >= maxBatches) return false;
-      addLog("秘宝招募：" + reason + "，购买秘宝限时礼包（payId=" + packPayId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
-      var res = await voucherPayOnce(packPayId, packBatch, "秘宝限时礼包");
+      if (!cfg.buyLimitPack || packDisabled || batchesBought >= maxBatches) return false;
+      var livePackId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
+      if (!livePackId) {
+        packDisabled = true;
+        addLog("秘宝招募：当前无已触发的秘宝限时礼包（未触发或已过期），本轮不再尝试购包，改用已有道具/钻石继续", "info");
+        return false;
+      }
+      addLog("秘宝招募：" + reason + "，购买秘宝限时礼包（payId=" + livePackId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
+      var res = await voucherPayOnce(livePackId, packBatch, "秘宝限时礼包");
       if (!res.ok) {
-        addLog("秘宝限时礼包购买失败：" + res.reason, "warn");
+        packDisabled = true;
+        addLog("秘宝限时礼包购买失败（本轮不再重试）：" + res.reason, "warn");
         return false;
       }
       batchesBought++;
@@ -11678,10 +11747,12 @@
   }
 
   function appendDailyErrorLog(line, level) {
+    var msg = String(line || "");
+    var hasOwnPrefix = /^\[[\d:]+\]\s*(魔兽|群雄|秘宝|宝石|精炼|背包|秘境|宝库|扭蛋|飞刀|时光|定制)/.test(msg);
     dailyBatchState.errorLogs.push({
-      text: String(line || ""),
+      text: msg,
       level: level || "warn",
-      task: dailyBatchState.currentTask || ""
+      task: hasOwnPrefix ? "" : (dailyBatchState.currentTask || "")
     });
     if (dailyBatchState.errorLogs.length > 200) dailyBatchState.errorLogs.shift();
     renderDailyErrorBox();
