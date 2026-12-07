@@ -8790,10 +8790,30 @@
       return null;
     }
 
+    // 启动总览日志（便于核对初始资源与格子）
+    var initEmpty = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+    var initExpCnt = (pm.petList || []).filter(function (p) { return p && wcMap[p.id] && Number(wcMap[p.id].type) === 2 && !p.inBag; }).length;
+    addLog("魔兽自动化启动：宠物总数=" + (pm.petList || []).length + "，空格=" + initEmpty +
+      "，经验精灵=" + initExpCnt + "，超凡碎片=" + Number(ob.getItemCountById(303000001) || 0) +
+      "，超凡箱=" + Number(ob.getItemCountById(302000008) || 0) +
+      "，魔能矿=" + Number(ob.getItemCountById(304000000) || 0) +
+      "，极品魔能矿=" + Number(ob.getItemCountById(304000002) || 0), "info");
+
     // 1. 经验精灵全部合并到一起（避免占格子）
-    async function mergeAllExpSpirits() {
-      if (!cfg.mergeExpSpirits || typeof pm.sendWarcraftCompRequest !== "function") return 0;
+    async function mergeAllExpSpirits(verbose) {
+      if (!cfg.mergeExpSpirits || typeof pm.sendWarcraftCompRequest !== "function") {
+        if (verbose) addLog("魔兽步骤1[经验精灵合并]：已关闭或接口未就绪，跳过", "info");
+        return 0;
+      }
       var merged = 0;
+      var startExps = (pm.petList || []).filter(function (p) {
+        var wc = p && wcMap[p.id];
+        return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
+      });
+      if (verbose && startExps.length < 2) {
+        addLog("魔兽步骤1[经验精灵合并]：当前未锁定经验精灵仅 " + startExps.length + " 只，无需合并", "info");
+        return 0;
+      }
       for (var guard = 0; guard < 60 && dailyTaskStillAlive(token); guard++) {
         var exps = (pm.petList || []).filter(function (p) {
           var wc = p && wcMap[p.id];
@@ -8822,11 +8842,14 @@
         } catch (e) { break; }
         await sleep(260);
       }
-      if (merged > 0) addLog("魔兽自动化：已合并经验精灵 ×" + merged + "（释放格子）", "success");
+      if (merged > 0) {
+        var leftEmpty = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        addLog("魔兽步骤1[经验精灵合并]：已合并经验精灵 ×" + merged + "，当前空格=" + leftEmpty, "success");
+      }
       return merged;
     }
 
-    await mergeAllExpSpirits();
+    await mergeAllExpSpirits(true);
 
     // 2. 5 超凡碎片合成超凡魔兽 + 低阶魔兽自动合成到超凡
     if (cfg.autoComposeAndShard) {
@@ -8846,9 +8869,15 @@
               await gameRpc(ob, 10025, { index: 303000001, count: craftN * shardNeed, selects: null }, 15000);
               shardCrafted += craftN;
               didAny = true;
+              addLog("魔兽步骤2[超凡碎片合成]：消耗 " + (craftN * shardNeed) + " 个超凡碎片 → 合成超凡魔兽 ×" + craftN +
+                "（剩余碎片 " + Number(ob.getItemCountById(303000001) || 0) + "）", "success");
               await sleep(320);
-            } catch (e) {}
+            } catch (e) {
+              addLog("魔兽步骤2[超凡碎片合成] 异常：" + errorText(e), "warn");
+            }
           }
+        } else if (round === 0 && haveShard >= shardNeed && emptySlots <= 0) {
+          addLog("魔兽步骤2[超凡碎片合成]：有 " + haveShard + " 碎片但无空格，先尝试低阶合成腾格", "warn");
         }
         // 2b. 打开超凡魔兽随机箱（302000008）
         var haveBox = Number(ob.getItemCountById(302000008)) || 0;
@@ -8859,8 +8888,11 @@
             await gameRpc(ob, 10025, { index: 302000008, count: openN, selects: null }, 15000);
             shardCrafted += openN;
             didAny = true;
+            addLog("魔兽步骤2[超凡随机箱]：开启超凡魔兽随机箱 ×" + openN, "success");
             await sleep(320);
-          } catch (e) {}
+          } catch (e) {
+            addLog("魔兽步骤2[超凡随机箱] 异常：" + errorText(e), "warn");
+          }
         }
         // 2c. 低阶魔兽两两合成（上限到超凡 quality=8）
         if (typeof pm.sendWarcraftCompRequest === "function") {
@@ -8902,7 +8934,9 @@
         if (!didAny) break;
       }
       if (shardCrafted > 0 || composed > 0) {
-        addLog("魔兽自动化：碎片/箱子获超凡 ×" + shardCrafted + "，低阶合成 ×" + composed, "success");
+        addLog("魔兽步骤2汇总：碎片/箱子获超凡 ×" + shardCrafted + "，低阶合成 ×" + composed, "success");
+      } else {
+        addLog("魔兽步骤2[超凡获取]：无可合成的超凡碎片/随机箱/低阶魔兽，进入底子与觉醒检查", "info");
       }
     }
 
@@ -8958,8 +8992,22 @@
     }
 
     var totalAwakened = 0;
-    async function tryAwakeBases(priorityUid) {
-      if (!cfg.autoAwake || typeof pm.sendAwakening !== "function") return 0;
+    async function tryAwakeBases(priorityUid, verbose) {
+      if (!cfg.autoAwake || typeof pm.sendAwakening !== "function") {
+        if (verbose) addLog("魔兽步骤3[底子保留与觉醒]：已关闭或觉醒接口未就绪，跳过", "info");
+        return 0;
+      }
+      var initSt = splitBasesAndFodders();
+      if (verbose) {
+        var baseDesc = initSt.bases.map(function (b) {
+          return getPetDisplayName(g, b) + "[Lv." + Number(b.enhanceLv || 0) + ",uid=" + b.uid + "]";
+        }).join(" / ");
+        var fodderDesc = initSt.fodders.map(function (f) {
+          return getPetDisplayName(g, f) + "(uid=" + f.uid + ")";
+        }).join(" / ");
+        addLog("魔兽步骤3[底子保护]：保留 " + initSt.bases.length + " 只底子 → " + (baseDesc || "无"), "info");
+        addLog("魔兽步骤3[觉醒狗粮]：多余可用0星超凡 " + initSt.fodders.length + " 只 → " + (fodderDesc || "无"), "info");
+      }
       var didCount = 0;
       for (var guard = 0; guard < 20 && dailyTaskStillAlive(token); guard++) {
         var st = splitBasesAndFodders();
@@ -8987,36 +9035,48 @@
           var reqEnh = Number(aCfg && aCfg.enhanceLevel || 0);
           if (costNeed <= 0 || st.fodders.length < costNeed) continue;
           if (Number(b.enhanceLv || 0) < reqEnh) continue;
-          var useUids = st.fodders.slice(0, costNeed).map(function (f) { return f.uid; });
+          var useFodders = st.fodders.slice(0, costNeed);
+          var useUids = useFodders.map(function (f) { return f.uid; });
+          var fodderNames = useFodders.map(function (f) { return getPetDisplayName(g, f) + "(uid=" + f.uid + ")"; }).join("+");
           var bName = getPetDisplayName(g, b);
           try {
             pm.sendAwakening(b.uid, useUids);
             didCount++;
             totalAwakened++;
             did = true;
-            addLog("魔兽觉醒：【" + bName + "】消耗 " + costNeed + " 只多余超凡 → 升星觉醒成功", "success");
             await sleep(420);
+            var afterB = getPetByUid(b.uid);
+            var afterName = afterB ? getPetDisplayName(g, afterB) : bName;
+            addLog("魔兽步骤3[觉醒]：【" + bName + " Lv." + Number(b.enhanceLv || 0) + "】消耗 " + costNeed +
+              " 只狗粮（" + fodderNames + "）→ 变为【" + afterName + "】", "success");
             break;
-          } catch (e) {}
+          } catch (e) {
+            addLog("魔兽步骤3[觉醒] 异常：" + errorText(e), "warn");
+          }
         }
         if (!did) break;
+      }
+      if (verbose && didCount === 0 && initSt.fodders.length > 0) {
+        addLog("魔兽步骤3[觉醒]：当前底子均未达觉醒条件（需0星或1~3星强化满20级且狗粮足够），暂不觉醒", "info");
       }
       return didCount;
     }
 
-    await tryAwakeBases(Number(cfg.targetUid || 0));
+    await tryAwakeBases(Number(cfg.targetUid || 0), true);
 
     // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
     var wantUid = Number(cfg.targetUid || 0);
     var targetPet = null;
+    var pickReason = "";
     if (wantUid > 0) {
       var cand = getPetByUid(wantUid);
-      if (cand && isPetEnhanceUnlocked(g, cand)) targetPet = cand;
+      if (cand && isPetEnhanceUnlocked(g, cand)) { targetPet = cand; pickReason = "用户指定目标"; }
+      else addLog("魔兽步骤4[选目标]：配置的目标 uid=" + wantUid + " 不存在或未达超凡1星，自动回退", "warn");
     }
     if (!targetPet) {
       var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
       var eqPet = eqUid ? getPetByUid(eqUid) : null;
-      if (eqPet && isPetEnhanceUnlocked(g, eqPet)) targetPet = eqPet;
+      if (eqPet && isPetEnhanceUnlocked(g, eqPet)) { targetPet = eqPet; pickReason = "当前上阵魔兽"; }
     }
     if (!targetPet) {
       var unlockedList = (pm.petList || []).filter(function (p) { return isPetEnhanceUnlocked(g, p); });
@@ -9024,10 +9084,10 @@
         var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
         return (Number(wb.quality) - Number(wa.quality)) || (Number(wb.star) - Number(wa.star)) || (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0));
       });
-      targetPet = unlockedList[0] || null;
+      if (unlockedList[0]) { targetPet = unlockedList[0]; pickReason = "最高星已开启强化魔兽"; }
     }
     if (!targetPet) {
-      addLog("魔兽强化：当前无超凡1星及以上的魔兽（超凡1星才开启强化），已跳过强化", "info");
+      addLog("魔兽步骤4[强化]：当前无超凡1星及以上的魔兽（超凡1星才开启强化），已跳过强化", "info");
       return;
     }
 
@@ -9035,7 +9095,7 @@
     var petName = getPetDisplayName(g, targetPet);
     var startLv = Number(targetPet.enhanceLv || 0);
     var maxLv = Number(cfg.maxLv || 25);
-    addLog("魔兽强化：目标【" + petName + "】(uid=" + petUid + ")，当前强化 Lv." + startLv + "，目标上限 Lv." + maxLv, "info");
+    addLog("魔兽步骤4[强化开始]：选中【" + petName + "】(uid=" + petUid + "，" + pickReason + ")，当前 Lv." + startLv + "，上限 Lv." + maxLv, "info");
 
     var attempts = 0;
     for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
@@ -9044,6 +9104,7 @@
       var curLv = Number(pet.enhanceLv || 0);
       if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
         try {
+          addLog("魔兽步骤4[回溯]：【" + petName + "】检测到 failEnhanceLv=" + pet.failEnhanceLv + "，自动放弃回溯继续强化", "info");
           pm.sendBacktrack(petUid, true);
           await sleep(280);
           pet = getPetByUid(petUid);
@@ -9053,12 +9114,13 @@
       }
       // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨）
       if (curLv >= 20 && cfg.autoAwake) {
-        var aw = await tryAwakeBases(petUid);
+        var aw = await tryAwakeBases(petUid, false);
         if (aw > 0) {
           pet = getPetByUid(petUid);
           if (!pet) break;
           petName = getPetDisplayName(g, pet);
           curLv = Number(pet.enhanceLv || 0);
+          addLog("魔兽步骤4[满20联动觉醒]：目标已升阶为【" + petName + "】(Lv." + curLv + ")，继续强化", "success");
         }
       }
       if (curLv >= maxLv) {
@@ -9099,6 +9161,14 @@
         break;
       }
       await sleep(320);
+      var postPet = getPetByUid(petUid);
+      var newLv = postPet ? Number(postPet.enhanceLv || 0) : curLv;
+      var mainCostCnt = costs[0] ? Number(costs[0].count || 0) : 0;
+      var statusStr = newLv > curLv ? ("成功 Lv." + curLv + "→Lv." + newLv)
+        : (newLv < curLv ? ("掉级 Lv." + curLv + "→Lv." + newLv) : ("未升 Lv." + curLv));
+      addLog("魔兽步骤4[强化第" + attempts + "次]：【" + petName + "】" + statusStr +
+        "（魔能矿×" + mainCostCnt + (addItemId === 304000002 ? (" + 极品矿×" + needSuper) : "") + "）",
+        newLv > curLv ? "success" : "info");
     }
     var endPet = getPetByUid(petUid);
     if (endPet) {
