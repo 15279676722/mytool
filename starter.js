@@ -300,12 +300,15 @@
     return 500;
   }
 
-  var CHEST_SPEEDS = [1, 2, 3, 5];
+  var CHEST_SPEEDS = [1, 2, 3, 5, 8, 10, 15];
   var CHEST_PROFILES = {
     1: { factor: 1, sellBatch: 20, batchGapMs: 50 },
     2: { factor: 1.2, sellBatch: 20, batchGapMs: 42 },
     3: { factor: 1.4, sellBatch: 25, batchGapMs: 36 },
-    5: { factor: 1.5, sellBatch: 50, batchGapMs: 33 }
+    5: { factor: 1.5, sellBatch: 50, batchGapMs: 33 },
+    8: { factor: 2.5, sellBatch: 80, batchGapMs: 20 },
+    10: { factor: 3.5, sellBatch: 100, batchGapMs: 14 },
+    15: { factor: 5.0, sellBatch: 150, batchGapMs: 8 }
   };
   var CHEST_SPEED_KEY = "yd_starter_chest_speed";
   var starterChestSpeed = 5;
@@ -322,7 +325,7 @@
   }
 
   function starterChestGapMs() {
-    return Math.max(25, starterChestProfile().batchGapMs + (fastChestThrottle.extraMs || 0));
+    return Math.max(8, starterChestProfile().batchGapMs + (fastChestThrottle.extraMs || 0));
   }
 
   function stepDownChestBatchCap(failedCount, capacity) {
@@ -7375,7 +7378,10 @@
         targetUid: 0,
         useSuperOre: true,
         autoBacktrack: true,
-        maxLv: 25
+        maxLv: 25,
+        mergeExpSpirits: true,
+        autoComposeAndShard: true,
+        autoAwake: true
       },
       e3: {
         allowDiamond: true,
@@ -7383,7 +7389,8 @@
         buyLimitPack: true,
         packBatch: 10,
         maxPackBatches: 20,
-        useCampSelectBox: true
+        useCampSelectBox: true,
+        priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
       },
       e5: {
         poolId: 101,
@@ -8727,44 +8734,313 @@
     return bestId;
   }
 
-  // E2: 魔兽自动强化（用极品魔能矿 304000002 自动强化上阵魔兽或指定魔兽）
+  // 辅助：判断魔兽是否已开启强化（超凡1星及以上，或璀璨）
+  function isPetEnhanceUnlocked(g, pet) {
+    if (!pet) return false;
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var wc = wcMap[pet.id];
+    if (!wc || Number(wc.type) === 2) return false;
+    return Number(wc.quality) >= 9 || (Number(wc.quality) === 8 && Number(wc.star) >= 1);
+  }
+
+  function getPetDisplayName(g, pet) {
+    if (!pet) return "";
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var wc = wcMap[pet.id] || {};
+    var nm = translatedText(wc.name || (itemsCfg[pet.id] && itemsCfg[pet.id].name) || "", "魔兽#" + pet.id);
+    if (Number(wc.quality) >= 9) return nm + "(璀璨)";
+    if (Number(wc.quality) === 8) return nm + "(超凡" + Number(wc.star || 0) + "星)";
+    return nm;
+  }
+
+  // E2: 魔兽全自动（经验精灵合并 + 5碎片/合成超凡 + 保留4底子觉醒 + 超凡1星起极品魔能矿强化）
   async function runPetAutoEnhance(g, token) {
     var pm = g && g.PetModel;
     var ob = g && g.OpenBoxModel;
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var qMap = (g && g.Config && g.Config.KnightsWarcraftQualityConfig) || {};
+    var compMap = (g && g.Config && g.Config.KnightsWarcraftComposeConfig) || {};
+    var awakeMap = (g && g.Config && g.Config.KnightsWarcraftAwakeConfig) || {};
+    var exchMap = (g && g.Config && g.Config.KnightsUseItemExchangeConfig) || {};
     var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
     if (!pm || !ob) {
-      addLog("魔兽强化：魔兽模块未就绪", "warn");
+      addLog("魔兽自动化：魔兽模块未就绪", "warn");
       return;
     }
-    var cfg = (loadDailyAdvCfg().e2) || { targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25 };
-    var wantUid = Number(cfg.targetUid || 0);
-    if (!wantUid) {
-      wantUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+    var cfg = Object.assign({
+      targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
+    }, loadDailyAdvCfg().e2 || {});
+
+    function isTrained(p) {
+      if (!p) return false;
+      if (Number(p.lv) > 1 || Number(p.exp) > 0 || Number(p.refineCount) > 0 || Number(p.tier) > 1 ||
+        Number(p.swallowLv) > 1 || Number(p.enhanceLv) > 0 || Number(p.failEnhanceLv) > 0 ||
+        (Array.isArray(p.refiningSkillList) && p.refiningSkillList.length) ||
+        (p.swallowMap && Object.keys(p.swallowMap).length)) return true;
+      return false;
     }
+
     function getPetByUid(uid) {
       var list = Array.isArray(pm.petList) ? pm.petList : [];
-      if (uid > 0) {
-        for (var i = 0; i < list.length; i++) {
-          if (Number(list[i].uid) === uid) return list[i];
-        }
+      for (var i = 0; i < list.length; i++) {
+        if (Number(list[i].uid) === Number(uid)) return list[i];
       }
-      return list[0] || null;
+      return null;
     }
-    var pet = getPetByUid(wantUid);
-    if (!pet) {
-      addLog("魔兽强化：未找到可强化的魔兽（请先上阵或拥有魔兽）", "warn");
+
+    // 1. 经验精灵全部合并到一起（避免占格子）
+    async function mergeAllExpSpirits() {
+      if (!cfg.mergeExpSpirits || typeof pm.sendWarcraftCompRequest !== "function") return 0;
+      var merged = 0;
+      for (var guard = 0; guard < 60 && dailyTaskStillAlive(token); guard++) {
+        var exps = (pm.petList || []).filter(function (p) {
+          var wc = p && wcMap[p.id];
+          return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
+        });
+        if (exps.length < 2) break;
+        exps.sort(function (a, b) {
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          return (Number(wb.quality) || 0) - (Number(wa.quality) || 0) ||
+            (Number(b.lv) || 0) - (Number(a.lv) || 0) ||
+            (Number(b.exp) || 0) - (Number(a.exp) || 0) ||
+            (Number(a.slot) || 0) - (Number(b.slot) || 0);
+        });
+        var mainExp = exps[0];
+        var subExp = null;
+        for (var k = 1; k < exps.length; k++) {
+          if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(mainExp.uid, exps[k].uid) === 7) {
+            subExp = exps[k];
+            break;
+          }
+        }
+        if (!subExp) break;
+        try {
+          pm.sendWarcraftCompRequest(mainExp.uid, subExp.uid, false);
+          merged++;
+        } catch (e) { break; }
+        await sleep(260);
+      }
+      if (merged > 0) addLog("魔兽自动化：已合并经验精灵 ×" + merged + "（释放格子）", "success");
+      return merged;
+    }
+
+    await mergeAllExpSpirits();
+
+    // 2. 5 超凡碎片合成超凡魔兽 + 低阶魔兽自动合成到超凡
+    if (cfg.autoComposeAndShard) {
+      var shardCrafted = 0;
+      var composed = 0;
+      for (var round = 0; round < 60 && dailyTaskStillAlive(token); round++) {
+        var didAny = false;
+        // 2a. 5 个超凡碎片（303000001）合成超凡魔兽
+        var shardItem = itemsCfg[303000001];
+        var shardNeed = (shardItem && exchMap[shardItem.useArg] && Number(exchMap[shardItem.useArg].need)) || 5;
+        var haveShard = Number(ob.getItemCountById(303000001)) || 0;
+        var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        if (haveShard >= shardNeed && emptySlots > 0) {
+          var craftN = Math.min(Math.floor(haveShard / shardNeed), emptySlots);
+          if (craftN > 0) {
+            try {
+              await gameRpc(ob, 10025, { index: 303000001, count: craftN * shardNeed, selects: null }, 15000);
+              shardCrafted += craftN;
+              didAny = true;
+              await sleep(320);
+            } catch (e) {}
+          }
+        }
+        // 2b. 打开超凡魔兽随机箱（302000008）
+        var haveBox = Number(ob.getItemCountById(302000008)) || 0;
+        emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        if (haveBox > 0 && emptySlots > 0) {
+          var openN = Math.min(haveBox, emptySlots);
+          try {
+            await gameRpc(ob, 10025, { index: 302000008, count: openN, selects: null }, 15000);
+            shardCrafted += openN;
+            didAny = true;
+            await sleep(320);
+          } catch (e) {}
+        }
+        // 2c. 低阶魔兽两两合成（上限到超凡 quality=8）
+        if (typeof pm.sendWarcraftCompRequest === "function") {
+          var cands = (pm.petList || []).filter(function (p) {
+            var wc = p && wcMap[p.id];
+            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 8 || Number(wc.star) > 0) return false;
+            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+            if (isTrained(p)) return false;
+            var qc = qMap[wc.quality];
+            return qc && Number(qc.canCompose) === 1;
+          });
+          cands.sort(function (a, b) {
+            return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0) || (Number(a.slot) - Number(b.slot));
+          });
+          var paired = null;
+          for (var i = 0; i < cands.length && !paired; i++) {
+            for (var j = i + 1; j < cands.length; j++) {
+              if (Number(wcMap[cands[i].id].quality) !== Number(wcMap[cands[j].id].quality)) continue;
+              var key = Math.min(cands[i].id, cands[j].id) + "_" + Math.max(cands[i].id, cands[j].id);
+              var recipe = compMap[key];
+              if (!recipe || !Array.isArray(recipe.composeId) || !recipe.composeId.length) continue;
+              if (typeof pm.checkCompOrUpgrade === "function" && pm.checkCompOrUpgrade(cands[i].uid, cands[j].uid) !== 6) continue;
+              paired = [cands[i], cands[j]];
+              break;
+            }
+          }
+          if (paired) {
+            try {
+              pm.sendWarcraftCompRequest(paired[0].uid, paired[1].uid, true);
+              composed++;
+              didAny = true;
+              await sleep(280);
+              await mergeAllExpSpirits();
+            } catch (e) {}
+          }
+        }
+        if (!didAny) break;
+      }
+      if (shardCrafted > 0 || composed > 0) {
+        addLog("魔兽自动化：碎片/箱子获超凡 ×" + shardCrafted + "，低阶合成 ×" + composed, "success");
+      }
+    }
+
+    // 3. 保留 4 底子（雷神/德古拉/史矛格/月之祭司）+ 觉醒辅助
+    function getBaseTypeKey(p) {
+      var wc = p && wcMap[p.id];
+      if (!wc) return String(p && p.id || 0);
+      return String(wc.name || Math.floor(Number(p.id) / 100));
+    }
+
+    function splitBasesAndFodders() {
+      var list = (pm.petList || []).filter(function (p) {
+        var wc = p && wcMap[p.id];
+        return wc && Number(wc.type) === 1 && Number(wc.quality) >= 8 && Number(p.uid) > 0;
+      });
+      var byType = {};
+      list.forEach(function (p) {
+        var tk = getBaseTypeKey(p);
+        byType[tk] = byType[tk] || [];
+        byType[tk].push(p);
+      });
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var wantUid = Number(cfg.targetUid || 0);
+      var protectedUids = {};
+      var bases = [];
+      Object.keys(byType).forEach(function (tk) {
+        var arr = byType[tk];
+        arr.sort(function (a, b) {
+          var aw = (Number(a.uid) === wantUid) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
+          var bw = (Number(b.uid) === wantUid) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
+          if (aw !== bw) return aw - bw;
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          return (Number(wb.quality) - Number(wa.quality)) ||
+            (Number(wb.star) - Number(wa.star)) ||
+            (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+            ((b.lock ? 1 : 0) - (a.lock ? 1 : 0)) ||
+            (Number(a.uid) - Number(b.uid));
+        });
+        protectedUids[arr[0].uid] = true;
+        bases.push(arr[0]);
+      });
+      // 多余的 0 星未培养未锁定超凡作为觉醒狗粮
+      var fodders = list.filter(function (p) {
+        if (protectedUids[p.uid]) return false;
+        var wc = wcMap[p.id] || {};
+        if (Number(wc.quality) !== 8 || Number(wc.star) !== 0) return false;
+        if (p.lock || Number(p.uid) === eqUid) return false;
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+        if (isTrained(p)) return false;
+        return true;
+      });
+      return { bases: bases, fodders: fodders };
+    }
+
+    var totalAwakened = 0;
+    async function tryAwakeBases(priorityUid) {
+      if (!cfg.autoAwake || typeof pm.sendAwakening !== "function") return 0;
+      var didCount = 0;
+      for (var guard = 0; guard < 20 && dailyTaskStillAlive(token); guard++) {
+        var st = splitBasesAndFodders();
+        if (!st.fodders.length) break;
+        var bases = st.bases.slice();
+        var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+        bases.sort(function (a, b) {
+          var ap = (priorityUid && Number(a.uid) === Number(priorityUid)) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
+          var bp = (priorityUid && Number(b.uid) === Number(priorityUid)) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
+          if (ap !== bp) return ap - bp;
+          // 优先把 0 星底子觉醒到 1 星以开启强化
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          var a0 = (Number(wa.quality) === 8 && Number(wa.star) === 0) ? 0 : 1;
+          var b0 = (Number(wb.quality) === 8 && Number(wb.star) === 0) ? 0 : 1;
+          if (a0 !== b0) return a0 - b0;
+          return (Number(wb.star) || 0) - (Number(wa.star) || 0);
+        });
+        var did = false;
+        for (var i = 0; i < bases.length; i++) {
+          var b = bases[i];
+          var wc = wcMap[b.id];
+          if (!wc || Number(wc.quality) >= 9) continue;
+          var aCfg = awakeMap[wc.quality] && awakeMap[wc.quality][wc.star];
+          var costNeed = (aCfg && Array.isArray(aCfg.awakeCost)) ? aCfg.awakeCost.length : 0;
+          var reqEnh = Number(aCfg && aCfg.enhanceLevel || 0);
+          if (costNeed <= 0 || st.fodders.length < costNeed) continue;
+          if (Number(b.enhanceLv || 0) < reqEnh) continue;
+          var useUids = st.fodders.slice(0, costNeed).map(function (f) { return f.uid; });
+          var bName = getPetDisplayName(g, b);
+          try {
+            pm.sendAwakening(b.uid, useUids);
+            didCount++;
+            totalAwakened++;
+            did = true;
+            addLog("魔兽觉醒：【" + bName + "】消耗 " + costNeed + " 只多余超凡 → 升星觉醒成功", "success");
+            await sleep(420);
+            break;
+          } catch (e) {}
+        }
+        if (!did) break;
+      }
+      return didCount;
+    }
+
+    await tryAwakeBases(Number(cfg.targetUid || 0));
+
+    // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
+    var wantUid = Number(cfg.targetUid || 0);
+    var targetPet = null;
+    if (wantUid > 0) {
+      var cand = getPetByUid(wantUid);
+      if (cand && isPetEnhanceUnlocked(g, cand)) targetPet = cand;
+    }
+    if (!targetPet) {
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var eqPet = eqUid ? getPetByUid(eqUid) : null;
+      if (eqPet && isPetEnhanceUnlocked(g, eqPet)) targetPet = eqPet;
+    }
+    if (!targetPet) {
+      var unlockedList = (pm.petList || []).filter(function (p) { return isPetEnhanceUnlocked(g, p); });
+      unlockedList.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        return (Number(wb.quality) - Number(wa.quality)) || (Number(wb.star) - Number(wa.star)) || (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0));
+      });
+      targetPet = unlockedList[0] || null;
+    }
+    if (!targetPet) {
+      addLog("魔兽强化：当前无超凡1星及以上的魔兽（超凡1星才开启强化），已跳过强化", "info");
       return;
     }
-    var petUid = Number(pet.uid);
-    var petName = translatedText((itemsCfg[pet.id] && itemsCfg[pet.id].name) || "", "魔兽#" + pet.id);
-    var startLv = Number(pet.enhanceLv || 0);
+
+    var petUid = Number(targetPet.uid);
+    var petName = getPetDisplayName(g, targetPet);
+    var startLv = Number(targetPet.enhanceLv || 0);
     var maxLv = Number(cfg.maxLv || 25);
     addLog("魔兽强化：目标【" + petName + "】(uid=" + petUid + ")，当前强化 Lv." + startLv + "，目标上限 Lv." + maxLv, "info");
 
     var attempts = 0;
     for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
-      pet = getPetByUid(petUid);
-      if (!pet) break;
+      var pet = getPetByUid(petUid);
+      if (!pet || !isPetEnhanceUnlocked(g, pet)) break;
       var curLv = Number(pet.enhanceLv || 0);
       if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
         try {
@@ -8775,6 +9051,16 @@
           curLv = Number(pet.enhanceLv || 0);
         } catch (e) {}
       }
+      // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨）
+      if (curLv >= 20 && cfg.autoAwake) {
+        var aw = await tryAwakeBases(petUid);
+        if (aw > 0) {
+          pet = getPetByUid(petUid);
+          if (!pet) break;
+          petName = getPetDisplayName(g, pet);
+          curLv = Number(pet.enhanceLv || 0);
+        }
+      }
       if (curLv >= maxLv) {
         addLog("魔兽强化：【" + petName + "】已达目标等级 Lv." + curLv + "，共强化 " + attempts + " 次", "success");
         break;
@@ -8783,7 +9069,7 @@
         ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
       var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
       if (!enhCfg || !costs.length) {
-        addLog("魔兽强化：【" + petName + "】已满级（Lv." + curLv + "），共强化 " + attempts + " 次", "success");
+        addLog("魔兽强化：【" + petName + "】已达当前星级最高强化（Lv." + curLv + "），共强化 " + attempts + " 次", "success");
         break;
       }
       var enoughMain = costs.every(function (c) {
@@ -8814,9 +9100,10 @@
       }
       await sleep(320);
     }
-    pet = getPetByUid(petUid);
-    if (pet) {
-      addLog("魔兽强化完成：【" + petName + "】Lv." + startLv + " → Lv." + Number(pet.enhanceLv || 0) + "（共执行 " + attempts + " 次）", "success");
+    var endPet = getPetByUid(petUid);
+    if (endPet) {
+      addLog("魔兽自动化完成：【" + getPetDisplayName(g, endPet) + "】强化 Lv." + startLv + " → Lv." + Number(endPet.enhanceLv || 0) +
+        "（强化 " + attempts + " 次，觉醒 " + totalAwakened + " 次）", "success");
     }
   }
 
@@ -8836,9 +9123,75 @@
       addLog("群雄招募：群雄系统尚未解锁", "warn");
       return;
     }
-    var cfg = (loadDailyAdvCfg().e3) || {
-      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, useCampSelectBox: true
-    };
+    var cfg = Object.assign({
+      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
+      useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
+    }, loadDailyAdvCfg().e3 || {});
+    var warlordCfgMap = (g && g.Config && g.Config.WarlordConfig) || {};
+    var priorityHeroes = Array.isArray(cfg.priorityHeroes) && cfg.priorityHeroes.length
+      ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"];
+
+    function getWarlordNameByPoolOrId(wid) {
+      var idNum = Number(wid) || 0;
+      var c = warlordCfgMap[idNum] || warlordCfgMap[idNum % 1000000];
+      return c ? translatedText(c.name, String(idNum)) : String(idNum);
+    }
+
+    function getHeroPriorityRank(wid) {
+      var nm = getWarlordNameByPoolOrId(wid);
+      for (var i = 0; i < priorityHeroes.length; i++) {
+        var kw = String(priorityHeroes[i] || "").trim();
+        if (kw && nm.indexOf(kw) >= 0) return i;
+      }
+      return 9999;
+    }
+
+    function pickBestHeroFromIds(idList) {
+      if (!Array.isArray(idList) || !idList.length) return 0;
+      var bestId = Number(idList[0]) || 0;
+      var bestRank = getHeroPriorityRank(bestId);
+      for (var i = 1; i < idList.length; i++) {
+        var r = getHeroPriorityRank(idList[i]);
+        if (r < bestRank) {
+          bestRank = r;
+          bestId = Number(idList[i]) || 0;
+        }
+      }
+      return bestId;
+    }
+
+    // 扫描背包中的指定武将刷新令自选箱（useType === 5 且奖励包含 type===4 指定刷新令）
+    function findHeroTokenSelectBox() {
+      var keys = Object.keys(itemsCfg);
+      for (var i = 0; i < keys.length; i++) {
+        var it = itemsCfg[keys[i]];
+        if (!it || Number(it.useType) !== 5) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        var sRow = selectCfg[it.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (!rewards.length) continue;
+        var bestIdx = -1;
+        var bestRank = 99999;
+        var isHeroTokBox = false;
+        for (var r = 0; r < rewards.length; r++) {
+          var tc = tokCfgMap[Number(rewards[r].id)];
+          if (tc && Number(tc.type) === 4 && Array.isArray(tc.warlordId) && tc.warlordId.length) {
+            isHeroTokBox = true;
+            var bestH = pickBestHeroFromIds(tc.warlordId);
+            var rk = getHeroPriorityRank(bestH);
+            if (rk < bestRank) {
+              bestRank = rk;
+              bestIdx = r;
+            }
+          }
+        }
+        if (isHeroTokBox && bestIdx >= 0) {
+          return { itemId: Number(it.id), name: translatedText(it.name, String(it.id)), selIdx: bestIdx };
+        }
+      }
+      return null;
+    }
     var CAMP_NAMES = { 1: "魏", 2: "蜀", 3: "吴", 4: "群" };
     var CAMP_WEIGHTS = { 1: 1.5, 2: 1.5, 3: 1.5, 4: 1.0 };
 
@@ -8884,7 +9237,7 @@
       return null;
     }
 
-    // 查找背包里可用的群雄刷新令（优先匹配最低比例阵营 + 高品质）
+    // 查找背包里可用的群雄刷新令（支持 type===4 指定武将刷新令优先选配置武将，以及 type===3 阵营刷新令）
     function findBagRefreshToken(preferCamp) {
       var cands = [];
       Object.keys(tokCfgMap).forEach(function (k) {
@@ -8893,14 +9246,25 @@
         var id = Number(tc.id || k);
         var cnt = Number(ob.getItemCountById(id)) || 0;
         if (cnt <= 0) return;
-        // 仅自动使用无需额外选将的刷新令（type === 3）
-        if (Number(tc.type) !== 3) return;
+        var tType = Number(tc.type);
+        if (tType !== 3 && tType !== 4) return;
         var camp = (Array.isArray(tc.camp) && tc.camp.length) ? Number(tc.camp[0]) : 0;
         var q = (Array.isArray(tc.quality) && tc.quality.length) ? Number(tc.quality[0]) : 0;
-        cands.push({ id: id, type: Number(tc.type), camp: camp, quality: q });
+        var selectId = 0;
+        var heroRank = 9999;
+        if (tType === 4) {
+          selectId = pickBestHeroFromIds(tc.warlordId || []);
+          if (!selectId) return;
+          heroRank = getHeroPriorityRank(selectId);
+        }
+        cands.push({ id: id, type: tType, camp: camp, quality: q, selectId: selectId, heroRank: heroRank });
       });
       if (!cands.length) return null;
       cands.sort(function (a, b) {
+        var aSpec = (a.type === 4 && a.heroRank < 9999) ? 0 : 1;
+        var bSpec = (b.type === 4 && b.heroRank < 9999) ? 0 : 1;
+        if (aSpec !== bSpec) return aSpec - bSpec;
+        if (a.type === 4 && b.type === 4 && a.heroRank !== b.heroRank) return a.heroRank - b.heroRank;
         var ap = a.camp === preferCamp ? 0 : 1;
         var bp = b.camp === preferCamp ? 0 : 1;
         if (ap !== bp) return ap - bp;
@@ -8955,9 +9319,21 @@
             } catch (e) {}
           }
         }
+        var hBox = findHeroTokenSelectBox();
+        if (hBox) {
+          try {
+            await gameRpc(ob, 10025, { index: hBox.itemId, count: 1, selects: [hBox.selIdx] }, 12000);
+            boxOpened++;
+            addLog("群雄招募：打开指定刷新令箱【" + hBox.name + "】→ 优先命中配置武将", "success");
+            await sleep(260);
+          } catch (e) {}
+        }
         var tok = findBagRefreshToken(low.camp);
         if (tok) {
-          wm.sendPoolRefreshRequest(tok.type, tok.id, 0);
+          if (tok.type === 4 && tok.selectId) {
+            addLog("群雄招募：使用指定刷新令（" + tok.id + "）→ 指定【" + getWarlordNameByPoolOrId(tok.selectId) + "】", "success");
+          }
+          wm.sendPoolRefreshRequest(tok.type, tok.id, tok.selectId || 0);
           await sleep(360);
           continue;
         }
@@ -9064,13 +9440,10 @@
       }
     }
 
-    // 2. 排序：优先吕布/司马懿/周瑜/诸葛亮，其次按品质降序
+    // 2. 正常培养排序：按品质降序，再按 ID
     for (var round = 0; round < 400 && dailyTaskStillAlive(token); round++) {
       var list = (wm.getWarlordList() || []).filter(function (w) { return w && Number(w.uid) > 0; });
       list.sort(function (a, b) {
-        var ap = isCoreHero(a) ? 0 : 1;
-        var bp = isCoreHero(b) ? 0 : 1;
-        if (ap !== bp) return ap - bp;
         return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id));
       });
       var did = false;
@@ -9111,7 +9484,7 @@
         updateDailyRowBadge("warlord_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
       }
     }
-    addLog("群雄培养完成（优先吕布/司马懿/周瑜/诸葛亮）：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+    addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
   }
 
   // E5: 秘宝招募（允许耗钻 + 缺高级寻宝令买限时礼包×10）
@@ -11221,11 +11594,11 @@
     {
       id: "pet_auto_enhance",
       group: "growth",
-      costTag: "魔兽强化",
+      costTag: "魔兽全自动",
       defaultChecked: true,
       configBtn: "e2",
-      title: "E2. 魔兽自动强化（极品魔能矿，默认上阵魔兽）",
-      desc: "点击右侧「⚙ 配置」可指定具体魔兽（默认上阵魔兽）；使用极品魔能矿自动强化，极品矿不足立即停手防掉级。",
+      title: "E2. 魔兽全自动（合经验精灵 + 4底子觉醒 + 超凡1星极品矿强化）",
+      desc: "经验精灵合并释放格子 → 5超凡碎片/低阶合成 → 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒(1/2/3星满20升星) → 极品魔能矿强化超凡1星+目标。",
       run: async function (g, tok) { await runPetAutoEnhance(g, tok); }
     },
     {
@@ -11234,8 +11607,8 @@
       costTag: "群雄招募",
       defaultChecked: true,
       configBtn: "e3",
-      title: "E3. 群雄招募（阵营1.5:1.5:1.5:1自选 + 耗钻 + 限时礼包×10）",
-      desc: "点击右侧「⚙ 配置」可调策略；阵营自选刷新令按魏:蜀:吴:群=1.5:1.5:1.5:1择低开启，允许耗钻，缺高级招募令自动买限时礼包（每批10个）。",
+      title: "E3. 群雄招募（阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）",
+      desc: "点击右侧「⚙ 配置」可配指定武将优先级（默认吕布/司马懿/周瑜/诸葛亮）；阵营自选令按1.5:1.5:1.5:1择低，允许耗钻，缺令买限时礼包×10。",
       run: async function (g, tok) { await runWarlordAutoRecruit(g, tok); }
     },
     {
@@ -11243,8 +11616,8 @@
       group: "growth",
       costTag: "群雄培养",
       defaultChecked: true,
-      title: "E4. 群雄培养（激活 + 优先吕布/司马懿/周瑜/诸葛亮）",
-      desc: "先激活全部未激活武将，再优先升级/升星吕布、司马懿、周瑜、诸葛亮，最后培养其余武将。",
+      title: "E4. 群雄培养（全自动激活 + 升星 + 升级）",
+      desc: "自动激活全部可激活武将，并按高品质优先正常批量升星、升级。",
       run: async function (g, tok) { await runWarlordAutoTrain(g, tok); }
     },
     {
@@ -11565,47 +11938,63 @@
   function openE2ConfigModal() {
     var g = window.GameGlobalYDXZ;
     var pm = g && g.PetModel;
-    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
-    var cfg = (loadDailyAdvCfg().e2) || { targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25 };
+    var cfg = Object.assign({
+      targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
+    }, loadDailyAdvCfg().e2 || {});
     var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
+    var unlockedPets = petList.filter(function (p) { return isPetEnhanceUnlocked(g, p); });
     var eqUid = Number(pm && pm.petSlot && pm.petSlot.uid) || 0;
-    var opts = "<option value='0'" + (!Number(cfg.targetUid) ? " selected" : "") + ">默认：当前上阵魔兽" + (eqUid ? (" (uid=" + eqUid + ")") : "") + "</option>";
-    petList.forEach(function (p) {
-      var nm = translatedText((itemsCfg[p.id] && itemsCfg[p.id].name) || "", "魔兽#" + p.id);
-      var tag = Number(p.uid) === eqUid ? " [上阵]" : "";
-      opts += "<option value='" + p.uid + "'" + (Number(cfg.targetUid) === Number(p.uid) ? " selected" : "") + ">" +
-        escapeHtml(nm + tag + " · 强化Lv." + Number(p.enhanceLv || 0) + " (uid=" + p.uid + ")") + "</option>";
-    });
+    var opts = "<option value='0'" + (!Number(cfg.targetUid) ? " selected" : "") + ">默认：上阵魔兽（需超凡1星+）</option>";
+    if (!unlockedPets.length) {
+      opts += "<option value='0' disabled>当前暂无超凡1星及以上魔兽（请先觉醒1星）</option>";
+    } else {
+      unlockedPets.forEach(function (p) {
+        var nm = getPetDisplayName(g, p);
+        var tag = Number(p.uid) === eqUid ? " [上阵]" : "";
+        opts += "<option value='" + p.uid + "'" + (Number(cfg.targetUid) === Number(p.uid) ? " selected" : "") + ">" +
+          escapeHtml(nm + tag + " · 强化Lv." + Number(p.enhanceLv || 0) + " (uid=" + p.uid + ")") + "</option>";
+      });
+    }
     var html =
-      "<div style='display:flex;flex-direction:column;gap:10px'>" +
-        "<label>强化目标魔兽：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:300px'>" + opts + "</select></label>" +
+      "<div style='display:flex;flex-direction:column;gap:9px'>" +
+        "<label>强化目标魔兽（仅显示超凡1星+）：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:300px'>" + opts + "</select></label>" +
         "<label>强化目标上限等级：<input id='ys_e2_lv' type='number' min='1' max='30' value='" + (Number(cfg.maxLv) || 25) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足时停手防掉级）</label>" +
+        "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 经验精灵全部合并到一起（释放格子）</label>" +
+        "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 自动合成低阶魔兽 + 5超凡碎片/超凡箱合成超凡</label>" +
+        "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
+        "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
-        "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽强化配置</button>" +
+        "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽全自动配置</button>" +
       "</div>";
-    openDailySubModal("E2 魔兽自动强化配置", html, function (m) {
+    openDailySubModal("E2 魔兽全自动配置", html, function (m) {
       m.querySelector("#ys_e2_save").onclick = function () {
         var adv = loadDailyAdvCfg();
         adv.e2 = {
           targetUid: Number(m.querySelector("#ys_e2_pet").value) || 0,
           maxLv: Math.max(1, Number(m.querySelector("#ys_e2_lv").value) || 25),
+          mergeExpSpirits: !!m.querySelector("#ys_e2_exp").checked,
+          autoComposeAndShard: !!m.querySelector("#ys_e2_comp").checked,
+          autoAwake: !!m.querySelector("#ys_e2_awake").checked,
           useSuperOre: !!m.querySelector("#ys_e2_super").checked,
           autoBacktrack: !!m.querySelector("#ys_e2_bt").checked
         };
         saveDailyAdvCfg(adv);
-        addLog("已保存 E2 魔兽强化配置", "success");
+        addLog("已保存 E2 魔兽全自动配置", "success");
         m.remove();
       };
     });
   }
 
   function openE3ConfigModal() {
-    var cfg = (loadDailyAdvCfg().e3) || {
-      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, useCampSelectBox: true
-    };
+    var cfg = Object.assign({
+      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
+      useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
+    }, loadDailyAdvCfg().e3 || {});
+    var heroesText = (Array.isArray(cfg.priorityHeroes) ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"]).join(",");
     var html =
       "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label>指定武将自选优先级（逗号分隔，靠前优先）：<input id='ys_e3_heroes' type='text' value='" + escapeHtml(heroesText) + "' style='width:100%;margin-top:4px;padding:6px;box-sizing:border-box;background:#16241b;color:#ffe6a8;border:1px solid #587064;border-radius:5px'></label>" +
         "<label><input id='ys_e3_box' type='checkbox' " + (cfg.useCampSelectBox !== false ? "checked" : "") + "> 阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 自动选最低阵营</label>" +
         "<label><input id='ys_e3_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e3_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
@@ -11617,7 +12006,10 @@
     openDailySubModal("E3 群雄招募配置", html, function (m) {
       m.querySelector("#ys_e3_save").onclick = function () {
         var adv = loadDailyAdvCfg();
+        var rawH = String(m.querySelector("#ys_e3_heroes").value || "");
+        var hList = rawH.split(/[,，、\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
         adv.e3 = {
+          priorityHeroes: hList.length ? hList : ["吕布", "司马懿", "周瑜", "诸葛亮"],
           useCampSelectBox: !!m.querySelector("#ys_e3_box").checked,
           allowDiamond: !!m.querySelector("#ys_e3_dia_en").checked,
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e3_dia").value) || 0),

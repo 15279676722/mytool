@@ -698,12 +698,15 @@
     link.click();
     setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
-  var CHEST_SPEEDS = [1, 2, 3, 5];
+  var CHEST_SPEEDS = [1, 2, 3, 5, 8, 10, 15];
   var CHEST_PROFILES = {
     1: { factor: 1, sellBatch: 20 },
     2: { factor: 1.2, sellBatch: 20 },
     3: { factor: 1.4, sellBatch: 25 },
-    5: { factor: 1.5, sellBatch: 50 }
+    5: { factor: 1.5, sellBatch: 50 },
+    8: { factor: 2.5, sellBatch: 80 },
+    10: { factor: 3.5, sellBatch: 100 },
+    15: { factor: 5.0, sellBatch: 150 }
   };
   var CHEST_SPEED_KEY = "yd_chest_speed";
   var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
@@ -806,7 +809,7 @@
   }
 
   function chestSellBatchSize(baseSize) {
-    return Math.min(50, Math.max(Number(baseSize) || 1, chestProfile().sellBatch));
+    return Math.min(150, Math.max(Number(baseSize) || 1, chestProfile().sellBatch));
   }
 
   function chestSpeedText() {
@@ -8886,9 +8889,9 @@
       { key: "einherjarRefine", text: "战魂洗练", note: "从第1条补到10条 · 只保留彩星结果" },
       { key: "einherjarColorRefine", text: "彩星洗练", note: "主词条数值 + 1-4条词条匹配" }
     ] },
-    { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1/2/3/5倍", buttons: [
+    { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1~15倍", buttons: [
       { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
-      { key: "chestSpeed", text: chestSpeedText(), note: "1x稳定 · 2x温和 · 3/5极限" },
+      { key: "chestSpeed", text: chestSpeedText(), note: "1~5x稳定 · 8/10/15x极速" },
       { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
       { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
       { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
