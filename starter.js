@@ -10869,8 +10869,22 @@
         var pickIdx = -1;
         var category = "";
 
-        // 3a. 魔兽自选箱（如 302010007：魔兽随机箱 vs 魂核）
+        // 稀有/史诗/传说战魂逐个补图鉴；完美选择包仍交给 D5 合成/魂核策略。
         if (rewards.every(function (reward) {
+          var hero = g.Config.EinherjarConfig && g.Config.EinherjarConfig[reward.id];
+          return hero && Number(hero.quality) >= 4 && Number(hero.quality) <= 6;
+        })) {
+          category = "战魂自选包";
+          var einherjarInfo = g.EinherjarModel && g.EinherjarModel.einherjarInfo;
+          if (!einherjarInfo || !Array.isArray(einherjarInfo.activatedCardIds)) continue;
+          var unlockedSouls = einherjarInfo.activatedCardIds.map(Number);
+          pickIdx = rewards.findIndex(function (reward) {
+            return unlockedSouls.indexOf(Number(reward.id)) < 0;
+          });
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        // 3a. 战宠自选包
+        else if (rewards.every(function (reward) {
           return !!(g.Config.PartnerConfig && g.Config.PartnerConfig[reward.id]);
         })) {
           category = "战宠自选包";
@@ -11026,7 +11040,7 @@
         var chosenName = translatedText((ic[chosenR.id] && ic[chosenR.id].name) || "", String(chosenR.id));
         try {
           // 外观/神器/称号/群雄阵营自选箱逐个开（开完一个后更新拥有状态或阵营积分）
-          var singleOpen = category === "战宠自选包" || category === "亲和石自选箱" ||
+          var singleOpen = category === "战魂自选包" || category === "战宠自选包" || category === "亲和石自选箱" ||
             category === "外观/坐骑自选箱" || category === "神器自选箱" ||
             category === "群雄阵营随机包自选" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044);
           var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
