@@ -8847,9 +8847,10 @@
       "，极品矿=" + Number(ob.getItemCountById(304000002) || 0) +
       (initFeedPet ? ("，喂食目标=" + getPetDisplayName(g, initFeedPet)) : ""), "info");
 
-    // 经验精灵处理：优先喂给指定超凡魔兽（未满级时），否则全部合并到一起不占格子
+    // 经验精灵处理：未达等级上限时喂给指定超凡魔兽；到达等级上限后不再喂养，单独把所有经验精灵合并到一起
     var totalFed = 0;
     var totalExpMerged = 0;
+    var feedTargetMaxLogged = false;
     async function handleExpSpirits(verbose) {
       if (typeof pm.sendWarcraftCompRequest !== "function") return 0;
       var acted = 0;
@@ -8859,11 +8860,18 @@
           return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
         });
         if (!exps.length) break;
-        // 先尝试喂给指定的超凡魔兽
+        // 检查喂食目标是否已达等级上限（超凡300级 / 璀璨500级）
         var feedTarget = getFeedTargetPet();
         var ftCfg = feedTarget && wcMap[feedTarget.id];
         var ftQ = ftCfg && qMap[ftCfg.quality];
-        var canFeedTarget = feedTarget && ftCfg && ftQ && Number(feedTarget.lv || 0) < Number(ftQ.gradeLimit || 999);
+        var gradeLimit = Number(ftQ && ftQ.gradeLimit) || (ftCfg && Number(ftCfg.quality) >= 9 ? 500 : 300);
+        var targetReachedMax = !!(feedTarget && ftCfg && Number(feedTarget.lv || 0) >= gradeLimit);
+        if (targetReachedMax && !feedTargetMaxLogged) {
+          feedTargetMaxLogged = true;
+          addLog("魔兽经验精灵：喂食目标【" + getPetDisplayName(g, feedTarget) + "】已达等级上限 Lv." + gradeLimit +
+            "，不再喂养，改为单独把所有经验精灵合并到 1 只释放格子", "info");
+        }
+        var canFeedTarget = !!(feedTarget && ftCfg && !targetReachedMax);
         if (canFeedTarget) {
           var fedOne = false;
           for (var i = 0; i < exps.length; i++) {
@@ -8873,15 +8881,15 @@
                 totalFed++;
                 acted++;
                 fedOne = true;
-                await sleep(240);
+                await sleep(120);
                 break;
               } catch (e) {}
             }
           }
           if (fedOne) continue;
         }
-        // 目标已满级或无超凡喂食目标时，把多个经验精灵合并成 1 只释放格子
-        if (!cfg.mergeExpSpirits || exps.length < 2) break;
+        // 目标已满级或无超凡喂食目标时，单独把所有经验精灵合并成 1 只释放格子
+        if ((!cfg.mergeExpSpirits && !targetReachedMax) || exps.length < 2) break;
         exps.sort(function (a, b) {
           var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
           return (Number(wb.quality) || 0) - (Number(wa.quality) || 0) ||
@@ -8901,7 +8909,7 @@
           pm.sendWarcraftCompRequest(exps[0].uid, subExp.uid, false);
           totalExpMerged++;
           acted++;
-          await sleep(240);
+          await sleep(120);
         } catch (e) { break; }
       }
       if (verbose) {
@@ -9097,7 +9105,7 @@
               if (composed % 25 === 0) {
                 updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
               }
-              await sleep(230);
+              await sleep(120);
             } catch (e) {}
           }
         }
@@ -9160,7 +9168,7 @@
             if (hatchedTotal === 1 || hatchedTotal % 20 === 0) {
               updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
             }
-            await sleep(230);
+            await sleep(120);
             continue;
           } catch (e) {
             addLog("魔兽步骤2[开蛋] 异常：" + errorText(e), "warn");
@@ -12245,22 +12253,34 @@
       "login_priv33", "mall_daily_special", "mall_growth",
       "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
-    var postOrder = [
-      "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade",
-      "backpack_auto_open", "gem_auto_upgrade", "pet_auto_enhance", "warlord_auto_recruit", "warlord_auto_train",
-      "rarity_auto_recruit", "rarity_auto_train", "equip_auto_refine",
-      "claim_mails", "claim_all_acts"
+    var midOrder = [
+      "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
     ];
+    // 第六组养成并行管线：魔兽、宝石、群雄(招募→培养)、秘宝(招募→培养)、精炼 5 路同时并发执行
+    var parallelGrowthPipelines = [
+      ["gem_auto_upgrade"],
+      ["pet_auto_enhance"],
+      ["warlord_auto_recruit", "warlord_auto_train"],
+      ["rarity_auto_recruit", "rarity_auto_train"],
+      ["equip_auto_refine"]
+    ];
+    var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
     DAILY_TASK_CATALOG.forEach(function (t) { byId[t.id] = t; });
     var preQueue = preOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
     var parQueue = parallelEventIds.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
-    var postQueue = postOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
-    var totalCount = preQueue.length + parQueue.length + postQueue.length;
+    var midQueue = midOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    var growthQueues = parallelGrowthPipelines.map(function (ids) {
+      return ids.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    }).filter(function (q) { return q.length > 0; });
+    var growthCount = growthQueues.reduce(function (s, q) { return s + q.length; }, 0);
+    var finalQueue = finalOrder.map(function (id) { return byId[id]; }).filter(function (t) { return t && sel[t.id]; });
+    var totalCount = preQueue.length + parQueue.length + midQueue.length + growthCount + finalQueue.length;
     DAILY_TASK_CATALOG.forEach(function (t) {
       updateDailyRowBadge(t.id, sel[t.id] ? "排队中" : "未勾选", sel[t.id] ? "#9fd8ff" : "#6c786e");
     });
-    addLog("批量日常任务开始：共勾选 " + totalCount + " 项（前置 " + preQueue.length + " 项 → 并发大活动 " + parQueue.length + " 项 → 兑换收尾 " + postQueue.length + " 项）", "success");
+    addLog("批量日常任务开始：共勾选 " + totalCount + " 项（前置 " + preQueue.length + " → 并发大活动 " + parQueue.length +
+      " → 兑换/开箱 " + midQueue.length + " → 并发养成 " + growthCount + "（" + growthQueues.length + "路并行）→ 收尾 " + finalQueue.length + "）", "success");
 
     async function execOne(taskItem, labelTag) {
       dailyBatchState.currentTask = taskItem.title.split("（")[0];
@@ -12284,11 +12304,26 @@
       if (parQueue.length && dailyTaskStillAlive(tok)) {
         addLog("开始并发执行 " + parQueue.length + " 个耗时大活动（代金券下单已自动串行排队防限频）", "success");
         await Promise.all(parQueue.map(function (taskItem, idx) {
-          return execOne(taskItem, "并发 " + (idx + 1) + "/" + parQueue.length);
+          return execOne(taskItem, "并发活动 " + (idx + 1) + "/" + parQueue.length);
         }));
       }
-      for (var j = 0; j < postQueue.length && dailyTaskStillAlive(tok); j++) {
-        await execOne(postQueue[j], "收尾 " + (j + 1) + "/" + postQueue.length);
+      for (var m = 0; m < midQueue.length && dailyTaskStillAlive(tok); m++) {
+        await execOne(midQueue[m], "兑换开箱 " + (m + 1) + "/" + midQueue.length);
+        await sleep(200);
+      }
+      if (growthQueues.length && dailyTaskStillAlive(tok)) {
+        addLog("开始 " + growthQueues.length + " 路并发养成（魔兽 / 宝石 / 群雄招募培养 / 秘宝招募培养 / 精炼 同时执行）", "success");
+        await Promise.all(growthQueues.map(function (pipe, pIdx) {
+          return (async function () {
+            for (var k = 0; k < pipe.length && dailyTaskStillAlive(tok); k++) {
+              await execOne(pipe[k], "并发养成#" + (pIdx + 1));
+              await sleep(160);
+            }
+          })();
+        }));
+      }
+      for (var j = 0; j < finalQueue.length && dailyTaskStillAlive(tok); j++) {
+        await execOne(finalQueue[j], "收尾 " + (j + 1) + "/" + finalQueue.length);
         await sleep(200);
       }
       dailyBatchState.currentTask = "";
