@@ -11606,34 +11606,77 @@
       addLog("四部位[战鹰]：一键升级 ×" + eUp + "，升阶 ×" + eRank + (isElfinMaxed(g) ? "（战鹰已满！）" : ""), (eUp + eRank) > 0 ? "success" : "info");
     }
 
-    // 3. 战旗（直接消耗材料全部升级+进阶，满阶一键精研，对齐原生助手 wingAction）
+    // 保留原生回调更新经验、属性和界面，每次回包后才发送下一次。
+    function upgradeWingOnce(model) {
+      return new Promise(function (resolve, reject) {
+        var original = model.Rpc;
+        var called = false;
+        var settled = false;
+        var timer = setTimeout(function () { finish(new Error("战旗升级请求超时")); }, 12000);
+        function finish(error, reply) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (error) reject(error); else resolve(reply);
+        }
+        var wrapper = function (tag, data, callback) {
+          if (tag !== 10030) return original.apply(this, arguments);
+          called = true;
+          return original.call(this, tag, data, function (reply) {
+            try { if (callback) callback(reply); } catch (error) { finish(error); return; }
+            finish(null, reply);
+          }, function (error) { finish(error || new Error("战旗升级请求失败")); });
+        };
+        model.Rpc = wrapper;
+        try {
+          model.sendKnightUpgradeWing();
+          if (!called) finish(new Error("战旗升级未发送请求"));
+        } catch (error) { finish(error); }
+        finally { if (model.Rpc === wrapper) model.Rpc = original; }
+      });
+    }
+    var wingStop = "";
+    // 3. 战旗（消耗全部可用材料，取消固定 300 次截断）
     if (cfg.wing && g.WingModel && dailyTaskStillAlive(token)) {
       var wm = g.WingModel;
       var ranks = (g.Config && g.Config.KnightsWingsRankConfig) || {};
       var levels = (g.Config && g.Config.KnightsWingsLevelUpConfig) || {};
       var wUp = 0;
-      for (var wi = 0; wi < 300 && dailyTaskStillAlive(token); wi++) {
+      var unchangedWing = 0;
+      while (dailyTaskStillAlive(token)) {
         var p = wm.drawWingInfo;
-        if (!p || Number(p.id) <= 0) break;
-        if (typeof wm.isMaxLv === "function" && wm.isMaxLv()) break;
+        if (!p || Number(p.id) <= 0) { wingStop = "战旗数据未就绪"; break; }
+        if (typeof wm.isMaxLv === "function" && wm.isMaxLv()) { wingStop = "战旗已满级"; break; }
         var adv = typeof wm.isUpgrade === "function" && wm.isUpgrade();
         var row = adv ? ranks[p.rank] : levels[p.lv];
         var ids = row && (adv ? row.upgradeItem : row.costType);
         var cnts = row && (adv ? row.upgradeCount : row.costCount);
-        if (!row || !Array.isArray(ids) || !ids.length || !Array.isArray(cnts)) break;
-        if (adv && !ranks[p.rank + 1]) break;
+        if (!row || !Array.isArray(ids) || !ids.length || !Array.isArray(cnts)) { wingStop = "战旗配置未就绪"; break; }
+        if (adv && !ranks[p.rank + 1]) { wingStop = "战旗已满阶"; break; }
         var enoughW = ids.every(function (id, idx) {
           var need = Number(cnts[idx] || 0);
           return need <= 0 || Number(ob.getItemCountById(id)) >= need;
         });
-        if (!enoughW) break;
-        try { wm.sendKnightUpgradeWing(); wUp++; } catch (e) { break; }
-        await sleep(160);
+        if (!enoughW) { wingStop = adv ? "战旗进阶材料不足" : "战旗升级材料不足"; break; }
+        var beforeWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
+        var sentAt = Date.now();
+        try {
+          var wingReply = await upgradeWingOnce(wm);
+          if (!wingReply || !Number.isFinite(wingReply.level) || !Number.isFinite(wingReply.rank) || !Number.isFinite(wingReply.exp)) {
+            wingStop = "战旗升级回包异常"; break;
+          }
+          wUp++;
+        } catch (e) { wingStop = errorText(e); break; }
+        var afterWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
+        unchangedWing = beforeWing === afterWing ? unchangedWing + 1 : 0;
+        if (unchangedWing >= 3) { wingStop = "战旗连续3次无变化，已停止重试"; break; }
+        if (wUp % 100 === 0) addLog("四部位[战旗]：已提升 ×" + wUp + "，当前 " + p.rank + "阶" + p.lv + "级，经验 " + p.exp + "/100", "info");
+        await sleep(Math.max(0, 50 - (Date.now() - sentAt)));
       }
       if (typeof wm.isMaxLv === "function" && wm.isMaxLv() && typeof wm.sendKnightUpgradeTopAllWing === "function") {
         try { wm.sendKnightUpgradeTopAllWing(); await sleep(260); } catch (e) {}
       }
-      addLog("四部位[战旗]：自动升级/进阶 ×" + wUp, wUp > 0 ? "success" : "info");
+      addLog("四部位[战旗]：自动升级/进阶 ×" + wUp + "；" + (wingStop || "用户停止"), wUp > 0 ? "success" : "info");
     }
 
     // 4. 神器/符文（MythicModel：先用各自碎片全升级 → 万能符文 11800000 全部升级血量符文 → 装备血量符文）
@@ -11698,7 +11741,7 @@
       var hpName = hpItemId ? translatedText((ic[hpItemId] && ic[hpItemId].name) || "", String(hpItemId)) : "未找到";
       addLog("四部位[神器/符文]：常规升星 ×" + mUp + "，万能符文升血量符文【" + hpName + "】×" + hpUp + " 并已装备", (mUp + hpUp) > 0 ? "success" : "info");
     }
-    setDailyStopReason("four_slots_auto", "停：四部位材料已耗尽", "#a8df9b");
+    setDailyStopReason("four_slots_auto", "停：四部位执行结束" + (wingStop ? "；" + wingStop : ""), "#a8df9b");
   }
 
   // E11: 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽，抽完顺手升级神器）
