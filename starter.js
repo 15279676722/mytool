@@ -3333,12 +3333,120 @@
     addLog("折扣商店已停止：" + reason + "；" + discountShopSummary(), "info");
   }
 
+  function getHpRuneLevel(g) {
+    try {
+      var mm = g && g.MythicModel;
+      var mapCfg = (g && g.Config && g.Config.KnightsMythicsMapConfig) || {};
+      var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+      var infos = (mm && Array.isArray(mm.mythicJackpotInfos)) ? mm.mythicJackpotInfos : [];
+      var cands = infos.filter(function (it) {
+        var mc = it && mapCfg[it.mapId];
+        var iid = mc && Number(mc.itemID);
+        if (!iid || Number(it.level || 0) <= 0) return false;
+        var meta = ic[iid] || {};
+        var txt = translatedText(meta.name, "") + " " + translatedText(meta.desc, "");
+        return /生命|血量|HP/i.test(txt);
+      });
+      if (!cands.length) return 0;
+      cands.sort(function (a, b) {
+        var ia = Number(mapCfg[a.mapId].itemID), ib = Number(mapCfg[b.mapId].itemID);
+        var qa = Number((ic[ia] && ic[ia].quality) || 0), qb = Number((ic[ib] && ic[ib].quality) || 0);
+        return (qb - qa) || (Number(b.level || 0) - Number(a.level || 0));
+      });
+      return Number(cands[0].level || 0);
+    } catch (e) { return 0; }
+  }
+
+  async function runDiscountShopDaily(g, token) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) {
+      setDailyStopReason("discount_shop_buy", "停：模块未就绪", "#ffd27a");
+      return;
+    }
+    var hpLv0 = getHpRuneLevel(g);
+    if (hpLv0 >= 50) {
+      addLog("折扣商店（C4）：血量符文已达 " + hpLv0 + " 级（≥50级），不再购买宝石券与符文石", "success");
+      setDailyStopReason("discount_shop_buy", "停：血量符文已" + hpLv0 + "级(≥50停购)", "#a8df9b");
+      return;
+    }
+    var activity = typeof ob.getActivityInfo === "function" && ob.getActivityInfo();
+    var market = activity && activity.activity_market;
+    var rows = g && g.Config && g.Config.KnightsActivityBlackMarketConfig;
+    if (!market || !Array.isArray(market.ids) || !market.ids.length || !Array.isArray(market.records) || !rows) {
+      addLog("折扣商店（C4）：折扣商店数据未就绪（请先打开福利页），跳过", "warn");
+      setDailyStopReason("discount_shop_buy", "停：折扣商店未就绪", "#ffd27a");
+      return;
+    }
+    var wantGem = discountShop.gem !== false;
+    var wantRune = discountShop.rune !== false;
+    if (!wantGem && !wantRune) {
+      setDailyStopReason("discount_shop_buy", "停：未勾选宝石券/符文石", "#ffd27a");
+      return;
+    }
+    var buys = 0, refreshes = 0, gemCnt = 0, runeCnt = 0, diaUsed = 0, rlErr = 0;
+    var stopMsg = "";
+    for (var step = 0; step < 3000 && dailyTaskStillAlive(token); step++) {
+      var curHpLv = getHpRuneLevel(g);
+      if (curHpLv >= 50) {
+        stopMsg = "血量符文已达" + curHpLv + "级(停购)";
+        break;
+      }
+      var records = market.records.map(Number);
+      var purchase = null;
+      for (var i = 0; i < market.ids.length; i++) {
+        var row = rows[market.ids[i]];
+        if (!row) continue;
+        if (records.indexOf(i + 1) >= 0) continue;
+        if ((wantGem && Number(row.itemId) === 10800000) || (wantRune && Number(row.itemId) === 10900000)) {
+          purchase = { index: i + 1, row: row };
+          break;
+        }
+      }
+      var cost = purchase ? Number(purchase.row.cost) : Number(g.Config.KnightsSettingConfig.BlackMarketRefreshCost);
+      if (!Number.isFinite(cost) || cost < 0) { stopMsg = "费用配置异常"; break; }
+      if (Number(ob.getItemCountById(DIAMOND_ITEM_ID)) < cost) { stopMsg = "钻石不足"; break; }
+      try {
+        if (purchase) {
+          var rBuy = await gameRpc(ob, 10502, { index: purchase.index }, 12000);
+          if (!rpcSucceeded(rBuy) || Number(rBuy.index) !== purchase.index) { stopMsg = "购买未确认"; break; }
+          if (market.records.map(Number).indexOf(purchase.index) < 0) market.records.push(purchase.index);
+          buys++; diaUsed += cost; rlErr = 0;
+          if (Number(purchase.row.itemId) === 10800000) gemCnt += Number(purchase.row.itemCount) || 0;
+          else runeCnt += Number(purchase.row.itemCount) || 0;
+        } else {
+          var rRef = await gameRpc(ob, 10503, {}, 12000);
+          if (!rpcSucceeded(rRef) || !Array.isArray(rRef.ids) || !rRef.ids.length) { stopMsg = "刷新未确认"; break; }
+          market.ids = rRef.ids;
+          market.records = [];
+          refreshes++; diaUsed += cost; rlErr = 0;
+        }
+        if ((buys + refreshes) % 10 === 0) {
+          updateDailyRowBadge("discount_shop_buy", "刷" + refreshes + " 券×" + gemCnt + " 石×" + runeCnt, "#ffd27a");
+        }
+        await sleep(340);
+      } catch (e) {
+        var emsg = errorText(e);
+        if (/action_rate_limited/i.test(emsg) && rlErr < 6) {
+          rlErr++;
+          await sleep(Math.min(6000, rlErr * 1000));
+          continue;
+        }
+        stopMsg = emsg.slice(0, 20);
+        break;
+      }
+    }
+    addLog("折扣商店（C4）完成：刷新 " + refreshes + " 次，购 " + buys + " 笔（宝石券×" + gemCnt + "，符文石×" + runeCnt + "），耗钻 " + diaUsed + "；" + (stopMsg || "结束"), "success");
+    setDailyStopReason("discount_shop_buy", "停：" + (stopMsg || "完成") + "(券×" + gemCnt + " 石×" + runeCnt + ")", "#a8df9b");
+  }
+
   async function discountShopTick() {
     if (!discountShop.enabled || discountShop.busy) return;
     discountShop.busy = true;
     var delay = 350;
     try {
       var g = window.GameGlobalYDXZ;
+      var hpLv = getHpRuneLevel(g);
+      if (hpLv >= 50) { stopDiscountShop("血量符文已达 " + hpLv + " 级（≥50级），不再购买宝石券与符文石"); return; }
       var ob = g && g.OpenBoxModel;
       var activity = ob && typeof ob.getActivityInfo === "function" && ob.getActivityInfo();
       var market = activity && activity.activity_market;
@@ -7576,6 +7684,18 @@
         buyFruitPack: true,
         trainAssistsTo31: true,
         packPlans: null
+      },
+      e13: {
+        speed: 15,
+        minQuality: 8,
+        requireHigherPower: true,
+        attrFilterEnabled: false,
+        attrIds: [],
+        attrMatchMode: "any",
+        matchAction: "wear",
+        recycleMode: 0,
+        maxOpenCount: 0,
+        stopPlayerLv: 0
       }
     };
   }
@@ -7603,6 +7723,7 @@
           if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
           if (parsed.e10) def.e10 = Object.assign(def.e10, parsed.e10);
           if (parsed.e12) def.e12 = Object.assign(def.e12, parsed.e12);
+          if (parsed.e13) def.e13 = Object.assign(def.e13, parsed.e13);
         }
       }
     } catch (e) {}
@@ -9237,6 +9358,170 @@
       }
     }
     return { ok: false };
+  }
+
+  // E13: 宝箱自动开启（参考助手配置：倍速 / 最低品质 / 双属性筛选 / 穿戴或停止 / 回收方式 / 数量与等级上限）
+  var CHEST_ASSIST_ATTR_DEFS = [
+    { id: 7, name: "连击" }, { id: 8, name: "反击" }, { id: 5, name: "暴击" },
+    { id: 9, name: "击晕" }, { id: 6, name: "闪避" }, { id: 10, name: "吸血" },
+    { id: 303, name: "抗连击" }, { id: 304, name: "抗反击" }, { id: 301, name: "抗暴击" },
+    { id: 311, name: "抗击晕" }, { id: 302, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+  ];
+
+  async function runDailyChestAutoOpen(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!ob) {
+      setDailyStopReason("chest_auto_open", "停：OpenBoxModel未就绪", "#ffd27a");
+      return;
+    }
+    var cfg = Object.assign({
+      speed: 15, minQuality: 8, requireHigherPower: true,
+      attrFilterEnabled: false, attrIds: [], attrMatchMode: "any",
+      matchAction: "wear", recycleMode: 0, maxOpenCount: 0, stopPlayerLv: 0
+    }, loadDailyAdvCfg().e13 || {});
+    var speedDelayMap = { 1: 280, 2: 180, 3: 120, 5: 70, 8: 40, 10: 26, 15: 16 };
+    var stepDelay = speedDelayMap[Number(cfg.speed)] || 40;
+    var wantAttrs = Array.isArray(cfg.attrIds) ? cfg.attrIds.map(Number).filter(Boolean) : [];
+    var opened = 0, worn = 0, sold = 0, rlHits = 0;
+    var stopMsg = "";
+
+    function extractEquipAttrTypes(eq) {
+      var set = {};
+      var arr = (eq && (eq.attr || eq.attrs || eq.attrList || eq.extraAttr)) || [];
+      if (Array.isArray(arr)) {
+        arr.forEach(function (a) {
+          var t = Number(a && (a.type || a.id || a.attrType));
+          if (t > 0) set[t] = true;
+        });
+      }
+      return set;
+    }
+
+    function matchesTarget(eq) {
+      if (!eq || Number(eq.uid) <= 0) return false;
+      if (cfg.matchAction === "sell") return false;
+      var meta = ic[eq.id] || {};
+      var q = Number(meta.quality || eq.quality || 0);
+      if (Number(cfg.minQuality || 0) > 0 && q < Number(cfg.minQuality)) return false;
+      if (cfg.requireHigherPower && !(Number(eq.comparePower || 0) > 0)) return false;
+      if (cfg.attrFilterEnabled && wantAttrs.length) {
+        var haveMap = extractEquipAttrTypes(eq);
+        if (cfg.attrMatchMode === "all") {
+          if (!wantAttrs.every(function (id) { return !!haveMap[id]; })) return false;
+        } else {
+          if (!wantAttrs.some(function (id) { return !!haveMap[id]; })) return false;
+        }
+      }
+      return true;
+    }
+
+    addLog("宝箱自动开启（E13）开始：倍速 " + cfg.speed + "x，最低品质 Q" + cfg.minQuality +
+      "，策略=" + cfg.matchAction + (cfg.maxOpenCount > 0 ? ("，上限=" + cfg.maxOpenCount) : ""), "info");
+
+    for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+      var curLv = typeof ob.getPlayerLv === "function" ? Number(ob.getPlayerLv() || 0) : 0;
+      if (Number(cfg.stopPlayerLv || 0) > 0 && curLv >= Number(cfg.stopPlayerLv)) {
+        stopMsg = "已达目标等级Lv." + curLv;
+        break;
+      }
+      if (Number(cfg.maxOpenCount || 0) > 0 && opened >= Number(cfg.maxOpenCount)) {
+        stopMsg = "已达开启上限×" + opened;
+        break;
+      }
+
+      // 1. 先处理待处理列表里的装备
+      var list = typeof ob.getOpenList === "function" ? (ob.getOpenList() || []) : [];
+      if (list.length) {
+        try { refreshComparePower(ob); } catch (e) {}
+        list = typeof ob.getOpenList === "function" ? (ob.getOpenList() || []) : [];
+        var hitEquip = null;
+        var toWearByPart = {};
+        var toSell = [];
+        for (var i = 0; i < list.length; i++) {
+          var eq = list[i];
+          if (!eq || Number(eq.uid) <= 0) continue;
+          if (matchesTarget(eq)) {
+            if (cfg.matchAction === "stop") {
+              hitEquip = eq;
+              break;
+            }
+            if (cfg.matchAction === "wear") {
+              var part = Number((ic[eq.id] && ic[eq.id].subtype) || 0);
+              var sc = Number(eq.comparePower || 0);
+              if (!toWearByPart[part] || sc > toWearByPart[part].score) {
+                if (toWearByPart[part]) toSell.push(toWearByPart[part].eq);
+                toWearByPart[part] = { eq: eq, score: sc };
+              } else {
+                toSell.push(eq);
+              }
+              continue;
+            }
+          }
+          toSell.push(eq);
+        }
+        if (hitEquip) {
+          var hName = translatedText((ic[hitEquip.id] && ic[hitEquip.id].name) || "", String(hitEquip.id));
+          stopMsg = "开出目标装备【" + hName + "】已停止";
+          addLog("宝箱自动开启（E13）：" + stopMsg, "success");
+          break;
+        }
+        var wearKeys = Object.keys(toWearByPart);
+        for (var wi = 0; wi < wearKeys.length && dailyTaskStillAlive(token); wi++) {
+          var weq = toWearByPart[wearKeys[wi]].eq;
+          try {
+            await gameRpc(ob, 10001, { uid: Number(weq.uid) }, 10000);
+            worn++;
+            await sleep(80);
+          } catch (e) {}
+        }
+        if (toSell.length && typeof ob.sendSellEquip === "function") {
+          var chunk = toSell.slice(0, 80);
+          try {
+            ob.sendSellEquip(chunk, Number(cfg.recycleMode) === 1 ? 1 : 0, []);
+            sold += chunk.length;
+            await sleep(stepDelay + 40);
+          } catch (e) {}
+          continue;
+        }
+      }
+
+      // 2. 开启下一批宝箱
+      var stock = Number(ob.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+      if (stock <= 0) {
+        stopMsg = "宝箱已开光";
+        break;
+      }
+      var cap = 1;
+      try {
+        var tier = Number(ob.getBoxTier()) || 1;
+        cap = Math.max(1, Number(ob.getChestCount(tier)) || 1);
+      } catch (e) {}
+      var batch = Math.min(stock, Math.max(cap, 50));
+      if (Number(cfg.maxOpenCount || 0) > 0) batch = Math.min(batch, Number(cfg.maxOpenCount) - opened);
+      if (batch <= 0) { stopMsg = "已达开启上限"; break; }
+      try {
+        await gameRpc(ob, 10000, { count: batch }, 12000);
+        opened += batch;
+        rlHits = 0;
+        if (opened === batch || opened % 200 === 0) {
+          updateDailyRowBadge("chest_auto_open", "已开×" + opened + " 穿×" + worn + " 剩" + Math.max(0, stock - batch), "#ffd27a");
+        }
+        await sleep(stepDelay);
+      } catch (e) {
+        var emsg = errorText(e);
+        if (/action_rate_limited/i.test(emsg) && rlHits < 6) {
+          rlHits++;
+          await sleep(Math.min(5000, rlHits * 1000));
+          continue;
+        }
+        stopMsg = emsg.slice(0, 20);
+        break;
+      }
+    }
+    var remBox = Number(ob.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+    addLog("宝箱自动开启（E13）完成：共开 ×" + opened + "，穿戴 ×" + worn + "，出售/分解 ×" + sold + "，剩余宝箱 " + remBox + "；" + (stopMsg || "结束"), "success");
+    setDailyStopReason("chest_auto_open", "停：" + (stopMsg || "完成") + "(开×" + opened + " 穿×" + worn + ")", "#a8df9b");
   }
 
   // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
@@ -14067,6 +14352,15 @@
       desc: "点击右侧「⚙ 配置」可分别查看两个限时兑换（含花钻石项）与宝库兑换的全部商品，逐项勾选并排优先级。",
       run: async function (g, tok) { await runLimitTimeExchanges(g, tok); }
     },
+    {
+      id: "discount_shop_buy",
+      group: "exchange",
+      costTag: "折扣商店",
+      defaultChecked: true,
+      title: "C4. 折扣商店购买（宝石券 + 符文石，血量符文50级自动停购）",
+      desc: "自动刷新并购买折扣商店中的宝石券（10800000）与符文石（10900000）；当血量符文达到 50 级时两个都不再购买。",
+      run: async function (g, tok) { await runDiscountShopDaily(g, tok); }
+    },
 
     // 五、核心大活动抽奖 & 养成组
     {
@@ -14261,6 +14555,16 @@
       title: "E12. 战宠培养（猪3-9，兔/狗/猫3-3，每类仅最高品阶1只）",
       desc: "每类只选最高品阶1只：猪为主战至3-9，兔/狗/猫为助战各至3-3，达到目标即停；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
       run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
+    },
+    {
+      id: "chest_auto_open",
+      group: "growth",
+      costTag: "宝箱开启",
+      defaultChecked: true,
+      configBtn: "e13",
+      title: "E13. 宝箱自动开启（参考助手配置：倍速/品质/双属性筛选）",
+      desc: "点击右侧「⚙ 配置」可设 1~15x 倍速、最低保留品质、指定属性筛选、自动穿戴/遇目标停止/纯出售及数量/等级上限。",
+      run: async function (g, tok) { await runDailyChestAutoOpen(g, tok); }
     }
   ];
 
@@ -14368,7 +14672,7 @@
       "custom_gifts", "weekfund_huankai", "limited_huankai"
     ];
     var midOrder = [
-      "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
+      "bounty_shop", "secret_shop", "limit_exchange40", "discount_shop_buy", "huankai_upgrade", "backpack_auto_open"
     ];
     // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 符文连抽→四部位 全并行
     var parallelGrowthPipelines = [
@@ -14381,7 +14685,8 @@
       ["equip_auto_refine"],
       ["trial_tower_climb"],
       ["rune_auto_draw", "four_slots_auto"],
-      ["partner_pig_auto"]
+      ["partner_pig_auto"],
+      ["chest_auto_open"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
@@ -14851,6 +15156,78 @@
     });
   }
 
+  function openE13ConfigModal() {
+    var cfg = Object.assign({
+      speed: 15, minQuality: 8, requireHigherPower: true,
+      attrFilterEnabled: false, attrIds: [], attrMatchMode: "any",
+      matchAction: "wear", recycleMode: 0, maxOpenCount: 0, stopPlayerLv: 0
+    }, loadDailyAdvCfg().e13 || {});
+    var selAttrs = Array.isArray(cfg.attrIds) ? cfg.attrIds.map(Number) : [];
+    var attrChecks = CHEST_ASSIST_ATTR_DEFS.map(function (a) {
+      return "<label style='display:inline-flex;align-items:center;gap:3px;min-width:72px'>" +
+        "<input class='ys_e13_attr' type='checkbox' value='" + a.id + "' " + (selAttrs.indexOf(a.id) >= 0 ? "checked" : "") + "> " + a.name +
+      "</label>";
+    }).join("");
+    var speedOpts = CHEST_SPEEDS.map(function (sp) {
+      return "<option value='" + sp + "'" + (Number(cfg.speed) === sp ? " selected" : "") + ">" + sp + "x</option>";
+    }).join("");
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
+        "<label>开箱倍速：<select id='ys_e13_spd' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" + speedOpts + "</select></label>" +
+        "<label>最低保留品质：<select id='ys_e13_q' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='0'" + (Number(cfg.minQuality) === 0 ? " selected" : "") + ">不限品质</option>" +
+          "<option value='4'" + (Number(cfg.minQuality) === 4 ? " selected" : "") + ">史诗/紫(4)+</option>" +
+          "<option value='5'" + (Number(cfg.minQuality) === 5 ? " selected" : "") + ">传说/黄(5)+</option>" +
+          "<option value='6'" + (Number(cfg.minQuality) === 6 ? " selected" : "") + ">完美/橙(6)+</option>" +
+          "<option value='7'" + (Number(cfg.minQuality) === 7 ? " selected" : "") + ">神话/红(7)+</option>" +
+          "<option value='8'" + (Number(cfg.minQuality) === 8 ? " selected" : "") + ">神赐(8)+</option>" +
+          "<option value='9'" + (Number(cfg.minQuality) === 9 ? " selected" : "") + ">璀璨(9)+</option>" +
+        "</select></label>" +
+        "<label><input id='ys_e13_pow' type='checkbox' " + (cfg.requireHigherPower !== false ? "checked" : "") + "> 仅保留战力更高的装备（comparePower &gt; 0）</label>" +
+        "<label><input id='ys_e13_af' type='checkbox' " + (cfg.attrFilterEnabled ? "checked" : "") + "> 开启指定属性筛选（参考助手属性过滤）</label>" +
+        "<div style='padding:6px 8px;background:#111d16;border:1px solid #354c3e;border-radius:6px;display:flex;flex-direction:column;gap:6px'>" +
+          "<label>属性匹配方式：<select id='ys_e13_am' style='margin-left:6px;padding:3px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+            "<option value='any'" + (cfg.attrMatchMode !== "all" ? " selected" : "") + ">包含任意 1 条勾选属性</option>" +
+            "<option value='all'" + (cfg.attrMatchMode === "all" ? " selected" : "") + ">同时包含全部勾选属性</option>" +
+          "</select></label>" +
+          "<div style='display:flex;flex-wrap:wrap;gap:6px;font-size:12px'>" + attrChecks + "</div>" +
+        "</div>" +
+        "<label>达标装备处理：<select id='ys_e13_act' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='wear'" + (cfg.matchAction === "wear" ? " selected" : "") + ">自动穿戴更优并出售其余</option>" +
+          "<option value='stop'" + (cfg.matchAction === "stop" ? " selected" : "") + ">保留在待处理列表并停止</option>" +
+          "<option value='sell'" + (cfg.matchAction === "sell" ? " selected" : "") + ">全部直接出售（纯刷等级/金币）</option>" +
+        "</select></label>" +
+        "<label>回收方式：<select id='ys_e13_rec' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='0'" + (Number(cfg.recycleMode) !== 1 ? " selected" : "") + ">出售换金币</option>" +
+          "<option value='1'" + (Number(cfg.recycleMode) === 1 ? " selected" : "") + ">分解</option>" +
+        "</select></label>" +
+        "<label>最多开启宝箱数（0=开光）：<input id='ys_e13_max' type='number' min='0' step='100' value='" + (Number(cfg.maxOpenCount) || 0) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label>达到玩家等级停止（0=不限）：<input id='ys_e13_lv' type='number' min='0' max='999' value='" + (Number(cfg.stopPlayerLv) || 0) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<button id='ys_e13_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存宝箱自动开启配置</button>" +
+      "</div>";
+    openDailySubModal("E13 宝箱自动开启配置（参考助手）", html, function (m) {
+      m.querySelector("#ys_e13_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        var ids = Array.prototype.slice.call(m.querySelectorAll(".ys_e13_attr:checked")).map(function (el) { return Number(el.value); });
+        adv.e13 = {
+          speed: Number(m.querySelector("#ys_e13_spd").value) || 15,
+          minQuality: Number(m.querySelector("#ys_e13_q").value) || 0,
+          requireHigherPower: !!m.querySelector("#ys_e13_pow").checked,
+          attrFilterEnabled: !!m.querySelector("#ys_e13_af").checked,
+          attrIds: ids,
+          attrMatchMode: m.querySelector("#ys_e13_am").value === "all" ? "all" : "any",
+          matchAction: m.querySelector("#ys_e13_act").value || "wear",
+          recycleMode: Number(m.querySelector("#ys_e13_rec").value) === 1 ? 1 : 0,
+          maxOpenCount: Math.max(0, Number(m.querySelector("#ys_e13_max").value) || 0),
+          stopPlayerLv: Math.max(0, Number(m.querySelector("#ys_e13_lv").value) || 0)
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E13 宝箱自动开启配置", "success");
+        m.remove();
+      };
+    });
+  }
+
   function openE12ConfigModal() {
     var cfg = Object.assign({
       buyFruitPack: true, trainAssistsTo31: true, packPlans: null
@@ -15291,6 +15668,7 @@
         else if (k === "e8") openE8ConfigModal();
         else if (k === "e10") openE10ConfigModal();
         else if (k === "e12") openE12ConfigModal();
+        else if (k === "e13") openE13ConfigModal();
         else if (k === "d5") openD5ConfigModal();
       };
     });
@@ -15424,22 +15802,29 @@
     refreshDailyRunButton();
   }
 
-  function triggerLv160MilestoneFlow(token, forceRun) {
-    if (!forceRun) return; // 已改为在「日常任务清单与批量执行」手动批量触发
+  function triggerLv160MilestoneFlow(token, forceRun, task, config) {
     if (lv160State.running || dailyBatchState.running) return;
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
     if (!ob || typeof ob.getPlayerLv !== "function") return;
     var lv = Number(ob.getPlayerLv()) || 0;
-    if (!forceRun && lv < 160) return;
+    var taskTargetLv = 0;
+    try {
+      if (config) taskTargetLv = Math.max(taskTargetLv, Number(config.targetValue1 || config.param || 0) || 0);
+      var tDesc = task ? mainTaskSummary(task) : "";
+      var m = tDesc && tDesc.match(/提升等级至\s*(\d+)/);
+      if (m) taskTargetLv = Math.max(taskTargetLv, Number(m[1]) || 0);
+    } catch (e) {}
+    if (!forceRun && lv < 160 && taskTargetLv < 160) return;
     var actor = String((g.actorModel && g.actorModel.actorID) || "default");
     if (!forceRun && lv160State.doneActor === actor) return;
 
     lv160State.running = true;
+    lv160State.doneActor = actor;
+    addLog("起号里程碑达成（当前 Lv." + lv + (taskTargetLv >= 160 ? ("，任务目标 " + taskTargetLv + " 级") : "") + "），自动唤起日常任务批量执行！", "success");
     (async function () {
       try {
-        await runSelectedDailyTasks(loadDailySelection(), token);
-        if (running && token === runToken) lv160State.doneActor = actor;
+        await runSelectedDailyTasks(loadDailySelection());
       } finally {
         lv160State.running = false;
       }
@@ -17047,7 +17432,7 @@
         nextAutoSellAt = 0;
       }
       if (isLevelUpTask(task, config)) {
-        triggerLv160MilestoneFlow(token);
+        triggerLv160MilestoneFlow(token, false, task, config);
         ensureFastChestForLevelTask(task, config, token);
         await sleep(500);
         continue;
