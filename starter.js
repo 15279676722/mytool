@@ -12544,7 +12544,7 @@
       skipIfDone: false,
       packPlans: null
     }, loadDailyAdvCfg().d5 || {});
-    if (d5Cfg.skipIfDone && isTranscendentAllRedOrColor(g)) {
+    if (isTranscendentAllRedOrColor(g)) {
       addLog("珍宝塔（D5）：检测到超凡战魂已全红星/彩星，按配置跳过执行", "info");
       setDailyStopReason("pagoda_einherjar48", "停：战魂已全红/彩星(跳过)", "#a8df9b");
       return;
@@ -12554,6 +12554,85 @@
     var pFailed = {};
     var packsBought = 0;
     var draws = 0;
+
+    async function checkPagodaSouls() {
+      if (isTranscendentAllRedOrColor(g)) return true;
+      var items = g.Config.KnightsItemConfig || {};
+      var selections = g.Config.KnightsUseItemSelectConfig || {};
+      var definitions = g.Config.EinherjarConfig || {};
+      var boxes = Object.values(items).filter(function (item) {
+        return Number(item.useType) === 5 &&
+          /完美战魂.*选择/.test(translatedText(item.name, ""));
+      });
+      function perfectHeroes() {
+        return Object.values(em.einherjarInfo.heroList || {}).filter(function (hero) {
+          return hero && Number(hero.quality) === 7;
+        });
+      }
+      async function composeIfReady() {
+        if (getTranscendentEinherjars(g).length) return;
+        var heroes = perfectHeroes();
+        if (heroes.length < 6) return;
+        addLog("珍宝塔（D5）：已有6个完美战魂，尝试合成超凡战魂", "info");
+        em.requestCompose(Number(heroes[0].uid), heroes.slice(1, 6).map(function (hero) {
+          return Number(hero.uid);
+        }));
+        await sleep(1200);
+      }
+      await composeIfReady();
+      for (var i = 0; i < boxes.length && dailyTaskStillAlive(token); i++) {
+        var box = boxes[i];
+        var rewards = ((selections[box.useArg] || {}).rewards || []);
+        var count = Number(ob.getItemCountById(box.id)) || 0;
+        for (var n = 0; n < count && dailyTaskStillAlive(token); n++) {
+          if (isTranscendentAllRedOrColor(g)) return true;
+          var trans = getTranscendentEinherjars(g).length > 0;
+          var index = -1;
+          if (trans) {
+            index = rewards.findIndex(function (reward) {
+              return Number(reward.id) === 14200000 ||
+                /魂核/.test(translatedText((items[reward.id] || {}).name, ""));
+            });
+          } else {
+            var unlocked = (em.einherjarInfo.activatedCardIds || []).map(Number);
+            var candidates = rewards.map(function (reward, index) {
+              var name = translatedText((items[reward.id] || {}).name, "");
+              var heroId = Object.keys(definitions).find(function (id) {
+                var hero = definitions[id];
+                var heroName = translatedText(hero.name, "");
+                return Number(hero.quality) === 7 && heroName &&
+                  (name === heroName || name === heroName + "战魂");
+              });
+              return { index: index, heroId: Number(heroId) || 0 };
+            }).filter(function (entry) { return entry.heroId > 0; });
+            var candidate = candidates.find(function (entry) {
+              return unlocked.indexOf(entry.heroId) < 0;
+            }) || candidates[0];
+            if (candidate) index = candidate.index;
+          }
+          if (index < 0) break;
+          addLog("珍宝塔（D5）：开启1个完美战魂选择包，选择" +
+            (trans ? "魂核" : translatedText((items[rewards[index].id] || {}).name, "完美战魂")), "info");
+          var reply = await gameRpc(ob, 10025, { index: box.id, count: 1, selects: [index] }, 15000);
+          if (!rpcSucceeded(reply)) throw new Error("完美战魂选择包开启失败");
+          await sleep(600);
+          await composeIfReady();
+          if (getTranscendentEinherjars(g).length) {
+            var hero = getTranscendentEinherjars(g)[0];
+            await refineEinherjarKeepRedOrColor(g, token, Number(hero.uid), 7);
+          }
+        }
+      }
+      var list = getTranscendentEinherjars(g);
+      if (list.length && !isTranscendentAllRedOrColor(g)) {
+        await refineEinherjarKeepRedOrColor(g, token, Number(list[0].uid), 7);
+      }
+      return isTranscendentAllRedOrColor(g);
+    }
+    if (await checkPagodaSouls()) {
+      setDailyStopReason("pagoda_einherjar48", "完成：超凡战魂已全红/彩星", "#a8df9b");
+      return;
+    }
 
     // 1. 跑珍宝塔领免费礼 + 买珍宝礼包 + 抽奖与领积分奖
     var act = null;
@@ -12611,7 +12690,9 @@
         }
         var batch = avail >= 10 ? 10 : 1;
         await sendActivityRewardAsync(actModel, act.id, 1, batch, 0);
+        var previousDraws = draws;
         draws += batch;
+        if (Math.floor(draws / 10) > Math.floor(previousDraws / 10) && await checkPagodaSouls()) break;
         updateDailyRowBadge("pagoda_einherjar48", "爬塔×" + draws + (packsBought ? (" 购包" + packsBought) : ""), "#ffd27a");
         await sleep(260);
       }
@@ -12620,99 +12701,8 @@
       addLog("珍宝塔（D5）：当前未开启 Type 48 珍宝塔活动，跳过爬塔直接检查战魂箱/洗练", "info");
     }
 
-    // 2. 开背包里的「完美战魂选择包」
-    var items = (g.Config && g.Config.KnightsItemConfig) || {};
-    var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
-    var hasTrans = getTranscendentEinherjars(g).length > 0;
-    var boxIds = Object.keys(items).filter(function (id) {
-      var it = items[id];
-      return it && Number(it.useType) === 5 && /完美战魂.*选择|战魂选择/.test(translatedText(it.name, ""));
-    });
-    for (var bi = 0; bi < boxIds.length && dailyTaskStillAlive(token); bi++) {
-      var boxItem = items[boxIds[bi]];
-      var cnt = Number(ob.getItemCountById(boxItem.id)) || 0;
-      if (cnt <= 0) continue;
-      var selRow = selectCfg[boxItem.useArg];
-      var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
-      if (!rewards.length) continue;
-      var einherjarConfigs = (g.Config && g.Config.EinherjarConfig) || {};
-      var unlocked = em && em.einherjarInfo && em.einherjarInfo.activatedCardIds;
-      if (Array.isArray(unlocked)) {
-        var acquired = unlocked.map(Number);
-        for (var rewardIndex = 0; rewardIndex < rewards.length && cnt > 0 &&
-          dailyTaskStillAlive(token); rewardIndex++) {
-          var rewardItem = items[rewards[rewardIndex].id];
-          if (!rewardItem) continue;
-          var rewardName = translatedText(rewardItem.name, "");
-          var heroId = Object.keys(einherjarConfigs).find(function (id) {
-            var heroName = translatedText(einherjarConfigs[id].name, "");
-            return heroName && (rewardName === heroName ||
-              rewardName === heroName + "战魂");
-          });
-          if (!heroId || acquired.indexOf(Number(heroId)) >= 0) continue;
-          addLog("珍宝塔（D5）：优先开启未解锁图鉴战魂 " + rewardName, "info");
-          var atlasReply = await gameRpc(ob, 10025, {
-            index: boxItem.id, count: 1, selects: [rewardIndex]
-          }, 15000);
-          if (!rpcSucceeded(atlasReply)) {
-            throw new Error("战魂图鉴选择包开启失败：" + responseMessage(atlasReply, "未知原因"));
-          }
-          acquired.push(Number(heroId));
-          cnt--;
-          await sleep(600);
-        }
-      }
-      if (cnt <= 0) continue;
-      if (!hasTrans) {
-        // 图鉴优先补齐后，再准备死神合成材料
-        var sishenIdx = rewards.findIndex(function (r) {
-          var it = items[r.id] || {};
-          return /死神/.test(translatedText(it.name, ""));
-        });
-        if (sishenIdx >= 0) {
-          var openNum = Math.min(cnt, 6);
-          addLog("珍宝塔（D5）：无超凡战魂，开启 " + openNum + " 个死神准备合成", "success");
-          try { await gameRpc(ob, 10025, { index: boxItem.id, count: openNum, selects: [sishenIdx] }, 15000); } catch (e) {}
-          await sleep(600);
-        }
-      } else {
-        // 已有超凡战魂：全部选 60000 魂核
-        var coreIdx = rewards.findIndex(function (r) {
-          var id = Number(r.id) || 0;
-          var it = items[id] || {};
-          return id === 14200000 || /魂核/.test(translatedText(it.name, ""));
-        });
-        if (coreIdx >= 0) {
-          addLog("珍宝塔（D5）：已有超凡战魂，开启 " + cnt + " 个选择包领取 60000 魂核", "success");
-          try { await gameRpc(ob, 10025, { index: boxItem.id, count: cnt, selects: [coreIdx] }, 15000); } catch (e) {}
-          await sleep(600);
-        }
-      }
-    }
-
-    // 3. 若无超凡战魂且背包有 >= 6 个死神（完美品质），尝试合成超凡战魂
-    if (!getTranscendentEinherjars(g).length && em && em.einherjarInfo && em.einherjarInfo.heroList && typeof em.requestCompose === "function") {
-      var allHeroes = Object.values(em.einherjarInfo.heroList || {}).filter(Boolean);
-      var sishens = allHeroes.filter(function (h) {
-        var eCfg = g.Config && g.Config.EinherjarConfig && g.Config.EinherjarConfig[h.id];
-        return eCfg && /死神/.test(translatedText(eCfg.name, ""));
-      });
-      if (sishens.length >= 6) {
-        var mainHero = sishens[0];
-        var subIds = sishens.slice(1, 6).map(function (h) { return Number(h.uid); });
-        addLog("珍宝塔（D5）：使用 6 个死神合成超凡战魂（mainUid=" + mainHero.uid + "）", "success");
-        try { em.requestCompose(Number(mainHero.uid), subIds); } catch (e) {}
-        await sleep(1200);
-      }
-    }
-
-    // 4. 若已有超凡战魂，自动执行红星/彩星保留洗练
+    await checkPagodaSouls();
     var transList = getTranscendentEinherjars(g);
-    if (transList.length && dailyTaskStillAlive(token)) {
-      var targetHero = transList[0];
-      addLog("珍宝塔（D5）：开始对超凡战魂（uid=" + targetHero.uid + "）执行洗练（目标=" + (Number(d5Cfg.minStarLv) === 8 ? "全彩星" : "红/彩星") + "）", "success");
-      await refineEinherjarKeepRedOrColor(g, token, Number(targetHero.uid), d5Cfg.minStarLv);
-    }
     setDailyStopReason("pagoda_einherjar48",
       "停：爬塔×" + draws + (packsBought ? (" 购包" + packsBought) : "") + (transList.length ? " 已洗超凡" : " 无超凡战魂"),
       "#a8df9b");
