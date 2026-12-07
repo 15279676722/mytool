@@ -6489,22 +6489,54 @@
     return true;
   }
 
+  var loopResumeNextAt = 0;
   function advanceLoopSecretTutorial(token) {
+    var now = Date.now();
     var panel = gameViewShown("LoopDuelGenreWin") && gameView("LoopDuelGenreWin");
-    if (!panel || Date.now() < loopGenreNextAt) return;
-    var guide = guideSnapshot();
-    if (guide && guide.active && driveCurrentGuide(token)) return;
-    var list = panel.list;
-    var provider = list && list.dataProvider;
-    var item = provider && provider.length > 0 && provider.getItemAt(0);
-    var EventType = window.eui && window.eui.ItemTapEvent;
-    if (!item || !EventType || list.touchChildren === false) return;
-    loopGenreNextAt = Date.now() + 3000;
-    var event = new EventType(EventType.ITEM_TAP);
-    event.item = item;
-    event.itemIndex = 0;
-    list.dispatchEvent(event);
-    addLog("循环秘境：自动选择第一个可用祝福");
+    if (panel && now >= loopGenreNextAt) {
+      var guide = guideSnapshot();
+      if (guide && guide.active && driveCurrentGuide(token)) return;
+      var list = panel.list;
+      var provider = list && list.dataProvider;
+      var item = provider && provider.length > 0 && provider.getItemAt(0);
+      var EventType = window.eui && window.eui.ItemTapEvent;
+      if (item && EventType && list.touchChildren !== false) {
+        loopGenreNextAt = now + 3000;
+        var event = new EventType(EventType.ITEM_TAP);
+        event.item = item;
+        event.itemIndex = 0;
+        list.dispatchEvent(event);
+        addLog("循环秘境：自动选择第一个可用祝福");
+        return;
+      }
+    }
+    // 选完祝福或进入循环秘境后，若卡在暂停状态或 StartLoop 新手引导导致角色静止不走，自动解除暂停并启动寻路移动
+    if (now < loopResumeNextAt) return;
+    try {
+      var Manager = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("LoopDuelGameMgr") : null;
+      var mgr = Manager && typeof Manager.ins === "function" ? Manager.ins() : null;
+      var fsm = mgr && mgr._procedureFsm;
+      if (!mgr || !fsm || typeof fsm.IsRunning !== "function" || !fsm.IsRunning()) return;
+      var didResume = false;
+      if (mgr.pauseProtagonistMove && typeof mgr.SetPauseProtagonistMove === "function") {
+        mgr.SetPauseProtagonistMove(false);
+        didResume = true;
+      }
+      var curState = fsm._currentState || fsm.currentState || (typeof fsm.GetCurrentState === "function" ? fsm.GetCurrentState() : null);
+      if (curState && typeof curState.StartFindNextTile === "function" && curState._nextTile == null) {
+        var g2 = guideSnapshot();
+        if (g2 && g2.active) {
+          try { driveCurrentGuide(token); } catch (e) {}
+        }
+        curState.StartFindNextTile();
+        didResume = true;
+      }
+      if (didResume) {
+        loopResumeNextAt = now + 2000;
+        addLog("循环秘境：已自动解除暂停并启动角色行进", "success");
+      }
+    } catch (e) {}
   }
 
   var loopSecretState = { nextAt: 0, pending: false, startedKey: "" };
