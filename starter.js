@@ -6348,9 +6348,16 @@
   }
 
   var warlordRecruitAt = 0;
+  var warlordRecruitBuying = false;
+  var warlordRecruitPackExhausted = false;
+  var warlordRecruitPackUsed = {};
+  var warlordRecruitPackFailed = {};
   function advanceWarlordRecruit(now) {
-    if (now < warlordRecruitAt) return;
+    if (now < warlordRecruitAt || warlordRecruitBuying) return;
     warlordRecruitAt = now + 800;
+    var g = window.GameGlobalYDXZ;
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
     var confirm = gameViewShown("ConfirmInputCheckWin") && gameView("ConfirmInputCheckWin");
     if (confirm && confirm.textInput && confirm.numLabel && confirm.comfinBtn) {
       var digits = String(confirm.numLabel.text || "").trim();
@@ -6362,8 +6369,78 @@
       return;
     }
     if (clickTextButton(/^确认$|^确定$/)) {
-      addLog("群雄招募：确认招募提示");
+      addLog("群雄招募：关闭/确认招募弹窗");
       return;
+    }
+    // 优先直接走 WarlordModel RPC 招募/刷新；池内出红卡且缺高级招募令时自动买群雄礼包拿下红卡
+    if (wm && ob && wm.warlordPoolData && Array.isArray(wm.warlordPoolData.pool) && wm.warlordPoolData.pool.length &&
+      typeof wm.sendPoolDrawRequest === "function") {
+      var pool = wm.warlordPoolData;
+      var base = (g.Config && g.Config.WarlordBaseConfig) || {};
+      var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
+      var drawnCount = pool.pool.length - available.length;
+      if (!available.length) {
+        if (typeof wm.sendPoolRefreshRequest === "function") {
+          wm.sendPoolRefreshRequest(1, 0, 0);
+          addLog("群雄招募：当前卡池已抽完，自动免费刷新卡池");
+          warlordRecruitAt = now + 1000;
+        }
+        return;
+      }
+      var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
+      var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
+      var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
+      var diaCost = diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      var hasTok = cost && Number(ob.getItemCountById(cost.id)) >= Number(cost.count || 0);
+      var hasDia = diaCost && Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0);
+      var hasRedInPool = available.some(function (p) {
+        try { return getPoolRewardQuality(p, g, true) >= 7; } catch (e) { return false; }
+      });
+      if (hasTok) {
+        wm.sendPoolDrawRequest(1);
+        addLog("群雄招募：直发招募请求（使用招募令" + (hasRedInPool ? "，池内有红卡" : "") + "）", "success");
+        try { ob.refreshTask(); } catch (e) {}
+        warlordRecruitAt = now + 1000;
+        return;
+      }
+      // 池内出现红卡且缺高级招募令（15500001）：按 E3 群雄礼包配置自动购包拿下红卡
+      if (hasRedInPool && cost && Number(cost.id) === 15500001 && !warlordRecruitPackExhausted) {
+        var e3Cfg = Object.assign({ buyLimitPack: true, packPlans: null }, loadDailyAdvCfg().e3 || {});
+        if (e3Cfg.buyLimitPack !== false) {
+          warlordRecruitBuying = true;
+          warlordRecruitAt = now + 3000;
+          var wDefs = getWarlordPackDefs(g);
+          var wPlans = buildPackPlans(wDefs, e3Cfg.packPlans);
+          buyNextConfiguredPack(g, wDefs, wPlans, warlordRecruitPackUsed, warlordRecruitPackFailed,
+            "主线群雄招募(红卡)", "池内出现红卡且缺高级招募令").then(function (res) {
+            if (res && res.ok) {
+              addLog("群雄招募：已购礼包补充高级招募令，继续拿下红卡", "success");
+            } else {
+              warlordRecruitPackExhausted = true;
+              addLog("群雄招募：红卡缺高级招募令但未买到可用礼包：" + ((res && res.reason) || "无可用档位"), "warn");
+            }
+          }).catch(function () {
+            warlordRecruitPackExhausted = true;
+          }).finally(function () {
+            warlordRecruitBuying = false;
+            warlordRecruitAt = Date.now() + 800;
+          });
+          return;
+        }
+      }
+      if (hasDia) {
+        wm.sendPoolDrawRequest(1);
+        addLog("群雄招募：直发招募请求（使用钻石）", "success");
+        try { ob.refreshTask(); } catch (e) {}
+        warlordRecruitAt = now + 1000;
+        return;
+      }
+      if (!hasRedInPool && drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) && typeof wm.sendPoolRefreshRequest === "function") {
+        wm.sendPoolRefreshRequest(1, 0, 0);
+        addLog("群雄招募：当前抽次材料不足且无红卡，自动免费放弃并刷新卡池");
+        warlordRecruitAt = now + 1000;
+        return;
+      }
     }
     var summon = walkGameDisplays(function (display) {
       if (display.visible === false) return null;
