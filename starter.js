@@ -7490,14 +7490,27 @@
         maxLv: 25,
         hatchRedEgg: true,
         hatchAllEggs: true,
-        buyDiamondEgg: false,
+        buyDiamondEgg: true,
         maxDiamondEgg: 300000,
-        buyPackEgg: false,
+        buyPackEgg: true,
         packEggBatch: 10,
         maxPackEggBatches: 10,
         mergeExpSpirits: true,
         autoComposeAndShard: true,
-        autoAwake: true
+        autoAwake: true,
+        buyEnhanceOrePack: true,
+        orePackPlans: {
+          "400043": { enabled: true, batch: 1, maxTimes: 30 },
+          "400044": { enabled: true, batch: 1, maxTimes: 30 }
+        },
+        packPlans: {
+          "608061": { enabled: true, batch: 99, maxTimes: 30 },
+          "608062": { enabled: true, batch: 99, maxTimes: 30 },
+          "608063": { enabled: true, batch: 10, maxTimes: 1 },
+          "608064": { enabled: true, batch: 10, maxTimes: 1 },
+          "608065": { enabled: true, batch: 10, maxTimes: 1 },
+          "608066": { enabled: true, batch: 10, maxTimes: 10 }
+        }
       },
       e3: {
         minQuality: 7,
@@ -7505,9 +7518,21 @@
         maxDiamond: 500000,
         buyLimitPack: true,
         packBatch: 10,
-        maxPackBatches: 20,
+        maxPackBatches: 10,
         useCampSelectBox: true,
-        priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
+        priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"],
+        packPlans: {
+          "400034": { enabled: true, batch: 5, maxTimes: 1 },
+          "400035": { enabled: true, batch: 5, maxTimes: 1 },
+          "400036": { enabled: true, batch: 5, maxTimes: 1 },
+          "423005": { enabled: false, batch: 10, maxTimes: 1 },
+          "611061": { enabled: true, batch: 99, maxTimes: 1 },
+          "611062": { enabled: true, batch: 99, maxTimes: 1 },
+          "611063": { enabled: true, batch: 10, maxTimes: 1 },
+          "611064": { enabled: true, batch: 10, maxTimes: 1 },
+          "611065": { enabled: true, batch: 10, maxTimes: 1 },
+          "611066": { enabled: true, batch: 10, maxTimes: 10 }
+        }
       },
       e5: {
         poolId: 101,
@@ -7515,8 +7540,13 @@
         allowDiamond: true,
         maxDiamond: 500000,
         buyLimitPack: true,
-        packBatch: 10,
-        maxPackBatches: 20
+        packBatch: 5,
+        maxPackBatches: 5,
+        packPlans: {
+          "546021": { enabled: true, batch: 5, maxTimes: 2 },
+          "546022": { enabled: true, batch: 5, maxTimes: 5 },
+          "546023": { enabled: true, batch: 5, maxTimes: 5 }
+        }
       },
       e8: {
         openRandomBags: true,
@@ -7535,6 +7565,17 @@
         elfin: true,
         wing: true,
         mythic: true
+      },
+      d5: {
+        buyPack: true,
+        minStarLv: 7,
+        skipIfDone: false,
+        packPlans: null
+      },
+      e12: {
+        buyFruitPack: true,
+        trainAssistsTo31: true,
+        packPlans: null
       }
     };
   }
@@ -7549,6 +7590,7 @@
           if (parsed.c1) def.c1 = Object.assign(def.c1, parsed.c1);
           if (parsed.c2) def.c2 = Object.assign(def.c2, parsed.c2);
           if (parsed.c3) def.c3 = Object.assign(def.c3, parsed.c3);
+          if (parsed.d5) def.d5 = Object.assign(def.d5, parsed.d5);
           if (parsed.d6) def.d6 = Object.assign(def.d6, parsed.d6);
           if (parsed.d7) def.d7 = Object.assign(def.d7, parsed.d7);
           if (parsed.d9) def.d9 = Object.assign(def.d9, parsed.d9);
@@ -7560,6 +7602,7 @@
           if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
           if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
           if (parsed.e10) def.e10 = Object.assign(def.e10, parsed.e10);
+          if (parsed.e12) def.e12 = Object.assign(def.e12, parsed.e12);
         }
       }
     } catch (e) {}
@@ -14222,8 +14265,15 @@
   ];
 
   function getDefaultDailySelection() {
+    var defaultFalseIds = {
+      mall_huankai49: true,
+      mall_einherjar42: true,
+      mall_soulcard44: true,
+      mall_partner45: true
+    };
     var map = {};
     DAILY_TASK_CATALOG.forEach(function (t) {
+      if (defaultFalseIds[t.id]) { map[t.id] = false; return; }
       if (typeof t.smartDefault === "function") {
         try { map[t.id] = !!t.smartDefault(); return; } catch (e) {}
       }
