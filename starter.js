@@ -9012,6 +9012,91 @@
     { id: 450006, name: "珍宝礼包6", cash: 648, desc: "120珍宝令+6480钻",      defBatch: 10, defTimes: 5, defEn: true, isLimit: false }
   ];
 
+  function getActiveLimitPackMap(g) {
+    var ob = g && g.OpenBoxModel;
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var actList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+    var map = {};
+    actList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) map[Number(pkg.id)] = true;
+    });
+    return map;
+  }
+
+  function getDynamicPackDefsForItem(g, targetItemId, fallbackDefs, disableBelowCash) {
+    var pkgCfg = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var itemTbl = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var activeMap = getActiveLimitPackMap(g);
+    var seen = {};
+    var out = [];
+
+    function fmtRewards(items, counts) {
+      var parts = [];
+      for (var i = 0; i < items.length; i++) {
+        var iid = Number(items[i]) || 0;
+        var cnt = Number(counts[i]) || 0;
+        if (!iid || cnt <= 0) continue;
+        var nm = iid === 10300000 ? "钻"
+          : (iid === 15500001 ? "高级招募令"
+          : (iid === 15500000 ? "普通招募令"
+          : (iid === 16100004 ? "高级寻宝令"
+          : (iid === 16100003 ? "普通寻宝令"
+          : (iid === 16100001 ? "秘宝石"
+          : translatedText((itemTbl[iid] && itemTbl[iid].name) || "", String(iid)))))));
+        parts.push(cnt + nm);
+      }
+      return parts.join("+");
+    }
+
+    Object.keys(pkgCfg).forEach(function (k) {
+      var pid = Number(k);
+      var pk = pkgCfg[k];
+      if (!pk || !Array.isArray(pk.item) || pk.item.indexOf(Number(targetItemId)) < 0) return;
+      var pay = payTbl[pid];
+      var cash = Number(pay && pay.cash || 0);
+      if (!(cash > 0)) return;
+      seen[pid] = true;
+      var sg = sgTbl[pid] || {};
+      var lim = Number(sg.limit || 0);
+      var isLimit = Number(pk.type) === 2 || lim <= 0;
+      var tag = isLimit ? (activeMap[pid] ? " [已触发]" : " [未触发]") : (lim > 0 ? (" [限" + lim + "]") : "");
+      var rawName = (pay && pay.nameCN) ? String(pay.nameCN) : ("礼包" + pid);
+      var defBatch = !isLimit && lim > 0 ? Math.min(lim, 10) : (cash >= 128 ? 10 : 99);
+      var defTimes = isLimit ? (cash >= 648 ? 10 : 1) : 1;
+      var defEn = isLimit && disableBelowCash > 0 ? (cash >= disableBelowCash) : true;
+      out.push({
+        id: pid,
+        name: rawName + tag,
+        cash: cash,
+        desc: fmtRewards(pk.item, pk.count || []),
+        defBatch: defBatch,
+        defTimes: defTimes,
+        defEn: defEn,
+        isLimit: isLimit
+      });
+    });
+
+    if (!out.length && Array.isArray(fallbackDefs)) return fallbackDefs;
+    out.sort(function (a, b) {
+      if (a.isLimit !== b.isLimit) return a.isLimit ? -1 : 1;
+      return (a.cash - b.cash) || (a.id - b.id);
+    });
+    return out;
+  }
+
+  function getWarlordPackDefs(g) {
+    // 群雄限时礼包 1~3 默认不勾（用户反馈仅 4/5/6 可买，面板仍列出并实时标出[已触发]/[未触发]）
+    return getDynamicPackDefsForItem(g, 15500001, WARLORD_PACK_DEFS, 198);
+  }
+
+  function getRarityPackDefs(g) {
+    // 实时读取游戏服务端全部秘宝限时礼包（含 ¥648=6480钻+120高级寻宝令+200培养石）+ 秘宝培养礼包
+    return getDynamicPackDefsForItem(g, 16100004, RARITY_PACK_DEFS, 0);
+  }
+
   function buildPackPlans(defs, savedMap) {
     var saved = (savedMap && typeof savedMap === "object") ? savedMap : null;
     var plans = {};
@@ -10269,13 +10354,14 @@
     var drawTotal = 0;
     var boxOpened = 0;
 
-    var warlordPlans = buildPackPlans(WARLORD_PACK_DEFS, cfg.packPlans);
+    var warlordDefs = getWarlordPackDefs(g);
+    var warlordPlans = buildPackPlans(warlordDefs, cfg.packPlans);
     var warlordUsed = {};
     var warlordFailed = {};
 
     async function tryBuyWarlordPack(reason) {
       if (!cfg.buyLimitPack || packDisabled) return false;
-      var r = await buyNextConfiguredPack(g, WARLORD_PACK_DEFS, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
+      var r = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
       if (r.ok) {
         batchesBought++;
         return true;
@@ -10597,13 +10683,14 @@
     var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
 
-    var rarityPlans = buildPackPlans(RARITY_PACK_DEFS, cfg.packPlans);
+    var rarityDefs = getRarityPackDefs(g);
+    var rarityPlans = buildPackPlans(rarityDefs, cfg.packPlans);
     var rarityUsed = {};
     var rarityFailed = {};
 
     async function tryBuyRarityPack(reason) {
       if (!cfg.buyLimitPack || packDisabled) return false;
-      var r = await buyNextConfiguredPack(g, RARITY_PACK_DEFS, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
+      var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
       if (r.ok) {
         batchesBought++;
         return true;
@@ -14597,7 +14684,8 @@
       useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"], packPlans: null
     }, loadDailyAdvCfg().e3 || {});
     var heroesText = (Array.isArray(cfg.priorityHeroes) ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"]).join(",");
-    var wPlans = buildPackPlans(WARLORD_PACK_DEFS, cfg.packPlans);
+    var wDefs = getWarlordPackDefs(window.GameGlobalYDXZ);
+    var wPlans = buildPackPlans(wDefs, cfg.packPlans);
     var html =
       "<div style='display:flex;flex-direction:column;gap:8px'>" +
         "<label>目标品质筛选（参考助手逻辑）：<select id='ys_e3_q' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
@@ -14610,7 +14698,7 @@
         "<label><input id='ys_e3_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e3_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时花代金自动购买下方勾选的群雄礼包</label>" +
-        renderPackPlanTable(WARLORD_PACK_DEFS, wPlans, "ys_e3_pk", "群雄礼包（1~6需已触发）") +
+        renderPackPlanTable(wDefs, wPlans, "ys_e3_pk", "群雄礼包（实时读取触发状态）") +
         "<button id='ys_e3_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存群雄招募配置</button>" +
       "</div>";
     openDailySubModal("E3 群雄招募配置", html, function (m) {
@@ -14618,7 +14706,7 @@
         var adv = loadDailyAdvCfg();
         var rawH = String(m.querySelector("#ys_e3_heroes").value || "");
         var hList = rawH.split(/[,，、\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
-        var nextPlans = readPackPlanTable(m, WARLORD_PACK_DEFS, "ys_e3_pk");
+        var nextPlans = readPackPlanTable(m, wDefs, "ys_e3_pk");
         adv.e3 = {
           minQuality: Number(m.querySelector("#ys_e3_q").value) || 0,
           priorityHeroes: hList.length ? hList : ["吕布", "司马懿", "周瑜", "诸葛亮"],
@@ -14627,8 +14715,8 @@
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e3_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e3_pack_en").checked,
           packPlans: nextPlans,
-          packBatch: nextPlans[611066].batch,
-          maxPackBatches: nextPlans[611066].maxTimes
+          packBatch: (nextPlans[611066] && nextPlans[611066].batch) || 10,
+          maxPackBatches: (nextPlans[611066] && nextPlans[611066].maxTimes) || 10
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E3 群雄招募配置", "success");
@@ -14641,7 +14729,8 @@
     var cfg = Object.assign({
       poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, packPlans: null
     }, loadDailyAdvCfg().e5 || {});
-    var rPlans = buildPackPlans(RARITY_PACK_DEFS, cfg.packPlans);
+    var rDefs = getRarityPackDefs(window.GameGlobalYDXZ);
+    var rPlans = buildPackPlans(rDefs, cfg.packPlans);
     var html =
       "<div style='display:flex;flex-direction:column;gap:8px'>" +
         "<label>秘宝卡池：<select id='ys_e5_pool' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
@@ -14656,13 +14745,13 @@
         "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时花代金自动购买下方勾选的秘宝礼包</label>" +
-        renderPackPlanTable(RARITY_PACK_DEFS, rPlans, "ys_e5_pk", "秘宝礼包（每档限购5）") +
+        renderPackPlanTable(rDefs, rPlans, "ys_e5_pk", "秘宝礼包（实时读取服务端全部档位）") +
         "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
       "</div>";
     openDailySubModal("E5 秘宝招募配置", html, function (m) {
       m.querySelector("#ys_e5_save").onclick = function () {
         var adv = loadDailyAdvCfg();
-        var nextPlans = readPackPlanTable(m, RARITY_PACK_DEFS, "ys_e5_pk");
+        var nextPlans = readPackPlanTable(m, rDefs, "ys_e5_pk");
         adv.e5 = {
           poolId: Number(m.querySelector("#ys_e5_pool").value) === 102 ? 102 : 101,
           minQuality: Number(m.querySelector("#ys_e5_q").value) || 0,
@@ -14670,8 +14759,8 @@
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e5_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e5_pack_en").checked,
           packPlans: nextPlans,
-          packBatch: nextPlans[546023].batch,
-          maxPackBatches: nextPlans[546023].maxTimes
+          packBatch: (nextPlans[546023] && nextPlans[546023].batch) || 10,
+          maxPackBatches: (nextPlans[546023] && nextPlans[546023].maxTimes) || 10
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E5 秘宝招募配置", "success");
