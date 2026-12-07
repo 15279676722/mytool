@@ -8673,15 +8673,15 @@
         addLog("宝石自动化：25 孔已全部满阶（" + minLv + " 级）！", "success");
         break;
       }
-      // 找所有 targetLv 级可由背包空闲宝石合成的配方
+      // 优先合成目标等级，缺材料时从低级配方逐级补齐，只使用背包空闲宝石
       var candidates = Object.keys(gemCfg).map(function (id) { return gemCfg[id]; }).filter(function (row) {
-        if (!row || Number(row.quality) !== targetLv) return false;
+        if (!row || Number(row.quality) > targetLv || Number(row.quality) < 2) return false;
         var costs = Array.isArray(row.composeCost) ? row.composeCost : [];
         if (!costs.length) return false;
         return costs.every(function (c) { return getBagCount(c.id, eqMap) >= Number(c.count || 1); });
       });
       if (!candidates.length) {
-        addLog("宝石自动化：背包材料不足以继续把 25 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
+        addLog("宝石自动化：背包已无可继续逐级合成的配方，目标把 25 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
         break;
       }
       // 优先选：1) 消耗蓝色 6 级宝石（40100003 / colour===3）的配方；2) 总数 % 3 !== 0；3) 材料最充裕
@@ -8692,6 +8692,8 @@
         });
       }
       candidates.sort(function (a, b) {
+        var levelOrder = Number(b.quality) - Number(a.quality);
+        if (levelOrder) return levelOrder;
         var ab = usesBlueGem(a) ? 0 : 1;
         var bb = usesBlueGem(b) ? 0 : 1;
         if (ab !== bb) return ab - bb;
