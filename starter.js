@@ -9403,7 +9403,7 @@
         return { ok: true, def: d, qty: buyQty };
       } else {
         failedMap[d.id] = true;
-        addLog(logPrefix + "：购买【" + d.name + "】失败（跳过该档）：" + res.reason, "warn");
+        addLog(logPrefix + "：购买【" + d.name + "】(" + d.id + ")失败（跳过该档）：" + res.reason, "error");
       }
     }
     return { ok: false };
@@ -10028,9 +10028,13 @@
         }
         var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
         var priorityPet = priorityUid && getPetByUid(priorityUid);
-        if (!forceRun && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
-          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) {
-          addLog("魔兽步骤2：已有可强化目标【" + getPetDisplayName(g, priorityPet) + "】(+" + Number(priorityPet.enhanceLv || 0) + "/" + Number(cfg.maxLv || 25) + ")，优先进入强化与技能升级", "info");
+        var anyBaseNeedEnhance = (priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) ||
+          splitBasesAndFodders().bases.some(function (b) {
+            return b && isPetEnhanceUnlocked(g, b) && Number(b.enhanceLv || 0) < Number(cfg.maxLv || 25);
+          });
+        if (!forceRun && anyBaseNeedEnhance) {
+          addLog("魔兽步骤2：存在未满级可强化底子（出战/助战），优先进入强化与买矿", "info");
           break;
         }
         // 2a. 先合并/喂食经验精灵，时刻腾出格子
