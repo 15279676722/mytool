@@ -12458,7 +12458,10 @@
     var qCfg = (g.Config && g.Config.EinherjarQualityConfig) || {};
     var maxQ = 7;
     Object.keys(qCfg).forEach(function (k) { var n = Number(k); if (n > maxQ) maxQ = n; });
-    return Object.values(heroMap).filter(function (h) { return h && Number(h.quality) >= maxQ; });
+    return Object.values(heroMap).filter(function (h) {
+      var definition = h && g.Config.EinherjarConfig[h.id];
+      return h && Number(h.quality || (definition && definition.quality)) >= 8;
+    });
   }
 
   function isTranscendentAllRedOrColor(g) {
@@ -12691,6 +12694,21 @@
     if (await checkPagodaSouls()) {
       setDailyStopReason("pagoda_einherjar48", "完成：超凡战魂已全红/彩星", "#a8df9b");
       return;
+    }
+
+    var existingSoul = getTranscendentEinherjars(g)[0];
+    if (existingSoul) {
+      var refineTable = g.Config.EinherjarRefineConfig || {};
+      var refineRow = (refineTable[(existingSoul.attrLocal || []).length] || {})[existingSoul.quality];
+      var refineCost = refineRow && refineRow.refineCost && refineRow.refineCost[0];
+      var coreStock = Number(ob.getItemCountById(14200000)) || 0;
+      if (coreStock > 0 && (!refineCost ||
+        (Number(ob.getItemCountById(refineCost.id)) || 0) >= Number(refineCost.count))) {
+        addLog("珍宝塔（D5）：已有超凡战魂且魂核充足，但精炼未完成；暂停爬塔，请检查精炼日志", "warn");
+        setDailyStopReason("pagoda_einherjar48", "停：已有魂核，精炼未成功，暂停爬塔", "#ffd27a");
+        return;
+      }
+      addLog("珍宝塔（D5）：现有魂核不足以继续精炼，开始补充材料", "info");
     }
 
     // 1. 跑珍宝塔领免费礼 + 买珍宝礼包 + 抽奖与领积分奖
