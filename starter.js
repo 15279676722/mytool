@@ -8725,6 +8725,52 @@
     if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
   }
 
+  // ===== 通用：钻石不足时用代金券买 648 魔兽礼包（Shop 46）或飞刀夺宝（Type 54）补钻 =====
+  async function topUpDiamondsWithVoucher(g, reason, wantBatch) {
+    var ob = g && g.OpenBoxModel;
+    var actModel = g && g.OpenBoxActivityModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var batch = Math.max(1, Number(wantBatch) || 5);
+    if (!ob) return false;
+    // 1. 优先买商城 Shop 46 魔兽 648 礼包（优先 400044 极品魔能矿 → 400042 保护石 → 400046 回溯石）
+    var petShop648 = [
+      { id: 400044, name: "高级强化礼包2(极品魔能矿)" },
+      { id: 400042, name: "强化保护礼包2" },
+      { id: 400046, name: "强化回溯礼包2" }
+    ];
+    for (var i = 0; i < petShop648.length; i++) {
+      var gid = petShop648[i].id;
+      var sg = sgTbl[gid];
+      var lim = Number(sg && sg.limit) || 30;
+      var bought = 0;
+      try { bought = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+      var remain = lim > 0 ? Math.max(0, lim - bought) : 99;
+      if (remain > 0) {
+        var buyN = Math.min(remain, batch);
+        addLog(reason + "：钻石不足，花代金购买魔兽【" + petShop648[i].name + "】(payId=" + gid + ") ×" + buyN + " 补钻", "success");
+        var res = await voucherPayOnce(gid, buyN, petShop648[i].name);
+        if (res.ok) { await sleep(450); return true; }
+        addLog(reason + "：购买魔兽礼包(" + gid + ")失败：" + res.reason, "warn");
+      }
+    }
+    // 2. 其次买飞刀夺宝（Type 54）648 礼包补钻
+    try {
+      var act54 = actModel && actModel.GetActivityDataByType(54);
+      var pack54 = act54 ? getActivity648Pack(g, act54) : null;
+      if (act54 && pack54) {
+        var rem54 = getActivityPackRemain(act54, pack54);
+        if (rem54 > 0) {
+          var buy54 = Math.min(rem54, batch);
+          addLog(reason + "：钻石不足，花代金购买飞刀夺宝 648 礼包(payId=" + pack54.payId + ") ×" + buy54 + " 补钻", "success");
+          var res54 = await voucherPayOnce(pack54.payId, buy54, "飞刀夺宝648补钻");
+          if (res54.ok) { await sleep(450); return true; }
+          addLog(reason + "：购买飞刀夺宝648礼包失败：" + res54.reason, "warn");
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
   // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
   function findLimitPackPayIdForItem(g, targetItemId, preferPayIds) {
     var ob = g && g.OpenBoxModel;
@@ -8897,9 +8943,45 @@
       (initFeedPet ? ("，喂食目标=" + getPetDisplayName(g, initFeedPet)) : ""), "info");
 
     // 经验精灵处理：未达等级上限时喂给指定超凡魔兽；到达等级上限后不再喂养，单独把所有经验精灵合并到一起
+    // 同时支持从魔兽仓库（_inBagPetList）取出经验精灵继续喂养/合并
     var totalFed = 0;
     var totalExpMerged = 0;
+    var totalPulledFromBag = 0;
     var feedTargetMaxLogged = false;
+
+    function findFirstEmptyPetSlot() {
+      var slots = Array.isArray(pm.slotInfoList) ? pm.slotInfoList : [];
+      for (var i = 0; i < slots.length; i++) {
+        if (slots[i] && Number(slots[i].uid) <= 0 && !slots[i].isSlotClose) return i;
+      }
+      return -1;
+    }
+
+    async function pullFromPetWarehouse(onlyExp) {
+      if (typeof pm.sendWarcraftPutBagRequest !== "function") return 0;
+      var bagList = Array.isArray(pm._inBagPetList) ? pm._inBagPetList.slice() : [];
+      if (!bagList.length) return 0;
+      var pulled = 0;
+      for (var i = 0; i < bagList.length && dailyTaskStillAlive(token); i++) {
+        var bp = bagList[i];
+        var wc = bp && wcMap[bp.id];
+        if (!wc || bp.lock || Number(bp.uid) <= 0) continue;
+        var isExp = Number(wc.type) === 2;
+        var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
+          (Number(wc.quality) < 8 || (Number(wc.quality) === 8 && Number(wc.star) === 0));
+        if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
+        var emptyIdx = findFirstEmptyPetSlot();
+        if (emptyIdx < 0) break;
+        try {
+          pm.sendWarcraftPutBagRequest(bp.uid, false, emptyIdx);
+          pulled++;
+          totalPulledFromBag++;
+          await sleep(140);
+        } catch (e) { break; }
+      }
+      return pulled;
+    }
+
     async function handleExpSpirits(verbose) {
       if (typeof pm.sendWarcraftCompRequest !== "function") return 0;
       var acted = 0;
@@ -8908,7 +8990,11 @@
           var wc = p && wcMap[p.id];
           return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
         });
-        if (!exps.length) break;
+        if (!exps.length) {
+          var pulledExp = await pullFromPetWarehouse(true);
+          if (pulledExp > 0) continue;
+          break;
+        }
         // 检查喂食目标是否已达等级上限（超凡300级 / 璀璨500级）
         var feedTarget = getFeedTargetPet();
         var ftCfg = feedTarget && wcMap[feedTarget.id];
@@ -9166,11 +9252,18 @@
           if (awMid > 0) continue;
         }
 
-        // 2d. 检查空格：开超凡碎片 / 超凡箱 / 开红蛋蓝蛋绿蛋
+        // 2d. 检查空格：先从魔兽仓库取出可用魔兽/经验精灵，再开超凡碎片 / 超凡箱 / 开橙蛋蓝蛋绿蛋
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
         if (emptySlots <= 0) {
           addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
           break;
+        }
+        var pulledAny = await pullFromPetWarehouse(false);
+        if (pulledAny > 0) {
+          if (totalPulledFromBag === pulledAny) {
+            addLog("魔兽步骤2[仓库取出]：已从魔兽仓库取出魔兽/经验精灵继续喂养合成", "success");
+          }
+          continue;
         }
 
         // 5 个超凡碎片（303000001）
@@ -9691,10 +9784,15 @@
       }
       var useDia = false;
       if (haveCost < Number(cost.count || 0)) {
-        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia &&
-          Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
-          useDia = true;
-        } else {
+        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
+          if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
+            await topUpDiamondsWithVoucher(g, "群雄招募", 5);
+          }
+          if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
+            useDia = true;
+          }
+        }
+        if (!useDia) {
           addLog("群雄招募：招募令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批，开阵营箱 " + boxOpened + " 个）", "success");
           break;
         }
@@ -9910,10 +10008,15 @@
       }
       var useDia = false;
       if (haveCost < Number(cost.count || 0)) {
-        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia &&
-          Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
-          useDia = true;
-        } else {
+        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
+          if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
+            await topUpDiamondsWithVoucher(g, "秘宝招募", 5);
+          }
+          if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
+            useDia = true;
+          }
+        }
+        if (!useDia) {
           addLog("秘宝招募：寻宝令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批）", "success");
           break;
         }
@@ -10308,6 +10411,43 @@
             }
             if (pickIdx < 0) pickIdx = rewards.length - 1;
           }
+        }
+        // 3f. 群雄四阵营随机包自选箱（如 3000019：魏/蜀/吴/群，按 1.5:1.5:1.5:1 择低）
+        else if (rewards.length === 4 &&
+          rewards.every(function (r) {
+            var rnm = translatedText((ic[r.id] && ic[r.id].name) || "", "");
+            return /魏|蜀|吴|群/.test(rnm);
+          })) {
+          category = "群雄阵营随机包自选";
+          var wm = g.WarlordModel;
+          var weights = { 1: 1.5, 2: 1.5, 3: 1.5, 4: 1.0 };
+          var bestCamp = 1;
+          var bestRatio = Infinity;
+          for (var cp = 1; cp <= 4; cp++) {
+            var scVal = (wm && typeof wm.getWarlordlistFilterScore === "function") ? Number(wm.getWarlordlistFilterScore(cp) || 0) : 0;
+            var rVal = scVal / weights[cp];
+            if (rVal < bestRatio) { bestRatio = rVal; bestCamp = cp; }
+          }
+          var campKey = { 1: "魏", 2: "蜀", 3: "吴", 4: "群" }[bestCamp];
+          pickIdx = rewards.findIndex(function (r) {
+            return translatedText((ic[r.id] && ic[r.id].name) || "", "").indexOf(campKey) >= 0;
+          });
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        // 3g. 活动称号 / 头像框自选箱（末尾含红包 15300044：优先补未拥有称号/头像框，全拥有选红包）
+        else if (rewards.some(function (r) { return Number(r.id) === 15300044; })) {
+          category = "称号/头像框自选箱";
+          if (!cfg.openCosmeticSelect) continue;
+          for (var h = 0; h < rewards.length; h++) {
+            var hid = Number(rewards[h].id);
+            if (hid !== 15300044 && !isOwnedCosmeticOrArtifact(hid)) {
+              pickIdx = h;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) === 15300044; });
+          }
         } else {
           // 未知新自选箱：安全跳过并打 error 日志（直接进入报错框，方便一键复制反馈）
           if (pass === 0) {
@@ -10326,8 +10466,10 @@
         var chosenR = rewards[pickIdx];
         var chosenName = translatedText((ic[chosenR.id] && ic[chosenR.id].name) || "", String(chosenR.id));
         try {
-          // 外观/神器自选箱逐个开（开完一个后更新拥有状态，避免重复选同一件未拥有外观）
-          var openCnt = (category === "外观/坐骑自选箱" || category === "神器自选箱") ? 1 : Math.min(bcnt, 999);
+          // 外观/神器/称号/群雄阵营自选箱逐个开（开完一个后更新拥有状态或阵营积分）
+          var singleOpen = category === "外观/坐骑自选箱" || category === "神器自选箱" ||
+            category === "群雄阵营随机包自选" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044);
+          var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
           await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
           stat.sel += openCnt;
           passActed++;
