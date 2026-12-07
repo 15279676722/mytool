@@ -600,8 +600,8 @@
     parallelLogPanel = document.createElement("div");
     parallelLogPanel.id = "yd_parallel_log_panel";
     parallelLogPanel.style.cssText =
-      "position:fixed;left:14px;bottom:14px;z-index:2147483550;" +
-      "width:min(1040px,calc(100vw - 28px));max-height:46vh;overflow:auto;" +
+      "position:fixed;left:14px;bottom:10px;z-index:2147483550;" +
+      "width:min(1040px,calc(100vw - 28px));max-height:36vh;overflow:auto;" +
       "padding:11px;border:2px solid #63c6d8;border-radius:10px;" +
       "background:rgba(12,20,15,.99);color:#e8f4ec;" +
       "box-shadow:0 12px 38px #000c;font:12px/1.45 sans-serif";
@@ -15532,9 +15532,17 @@
     });
   }
 
+  function syncDailyPanelMaxHeight() {
+    if (!dailyBatchState.panel) return;
+    var plOpen = !!(parallelLogPanel && parallelLogPanel.style.display !== "none");
+    dailyBatchState.panel.style.top = plOpen ? "10px" : "24px";
+    dailyBatchState.panel.style.maxHeight = plOpen ? "58vh" : "90vh";
+  }
+
   function openDailyTasksPanel() {
     if (dailyBatchState.panel) {
       dailyBatchState.panel.style.display = "block";
+      syncDailyPanelMaxHeight();
       refreshDailyRunButton();
       return;
     }
@@ -15543,11 +15551,12 @@
     var sel = loadDailySelection();
     var box = document.createElement("div");
     box.id = "yd_daily_tasks_panel";
+    var plOpenNow = !!(parallelLogPanel && parallelLogPanel.style.display !== "none");
     box.style.cssText =
-      "position:fixed;top:30px;left:16px;z-index:2147483610;" +
-      "width:min(720px,calc(100vw - 32px));max-height:90vh;overflow:auto;" +
+      "position:fixed;top:" + (plOpenNow ? "10px" : "24px") + ";left:16px;z-index:2147483610;" +
+      "width:min(720px,calc(100vw - 32px));max-height:" + (plOpenNow ? "58vh" : "90vh") + ";overflow:auto;" +
       "box-sizing:border-box;padding:14px;border:2px solid #d7b46a;" +
-      "border-radius:12px;background:rgba(15,24,18,.995);color:#e8e1d0;" +
+      "border-radius:12px;background:#0f1812;color:#e8e1d0;" +
       "font:13px/1.45 sans-serif;box-shadow:0 12px 42px #000d";
 
     var tagColors = {
