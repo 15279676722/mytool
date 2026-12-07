@@ -8782,7 +8782,7 @@
     var livePetEggPack = findLimitPackPayIdForItem(g, 301000003, [608061, 608062, 608063, 608064, 608065, 608066]);
     if (livePetEggPack) {
       var lpCash = Number((payTbl[livePetEggPack] && payTbl[livePetEggPack].cash) || 648);
-      var buyLp = lpCash >= 648 ? batch648 : 99;
+      var buyLp = lpCash >= 128 ? batch648 : 99;
       addLog(reason + "：钻石不足，花代金购买已触发魔兽限时礼包(payId=" + livePetEggPack + ") ×" + buyLp + " 补钻+拿魔兽蛋", "success");
       var lpRes = await voucherPayOnce(livePetEggPack, buyLp, "魔兽限时礼包补钻");
       if (lpRes.ok) { await sleep(450); return true; }
@@ -8823,9 +8823,9 @@
   var PET_LIMIT_PACK_DEFS = [
     { id: 608061, name: "魔兽限时礼包1", cash: 30,  desc: "4蓝蛋+300钻+20宝箱", defBatch: 99, defTimes: 1, defEn: true },
     { id: 608062, name: "魔兽限时礼包2", cash: 68,  desc: "9蓝蛋+680钻+40宝箱", defBatch: 99, defTimes: 1, defEn: true },
-    { id: 608063, name: "魔兽限时礼包3", cash: 128, desc: "2橙+2蓝+1280钻",     defBatch: 99, defTimes: 1, defEn: true },
-    { id: 608064, name: "魔兽限时礼包4", cash: 198, desc: "3橙+4蓝+1980钻",     defBatch: 99, defTimes: 1, defEn: true },
-    { id: 608065, name: "魔兽限时礼包5", cash: 328, desc: "5橙+6蓝+3280钻",     defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608063, name: "魔兽限时礼包3", cash: 128, desc: "2橙+2蓝+1280钻",     defBatch: 10, defTimes: 1, defEn: true },
+    { id: 608064, name: "魔兽限时礼包4", cash: 198, desc: "3橙+4蓝+1980钻",     defBatch: 10, defTimes: 1, defEn: true },
+    { id: 608065, name: "魔兽限时礼包5", cash: 328, desc: "5橙+6蓝+3280钻",     defBatch: 10, defTimes: 1, defEn: true },
     { id: 608066, name: "魔兽限时礼包6", cash: 648, desc: "10橙+10蓝+6480钻",   defBatch: 10, defTimes: 5, defEn: true }
   ];
 
