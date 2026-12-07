@@ -7650,6 +7650,11 @@
           "611066": { enabled: true, batch: 10, maxTimes: 10 }
         }
       },
+      e4: {
+        autoGashaponYufu: true,
+        gashapon648Batch: 10,
+        gashapon648MaxBatches: 5
+      },
       e5: {
         poolId: 101,
         minQuality: 7,
@@ -7727,6 +7732,7 @@
           if (parsed.b1) def.b1 = Object.assign(def.b1, parsed.b1);
           if (parsed.e2) def.e2 = Object.assign(def.e2, parsed.e2);
           if (parsed.e3) def.e3 = Object.assign(def.e3, parsed.e3);
+          if (parsed.e4) def.e4 = Object.assign(def.e4, parsed.e4);
           if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
           if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
           if (parsed.e10) def.e10 = Object.assign(def.e10, parsed.e10);
@@ -9976,6 +9982,14 @@
             var afterName = afterB ? getPetDisplayName(g, afterB) : bName;
             addLog("魔兽步骤3[觉醒]：【" + bName + " Lv." + Number(b.enhanceLv || 0) + "】消耗 " + costNeed +
               " 只狗粮（" + fodderNames + "）→ 变为【" + afterName + "】", "success");
+            if (wasAssist && typeof pm.sendAssist === "function" && Number(b.uid) !== eqUid &&
+              (!pm.checkIsAssist || !pm.checkIsAssist(b.uid))) {
+              try {
+                pm.sendAssist(b.uid);
+                await sleep(240);
+                addLog("魔兽步骤3[助战恢复]：已将进阶后的【" + afterName + "】重新放回助战位", "success");
+              } catch (e) {}
+            }
             break;
           } catch (e) {
             addLog("魔兽步骤3[觉醒] 异常：" + errorText(e), "warn");
@@ -10509,18 +10523,36 @@
     var eqBattleUid = Number(pm.petSlot && pm.petSlot.uid) || petUid || 0;
     await runPetSkillAndSwallow(eqBattleUid, "强化后");
 
-    // 7. 除出战魔兽外，另外 3 个超凡底子自动挂上助战位（0/3 → 3/3）
+    // 7. 除出战魔兽外，自动将最强的 3 只底子挂上助战位（若助战位占着更低阶魔兽则先替换掉，确保 3/3）
     if (typeof pm.sendAssist === "function") {
       var assistLimit = Number((g.Config && g.Config.KnightsWarcraftBaseConfig && g.Config.KnightsWarcraftBaseConfig.assistCount) || 3);
       var stFinal = splitBasesAndFodders();
       var assistCandidates = stFinal.bases.filter(function (b) {
         return b && Number(b.uid) > 0 && Number(b.uid) !== eqBattleUid && !b.inBag;
       });
+      assistCandidates.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0));
+      });
+      var wantTop = assistCandidates.slice(0, assistLimit);
+      var wantSet = {};
+      wantTop.forEach(function (b) { wantSet[Number(b.uid)] = true; });
+      // 先卸下不在 top3 里的旧助战，腾出位置给新进阶的高阶魔兽
+      var existingAssists = Array.isArray(pm.petAssistList) ? pm.petAssistList.slice() : [];
+      for (var ei = 0; ei < existingAssists.length && dailyTaskStillAlive(token); ei++) {
+        var oldUid = Number(existingAssists[ei] && (existingAssists[ei].uid || existingAssists[ei]));
+        if (oldUid > 0 && !wantSet[oldUid]) {
+          try { pm.sendAssist(oldUid); await sleep(260); } catch (e) {}
+        }
+      }
       var assistAdded = 0;
-      for (var ai = 0; ai < assistCandidates.length && dailyTaskStillAlive(token); ai++) {
+      for (var ai = 0; ai < wantTop.length && dailyTaskStillAlive(token); ai++) {
         var curAssists = Array.isArray(pm.petAssistList) ? pm.petAssistList.length : 0;
         if (curAssists >= assistLimit) break;
-        var ab = assistCandidates[ai];
+        var ab = wantTop[ai];
         if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(ab.uid)) continue;
         try {
           pm.sendAssist(ab.uid);
@@ -10902,6 +10934,119 @@
     var activated = 0;
     var starred = 0;
     var upgraded = 0;
+    var YUFU_ID = 15500002; // 传奇玉符
+    var e4Cfg = Object.assign({ autoGashaponYufu: true, gashapon648Batch: 10, gashapon648MaxBatches: 5 }, loadDailyAdvCfg().e4 || {});
+    var yufuState = { boughtRounds: 0, boughtPacks: 0, draws: 0, exhausted: false };
+
+    function findMissingYufuNeed(wList) {
+      var curYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      for (var k = 0; k < wList.length; k++) {
+        var wk = wList[k];
+        var ck = wk && (wk.Config || wk.config);
+        if (!ck) continue;
+        if (typeof wk.IsMaxStar === "function" && wk.IsMaxStar()) continue;
+        if (typeof wk.IsCanStarUp !== "function" || !wk.IsCanStarUp()) continue;
+        if (Array.isArray(ck.starUpTask) && ck.starUpTask.length) continue;
+        var costs = typeof wk.getStarUpCost === "function" ? wk.getStarUpCost() : null;
+        if (!Array.isArray(costs) || !costs.length) continue;
+        var yufuReq = 0;
+        var otherOk = true;
+        for (var ci = 0; ci < costs.length; ci++) {
+          var it = costs[ci];
+          if (!it) continue;
+          if (Number(it.id) === YUFU_ID) {
+            yufuReq += Number(it.count || 0);
+          } else if (Number(ob.getItemCountById(it.id)) < Number(it.count || 0)) {
+            otherOk = false;
+            break;
+          }
+        }
+        if (otherOk && yufuReq > 0 && curYufu < yufuReq) {
+          return { warlord: wk, need: yufuReq, have: curYufu };
+        }
+      }
+      return null;
+    }
+
+    async function replenishYufuViaGashapon52(needCount) {
+      if (e4Cfg.autoGashaponYufu === false || yufuState.exhausted) return false;
+      var actModel = g.OpenBoxActivityModel;
+      if (!actModel) { yufuState.exhausted = true; return false; }
+      var act = null;
+      try { act = actModel.GetActivityDataByType(52); } catch (e) {}
+      if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+        addLog("群雄培养：升阶缺传奇玉符（需 " + needCount + "），但幸运扭蛋（Type 52）当前未开启，跳过补给", "warn");
+        yufuState.exhausted = true;
+        return false;
+      }
+      var base = (g.Config && g.Config.KnightsActivityType52BaseConfig && g.Config.KnightsActivityType52BaseConfig[act.id]) || {};
+      var costId = Number(base.cost && base.cost.id) || 15400001;
+      var costCnt = Number(base.cost && base.cost.count) || 1;
+      var freeId = Number(base.freeCost && base.freeCost.id) || 0;
+      var beforeYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+
+      // 1. 先开背包里已有的扭蛋宝箱
+      await openGashapon52Chests(g, token, base);
+      var afterPreOpen = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      if (afterPreOpen >= needCount) {
+        addLog("群雄培养：开启已有扭蛋宝箱后传奇玉符已足够（" + afterPreOpen + "/" + needCount + "），继续升阶", "success");
+        return true;
+      }
+
+      // 2. 若没有现成扭蛋券，则按配置买 648×N 幸运扭蛋礼包（受上限控制）
+      var tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+      if (tickets <= 0) {
+        var maxRounds = Math.max(0, Number(e4Cfg.gashapon648MaxBatches) || 0);
+        var batch = Math.max(1, Number(e4Cfg.gashapon648Batch) || 10);
+        if (maxRounds <= 0 || yufuState.boughtRounds >= maxRounds) {
+          addLog("群雄培养：幸运扭蛋 648 补玉符已达配置上限（" + yufuState.boughtRounds + "/" + maxRounds + " 轮），停止购买", "warn");
+          yufuState.exhausted = true;
+          return false;
+        }
+        var pack = findActivity648Pack(g, act, "KnightsActivityType52ShopConfig", costId) || { payId: 520007, limit: 9999 };
+        var remain = getActivityPackRemain(act, pack);
+        if (remain <= 0) {
+          addLog("群雄培养：幸运扭蛋 648 礼包已达活动限购上限，停止购买", "warn");
+          yufuState.exhausted = true;
+          return false;
+        }
+        var buyQty = Math.min(batch, remain);
+        addLog("群雄培养：升阶缺传奇玉符（" + afterPreOpen + "/" + needCount + "），参与幸运扭蛋买 648×" + buyQty + "（第 " + (yufuState.boughtRounds + 1) + "/" + maxRounds + " 轮）", "success");
+        updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符: 买648×" + buyQty, "#ffd27a");
+        var pr = await voucherPayOnce(pack.payId, buyQty, "幸运扭蛋648礼包(补玉符)");
+        if (!pr.ok) {
+          addLog("群雄培养：购买幸运扭蛋 648 礼包失败：" + (pr.reason || "未知错误"), "error");
+          yufuState.exhausted = true;
+          return false;
+        }
+        yufuState.boughtRounds++;
+        yufuState.boughtPacks += buyQty;
+        await sleep(800);
+      }
+
+      // 3. 把当前所有扭蛋券全部扭完
+      var drawThisRound = 0;
+      for (var dStep = 0; dStep < 600 && dailyTaskStillAlive(token); dStep++) {
+        act = actModel.GetActivityDataByType(52) || act;
+        tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+        if (tickets <= 0) break;
+        var pity = Number(act.record || 0) >= Math.max(1, Number(base.basePoint) || 350);
+        var mult = pity ? 1 : Math.min(3, tickets);
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
+        drawThisRound += mult;
+        yufuState.draws += mult;
+        if (drawThisRound % 15 === 0) {
+          updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符(扭" + yufuState.draws + "/购" + yufuState.boughtPacks + "份)", "#ffd27a");
+        }
+        await sleep(180);
+      }
+
+      // 4. 开启全部扭蛋宝箱拿玉符
+      var opened = await openGashapon52Chests(g, token, base);
+      var afterYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      addLog("群雄培养：幸运扭蛋补玉符完成（扭蛋×" + drawThisRound + "，开箱×" + opened + "，传奇玉符 " + beforeYufu + "→" + afterYufu + "，已购 " + yufuState.boughtRounds + "/" + Math.max(0, Number(e4Cfg.gashapon648MaxBatches) || 0) + " 轮）", "success");
+      return afterYufu > beforeYufu || afterYufu >= needCount;
+    }
 
     // 1~2. 循环培养：激活 + 升星 + 升级；若群雄招募(E3)仍在并行运行，则等待新碎片继续培养+分解换令，直到 E3 结束且无剩余可培养项
     var waitNoticeLogged = false;
@@ -10969,6 +11114,15 @@
         }
         continue;
       }
+      // 当前无直接可培养项：先检查是否仅缺「传奇玉符(15500002)」卡住升阶，若是则走幸运扭蛋买648×N扭蛋开箱补玉符
+      var yufuNeed = findMissingYufuNeed(list);
+      if (yufuNeed && e4Cfg.autoGashaponYufu !== false && !yufuState.exhausted) {
+        var gotYufu = await replenishYufuViaGashapon52(yufuNeed.need);
+        if (gotYufu) {
+          waitNoticeLogged = false;
+          continue;
+        }
+      }
       // 当前无碎片可培养：顺手分解溢满碎片换普通令反哺招募
       await disbandAndExchangeWarlordShop(g, token);
       if (dailyBatchState.runningFlags && dailyBatchState.runningFlags["warlord_auto_recruit"]) {
@@ -10981,9 +11135,9 @@
       }
       break;
     }
-    addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+    addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次" + (yufuState.boughtPacks > 0 ? ("，扭蛋补玉符购648×" + yufuState.boughtPacks) : ""), "success");
     await disbandAndExchangeWarlordShop(g, token);
-    setDailyStopReason("warlord_auto_train", "停：无可用碎片/材料(活" + activated + " 星" + starred + " 级" + upgraded + ")", "#a8df9b");
+    setDailyStopReason("warlord_auto_train", "停：无可用碎片/玉符(活" + activated + " 星" + starred + " 级" + upgraded + (yufuState.boughtPacks > 0 ? (" 补包" + yufuState.boughtPacks) : "") + ")", "#a8df9b");
   }
 
   // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
@@ -14529,8 +14683,9 @@
       group: "growth",
       costTag: "群雄培养",
       defaultChecked: true,
-      title: "E4. 群雄培养（全自动激活 + 升星 + 升级）",
-      desc: "自动激活全部可激活武将，并按高品质优先正常批量升星、升级。",
+      configBtn: "e4",
+      title: "E4. 群雄培养（全自动激活 + 升星 + 升级 + 缺玉符扭蛋补给）",
+      desc: "自动激活、升星、升级群雄；升阶缺传奇玉符时可自动参与幸运扭蛋买 648×10 扭蛋开箱补玉符（点击右侧「⚙ 配置」设上限）。",
       run: async function (g, tok) { await runWarlordAutoTrain(g, tok); }
     },
     {
@@ -15136,6 +15291,50 @@
     });
   }
 
+  function openE4ConfigModal() {
+    var cfg = Object.assign({
+      autoGashaponYufu: true,
+      gashapon648Batch: 10,
+      gashapon648MaxBatches: 5
+    }, loadDailyAdvCfg().e4 || {});
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    var curYufu = ob ? (Number(ob.getItemCountById(15500002)) || 0) : 0;
+    var act52 = null;
+    try { act52 = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(52); } catch (e) {}
+    var actOpen = !!(act52 && (typeof act52.isOpenActivity !== "function" || act52.isOpenActivity()));
+    var hist520007 = (dailyBatchState.packPurchaseHistory && dailyBatchState.packPurchaseHistory[520007]) || null;
+    var boughtSession = hist520007 ? Number(hist520007.count || 0) : 0;
+    var statusHtml =
+      "<div style='padding:8px 10px;border:1px solid #355240;border-radius:6px;background:#101d15;font-size:12px;color:#cde8d4;line-height:1.6'>" +
+        "<div>当前传奇玉符（15500002）：<b style='color:#ffd27a'>" + curYufu + "</b></div>" +
+        "<div>幸运扭蛋（Type 52）状态：" + (actOpen ? "<b style='color:#7ee08f'>已开启</b>" : "<b style='color:#ff9b9b'>未开启</b>") +
+        " ｜ 本轮已购 648 礼包（520007）：<b style='color:#9fd8ff'>" + boughtSession + " 份</b></div>" +
+      "</div>";
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        statusHtml +
+        "<label><input id='ys_e4_auto' type='checkbox' " + (cfg.autoGashaponYufu !== false ? "checked" : "") + "> 群雄升阶传奇玉符不足时，自动参与幸运扭蛋买 648 礼包 → 扭蛋 → 开箱补玉符</label>" +
+        "<label>单次购买 648 礼包份数（默认 10 即 648×10）：<input id='ys_e4_batch' type='number' min='1' max='99' value='" + (Number(cfg.gashapon648Batch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label>最多购买轮次上限（0=不买，仅开现有扭蛋券/箱）：<input id='ys_e4_max' type='number' min='0' max='200' value='" + (Number(cfg.gashapon648MaxBatches) != null ? Number(cfg.gashapon648MaxBatches) : 5) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<div style='font-size:11px;color:#9fc0a8'>说明：总购买份数上限 = 单次份数 × 最多轮次（默认 10 × 5 = 50 份）；每次会先开已有扭蛋宝箱与已有扭蛋券，仍不够才买 648 礼包。</div>" +
+        "<button id='ys_e4_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存群雄培养配置</button>" +
+      "</div>";
+    openDailySubModal("E4 群雄培养配置（缺玉符自动幸运扭蛋补给）", html, function (m) {
+      m.querySelector("#ys_e4_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e4 = {
+          autoGashaponYufu: !!m.querySelector("#ys_e4_auto").checked,
+          gashapon648Batch: Math.max(1, Math.min(99, Number(m.querySelector("#ys_e4_batch").value) || 10)),
+          gashapon648MaxBatches: Math.max(0, Math.min(200, Number(m.querySelector("#ys_e4_max").value) || 0))
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E4 群雄培养配置（648×" + adv.e4.gashapon648Batch + "，上限 " + adv.e4.gashapon648MaxBatches + " 轮）", "success");
+        m.remove();
+      };
+    });
+  }
+
   function openE5ConfigModal() {
     var cfg = Object.assign({
       poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, packPlans: null
@@ -15729,6 +15928,7 @@
         else if (k === "d9") openD9ConfigModal();
         else if (k === "e2") openE2ConfigModal();
         else if (k === "e3") openE3ConfigModal();
+        else if (k === "e4") openE4ConfigModal();
         else if (k === "e5") openE5ConfigModal();
         else if (k === "e8") openE8ConfigModal();
         else if (k === "e10") openE10ConfigModal();
