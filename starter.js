@@ -8732,10 +8732,9 @@
     var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
     var batch = Math.max(1, Number(wantBatch) || 5);
     if (!ob) return false;
-    // 1. 优先买商城 Shop 46 魔兽 648 礼包（优先 400044 极品魔能矿 → 400042 保护石 → 400046 回溯石）
+    // 1. 优先买商城 Shop 46 魔兽 648 礼包（严禁买保级花/保护石礼包 400041/400042！仅买 400044 极品魔能矿 → 400046 回溯石）
     var petShop648 = [
       { id: 400044, name: "高级强化礼包2(极品魔能矿)" },
-      { id: 400042, name: "强化保护礼包2" },
       { id: 400046, name: "强化回溯礼包2" }
     ];
     for (var i = 0; i < petShop648.length; i++) {
@@ -9777,6 +9776,11 @@
       if (!cost) break;
 
       var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      if (haveCost < Number(cost.count || 0) && Number(cost.id) === 15500000) {
+        // 普通招募令不足时先尝试分解满星群雄+群雄商店换普通招募令
+        var exBought = await disbandAndExchangeWarlordShop(g, token);
+        if (exBought > 0) haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      }
       if (haveCost < Number(cost.count || 0)) {
         if (Number(cost.id) === 15500001 && await tryBuyWarlordPack("高级招募令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
           haveCost = Number(ob.getItemCountById(cost.id)) || 0;
@@ -9898,6 +9902,57 @@
       }
     }
     addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+    await disbandAndExchangeWarlordShop(g, token);
+  }
+
+  // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
+  async function disbandAndExchangeWarlordShop(g, token) {
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    if (!wm || !ob) return 0;
+    // 1. 分解全部满星多余群雄碎片（Rpc 13407）
+    try {
+      if (typeof wm.getExWarlordCostItem === "function" && typeof wm.sendDisbandRequest === "function") {
+        var exList = wm.getExWarlordCostItem() || [];
+        var costList = exList.filter(function (e) { return e && Number(e.id) > 0 && Number(e.count) > 0; })
+          .map(function (e) { return { id: Number(e.id), count: Number(e.count) }; });
+        if (costList.length) {
+          wm.sendDisbandRequest(costList);
+          addLog("群雄分解：自动分解 " + costList.length + " 种满星多余群雄碎片", "success");
+          await sleep(420);
+        }
+      }
+    } catch (e) {}
+    // 2. 群雄商店（货币 15500003）：优先换普通招募令（10001:5币限100 → 10000:10币无限）
+    var totalBought = 0;
+    var targets = [
+      { gid: 10001, unitCost: 5, label: "普通招募令(半价)" },
+      { gid: 10000, unitCost: 10, label: "普通招募令(无限)" }
+    ];
+    for (var i = 0; i < targets.length && dailyTaskStillAlive(token); i++) {
+      var t = targets[i];
+      var sg = sgTbl[t.gid];
+      if (!sg) continue;
+      var costId = (Array.isArray(sg.costId) && sg.costId[0]) || 15500003;
+      var unitCost = (Array.isArray(sg.costCount) && Number(sg.costCount[0])) || t.unitCost;
+      var lim = Number(sg.limit);
+      for (var loop = 0; loop < 30 && dailyTaskStillAlive(token); loop++) {
+        var have = Number(ob.getItemCountById(costId)) || 0;
+        var canBuy = Math.floor(have / unitCost);
+        if (canBuy <= 0) break;
+        var remain = lim > 0 ? Math.max(0, lim - (Number(ob.getBuyItemCount(t.gid)) || 0)) : 9999;
+        var qty = Math.min(canBuy, remain, 999);
+        if (qty <= 0) break;
+        try {
+          ob.sendBuyGoods(t.gid, qty);
+          totalBought += qty;
+          addLog("群雄商店兑换：" + t.label + " ×" + qty + "（消耗 " + (qty * unitCost) + " 币）", "success");
+          await sleep(320);
+        } catch (e) { break; }
+      }
+    }
+    return totalBought;
   }
 
   // E5: 秘宝招募（允许耗钻 + 缺高级寻宝令买限时礼包×10）
@@ -10001,6 +10056,11 @@
       if (!cost) break;
 
       var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      if (haveCost < Number(cost.count || 0) && Number(cost.id) === 16100003) {
+        // 普通寻宝令不足时先尝试分解满星秘宝+秘宝商店换普通寻宝令
+        var exRBought = await disbandAndExchangeRarityShop(g, token);
+        if (exRBought > 0) haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      }
       if (haveCost < Number(cost.count || 0) && advTokenId && Number(cost.id) === advTokenId) {
         if (await tryBuyRarityPack("高级寻宝令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
           haveCost = Number(ob.getItemCountById(cost.id)) || 0;
@@ -10098,6 +10158,65 @@
       }
     }
     addLog("秘宝培养完成：激活 " + activated + " 件，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+    await disbandAndExchangeRarityShop(g, token);
+  }
+
+  // 辅助：秘宝满星多余碎片自动分解 + 秘宝商店优先换普通寻宝令（11002 半价限100 → 11001 无限）
+  async function disbandAndExchangeRarityShop(g, token) {
+    var rm = g && g.RarityModel;
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    if (!rm || !ob) return 0;
+    // 1. 若存在可分解的满星多余秘宝碎片，自动分解
+    try {
+      var getEx = rm.getExRarityCostItem || rm.getDisbandCostItem || rm.getOverflowCostItem;
+      var sendDis = rm.sendDisbandRequest || rm.sendDecomposeRequest || rm.sendDecompose;
+      if (typeof getEx === "function" && typeof sendDis === "function") {
+        var exList = getEx.call(rm) || [];
+        var costList = exList.filter(function (e) { return e && Number(e.id) > 0 && Number(e.count) > 0; })
+          .map(function (e) { return { id: Number(e.id), count: Number(e.count) }; });
+        if (costList.length) {
+          sendDis.call(rm, costList);
+          addLog("秘宝分解：自动分解 " + costList.length + " 种满星多余秘宝碎片", "success");
+          await sleep(420);
+        }
+      }
+    } catch (e) {}
+    // 检查是否已有任意满星秘宝（秘宝商店开启条件）
+    var hasMaxStar = Object.keys(rm.rarityDataMap || {}).some(function (k) {
+      var p = rm.rarityDataMap[k];
+      return p && p.isActive && typeof p.isMaxStar === "function" && p.isMaxStar();
+    });
+    if (!hasMaxStar) return 0;
+    // 2. 秘宝商店（货币 16100002）：优先换普通寻宝令（11002:8币限100 → 11001:16币无限）
+    var totalBought = 0;
+    var targets = [
+      { gid: 11002, unitCost: 8, label: "普通寻宝令(半价)" },
+      { gid: 11001, unitCost: 16, label: "普通寻宝令(无限)" }
+    ];
+    for (var i = 0; i < targets.length && dailyTaskStillAlive(token); i++) {
+      var t = targets[i];
+      var sg = sgTbl[t.gid];
+      if (!sg) continue;
+      var costId = (Array.isArray(sg.costId) && sg.costId[0]) || 16100002;
+      var unitCost = (Array.isArray(sg.costCount) && Number(sg.costCount[0])) || t.unitCost;
+      var lim = Number(sg.limit);
+      for (var loop = 0; loop < 30 && dailyTaskStillAlive(token); loop++) {
+        var have = Number(ob.getItemCountById(costId)) || 0;
+        var canBuy = Math.floor(have / unitCost);
+        if (canBuy <= 0) break;
+        var remain = lim > 0 ? Math.max(0, lim - (Number(ob.getBuyItemCount(t.gid)) || 0)) : 9999;
+        var qty = Math.min(canBuy, remain, 999);
+        if (qty <= 0) break;
+        try {
+          ob.sendBuyGoods(t.gid, qty);
+          totalBought += qty;
+          addLog("秘宝商店兑换：" + t.label + " ×" + qty + "（消耗 " + (qty * unitCost) + " 币）", "success");
+          await sleep(320);
+        } catch (e) { break; }
+      }
+    }
+    return totalBought;
   }
 
   // E7: 精炼自动化（一键平均精炼 12 部位，消耗至尊神石 14600000，优先冲精炼共鸣阶数）
@@ -12511,12 +12630,14 @@
     var midOrder = [
       "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
     ];
-    // 第六组养成并行管线：魔兽、宝石、群雄(招募→培养)、秘宝(招募→培养)、精炼 5 路同时并发执行
+    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 7 路全部独立并发执行
     var parallelGrowthPipelines = [
       ["gem_auto_upgrade"],
       ["pet_auto_enhance"],
-      ["warlord_auto_recruit", "warlord_auto_train"],
-      ["rarity_auto_recruit", "rarity_auto_train"],
+      ["warlord_auto_recruit"],
+      ["warlord_auto_train"],
+      ["rarity_auto_recruit"],
+      ["rarity_auto_train"],
       ["equip_auto_refine"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
