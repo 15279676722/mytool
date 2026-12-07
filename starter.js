@@ -8854,6 +8854,137 @@
     return plans;
   }
 
+  var WARLORD_PACK_DEFS = [
+    { id: 611061, name: "群雄限时礼包1", cash: 30,  desc: "4高级令+300钻",       defBatch: 99, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611062, name: "群雄限时礼包2", cash: 68,  desc: "9高级令+680钻",       defBatch: 99, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611063, name: "群雄限时礼包3", cash: 128, desc: "16高级令+1280钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611064, name: "群雄限时礼包4", cash: 198, desc: "25高级令+1980钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611065, name: "群雄限时礼包5", cash: 328, desc: "40高级令+3280钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611066, name: "群雄限时礼包6", cash: 648, desc: "80高级令+6480钻",     defBatch: 10, defTimes: 10, defEn: true, isLimit: true },
+    { id: 400034, name: "群雄升星礼包1", cash: 68,  desc: "2高级令+6材料+680钻", defBatch: 5,  defTimes: 1, defEn: true,  isLimit: false },
+    { id: 400035, name: "群雄升星礼包2", cash: 198, desc: "5高级令+18材料+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400036, name: "群雄升星礼包3", cash: 648, desc: "12高级令+60材料+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+  var RARITY_PACK_DEFS = [
+    { id: 546021, name: "秘宝培养礼包1", cash: 68,  desc: "4高级寻宝令+10石+680钻",  defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546022, name: "秘宝培养礼包2", cash: 198, desc: "12高级寻宝令+25石+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546023, name: "秘宝培养礼包3", cash: 648, desc: "40高级寻宝令+80石+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+  var PARTNER_FRUIT_PACK_DEFS = [
+    { id: 610061, name: "战宠限时礼包1", cash: 30,  desc: "3绿果+3蓝果+300钻",       defBatch: 99, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610062, name: "战宠限时礼包2", cash: 68,  desc: "3金果(+100)+680钻",       defBatch: 99, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610063, name: "战宠限时礼包3", cash: 128, desc: "5金果+1280钻",            defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610064, name: "战宠限时礼包4", cash: 198, desc: "8金果+1980钻",            defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610065, name: "战宠限时礼包5", cash: 328, desc: "12金果+3280钻",           defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610066, name: "战宠限时礼包6", cash: 648, desc: "24金果+6480钻",           defBatch: 10, defTimes: 15, defEn: true, isLimit: true },
+    { id: 400038, name: "战宠晋升礼包1", cash: 128, desc: "2金果+1晋升石+1280钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400039, name: "战宠晋升礼包2", cash: 648, desc: "10金果+5晋升石+6480钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400040, name: "元素亲和礼包",  cash: 328, desc: "5金果+1元素亲和+3280钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400026, name: "战宠每日礼包1", cash: 198, desc: "3金果+战宠蛋+1980钻(限4)",  defBatch: 4,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 400027, name: "战宠每日礼包2", cash: 648, desc: "8金果+战宠蛋+6480钻(限4)",  defBatch: 4,  defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+  function buildPackPlans(defs, savedMap) {
+    var saved = (savedMap && typeof savedMap === "object") ? savedMap : null;
+    var plans = {};
+    defs.forEach(function (d) {
+      var s = saved && (saved[d.id] || saved[String(d.id)]);
+      if (s && typeof s === "object") {
+        plans[d.id] = {
+          enabled: !!s.enabled,
+          batch: Math.max(1, Math.min(99, Number(s.batch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(s.maxTimes) || 0)
+        };
+      } else {
+        plans[d.id] = { enabled: d.defEn !== false, batch: d.defBatch, maxTimes: d.defTimes };
+      }
+    });
+    return plans;
+  }
+
+  function renderPackPlanTable(defs, plans, clsPrefix, colTitle) {
+    var rows = defs.map(function (d) {
+      var p = plans[d.id];
+      return "<tr>" +
+        "<td style='padding:3px 4px;white-space:nowrap'><label><input class='" + clsPrefix + "_en' data-id='" + d.id + "' type='checkbox' " + (p.enabled ? "checked" : "") + "> " + escapeHtml(d.name) + "</label></td>" +
+        "<td style='padding:3px 4px;color:#ffd27a;white-space:nowrap'>¥" + d.cash + "</td>" +
+        "<td style='padding:3px 4px;color:#b8d4c2;font-size:11px'>" + escapeHtml(d.desc) + "</td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+      "</tr>";
+    }).join("");
+    return "<table style='width:100%;border-collapse:collapse;font-size:12px;background:#111d16;border:1px solid #354c3e;border-radius:4px'>" +
+      "<thead><tr style='color:#9ed0ab;border-bottom:1px solid #354c3e'>" +
+        "<th style='text-align:left;padding:3px 4px'>" + escapeHtml(colTitle || "礼包名称") + "</th>" +
+        "<th style='text-align:left;padding:3px 4px'>单价</th>" +
+        "<th style='text-align:left;padding:3px 4px'>每份内容</th>" +
+        "<th style='text-align:left;padding:3px 4px'>单次份数</th>" +
+        "<th style='text-align:left;padding:3px 4px'>购买次数</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table>";
+  }
+
+  function readPackPlanTable(modal, defs, clsPrefix) {
+    var next = {};
+    defs.forEach(function (d) {
+      var enEl = modal.querySelector("." + clsPrefix + "_en[data-id='" + d.id + "']");
+      var bEl = modal.querySelector("." + clsPrefix + "_batch[data-id='" + d.id + "']");
+      var tEl = modal.querySelector("." + clsPrefix + "_times[data-id='" + d.id + "']");
+      next[d.id] = {
+        enabled: !!(enEl && enEl.checked),
+        batch: Math.max(1, Math.min(99, Number(bEl && bEl.value) || d.defBatch)),
+        maxTimes: Math.max(0, Number(tEl && tEl.value) || 0)
+      };
+    });
+    return next;
+  }
+
+  async function buyNextConfiguredPack(g, defs, plans, usedMap, failedMap, logPrefix, reason) {
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var actList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+    var activeIds = {};
+    actList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) activeIds[Number(pkg.id)] = true;
+    });
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      var p = plans[d.id];
+      if (!p || !p.enabled || p.maxTimes <= 0) continue;
+      if (failedMap[d.id]) continue;
+      var used = usedMap[d.id] || 0;
+      if (used >= p.maxTimes) continue;
+      if (d.isLimit && !activeIds[d.id]) continue;
+      var buyQty = p.batch;
+      if (!d.isLimit) {
+        var sg = sgTbl[d.id];
+        var lim = Number(sg && sg.limit);
+        if (lim > 0) {
+          var bought = 0;
+          try { bought = Number(ob.getBuyItemCount(d.id)) || 0; } catch (e) {}
+          var rem = Math.max(0, lim - bought);
+          if (rem <= 0) { failedMap[d.id] = true; continue; }
+          buyQty = Math.min(buyQty, rem);
+        }
+      }
+      addLog(logPrefix + "：" + reason + "，购买【" + d.name + "】(" + d.id + ") ×" + buyQty +
+        "（¥" + (d.cash * buyQty) + "，第 " + (used + 1) + "/" + p.maxTimes + " 次）", "success");
+      var res = await voucherPayOnce(d.id, buyQty, d.name);
+      if (res.ok) {
+        usedMap[d.id] = used + 1;
+        await sleep(450);
+        return { ok: true, def: d, qty: buyQty };
+      } else {
+        failedMap[d.id] = true;
+        addLog(logPrefix + "：购买【" + d.name + "】失败（跳过该档）：" + res.reason, "warn");
+      }
+    }
+    return { ok: false };
+  }
+
   // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
   function findLimitPackPayIdForItem(g, targetItemId, preferPayIds) {
     var ob = g && g.OpenBoxModel;
@@ -9860,24 +9991,20 @@
     var drawTotal = 0;
     var boxOpened = 0;
 
+    var warlordPlans = buildPackPlans(WARLORD_PACK_DEFS, cfg.packPlans);
+    var warlordUsed = {};
+    var warlordFailed = {};
+
     async function tryBuyWarlordPack(reason) {
-      if (!cfg.buyLimitPack || packDisabled || batchesBought >= maxBatches) return false;
-      var livePackId = findLimitPackPayIdForItem(g, 15500001, [611066, 611065, 611064, 611063, 611062, 611061]);
-      if (!livePackId) {
-        packDisabled = true;
-        addLog("群雄招募：当前无已触发的群雄限时礼包（未触发或已过期），本轮不再尝试购包，改用已有道具/钻石继续", "info");
-        return false;
+      if (!cfg.buyLimitPack || packDisabled) return false;
+      var r = await buyNextConfiguredPack(g, WARLORD_PACK_DEFS, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
+      if (r.ok) {
+        batchesBought++;
+        return true;
       }
-      addLog("群雄招募：" + reason + "，购买群雄限时礼包（payId=" + livePackId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
-      var res = await voucherPayOnce(livePackId, packBatch, "群雄限时礼包");
-      if (!res.ok) {
-        packDisabled = true;
-        addLog("群雄限时礼包购买失败（本轮不再重试）：" + res.reason, "warn");
-        return false;
-      }
-      batchesBought++;
-      await sleep(450);
-      return true;
+      packDisabled = true;
+      addLog("群雄招募：已勾选的群雄礼包均未触发或已达限购/设定次数，本轮不再购包，改用已有道具/钻石继续", "info");
+      return false;
     }
 
     for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
@@ -10192,24 +10319,31 @@
     var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
 
+    var rarityPlans = buildPackPlans(RARITY_PACK_DEFS, cfg.packPlans);
+    var rarityUsed = {};
+    var rarityFailed = {};
+
     async function tryBuyRarityPack(reason) {
-      if (!cfg.buyLimitPack || packDisabled || batchesBought >= maxBatches) return false;
+      if (!cfg.buyLimitPack || packDisabled) return false;
+      var r = await buyNextConfiguredPack(g, RARITY_PACK_DEFS, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
+      if (r.ok) {
+        batchesBought++;
+        return true;
+      }
+      // 兜底：若存在动态触发的秘宝限时弹窗礼包也顺便买
       var livePackId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
-      if (!livePackId) {
-        packDisabled = true;
-        addLog("秘宝招募：当前无已触发的秘宝限时礼包（未触发或已过期），本轮不再尝试购包，改用已有道具/钻石继续", "info");
-        return false;
+      if (livePackId && batchesBought < maxBatches) {
+        addLog("秘宝招募：" + reason + "，购买已触发秘宝限时礼包（payId=" + livePackId + "）×" + packBatch, "success");
+        var res = await voucherPayOnce(livePackId, packBatch, "秘宝限时礼包");
+        if (res.ok) {
+          batchesBought++;
+          await sleep(450);
+          return true;
+        }
       }
-      addLog("秘宝招募：" + reason + "，购买秘宝限时礼包（payId=" + livePackId + "）×" + packBatch + "（第 " + (batchesBought + 1) + "/" + maxBatches + " 批）", "success");
-      var res = await voucherPayOnce(livePackId, packBatch, "秘宝限时礼包");
-      if (!res.ok) {
-        packDisabled = true;
-        addLog("秘宝限时礼包购买失败（本轮不再重试）：" + res.reason, "warn");
-        return false;
-      }
-      batchesBought++;
-      await sleep(450);
-      return true;
+      packDisabled = true;
+      addLog("秘宝招募：已勾选的秘宝礼包均已买完或无已触发限时礼包，本轮不再购包，改用已有道具/钻石继续", "info");
+      return false;
     }
 
     for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
@@ -10912,7 +11046,7 @@
     var lastFightAt = 0;
     addLog("挑战试炼自动爬塔开始：当前 " + startStr, "info");
 
-    for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
+    for (var step = 0; step < 50000 && dailyTaskStillAlive(token); step++) {
       // 1. 有可领章节通关奖励时先领取
       try {
         var rew = typeof advM.getChapterRewardsData === "function" ? advM.getChapterRewardsData() : null;
@@ -11018,7 +11152,7 @@
     }
   }
 
-  // E12: 战宠培养（所有果子全部喂猪 + 成长值满自动进阶，直到 3-9）
+  // E12: 战宠培养（主战猪喂到 3-9 + 其余 3 战宠设助战并各喂到 3-1，果子不够自动买果子礼包）
   async function runPartnerPigAuto(g, token) {
     var pm = g && g.PartnerModel;
     var ob = g && g.OpenBoxModel;
@@ -11028,13 +11162,24 @@
     var lvCfg = (g && g.Config && g.Config.PartnerLevelConfig) || {};
     if (!pm || !ob || !pm.partners) {
       addLog("战宠培养：PartnerModel 未就绪", "warn");
+      setDailyStopReason("partner_pig_auto", "停：战宠模块未就绪", "#ffd27a");
       return;
     }
+    var e12Cfg = Object.assign({
+      buyFruitPack: true,
+      trainAssistsTo31: true,
+      packPlans: null
+    }, loadDailyAdvCfg().e12 || {});
+    var fruitPlans = buildPackPlans(PARTNER_FRUIT_PACK_DEFS, e12Cfg.packPlans);
+    var fruitUsed = {};
+    var fruitFailed = {};
+    var fruitPacksBought = 0;
+    var TYPE_NAMES_P = { 1: "猪", 2: "兔", 3: "狗", 4: "猫" };
 
-    function isReached39(p) {
+    function reachedStage(p, targetLayer) {
       var c = p && pCfg[p.id];
       if (!c) return false;
-      return Number(c.quality || 0) >= 8 && Number(c.star || 0) >= 3 && Number(p.elementLayer || 0) >= 9;
+      return Number(c.quality || 0) >= 8 && Number(c.star || 0) >= 3 && Number(p.elementLayer || 0) >= targetLayer;
     }
     function isElemEvolve(p) {
       var c = p && pCfg[p.id];
@@ -11042,42 +11187,64 @@
       var th = Array.isArray(baseCfg.elementEvolve) && baseCfg.elementEvolve.length >= 2 ? baseCfg.elementEvolve : [7, 2];
       return Number(c.quality || 0) > th[0] || (Number(c.quality || 0) === th[0] && Number(c.star || 0) >= th[1]);
     }
-    function pigStageLabel(p) {
+    function stageLabel(p) {
       var c = (p && pCfg[p.id]) || {};
+      var sp = TYPE_NAMES_P[Number(c.type)] || ("类" + (c.type || 0));
       var qNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "神赐" };
       var qTxt = qNames[Number(c.quality || 0)] || ("Q" + (c.quality || 0));
       var starTxt = Number(c.star || 0) + "星";
       var layerTxt = Number(p && p.elementLayer || 0) > 0 ? ("-" + p.elementLayer + "层") : "";
-      return qTxt + starTxt + layerTxt + " Lv." + Number(p && p.lv || 1);
+      return sp + "·" + qTxt + starTxt + layerTxt + " Lv." + Number(p && p.lv || 1);
     }
 
-    // 挑选所有猪（PartnerType.Pig = 1），优先选尚未到 3-9 的最高进度猪
-    var pigs = Object.keys(pm.partners).map(function (k) { return pm.partners[k]; }).filter(function (p) {
-      var c = p && pCfg[p.id];
-      return p && c && Number(c.type) === 1;
+    function pickBestOfType(typeNum) {
+      var arr = Object.keys(pm.partners).map(function (k) { return pm.partners[k]; }).filter(function (p) {
+        var c = p && pCfg[p.id];
+        return p && c && Number(c.type) === typeNum;
+      });
+      if (!arr.length) return null;
+      arr.sort(function (a, b) {
+        var ca = pCfg[a.id] || {}, cb = pCfg[b.id] || {};
+        return (Number(cb.quality || 0) - Number(ca.quality || 0)) ||
+          (Number(cb.star || 0) - Number(ca.star || 0)) ||
+          (Number(b.elementLayer || 0) - Number(a.elementLayer || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0)) ||
+          (Number(b.growth || 0) - Number(a.growth || 0));
+      });
+      return arr[0];
+    }
+
+    // 1. 自动布阵：猪(type=1)放主战位 0，其余 3 品种(兔2/狗3/猫4)放助战位 1/2/3
+    var mainPig = pickBestOfType(1);
+    var assistTargets = [];
+    [2, 3, 4].forEach(function (tp) {
+      var best = pickBestOfType(tp);
+      if (best) assistTargets.push(best);
     });
-    if (!pigs.length) {
-      addLog("战宠培养：未找到战宠【猪】(type=1)，跳过", "info");
+    if (!mainPig && !assistTargets.length) {
+      addLog("战宠培养：当前未拥有任何战宠，跳过", "info");
+      setDailyStopReason("partner_pig_auto", "停：未拥有战宠", "#ffd27a");
       return;
     }
-    pigs.sort(function (a, b) {
-      var aDone = isReached39(a) ? 1 : 0;
-      var bDone = isReached39(b) ? 1 : 0;
-      if (aDone !== bDone) return aDone - bDone;
-      var ca = pCfg[a.id] || {}, cb = pCfg[b.id] || {};
-      return (Number(cb.quality || 0) - Number(ca.quality || 0)) ||
-        (Number(cb.star || 0) - Number(ca.star || 0)) ||
-        (Number(b.elementLayer || 0) - Number(a.elementLayer || 0)) ||
-        (Number(b.lv || 0) - Number(a.lv || 0)) ||
-        (Number(b.growth || 0) - Number(a.growth || 0));
-    });
-    var targetUid = Number(pigs[0].uid);
-    var curPig = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
-    if (!curPig) return;
-    if (isReached39(curPig)) {
-      addLog("战宠培养：猪(uid=" + targetUid + ") 已达到 3-9 满阶（" + pigStageLabel(curPig) + "），无需继续培养", "success");
-      setDailyStopReason("partner_pig_auto", "停：猪已达3-9满阶", "#a8df9b");
-      return;
+    if (typeof pm.requestOutboundParnter === "function") {
+      try {
+        if (mainPig && Number(pm.outbounds && pm.outbounds[0]) !== Number(mainPig.uid)) {
+          pm.requestOutboundParnter(mainPig.uid, 0);
+          addLog("战宠布阵：已将【" + stageLabel(mainPig) + "】设为主战宠（槽位 0）", "success");
+          await sleep(260);
+        }
+        if (e12Cfg.trainAssistsTo31 !== false) {
+          for (var ai = 0; ai < assistTargets.length && ai < 3; ai++) {
+            var ap = assistTargets[ai];
+            var slotPos = ai + 1;
+            if (Number(pm.outbounds && pm.outbounds[slotPos]) !== Number(ap.uid)) {
+              pm.requestOutboundParnter(ap.uid, slotPos);
+              addLog("战宠布阵：已将【" + stageLabel(ap) + "】设为助战位 " + slotPos, "success");
+              await sleep(260);
+            }
+          }
+        }
+      } catch (e) {}
     }
 
     var allFruitIds = Object.keys(feedCfg).map(Number).filter(function (id) {
@@ -11086,144 +11253,155 @@
       return (Number(feedCfg[b].growth || 0) - Number(feedCfg[a].growth || 0)) || (a - b);
     });
 
-    var fedCount = 0;
-    var evolveCount = 0;
-    var rlHits = 0;
-    addLog("战宠培养开始：目标猪 uid=" + targetUid + "（" + pigStageLabel(curPig) + "），目标进阶至 3-9", "info");
+    var fedTotal = 0;
+    var evolveTotal = 0;
+    var fruitPackExhausted = false;
 
-    function updatePartnerFromResp(respPartner) {
+    function updatePartnerFromResp(uid, respPartner) {
       if (!respPartner || !pm._partners) return;
       try {
-        var oldP = pm._partners[targetUid];
+        var oldP = pm._partners[uid];
         if (oldP && typeof oldP.constructor === "function" && oldP.constructor !== Object) {
-          pm._partners[targetUid] = new oldP.constructor(respPartner);
+          pm._partners[uid] = new oldP.constructor(respPartner);
         } else {
-          pm._partners[targetUid] = Object.assign(oldP || {}, respPartner);
+          pm._partners[uid] = Object.assign(oldP || {}, respPartner);
         }
       } catch (e) {}
     }
 
-    for (var step = 0; step < 20000 && dailyTaskStillAlive(token); step++) {
-      var p = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
-      var c = p && pCfg[p.id];
-      if (!p || !c) break;
-
-      if (isReached39(p)) {
-        addLog("战宠培养：猪已成功进阶到 3-9（" + pigStageLabel(p) + "）！", "success");
-        break;
+    async function trainOnePartnerTo(targetUid, targetLayer, goalLabel) {
+      var rlHits = 0;
+      var p0 = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+      if (!p0) return "missing";
+      if (reachedStage(p0, targetLayer)) {
+        addLog("战宠培养：【" + stageLabel(p0) + "】已达目标 " + goalLabel + "，跳过", "success");
+        return "reached";
       }
+      addLog("战宠培养开始：【" + stageLabel(p0) + "】(uid=" + targetUid + ") → 目标 " + goalLabel, "info");
 
-      // 1. 处理待确认变异技能 p.temp（有空槽填入，槽满放弃）
-      if (p.temp && Number(p.temp.type) > 0) {
-        var unlockArr = Array.isArray(baseCfg.mutationUnlock) ? baseCfg.mutationUnlock : [3, 4, 5, 6, 7, 7, 8, 8];
-        var maxSlots = unlockArr.filter(function (q) { return Number(c.quality || 0) >= Number(q); }).length;
-        var mList = Array.isArray(p.mutationList) ? p.mutationList : [];
-        var hasDup = mList.some(function (m) { return m && Number(m.type) === Number(p.temp.type); });
-        var chooseIdx = (!hasDup && mList.length < maxSlots) ? mList.length : -1;
-        try {
-          var mRes = await gameRpc(pm, 13203, { uid: targetUid, index: chooseIdx, candidateType: Number(p.temp.type) }, 10000);
-          if (mRes && mRes.partner) updatePartnerFromResp(mRes.partner);
-          await sleep(160);
-          continue;
-        } catch (e) {
-          if (/action_rate_limited/i.test(errorText(e))) { await sleep(2500); continue; }
-          addLog("战宠培养：处理待选技能异常：" + errorText(e), "warn");
-          break;
+      for (var step = 0; step < 25000 && dailyTaskStillAlive(token); step++) {
+        var p = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+        var c = p && pCfg[p.id];
+        if (!p || !c) return "missing";
+        if (reachedStage(p, targetLayer)) {
+          addLog("战宠培养：【" + stageLabel(p) + "】已达成目标 " + goalLabel + "！", "success");
+          return "reached";
         }
-      }
-
-      // 2. 查背包还有没有果子
-      var pickedFruit = 0;
-      for (var fi = 0; fi < allFruitIds.length; fi++) {
-        if (Number(ob.getItemCountById(allFruitIds[fi])) > 0) {
-          pickedFruit = allFruitIds[fi];
-          break;
-        }
-      }
-
-      // 3. 成长值满（growth >= growthValue，或无果子但已达最低进阶门槛 growthLimit）则自动进阶
-      var fullGrowth = Number(c.growthValue || 0) > 0 && Number(p.growth || 0) >= Number(c.growthValue);
-      var minGrowth = Number(c.growthLimit || 0) > 0 && Number(p.growth || 0) >= Number(c.growthLimit);
-      if (fullGrowth || (!pickedFruit && minGrowth)) {
-        var useElem = isElemEvolve(p);
-        var cmd = useElem ? 13206 : 13201;
-        var payload = useElem ? { uid: targetUid, items: [] } : { uid: targetUid };
-        try {
-          var eRes = await gameRpc(pm, cmd, payload, 12000);
-          if (eRes && !eRes.result && eRes.partner) {
-            updatePartnerFromResp(eRes.partner);
-            evolveCount++;
-            rlHits = 0;
-            var np = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
-            addLog("战宠培养：猪进阶成功 → " + pigStageLabel(np) + "（累计进阶 ×" + evolveCount + "）", "success");
-            updateDailyRowBadge("partner_pig_auto", pigStageLabel(np), "#ffd27a");
-            await sleep(320);
+        // 1. 待确认变异技能 p.temp
+        if (p.temp && Number(p.temp.type) > 0) {
+          var unlockArr = Array.isArray(baseCfg.mutationUnlock) ? baseCfg.mutationUnlock : [3, 4, 5, 6, 7, 7, 8, 8];
+          var maxSlots = unlockArr.filter(function (q) { return Number(c.quality || 0) >= Number(q); }).length;
+          var mList = Array.isArray(p.mutationList) ? p.mutationList : [];
+          var hasDup = mList.some(function (m) { return m && Number(m.type) === Number(p.temp.type); });
+          var chooseIdx = (!hasDup && mList.length < maxSlots) ? mList.length : -1;
+          try {
+            var mRes = await gameRpc(pm, 13203, { uid: targetUid, index: chooseIdx, candidateType: Number(p.temp.type) }, 10000);
+            if (mRes && mRes.partner) updatePartnerFromResp(targetUid, mRes.partner);
+            await sleep(160);
             continue;
-          } else {
-            var eTxt = eRes ? String(eRes.result || eRes.msg || "fail") : "empty";
-            if (/action_rate_limited/i.test(eTxt)) {
-              rlHits++;
-              await sleep(Math.min(6000, 2200 + rlHits * 1000));
-              continue;
-            }
-            addLog("战宠培养：进阶返回异常（" + eTxt + "），停止进阶", "warn");
+          } catch (e) {
+            if (/action_rate_limited/i.test(errorText(e))) { await sleep(2500); continue; }
+            return "error";
+          }
+        }
+        // 2. 查果子
+        var pickedFruit = 0;
+        for (var fi = 0; fi < allFruitIds.length; fi++) {
+          if (Number(ob.getItemCountById(allFruitIds[fi])) > 0) {
+            pickedFruit = allFruitIds[fi];
             break;
           }
+        }
+        // 3. 若成长值满则进阶（无果子且已达最低门槛也进阶）
+        var fullGrowth = Number(c.growthValue || 0) > 0 && Number(p.growth || 0) >= Number(c.growthValue);
+        var minGrowth = Number(c.growthLimit || 0) > 0 && Number(p.growth || 0) >= Number(c.growthLimit);
+        if (fullGrowth || (!pickedFruit && minGrowth)) {
+          var useElem = isElemEvolve(p);
+          try {
+            var eRes = await gameRpc(pm, useElem ? 13206 : 13201, useElem ? { uid: targetUid, items: [] } : { uid: targetUid }, 12000);
+            if (eRes && !eRes.result && eRes.partner) {
+              updatePartnerFromResp(targetUid, eRes.partner);
+              evolveTotal++;
+              rlHits = 0;
+              var np = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+              addLog("战宠进阶成功 → " + stageLabel(np) + "（目标 " + goalLabel + "）", "success");
+              updateDailyRowBadge("partner_pig_auto", stageLabel(np), "#ffd27a");
+              await sleep(300);
+              continue;
+            } else {
+              var eTxt = eRes ? String(eRes.result || eRes.msg || "fail") : "empty";
+              if (/action_rate_limited/i.test(eTxt)) { rlHits++; await sleep(Math.min(6000, 2200 + rlHits * 1000)); continue; }
+              addLog("战宠培养：进阶异常（" + eTxt + "）", "warn");
+              return "evolve_fail";
+            }
+          } catch (e) {
+            if (/action_rate_limited/i.test(errorText(e))) { rlHits++; await sleep(Math.min(6000, 2200 + rlHits * 1000)); continue; }
+            return "evolve_fail";
+          }
+        }
+        // 4. 没果子了：若开启买果子且还有可买战宠果子礼包，自动购买继续喂
+        if (!pickedFruit) {
+          if (e12Cfg.buyFruitPack !== false && !fruitPackExhausted) {
+            var bRes = await buyNextConfiguredPack(g, PARTNER_FRUIT_PACK_DEFS, fruitPlans, fruitUsed, fruitFailed, "战宠买果子", stageLabel(p) + " 未达" + goalLabel);
+            if (bRes.ok) {
+              fruitPacksBought += bRes.qty;
+              continue;
+            } else {
+              fruitPackExhausted = true;
+            }
+          }
+          addLog("战宠培养：果子与可购礼包已耗尽（" + stageLabel(p) + " 未达 " + goalLabel + "）", "info");
+          return "no_fruit";
+        }
+        if (Object.keys(lvCfg).length > 0 && !lvCfg[p.lv]) {
+          addLog("战宠培养：" + stageLabel(p) + " 已达等级上限，停止喂果", "info");
+          return "max_lv";
+        }
+        try {
+          var fRes = await gameRpc(pm, 13200, { uid: targetUid, itemId: pickedFruit }, 10000);
+          if (fRes && fRes.partner) {
+            updatePartnerFromResp(targetUid, fRes.partner);
+            fedTotal++;
+            rlHits = 0;
+            if (fedTotal === 1 || fedTotal % 30 === 0) {
+              var fp = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
+              updateDailyRowBadge("partner_pig_auto", "喂果×" + fedTotal + " " + stageLabel(fp), "#ffd27a");
+            }
+            await sleep(160);
+            continue;
+          } else {
+            var fTxt = fRes ? String(fRes.result || fRes.msg || "fail") : "empty";
+            if (/action_rate_limited/i.test(fTxt)) { rlHits++; await sleep(Math.min(6000, 2200 + rlHits * 1000)); continue; }
+            return "feed_fail";
+          }
         } catch (e) {
-          if (/action_rate_limited/i.test(errorText(e))) {
-            rlHits++;
-            await sleep(Math.min(6000, 2200 + rlHits * 1000));
-            continue;
-          }
-          addLog("战宠培养：进阶请求异常：" + errorText(e), "warn");
-          break;
+          if (/action_rate_limited/i.test(errorText(e))) { rlHits++; await sleep(Math.min(6000, 2200 + rlHits * 1000)); continue; }
+          return "feed_fail";
         }
       }
+      return "stopped";
+    }
 
-      // 4. 喂果子
-      if (!pickedFruit) {
-        addLog("战宠培养：背包果子已全部喂完（当前 " + pigStageLabel(p) + "，成长 " + Number(p.growth || 0) + "/" + Number(c.growthValue || 0) + "）", "info");
-        break;
-      }
-      if (Object.keys(lvCfg).length > 0 && !lvCfg[p.lv]) {
-        addLog("战宠培养：猪已达等级上限 Lv." + p.lv + "，停止喂果", "info");
-        break;
-      }
-      try {
-        var fRes = await gameRpc(pm, 13200, { uid: targetUid, itemId: pickedFruit }, 10000);
-        if (fRes && fRes.partner) {
-          updatePartnerFromResp(fRes.partner);
-          fedCount++;
-          rlHits = 0;
-          if (fedCount === 1 || fedCount % 30 === 0) {
-            var fp = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
-            updateDailyRowBadge("partner_pig_auto", "喂果×" + fedCount + " " + pigStageLabel(fp), "#ffd27a");
-          }
-          await sleep(160);
-          continue;
-        } else {
-          var fTxt = fRes ? String(fRes.result || fRes.msg || "fail") : "empty";
-          if (/action_rate_limited/i.test(fTxt)) {
-            rlHits++;
-            await sleep(Math.min(6000, 2200 + rlHits * 1000));
-            continue;
-          }
-          addLog("战宠培养：喂果失败（" + fTxt + "），停止", "warn");
-          break;
-        }
-      } catch (e) {
-        if (/action_rate_limited/i.test(errorText(e))) {
-          rlHits++;
-          await sleep(Math.min(6000, 2200 + rlHits * 1000));
-          continue;
-        }
-        addLog("战宠培养：喂果异常：" + errorText(e), "warn");
-        break;
+    // 2. 先喂主战猪到 3-9
+    var pigResult = mainPig ? await trainOnePartnerTo(Number(mainPig.uid), 9, "3-9") : "missing";
+    // 3. 再依次把 3 个助战战宠喂到 3-1
+    var assistDone = 0;
+    if (e12Cfg.trainAssistsTo31 !== false && dailyTaskStillAlive(token)) {
+      for (var k = 0; k < assistTargets.length && dailyTaskStillAlive(token); k++) {
+        var ar = await trainOnePartnerTo(Number(assistTargets[k].uid), 1, "3-1");
+        if (ar === "reached") assistDone++;
+        else if (ar === "no_fruit") break;
       }
     }
-    var endPig = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
-    addLog("战宠培养完成：共喂果 ×" + fedCount + "，进阶 ×" + evolveCount + "，当前猪状态=" + pigStageLabel(endPig), "success");
-    setDailyStopReason("partner_pig_auto", isReached39(endPig) ? "停：猪已达3-9满阶" : ("停：果子耗尽(" + pigStageLabel(endPig) + ")"), "#a8df9b");
+    var endPig = mainPig ? (pm.getPartner ? pm.getPartner(mainPig.uid) : pm.partners[mainPig.uid]) : null;
+    var allGoalDone = (!mainPig || reachedStage(endPig, 9)) && (e12Cfg.trainAssistsTo31 === false || assistDone >= assistTargets.length);
+    addLog("战宠培养完成：喂果 ×" + fedTotal + "，进阶 ×" + evolveTotal +
+      (fruitPacksBought ? ("，购果子包 " + fruitPacksBought + " 份") : "") +
+      "，猪=" + (endPig ? stageLabel(endPig) : "无") +
+      "，助战达3-1=" + assistDone + "/" + assistTargets.length, "success");
+    setDailyStopReason("partner_pig_auto",
+      allGoalDone ? ("停：猪3-9且助战" + assistDone + "/3达3-1") : ("停：果子/礼包耗尽(猪" + (endPig ? (Number(endPig.elementLayer || 0) + "层") : "-") + " 助" + assistDone + "/3)"),
+      allGoalDone ? "#a8df9b" : "#ffd27a");
   }
 
   // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
@@ -11439,7 +11617,7 @@
     var drawn = 0;
     var freeDrawn = 0;
     addLog("符文连抽开始：当前符文石(10900000) = " + initRune + "（每抽消耗10，十连消耗100）", "info");
-    for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
+    for (var step = 0; step < 50000 && dailyTaskStillAlive(token); step++) {
       var freeLeft = typeof mm.surFreeDrawCount === "function" ? Number(mm.surFreeDrawCount() || 0) : 0;
       if (freeLeft > 0) {
         try { mm.sendKnightMythicDraw(true, 1); freeDrawn++; drawn++; } catch (e) { break; }
@@ -13433,10 +13611,11 @@
     {
       id: "partner_pig_auto",
       group: "growth",
-      costTag: "战宠喂猪",
+      costTag: "战宠养成",
       defaultChecked: true,
-      title: "E12. 战宠培养（所有果子喂猪 + 成长值满自动进阶至 3-9）",
-      desc: "自动将背包全部战宠果子喂给猪，成长值满后持续自动进阶（普通+元素进阶），直到达到神赐 3 星 9 层（3-9）。",
+      configBtn: "e12",
+      title: "E12. 战宠培养（主战猪喂至3-9 + 3助战喂至3-1，缺果买礼包）",
+      desc: "自动上阵猪为主战、其余3战宠为助战；全果喂猪并进阶至3-9，再喂3助战各至3-1；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
       run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
     }
   ];
@@ -13894,11 +14073,12 @@
   function openE3ConfigModal() {
     var cfg = Object.assign({
       minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
-      useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
+      useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"], packPlans: null
     }, loadDailyAdvCfg().e3 || {});
     var heroesText = (Array.isArray(cfg.priorityHeroes) ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"]).join(",");
+    var wPlans = buildPackPlans(WARLORD_PACK_DEFS, cfg.packPlans);
     var html =
-      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
         "<label>目标品质筛选（参考助手逻辑）：<select id='ys_e3_q' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
           "<option value='7'" + (Number(cfg.minQuality) === 7 ? " selected" : "") + ">只抽红色及以上（无红则普通令首抽1次后免费放弃）</option>" +
           "<option value='6'" + (Number(cfg.minQuality) === 6 ? " selected" : "") + ">只抽红+橙/黄（无红橙则普通令首抽1次后免费放弃）</option>" +
@@ -13908,9 +14088,8 @@
         "<label><input id='ys_e3_box' type='checkbox' " + (cfg.useCampSelectBox !== false ? "checked" : "") + "> 阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 自动选最低阵营</label>" +
         "<label><input id='ys_e3_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e3_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时自动买已触发的群雄限时礼包</label>" +
-        "<label>每次购买礼包数：<input id='ys_e3_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label>最多购买批数上限：<input id='ys_e3_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时花代金自动购买下方勾选的群雄礼包</label>" +
+        renderPackPlanTable(WARLORD_PACK_DEFS, wPlans, "ys_e3_pk", "群雄礼包（1~6需已触发）") +
         "<button id='ys_e3_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存群雄招募配置</button>" +
       "</div>";
     openDailySubModal("E3 群雄招募配置", html, function (m) {
@@ -13918,6 +14097,7 @@
         var adv = loadDailyAdvCfg();
         var rawH = String(m.querySelector("#ys_e3_heroes").value || "");
         var hList = rawH.split(/[,，、\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+        var nextPlans = readPackPlanTable(m, WARLORD_PACK_DEFS, "ys_e3_pk");
         adv.e3 = {
           minQuality: Number(m.querySelector("#ys_e3_q").value) || 0,
           priorityHeroes: hList.length ? hList : ["吕布", "司马懿", "周瑜", "诸葛亮"],
@@ -13925,8 +14105,9 @@
           allowDiamond: !!m.querySelector("#ys_e3_dia_en").checked,
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e3_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e3_pack_en").checked,
-          packBatch: Math.max(1, Number(m.querySelector("#ys_e3_batch").value) || 10),
-          maxPackBatches: Math.max(0, Number(m.querySelector("#ys_e3_maxb").value) || 20)
+          packPlans: nextPlans,
+          packBatch: nextPlans[611066].batch,
+          maxPackBatches: nextPlans[611066].maxTimes
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E3 群雄招募配置", "success");
@@ -13937,10 +14118,11 @@
 
   function openE5ConfigModal() {
     var cfg = Object.assign({
-      poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
+      poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20, packPlans: null
     }, loadDailyAdvCfg().e5 || {});
+    var rPlans = buildPackPlans(RARITY_PACK_DEFS, cfg.packPlans);
     var html =
-      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
         "<label>秘宝卡池：<select id='ys_e5_pool' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
           "<option value='101'" + (Number(cfg.poolId) !== 102 ? " selected" : "") + ">常驻秘宝池（101）</option>" +
           "<option value='102'" + (Number(cfg.poolId) === 102 ? " selected" : "") + ">限时秘宝池（102）</option>" +
@@ -13952,25 +14134,53 @@
         "</select></label>" +
         "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时自动买已触发的秘宝限时礼包</label>" +
-        "<label>每次购买礼包数：<input id='ys_e5_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label>最多购买批数上限：<input id='ys_e5_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时花代金自动购买下方勾选的秘宝礼包</label>" +
+        renderPackPlanTable(RARITY_PACK_DEFS, rPlans, "ys_e5_pk", "秘宝礼包（每档限购5）") +
         "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
       "</div>";
     openDailySubModal("E5 秘宝招募配置", html, function (m) {
       m.querySelector("#ys_e5_save").onclick = function () {
         var adv = loadDailyAdvCfg();
+        var nextPlans = readPackPlanTable(m, RARITY_PACK_DEFS, "ys_e5_pk");
         adv.e5 = {
           poolId: Number(m.querySelector("#ys_e5_pool").value) === 102 ? 102 : 101,
           minQuality: Number(m.querySelector("#ys_e5_q").value) || 0,
           allowDiamond: !!m.querySelector("#ys_e5_dia_en").checked,
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e5_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e5_pack_en").checked,
-          packBatch: Math.max(1, Number(m.querySelector("#ys_e5_batch").value) || 10),
-          maxPackBatches: Math.max(0, Number(m.querySelector("#ys_e5_maxb").value) || 20)
+          packPlans: nextPlans,
+          packBatch: nextPlans[546023].batch,
+          maxPackBatches: nextPlans[546023].maxTimes
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E5 秘宝招募配置", "success");
+        m.remove();
+      };
+    });
+  }
+
+  function openE12ConfigModal() {
+    var cfg = Object.assign({
+      buyFruitPack: true, trainAssistsTo31: true, packPlans: null
+    }, loadDailyAdvCfg().e12 || {});
+    var fPlans = buildPackPlans(PARTNER_FRUIT_PACK_DEFS, cfg.packPlans);
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
+        "<label><input id='ys_e12_assist' type='checkbox' " + (cfg.trainAssistsTo31 !== false ? "checked" : "") + "> 自动将猪设为主战、其余 3 战宠设为助战并各喂到 3-1（主战猪喂到 3-9）</label>" +
+        "<label><input id='ys_e12_buy' type='checkbox' " + (cfg.buyFruitPack !== false ? "checked" : "") + "> 果子用完仍未达目标时，花代金自动买下方勾选的战宠果子礼包</label>" +
+        renderPackPlanTable(PARTNER_FRUIT_PACK_DEFS, fPlans, "ys_e12_pk", "战宠果子礼包（限时1~6 + 商城45）") +
+        "<button id='ys_e12_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存战宠培养配置</button>" +
+      "</div>";
+    openDailySubModal("E12 战宠培养配置", html, function (m) {
+      m.querySelector("#ys_e12_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e12 = {
+          trainAssistsTo31: !!m.querySelector("#ys_e12_assist").checked,
+          buyFruitPack: !!m.querySelector("#ys_e12_buy").checked,
+          packPlans: readPackPlanTable(m, PARTNER_FRUIT_PACK_DEFS, "ys_e12_pk")
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E12 战宠培养配置", "success");
         m.remove();
       };
     });
@@ -14388,6 +14598,7 @@
         else if (k === "e5") openE5ConfigModal();
         else if (k === "e8") openE8ConfigModal();
         else if (k === "e10") openE10ConfigModal();
+        else if (k === "e12") openE12ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
