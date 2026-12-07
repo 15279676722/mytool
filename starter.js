@@ -8730,6 +8730,7 @@
       } catch (e) {}
     }
     if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
+    setDailyStopReason("gem_auto_upgrade", "停：材料/宝石券用完(合×" + crafted + " 共鸣+" + awoke + ")", "#a8df9b");
   }
 
   // ===== 通用：钻石不足时用代金券优先买带魔兽蛋的礼包（成长礼包每次最多99，648每次10）→ 飞刀648 → 极品魔能矿648 =====
@@ -9661,6 +9662,9 @@
         } catch (e) {}
       }
     }
+    var leftEggNow = (Number(ob.getItemCountById(301000003)) || 0) + (Number(ob.getItemCountById(301000002)) || 0) + (Number(ob.getItemCountById(301000001)) || 0);
+    var leftOreNow = Number(ob.getItemCountById(304000002)) || 0;
+    setDailyStopReason("pet_auto_enhance", "停：蛋(" + leftEggNow + ")/矿(" + leftOreNow + ")或已达目标", "#a8df9b");
   }
 
   // 辅助：读取卡池奖励品质（完全对齐原生助手 poolRewardQuality：7=红, 6=橙/黄）
@@ -9946,6 +9950,7 @@
         }
         if (!canRef) {
           addLog("群雄招募：刷新材料不足，停止招募（本轮共抽 " + drawTotal + " 次）", "info");
+          setDailyStopReason("warlord_auto_recruit", "停：刷新令/高级令不足(抽×" + drawTotal + ")", "#ffd27a");
           break;
         }
         wm.sendPoolRefreshRequest(2, 0, 0);
@@ -9995,6 +10000,9 @@
       await sleep(320);
     }
     addLog("群雄招募完成：共招募 " + drawTotal + " 次，阵营自选箱 " + boxOpened + " 个，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
+    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["warlord_auto_recruit"]) {
+      setDailyStopReason("warlord_auto_recruit", "停：招募令/钻上限耗尽(抽×" + drawTotal + ")", "#a8df9b");
+    }
   }
 
   // E4: 群雄培养（激活全部武将 + 优先升级/升星吕布、司马懿、周瑜、诸葛亮，再培养其余武将）
@@ -10023,32 +10031,33 @@
     var starred = 0;
     var upgraded = 0;
 
-    // 1. 先激活全部可激活武将
-    var list0 = wm.getWarlordList() || [];
-    for (var i = 0; i < list0.length && dailyTaskStillAlive(token); i++) {
-      var w0 = list0[i];
-      var c0 = w0 && (w0.Config || w0.config);
-      if (!c0 || Number(w0.uid) > 0) continue;
-      var canAct = false;
-      if (Number(c0.activateType) === 1) canAct = hasEnough(c0.activateCost);
-      else if (Number(c0.activateType) === 2) {
-        var tk = ob.getTask && ob.getTask(8, c0.activateTask);
-        canAct = !!tk && Number(tk.status) === 10;
+    // 1~2. 循环培养：激活 + 升星 + 升级；若群雄招募(E3)仍在并行运行，则等待新碎片继续培养+分解换令，直到 E3 结束且无剩余可培养项
+    var waitNoticeLogged = false;
+    for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+      var did = false;
+      // 激活可激活武将
+      var list0 = wm.getWarlordList() || [];
+      for (var i = 0; i < list0.length && dailyTaskStillAlive(token); i++) {
+        var w0 = list0[i];
+        var c0 = w0 && (w0.Config || w0.config);
+        if (!c0 || Number(w0.uid) > 0) continue;
+        var canAct = false;
+        if (Number(c0.activateType) === 1) canAct = hasEnough(c0.activateCost);
+        else if (Number(c0.activateType) === 2) {
+          var tk = ob.getTask && ob.getTask(8, c0.activateTask);
+          canAct = !!tk && Number(tk.status) === 10;
+        }
+        if (canAct) {
+          wm.sendWarlordActive(w0.id);
+          activated++;
+          did = true;
+          await sleep(240);
+        }
       }
-      if (canAct) {
-        wm.sendWarlordActive(w0.id);
-        activated++;
-        await sleep(260);
-      }
-    }
-
-    // 2. 正常培养排序：按品质降序，再按 ID
-    for (var round = 0; round < 400 && dailyTaskStillAlive(token); round++) {
       var list = (wm.getWarlordList() || []).filter(function (w) { return w && Number(w.uid) > 0; });
       list.sort(function (a, b) {
         return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id));
       });
-      var did = false;
       for (var j = 0; j < list.length && dailyTaskStillAlive(token); j++) {
         var w = list[j];
         var c = w.Config || w.config;
@@ -10081,13 +10090,28 @@
           }
         }
       }
-      if (!did) break;
-      if ((starred + upgraded) % 15 === 0) {
-        updateDailyRowBadge("warlord_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+      if (did) {
+        waitNoticeLogged = false;
+        if ((activated + starred + upgraded) % 10 === 0) {
+          updateDailyRowBadge("warlord_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+        }
+        continue;
       }
+      // 当前无碎片可培养：顺手分解溢满碎片换普通令反哺招募
+      await disbandAndExchangeWarlordShop(g, token);
+      if (dailyBatchState.runningFlags && dailyBatchState.runningFlags["warlord_auto_recruit"]) {
+        if (!waitNoticeLogged) {
+          waitNoticeLogged = true;
+          updateDailyRowBadge("warlord_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
+        }
+        await sleep(1500);
+        continue;
+      }
+      break;
     }
     addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
     await disbandAndExchangeWarlordShop(g, token);
+    setDailyStopReason("warlord_auto_train", "停：无可用碎片/材料(活" + activated + " 星" + starred + " 级" + upgraded + ")", "#a8df9b");
   }
 
   // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
@@ -10228,6 +10252,7 @@
         }
         if (!canRef) {
           addLog("秘宝招募：刷新材料不足，停止（共招募 " + drawTotal + " 次）", "info");
+          setDailyStopReason("rarity_auto_recruit", "停：刷新令/高级令不足(抽×" + drawTotal + ")", "#ffd27a");
           break;
         }
         refFn.call(rm, 2, 0, 0, pool.poolId);
@@ -10277,6 +10302,9 @@
       await sleep(320);
     }
     addLog("秘宝招募完成（卡池 " + selectedPool + "）：共招募 " + drawTotal + " 次，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
+    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["rarity_auto_recruit"]) {
+      setDailyStopReason("rarity_auto_recruit", "停：寻宝令/钻上限耗尽(抽×" + drawTotal + ")", "#a8df9b");
+    }
   }
 
   // E6: 秘宝培养（激活 + 升星 + 升级，高品质优先）
@@ -10302,7 +10330,8 @@
     var fnStar = rm.sendStarUpRequest || rm.sendStarUp;
     var fnUp = rm.sendUpgradeRequest || rm.sendUpgrade;
 
-    for (var round = 0; round < 500 && dailyTaskStillAlive(token); round++) {
+    var waitNoticeLoggedR = false;
+    for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
       var rows = Object.keys(rm.rarityDataMap || {}).map(function (k) { return rm.rarityDataMap[k]; })
         .filter(Boolean)
         .sort(function (a, b) { return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id)); });
@@ -10317,7 +10346,7 @@
           break;
         }
       }
-      if (did) continue;
+      if (did) { waitNoticeLoggedR = false; continue; }
       for (var j = 0; j < rows.length && dailyTaskStillAlive(token); j++) {
         var p2 = rows[j];
         if (p2.isActive && fnStar && typeof p2.isMaxStar === "function" && !p2.isMaxStar() &&
@@ -10337,13 +10366,27 @@
           break;
         }
       }
-      if (!did) break;
-      if ((activated + starred + upgraded) % 15 === 0) {
-        updateDailyRowBadge("rarity_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+      if (did) {
+        waitNoticeLoggedR = false;
+        if ((activated + starred + upgraded) % 10 === 0) {
+          updateDailyRowBadge("rarity_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+        }
+        continue;
       }
+      await disbandAndExchangeRarityShop(g, token);
+      if (dailyBatchState.runningFlags && dailyBatchState.runningFlags["rarity_auto_recruit"]) {
+        if (!waitNoticeLoggedR) {
+          waitNoticeLoggedR = true;
+          updateDailyRowBadge("rarity_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
+        }
+        await sleep(1500);
+        continue;
+      }
+      break;
     }
     addLog("秘宝培养完成：激活 " + activated + " 件，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
     await disbandAndExchangeRarityShop(g, token);
+    setDailyStopReason("rarity_auto_train", "停：无可用碎片/材料(活" + activated + " 星" + starred + " 级" + upgraded + ")", "#a8df9b");
   }
 
   // 辅助：秘宝满星多余碎片自动分解 + 秘宝商店优先换普通寻宝令（11002 半价限100 → 11001 无限）
@@ -10468,7 +10511,9 @@
       await sleep(160);
     }
     var endTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
-    addLog("精炼自动化完成：共精炼 " + refined + " 次，共鸣 " + startTier + " 阶 → " + endTier + " 阶，剩余至尊神石 " + Number(ob.getItemCountById(14600000) || 0), "success");
+    var leftStone = Number(ob.getItemCountById(14600000) || 0);
+    addLog("精炼自动化完成：共精炼 " + refined + " 次，共鸣 " + startTier + " 阶 → " + endTier + " 阶，剩余至尊神石 " + leftStone, "success");
+    setDailyStopReason("equip_auto_refine", "停：至尊神石不足(剩" + leftStone + "，精炼×" + refined + ")", "#a8df9b");
   }
 
   // E8: 背包全自动开箱（动态识别新ID：资源随机包 + 碎片合成 + 魔兽/魂卡随机包 + 外观/神器/二选一自选箱）
@@ -10790,6 +10835,7 @@
     addLog("背包全自动开箱完成：随机包×" + stat.rand + "，碎片合成×" + stat.shard +
       "，魔兽随机箱×" + stat.petRand + "，魂卡随机包×" + stat.soulRand +
       "，自选箱×" + stat.sel + (stat.skipped ? ("，未识别跳过×" + stat.skipped) : ""), "success");
+    setDailyStopReason("backpack_auto_open", "停：可开箱已清空" + (stat.skipped ? ("(未识别×" + stat.skipped + ")") : ""), "#a8df9b");
   }
 
   // 辅助：判断战鹰是否已满级满阶（用于 M4a 决定是否继续购买辉晶宝珠每日礼包）
@@ -10959,6 +11005,7 @@
         rateLimitHits = 0;
         if (fails >= 2 || fightResult === "stop") {
           addLog("挑战试炼：" + ch.chapter + "-" + ch.level + " 未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
+          setDailyStopReason("trial_tower_climb", "停：卡关" + ch.chapter + "-" + ch.level + "(" + fightResult + "，+" + climbed + "关)", "#ffd27a");
           break;
         }
         await sleep(1200);
@@ -10966,6 +11013,9 @@
     }
     var endCh = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
     addLog("挑战试炼自动爬塔完成：" + startStr + " → " + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "（共推进 " + climbed + " 关）", "success");
+    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["trial_tower_climb"]) {
+      setDailyStopReason("trial_tower_climb", "停：已至" + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "(+" + climbed + "关)", "#a8df9b");
+    }
   }
 
   // E12: 战宠培养（所有果子全部喂猪 + 成长值满自动进阶，直到 3-9）
@@ -11026,7 +11076,7 @@
     if (!curPig) return;
     if (isReached39(curPig)) {
       addLog("战宠培养：猪(uid=" + targetUid + ") 已达到 3-9 满阶（" + pigStageLabel(curPig) + "），无需继续培养", "success");
-      updateDailyRowBadge("partner_pig_auto", "猪已3-9", "#8ef2a8");
+      setDailyStopReason("partner_pig_auto", "停：猪已达3-9满阶", "#a8df9b");
       return;
     }
 
@@ -11173,7 +11223,7 @@
     }
     var endPig = pm.getPartner ? pm.getPartner(targetUid) : pm.partners[targetUid];
     addLog("战宠培养完成：共喂果 ×" + fedCount + "，进阶 ×" + evolveCount + "，当前猪状态=" + pigStageLabel(endPig), "success");
-    updateDailyRowBadge("partner_pig_auto", pigStageLabel(endPig), "#8ef2a8");
+    setDailyStopReason("partner_pig_auto", isReached39(endPig) ? "停：猪已达3-9满阶" : ("停：果子耗尽(" + pigStageLabel(endPig) + ")"), "#a8df9b");
   }
 
   // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
@@ -11374,6 +11424,7 @@
       var hpName = hpItemId ? translatedText((ic[hpItemId] && ic[hpItemId].name) || "", String(hpItemId)) : "未找到";
       addLog("四部位[神器/符文]：常规升星 ×" + mUp + "，万能符文升血量符文【" + hpName + "】×" + hpUp + " 并已装备", (mUp + hpUp) > 0 ? "success" : "info");
     }
+    setDailyStopReason("four_slots_auto", "停：四部位材料已耗尽", "#a8df9b");
   }
 
   // E11: 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽，抽完顺手升级神器）
@@ -11410,7 +11461,9 @@
       }
       await sleep(200);
     }
-    addLog("符文连抽完成：共抽 " + drawn + " 次（含免费 " + freeDrawn + " 次），剩余符文石 " + Number(ob.getItemCountById(10900000) || 0), "success");
+    var leftRune = Number(ob.getItemCountById(10900000) || 0);
+    addLog("符文连抽完成：共抽 " + drawn + " 次（含免费 " + freeDrawn + " 次），剩余符文石 " + leftRune, "success");
+    setDailyStopReason("rune_auto_draw", "停：符文石不足(剩" + leftRune + "，抽×" + drawn + ")", "#a8df9b");
   }
 
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
@@ -13419,12 +13472,19 @@
     try { window.localStorage.setItem(DAILY_SELECTION_KEY, JSON.stringify(map)); } catch (e) {}
   }
 
+  function setDailyStopReason(id, reason, color) {
+    dailyBatchState.stopReasons = dailyBatchState.stopReasons || {};
+    dailyBatchState.stopReasons[id] = { text: reason, color: color || "#a8df9b" };
+    updateDailyRowBadge(id, reason, color || "#a8df9b");
+  }
+
   function updateDailyRowBadge(id, text, color) {
     dailyBatchState.statusMap[id] = { text: text, color: color };
     if (!dailyBatchState.panel) return;
     var el = dailyBatchState.panel.querySelector("[data-daily-status='" + id + "']");
     if (el) {
       el.textContent = text;
+      el.title = text;
       el.style.color = color || "#9fb3a7";
     }
   }
@@ -13513,15 +13573,27 @@
 
     async function execOne(taskItem, labelTag) {
       dailyBatchState.currentTask = taskItem.title.split("（")[0];
+      dailyBatchState.stopReasons = dailyBatchState.stopReasons || {};
+      dailyBatchState.runningFlags = dailyBatchState.runningFlags || {};
+      delete dailyBatchState.stopReasons[taskItem.id];
+      dailyBatchState.runningFlags[taskItem.id] = true;
       updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
       addLog("【" + labelTag + "】" + taskItem.title);
       try {
         await taskItem.run(g, tok);
-        updateDailyRowBadge(taskItem.id, dailyTaskStillAlive(tok) ? "已完成" : "已停止",
-          dailyTaskStillAlive(tok) ? "#a8df9b" : "#ff9c8d");
+        var sr = dailyBatchState.stopReasons[taskItem.id];
+        if (!dailyTaskStillAlive(tok)) {
+          updateDailyRowBadge(taskItem.id, "停：用户手动停止", "#ff9c8d");
+        } else if (sr && sr.text) {
+          updateDailyRowBadge(taskItem.id, sr.text, sr.color || "#a8df9b");
+        } else {
+          updateDailyRowBadge(taskItem.id, "已完成", "#a8df9b");
+        }
       } catch (err) {
-        updateDailyRowBadge(taskItem.id, "异常跳过", "#ff9c8d");
+        updateDailyRowBadge(taskItem.id, "停：异常(" + errorText(err).slice(0, 18) + ")", "#ff9c8d");
         addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
+      } finally {
+        dailyBatchState.runningFlags[taskItem.id] = false;
       }
     }
 
