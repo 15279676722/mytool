@@ -8778,8 +8778,8 @@
       addLog(reason + "：购买【" + ep.name + "】失败：" + eRes.reason, "warn");
     }
 
-    // 2. 检查已触发且未过期的魔兽限时礼包（含橙蛋/蓝蛋，648 每次买 10 个）
-    var livePetEggPack = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064, 608063]);
+    // 2. 检查已触发且未过期的魔兽限时礼包（优先 1~6 链式礼包，非648 每次买 99 个，648 每次买 10 个）
+    var livePetEggPack = findLimitPackPayIdForItem(g, 301000003, [608061, 608062, 608063, 608064, 608065, 608066]);
     if (livePetEggPack) {
       var lpCash = Number((payTbl[livePetEggPack] && payTbl[livePetEggPack].cash) || 648);
       var buyLp = lpCash >= 648 ? batch648 : 99;
@@ -8818,6 +8818,39 @@
       addLog(reason + "：购买高级强化礼包2失败：" + r44.reason, "warn");
     }
     return false;
+  }
+
+  var PET_LIMIT_PACK_DEFS = [
+    { id: 608061, name: "魔兽限时礼包1", cash: 30,  desc: "4蓝蛋+300钻+20宝箱", defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608062, name: "魔兽限时礼包2", cash: 68,  desc: "9蓝蛋+680钻+40宝箱", defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608063, name: "魔兽限时礼包3", cash: 128, desc: "2橙+2蓝+1280钻",     defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608064, name: "魔兽限时礼包4", cash: 198, desc: "3橙+4蓝+1980钻",     defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608065, name: "魔兽限时礼包5", cash: 328, desc: "5橙+6蓝+3280钻",     defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608066, name: "魔兽限时礼包6", cash: 648, desc: "10橙+10蓝+6480钻",   defBatch: 10, defTimes: 5, defEn: true }
+  ];
+
+  function getPetPackPlans(cfg) {
+    var saved = (cfg && cfg.packPlans && typeof cfg.packPlans === "object") ? cfg.packPlans : null;
+    var plans = {};
+    PET_LIMIT_PACK_DEFS.forEach(function (d) {
+      var s = saved && (saved[d.id] || saved[String(d.id)]);
+      if (s && typeof s === "object") {
+        plans[d.id] = {
+          enabled: !!s.enabled,
+          batch: Math.max(1, Math.min(99, Number(s.batch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(s.maxTimes) || 0)
+        };
+      } else if (d.id === 608066 && cfg && (cfg.packEggBatch != null || cfg.maxPackEggBatches != null)) {
+        plans[d.id] = {
+          enabled: true,
+          batch: Math.max(1, Math.min(99, Number(cfg.packEggBatch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(cfg.maxPackEggBatches != null ? cfg.maxPackEggBatches : d.defTimes))
+        };
+      } else {
+        plans[d.id] = { enabled: d.defEn, batch: d.defBatch, maxTimes: d.defTimes };
+      }
+    });
+    return plans;
   }
 
   // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
@@ -9239,9 +9272,10 @@
       var composed = 0;
       var diaSpentEgg = 0;
       var maxDiaEgg = Math.max(0, Number(cfg.maxDiamondEgg) || 0);
-      var packEggBatches = 0;
-      var packEggBatch = Math.max(1, Number(cfg.packEggBatch) || 10);
-      var maxPackEggBatches = Math.max(0, Number(cfg.maxPackEggBatches) || 10);
+      var packPlans = getPetPackPlans(cfg);
+      var packUsedMap = {};
+      var packFailedMap = {};
+      var packBoughtSummary = [];
       var petPackDisabled = false;
 
       function pickEggToHatch() {
@@ -9373,22 +9407,50 @@
         }
 
         // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
-        if (cfg.buyPackEgg && !petPackDisabled && packEggBatches < maxPackEggBatches) {
-          var livePetPack = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064, 608063]);
-          if (!livePetPack) {
+        if (cfg.buyPackEgg && !petPackDisabled) {
+          var actInfoPet = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+          var actListPet = (actInfoPet && Array.isArray(actInfoPet.activity_limitpackage)) ? actInfoPet.activity_limitpackage : [];
+          var nowSecPet = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+          var activePetIds = {};
+          actListPet.forEach(function (pkg) {
+            if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSecPet) activePetIds[Number(pkg.id)] = true;
+          });
+          var pickedDef = null;
+          var pickedPlan = null;
+          var anyPetPackActive = false;
+          for (var pi = 0; pi < PET_LIMIT_PACK_DEFS.length; pi++) {
+            var pd = PET_LIMIT_PACK_DEFS[pi];
+            if (!activePetIds[pd.id]) continue;
+            anyPetPackActive = true;
+            var pp = packPlans[pd.id];
+            if (!pp || !pp.enabled || pp.maxTimes <= 0) continue;
+            if (packFailedMap[pd.id]) continue;
+            if ((packUsedMap[pd.id] || 0) >= pp.maxTimes) continue;
+            pickedDef = pd;
+            pickedPlan = pp;
+            break;
+          }
+          if (!pickedDef) {
             petPackDisabled = true;
-            addLog("魔兽步骤2[礼包买蛋]：当前无已触发的魔兽限时礼包（未触发或已过期），跳过购包", "info");
+            if (!anyPetPackActive) {
+              addLog("魔兽步骤2[礼包买蛋]：当前无已触发的魔兽限时礼包（未触发或已过期），跳过购包", "info");
+            } else {
+              addLog("魔兽步骤2[礼包买蛋]：当前已触发的魔兽限时礼包均已达设定购买次数或未勾选，停止购包", "info");
+            }
           } else {
-            addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买魔兽限时礼包（payId=" + livePetPack + "）×" + packEggBatch +
-              "（第 " + (packEggBatches + 1) + "/" + maxPackEggBatches + " 批）", "success");
-            var pRes = await voucherPayOnce(livePetPack, packEggBatch, "魔兽限时礼包");
+            var curTime = (packUsedMap[pickedDef.id] || 0) + 1;
+            addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买【" + pickedDef.name + "】(" + pickedDef.id + ") ×" + pickedPlan.batch +
+              "（¥" + (pickedDef.cash * pickedPlan.batch) + "，第 " + curTime + "/" + pickedPlan.maxTimes + " 次）", "success");
+            var pRes = await voucherPayOnce(pickedDef.id, pickedPlan.batch, pickedDef.name);
             if (pRes.ok) {
-              packEggBatches++;
+              packUsedMap[pickedDef.id] = curTime;
+              packBoughtSummary.push(pickedDef.name + "×" + pickedPlan.batch);
               await sleep(450);
               continue;
             } else {
-              petPackDisabled = true;
-              addLog("魔兽步骤2[礼包买蛋] 失败（本轮不再重试）：" + pRes.reason, "warn");
+              packFailedMap[pickedDef.id] = true;
+              addLog("魔兽步骤2[礼包买蛋] 购买【" + pickedDef.name + "】失败（本轮跳过该档）：" + pRes.reason, "warn");
+              continue;
             }
           }
         }
@@ -9413,7 +9475,7 @@
       }
       addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含橙蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
         "，合成 ×" + composed + "，喂食经验精灵 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
-        (packEggBatches ? ("，礼包买蛋 " + (packEggBatches * packEggBatch) + " 份") : "") +
+        (packBoughtSummary.length ? ("，礼包买蛋[" + packBoughtSummary.join(" / ") + "]") : "") +
         (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
     }
 
@@ -13431,6 +13493,17 @@
       feedOpts += "<option value='" + p.uid + "'" + (Number(cfg.feedUid) === Number(p.uid) ? " selected" : "") + ">" +
         escapeHtml(nm + tag + " · 等级Lv." + Number(p.lv || 1) + " (uid=" + p.uid + ")") + "</option>";
     });
+    var packPlans = getPetPackPlans(cfg);
+    var packRowsHtml = PET_LIMIT_PACK_DEFS.map(function (d) {
+      var p = packPlans[d.id];
+      return "<tr>" +
+        "<td style='padding:3px 4px;white-space:nowrap'><label><input class='ys_e2_pk_en' data-id='" + d.id + "' type='checkbox' " + (p.enabled ? "checked" : "") + "> " + escapeHtml(d.name) + "</label></td>" +
+        "<td style='padding:3px 4px;color:#ffd27a;white-space:nowrap'>¥" + d.cash + "</td>" +
+        "<td style='padding:3px 4px;color:#b8d4c2;font-size:11px'>" + escapeHtml(d.desc) + "</td>" +
+        "<td style='padding:3px 4px'><input class='ys_e2_pk_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px'><input class='ys_e2_pk_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:46px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+      "</tr>";
+    }).join("");
     var html =
       "<div style='display:flex;flex-direction:column;gap:8px'>" +
         "<label>经验精灵喂食目标（超凡魔兽）：<select id='ys_e2_feed' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:290px'>" + feedOpts + "</select></label>" +
@@ -13446,14 +13519,34 @@
         "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
           "<label><input id='ys_e2_dia_en' type='checkbox' " + (cfg.buyDiamondEgg ? "checked" : "") + "> 背包无蛋时允许「钻石买蛋」（蓝蛋 150钻/个）</label>" +
           "<label>钻石买蛋上限：<input id='ys_e2_dia_max' type='number' min='0' step='15000' value='" + (Number(cfg.maxDiamondEgg) || 300000) + "' style='width:120px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-          "<label><input id='ys_e2_pack_en' type='checkbox' " + (cfg.buyPackEgg ? "checked" : "") + "> 背包无蛋时允许「礼包买蛋」（魔兽限时礼包 608066，¥648/份=10橙蛋+10蓝蛋+6480钻）</label>" +
-          "<label>每次买礼包数：<input id='ys_e2_pack_batch' type='number' min='1' max='99' value='" + (Number(cfg.packEggBatch) || 10) + "' style='width:70px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'> 最多批数：<input id='ys_e2_pack_max' type='number' min='0' max='100' value='" + (Number(cfg.maxPackEggBatches) || 10) + "' style='width:70px;margin-left:4px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+          "<label><input id='ys_e2_pack_en' type='checkbox' " + (cfg.buyPackEgg ? "checked" : "") + "> 背包无蛋时允许「礼包买蛋」（按已触发档位依次购买）</label>" +
+          "<table style='width:100%;border-collapse:collapse;font-size:12px;background:#111d16;border:1px solid #354c3e;border-radius:4px'>" +
+            "<thead><tr style='color:#9ed0ab;border-bottom:1px solid #354c3e'>" +
+              "<th style='text-align:left;padding:3px 4px'>魔兽限时礼包</th>" +
+              "<th style='text-align:left;padding:3px 4px'>单价</th>" +
+              "<th style='text-align:left;padding:3px 4px'>每份内容</th>" +
+              "<th style='text-align:left;padding:3px 4px'>单次份数</th>" +
+              "<th style='text-align:left;padding:3px 4px'>购买次数</th>" +
+            "</tr></thead>" +
+            "<tbody>" + packRowsHtml + "</tbody>" +
+          "</table>" +
         "</div>" +
         "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽全自动配置</button>" +
       "</div>";
     openDailySubModal("E2 魔兽全自动配置", html, function (m) {
       m.querySelector("#ys_e2_save").onclick = function () {
         var adv = loadDailyAdvCfg();
+        var nextPlans = {};
+        PET_LIMIT_PACK_DEFS.forEach(function (d) {
+          var enEl = m.querySelector(".ys_e2_pk_en[data-id='" + d.id + "']");
+          var bEl = m.querySelector(".ys_e2_pk_batch[data-id='" + d.id + "']");
+          var tEl = m.querySelector(".ys_e2_pk_times[data-id='" + d.id + "']");
+          nextPlans[d.id] = {
+            enabled: !!(enEl && enEl.checked),
+            batch: Math.max(1, Math.min(99, Number(bEl && bEl.value) || d.defBatch)),
+            maxTimes: Math.max(0, Number(tEl && tEl.value) || 0)
+          };
+        });
         adv.e2 = {
           targetUid: Number(m.querySelector("#ys_e2_pet").value) || 0,
           feedUid: Number(m.querySelector("#ys_e2_feed").value) || 0,
@@ -13468,8 +13561,9 @@
           buyDiamondEgg: !!m.querySelector("#ys_e2_dia_en").checked,
           maxDiamondEgg: Math.max(0, Number(m.querySelector("#ys_e2_dia_max").value) || 0),
           buyPackEgg: !!m.querySelector("#ys_e2_pack_en").checked,
-          packEggBatch: Math.max(1, Number(m.querySelector("#ys_e2_pack_batch").value) || 10),
-          maxPackEggBatches: Math.max(0, Number(m.querySelector("#ys_e2_pack_max").value) || 10)
+          packPlans: nextPlans,
+          packEggBatch: nextPlans[608066].batch,
+          maxPackEggBatches: nextPlans[608066].maxTimes
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E2 魔兽全自动配置", "success");
