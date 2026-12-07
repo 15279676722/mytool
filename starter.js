@@ -7421,6 +7421,12 @@
         openSoulSelect: false,
         dualChoicePref: "warlord",
         petSelectPref: "pet"
+      },
+      e10: {
+        horse: true,
+        elfin: true,
+        wing: true,
+        mythic: true
       }
     };
   }
@@ -7445,6 +7451,7 @@
           if (parsed.e3) def.e3 = Object.assign(def.e3, parsed.e3);
           if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
           if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
+          if (parsed.e10) def.e10 = Object.assign(def.e10, parsed.e10);
         }
       }
     } catch (e) {}
@@ -10607,6 +10614,271 @@
       "，自选箱×" + stat.sel + (stat.skipped ? ("，未识别跳过×" + stat.skipped) : ""), "success");
   }
 
+  // 辅助：判断战鹰是否已满级满阶（用于 M4a 决定是否继续购买辉晶宝珠每日礼包）
+  function isElfinMaxed(g) {
+    try {
+      var em = g && g.ElfinModel;
+      var rankCfg = g && g.Config && g.Config.KnightsElfRankConfig;
+      if (!em || !em.elfinInfo || !rankCfg) return false;
+      var curRank = Number(em.elfinInfo.rank || 0);
+      var hasNextRank = !!rankCfg[curRank + 1];
+      var state = typeof em.getSelfUpgradeState === "function" ? Number(em.getSelfUpgradeState()) : 1;
+      return !hasNextRank && state !== 1 && state !== 2;
+    } catch (e) { return false; }
+  }
+
+  // E9: 挑战试炼自动爬塔（无三选一，一直爬塔并正常领通关奖励，连败 2 次或通关即停）
+  async function runTrialTowerAutoClimb(g, token) {
+    var fm = g && g.CkFightingModel;
+    var ob = g && g.OpenBoxModel;
+    if (!fm || typeof fm.sendFight !== "function" || !ob) {
+      addLog("挑战试炼：战斗模块未就绪", "warn");
+      return;
+    }
+    var info0 = wildBossInfo(g);
+    if (!info0) {
+      addLog("挑战试炼：野外试炼数据未就绪，请先进入主城", "warn");
+      return;
+    }
+    var startId = Number(info0.id) || 1;
+    var maxId = wildBossMaxId(g) || 99999;
+    var climbed = 0;
+    var fails = 0;
+    addLog("挑战试炼自动爬塔开始：当前第 " + startId + " 关（最高 " + maxId + " 关）", "info");
+
+    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
+      var info = wildBossInfo(g);
+      var bossId = Number(info && info.id) || 0;
+      if (bossId <= 0 || bossId > maxId) {
+        addLog("挑战试炼：已通关全部试炼关卡（当前 " + bossId + " / " + maxId + "）！", "success");
+        break;
+      }
+      var bossCfg = wildBossConfigOf(g, bossId);
+      var monsterId = bossCfg && bossCfg.monsterId;
+      if (!monsterId) {
+        addLog("挑战试炼：第 " + bossId + " 关配置缺失，停止爬塔", "info");
+        break;
+      }
+      var enemyModel = createWildBossEnemyModel(g, monsterId);
+      var beforeId = bossId;
+      var ok = await new Promise(function (resolve) {
+        var done = false;
+        var timer = setTimeout(function () { if (!done) { done = true; resolve(false); } }, 12000);
+        try {
+          fm.sendFight(102, String(monsterId), enemyModel, undefined, undefined,
+            function () { if (!done) { done = true; clearTimeout(timer); resolve(true); } },
+            function () { if (!done) { done = true; clearTimeout(timer); resolve(false); } });
+        } catch (e) {
+          if (!done) { done = true; clearTimeout(timer); resolve(false); }
+        }
+      });
+      await sleep(320);
+      var afterId = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
+      if (ok && afterId > beforeId) {
+        climbed++;
+        fails = 0;
+        updateDailyRowBadge("trial_tower_climb", "第" + afterId + "关 (+" + climbed + ")", "#ffd27a");
+      } else {
+        fails++;
+        if (fails >= 2) {
+          addLog("挑战试炼：第 " + beforeId + " 关挑战未通过（连败 2 次），停止爬塔（本轮共推进 " + climbed + " 关）", "info");
+          break;
+        }
+      }
+    }
+    var endId = Number((wildBossInfo(g) && wildBossInfo(g).id) || startId);
+    addLog("挑战试炼自动爬塔完成：第 " + startId + " 关 → 第 " + endId + " 关（共推进 " + climbed + " 关）", "success");
+  }
+
+  // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
+  async function runFourSlotsAuto(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!ob) return;
+    var cfg = Object.assign({ horse: true, elfin: true, wing: true, mythic: true }, loadDailyAdvCfg().e10 || {});
+
+    // 1. 坐骑（领寻宝+派寻宝+上阵最高品+升级，绝不刷/买坐骑商店）
+    if (cfg.horse && g.HorseModel && dailyTaskStillAlive(token)) {
+      var hm = g.HorseModel;
+      try {
+        if (typeof hm.sendKnightHorseSearchReward === "function") {
+          hm.sendKnightHorseSearchReward();
+          await sleep(260);
+        }
+      } catch (e) {}
+      var horses = Array.isArray(hm.horseList) ? hm.horseList.slice() : [];
+      if (horses.length) {
+        horses.sort(function (a, b) {
+          var qa = Number((ic[a.id] && ic[a.id].quality) || a.quality || 0);
+          var qb = Number((ic[b.id] && ic[b.id].quality) || b.quality || 0);
+          return (qb - qa) || (Number(b.lv || 0) - Number(a.lv || 0)) || (Number(a.uid) - Number(b.uid));
+        });
+        var bestH = horses[0];
+        var eqHUid = Number((hm.horseInfo && hm.horseInfo.uid) || (hm.equipHorse && hm.equipHorse.uid) || 0);
+        if (bestH && Number(bestH.uid) > 0 && Number(bestH.uid) !== eqHUid && typeof hm.sendKnightSwitchHorse === "function") {
+          try { hm.sendKnightSwitchHorse(bestH.uid); await sleep(260); } catch (e) {}
+        }
+        var hUp = 0;
+        var hLvCfg = (g.Config && g.Config.KnightsHorseLevelUpConfig) || {};
+        for (var hi = 0; hi < 200 && dailyTaskStillAlive(token); hi++) {
+          var curH = (hm.horseList || []).find(function (x) { return Number(x.uid) === Number(bestH.uid); }) || bestH;
+          var curLv = Number(curH.lv || 0);
+          var row = hLvCfg[curLv];
+          if (!row) break;
+          var costId = Array.isArray(row.costType) ? row.costType[0] : (row.cost && row.cost[0] && row.cost[0].id);
+          var costCnt = Array.isArray(row.costCount) ? row.costCount[0] : (row.cost && row.cost[0] && row.cost[0].count);
+          if (!costId || !costCnt || Number(ob.getItemCountById(costId)) < Number(costCnt)) break;
+          try {
+            hm.sendKnightUpgradeHorse(curH.uid);
+            hUp++;
+          } catch (e) { break; }
+          await sleep(180);
+        }
+        addLog("四部位[坐骑]：已领寻宝并上阵最高品坐骑，升级 ×" + hUp, hUp > 0 ? "success" : "info");
+      }
+    }
+
+    // 2. 战鹰（上阵最高品 + 消耗宝珠/辉晶宝珠一键升级 + 自动升阶）
+    if (cfg.elfin && g.ElfinModel && dailyTaskStillAlive(token)) {
+      var em = g.ElfinModel;
+      var unlockedElfs = (em.elfinSelectInfos || []).filter(function (e) { return e && !e.isLock; });
+      if (unlockedElfs.length) {
+        unlockedElfs.sort(function (a, b) {
+          var qa = Number((ic[a.id] && ic[a.id].quality) || 0);
+          var qb = Number((ic[b.id] && ic[b.id].quality) || 0);
+          return (qb - qa) || (Number(b.id) - Number(a.id));
+        });
+        var bestE = unlockedElfs[0];
+        if (bestE && em.elfinInfo && Number(em.elfinInfo.id) !== Number(bestE.id) && typeof em.sendKnightSwitchElf === "function") {
+          try { em.sendKnightSwitchElf(bestE.id); await sleep(260); } catch (e) {}
+        }
+      }
+      var eUp = 0;
+      var eRank = 0;
+      var elfItemsMap = (g.Config && g.Config.KnightsElfBaseConfig && g.Config.KnightsElfBaseConfig.ElfUpgradeItem) || {};
+      var elfItemIds = Object.keys(elfItemsMap).map(Number).filter(Boolean);
+      if (!elfItemIds.length) elfItemIds = [30100001, 30100002, 30100003, 30100004, 30100005];
+      var elfRankCfg = (g.Config && g.Config.KnightsElfRankConfig) || {};
+      for (var ei = 0; ei < 120 && dailyTaskStillAlive(token); ei++) {
+        if (isElfinMaxed(g)) break;
+        var st = typeof em.getSelfUpgradeState === "function" ? Number(em.getSelfUpgradeState()) : 0;
+        if (st === 2) {
+          var rRow = elfRankCfg[Number(em.elfinInfo && em.elfinInfo.rank || 0)];
+          var uId = rRow && Array.isArray(rRow.upgradeItem) ? Number(rRow.upgradeItem[0]) : 0;
+          var uCnt = rRow && Array.isArray(rRow.upgradeCount) ? Number(rRow.upgradeCount[0]) : 0;
+          if (!uId || !uCnt || Number(ob.getItemCountById(uId)) < uCnt) break;
+          try { em.sendKnightUpgradeElf(uId, false); eRank++; } catch (e) { break; }
+          await sleep(260);
+          continue;
+        }
+        if (st === 1) {
+          var pickedId = 0;
+          for (var k = 0; k < elfItemIds.length; k++) {
+            if (Number(ob.getItemCountById(elfItemIds[k])) > 0) { pickedId = elfItemIds[k]; break; }
+          }
+          if (!pickedId) break;
+          try { em.sendKnightUpgradeElf(pickedId, true); eUp++; } catch (e) { break; }
+          await sleep(260);
+          continue;
+        }
+        break;
+      }
+      addLog("四部位[战鹰]：一键升级 ×" + eUp + "，升阶 ×" + eRank + (isElfinMaxed(g) ? "（战鹰已满！）" : ""), (eUp + eRank) > 0 ? "success" : "info");
+    }
+
+    // 3. 战旗（直接消耗材料全部升级+进阶，满阶一键精研，对齐原生助手 wingAction）
+    if (cfg.wing && g.WingModel && dailyTaskStillAlive(token)) {
+      var wm = g.WingModel;
+      var ranks = (g.Config && g.Config.KnightsWingsRankConfig) || {};
+      var levels = (g.Config && g.Config.KnightsWingsLevelUpConfig) || {};
+      var wUp = 0;
+      for (var wi = 0; wi < 300 && dailyTaskStillAlive(token); wi++) {
+        var p = wm.drawWingInfo;
+        if (!p || Number(p.id) <= 0) break;
+        if (typeof wm.isMaxLv === "function" && wm.isMaxLv()) break;
+        var adv = typeof wm.isUpgrade === "function" && wm.isUpgrade();
+        var row = adv ? ranks[p.rank] : levels[p.lv];
+        var ids = row && (adv ? row.upgradeItem : row.costType);
+        var cnts = row && (adv ? row.upgradeCount : row.costCount);
+        if (!row || !Array.isArray(ids) || !ids.length || !Array.isArray(cnts)) break;
+        if (adv && !ranks[p.rank + 1]) break;
+        var enoughW = ids.every(function (id, idx) {
+          var need = Number(cnts[idx] || 0);
+          return need <= 0 || Number(ob.getItemCountById(id)) >= need;
+        });
+        if (!enoughW) break;
+        try { wm.sendKnightUpgradeWing(); wUp++; } catch (e) { break; }
+        await sleep(160);
+      }
+      if (typeof wm.isMaxLv === "function" && wm.isMaxLv() && typeof wm.sendKnightUpgradeTopAllWing === "function") {
+        try { wm.sendKnightUpgradeTopAllWing(); await sleep(260); } catch (e) {}
+      }
+      addLog("四部位[战旗]：自动升级/进阶 ×" + wUp, wUp > 0 ? "success" : "info");
+    }
+
+    // 4. 神器（MythicModel：免费/抽奖券抽取 + 全部升星升级 + 自动装备最高战力神器）
+    if (cfg.mythic && g.MythicModel && dailyTaskStillAlive(token)) {
+      var mm = g.MythicModel;
+      var mapCfg = (g.Config && g.Config.KnightsMythicsMapConfig) || {};
+      var baseCfg = (g.Config && g.Config.KnightsMythicsBaseConfig) || {};
+      var mDraw = 0;
+      var mUp = 0;
+      // 4a. 消耗免费次数或神器抽奖券
+      var drawCost = baseCfg.drawCost || baseCfg.cost;
+      var drawItemId = (Array.isArray(drawCost) && drawCost[0] && drawCost[0].id) || (drawCost && drawCost.id) || 0;
+      var drawItemCnt = (Array.isArray(drawCost) && drawCost[0] && drawCost[0].count) || (drawCost && drawCost.count) || 1;
+      for (var md = 0; md < 100 && dailyTaskStillAlive(token); md++) {
+        if (typeof mm.checkFreeDrawRed === "function" && mm.checkFreeDrawRed()) {
+          try { mm.sendKnightMythicDraw(true, 1); mDraw++; } catch (e) { break; }
+          await sleep(300);
+          continue;
+        }
+        if (drawItemId > 0) {
+          var haveT = Number(ob.getItemCountById(drawItemId)) || 0;
+          var canN = Math.floor(haveT / drawItemCnt);
+          if (canN <= 0) break;
+          var batchN = canN >= 10 ? 10 : 1;
+          try { mm.sendKnightMythicDraw(false, batchN); mDraw += batchN; } catch (e) { break; }
+          await sleep(300);
+          continue;
+        }
+        break;
+      }
+      // 4b. 全部可升级神器自动升星升级
+      for (var mu = 0; mu < 300 && dailyTaskStillAlive(token); mu++) {
+        var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
+        var upgradedOne = false;
+        for (var j = 0; j < infos.length; j++) {
+          var item = infos[j];
+          var mc = item && mapCfg[item.mapId];
+          var itemId = mc && Number(mc.itemID);
+          if (!itemId) continue;
+          var cost = typeof mm.getLvUpCost === "function" ? Number(mm.getLvUpCost(item) || 0) : 0;
+          if (cost > 0 && Number(item.fragments || 0) >= cost) {
+            try { mm.sendKnightMythicUpgrade(itemId); mUp++; upgradedOne = true; } catch (e) {}
+            await sleep(200);
+            break;
+          }
+        }
+        if (!upgradedOne) break;
+      }
+      // 4c. 自动切换战力最高神器
+      var bestMId = 0;
+      var bestMPower = -1;
+      (mm.mythicJackpotInfos || []).forEach(function (item) {
+        var mc = item && mapCfg[item.mapId];
+        var itemId = mc && Number(mc.itemID);
+        if (!itemId || Number(item.level || 0) <= 0) return;
+        var pw = typeof mm.getMythicPower === "function" ? Number(mm.getMythicPower(itemId, item.level) || 0) : Number(item.level || 0);
+        if (pw > bestMPower) { bestMPower = pw; bestMId = itemId; }
+      });
+      if (bestMId > 0 && mm.mythicInfo && Number(mm.mythicInfo.equipId) !== bestMId && typeof mm.sendKnightMythicSwitch === "function") {
+        try { mm.sendKnightMythicSwitch(bestMId); await sleep(240); } catch (e) {}
+      }
+      addLog("四部位[神器]：抽奖 ×" + mDraw + "，升星升级 ×" + mUp + (bestMId ? ("，已装备最高战力神器(" + bestMId + ")") : ""), (mDraw + mUp) > 0 ? "success" : "info");
+    }
+  }
+
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
 
   // M1: 月卡 (300050) + 终身卡 (300051)
@@ -12111,11 +12383,17 @@
       group: "mall",
       costTag: "代金券",
       defaultChecked: true,
-      title: "M4a. 日常礼包 · 每日礼包（仅带宝箱的礼包）",
-      desc: "自动筛选每日礼包（Shop 41）中包含宝箱的礼包并买光限购，其余不含宝箱的每日礼包自动跳过。",
+      title: "M4a. 日常礼包 · 每日礼包（宝箱 + 战鹰未满时买辉晶宝珠）",
+      desc: "买光每日礼包（Shop 41）中的宝箱礼包；同时检测战鹰是否已满，未满时一并买光辉晶宝珠（30100005）礼包，战鹰满阶后自动跳过。",
       run: async function (g, tok) {
-        await buyMallShopByIds(g, tok, [41], "每日宝箱礼包", false, function (sid, gid) {
-          return goodsContainsMatcher(g, gid, function (iid, nm) { return iid === 10400000 || /宝箱/.test(nm); });
+        var elfMax = isElfinMaxed(g);
+        if (elfMax) addLog("每日礼包：检测到战鹰已满阶，跳过辉晶宝珠礼包", "info");
+        await buyMallShopByIds(g, tok, [41], "每日宝箱/辉晶宝珠礼包", false, function (sid, gid) {
+          return goodsContainsMatcher(g, gid, function (iid, nm) {
+            if (iid === 10400000 || /宝箱/.test(nm)) return true;
+            if (!elfMax && (iid === 30100005 || /辉晶宝珠/.test(nm))) return true;
+            return false;
+          });
         });
       }
     },
@@ -12535,6 +12813,25 @@
       title: "E8. 背包全自动开箱（动态识别新ID：随机包/碎片/自选箱）",
       desc: "点击右侧「⚙ 配置」可设各类箱子策略；动态读取游戏配置表，未来新增 ID 自动识别：秒开资源随机包与碎片、补未拥有外观/神器图鉴、全拥有自动换橙蛋/剑石/魂核。",
       run: async function (g, tok) { await runBackpackAutoOpen(g, tok); }
+    },
+    {
+      id: "trial_tower_climb",
+      group: "growth",
+      costTag: "自动爬塔",
+      defaultChecked: true,
+      title: "E9. 挑战试炼自动爬塔（无三选一，一直爬到打不过即停）",
+      desc: "自动逐关挑战试炼关卡并正常领取通关奖励，通关或连续失败 2 次自动停止。",
+      run: async function (g, tok) { await runTrialTowerAutoClimb(g, tok); }
+    },
+    {
+      id: "four_slots_auto",
+      group: "growth",
+      costTag: "四部位养成",
+      defaultChecked: true,
+      configBtn: "e10",
+      title: "E10. 坐骑 / 战鹰 / 战旗 / 神器 四部位全自动",
+      desc: "点击右侧「⚙ 配置」可分别开关 4 个部位：坐骑领寻宝+升级（不买商店）、战鹰一键升级升阶、战旗耗材全进阶、神器抽奖+升星+装最高战力。",
+      run: async function (g, tok) { await runFourSlotsAuto(g, tok); }
     }
   ];
 
@@ -12630,7 +12927,7 @@
     var midOrder = [
       "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade", "backpack_auto_open"
     ];
-    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 7 路全部独立并发执行
+    // 第六组养成并行管线：宝石 / 魔兽 / 群雄招募 / 群雄培养 / 秘宝招募 / 秘宝培养 / 精炼 / 挑战试炼 / 四部位 全并行
     var parallelGrowthPipelines = [
       ["gem_auto_upgrade"],
       ["pet_auto_enhance"],
@@ -12638,7 +12935,9 @@
       ["warlord_auto_train"],
       ["rarity_auto_recruit"],
       ["rarity_auto_train"],
-      ["equip_auto_refine"]
+      ["equip_auto_refine"],
+      ["trial_tower_climb"],
+      ["four_slots_auto"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
@@ -13072,6 +13371,32 @@
     });
   }
 
+  function openE10ConfigModal() {
+    var cfg = Object.assign({ horse: true, elfin: true, wing: true, mythic: true }, loadDailyAdvCfg().e10 || {});
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label><input id='ys_e10_horse' type='checkbox' " + (cfg.horse !== false ? "checked" : "") + "> 坐骑：领寻宝奖励 + 上阵最高品 + 耗材升级（不刷/买坐骑商店）</label>" +
+        "<label><input id='ys_e10_elfin' type='checkbox' " + (cfg.elfin !== false ? "checked" : "") + "> 战鹰：上阵最高品 + 一键升级/升阶（满阶后 M4a 自动停买辉晶宝珠）</label>" +
+        "<label><input id='ys_e10_wing' type='checkbox' " + (cfg.wing !== false ? "checked" : "") + "> 战旗：直接消耗材料全部升级 + 进阶 + 满阶精研</label>" +
+        "<label><input id='ys_e10_mythic' type='checkbox' " + (cfg.mythic !== false ? "checked" : "") + "> 神器：免费/抽奖券抽取 + 全部升星升级 + 装备最高战力神器</label>" +
+        "<button id='ys_e10_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存四部位养成配置</button>" +
+      "</div>";
+    openDailySubModal("E10 坐骑 / 战鹰 / 战旗 / 神器 配置", html, function (m) {
+      m.querySelector("#ys_e10_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e10 = {
+          horse: !!m.querySelector("#ys_e10_horse").checked,
+          elfin: !!m.querySelector("#ys_e10_elfin").checked,
+          wing: !!m.querySelector("#ys_e10_wing").checked,
+          mythic: !!m.querySelector("#ys_e10_mythic").checked
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E10 四部位养成配置", "success");
+        m.remove();
+      };
+    });
+  }
+
   function openC1ConfigModal() {
     var g = window.GameGlobalYDXZ;
     var act = g && g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(35);
@@ -13402,6 +13727,7 @@
         else if (k === "e3") openE3ConfigModal();
         else if (k === "e5") openE5ConfigModal();
         else if (k === "e8") openE8ConfigModal();
+        else if (k === "e10") openE10ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
