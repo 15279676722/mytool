@@ -8732,41 +8732,70 @@
     if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
   }
 
-  // ===== 通用：钻石不足时用代金券买 648 魔兽礼包（Shop 46）或飞刀夺宝（Type 54）补钻 =====
+  // ===== 通用：钻石不足时用代金券优先买带魔兽蛋的礼包（成长礼包每次最多99，648每次10）→ 飞刀648 → 极品魔能矿648 =====
+  // 严禁买保级花/保护石（400041/400042）与回溯石（400045/400046）礼包！
   async function topUpDiamondsWithVoucher(g, reason, wantBatch) {
     var ob = g && g.OpenBoxModel;
     var actModel = g && g.OpenBoxActivityModel;
     var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
-    var batch = Math.max(1, Number(wantBatch) || 5);
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var pkgTbl = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var batch648 = Math.max(1, Number(wantBatch) || 10);
     if (!ob) return false;
-    // 1. 优先买商城 Shop 46 魔兽 648 礼包（严禁买保级花/保护石礼包 400041/400042！仅买 400044 极品魔能矿 → 400046 回溯石）
-    var petShop648 = [
-      { id: 400044, name: "高级强化礼包2(极品魔能矿)" },
-      { id: 400046, name: "强化回溯礼包2" }
-    ];
-    for (var i = 0; i < petShop648.length; i++) {
-      var gid = petShop648[i].id;
-      var sg = sgTbl[gid];
-      var lim = Number(sg && sg.limit) || 30;
+
+    // 1. 优先扫描所有带魔兽蛋的成长礼包 / 常驻礼包（排除保级花304000003、回溯石304000001、未触发限时弹窗礼包）
+    var eggPacks = [];
+    Object.keys(sgTbl).forEach(function (k) {
+      var sg = sgTbl[k];
+      if (!sg || !sg.payId) return;
+      var pid = Number(sg.payId);
+      if (pid >= 600000 && pid < 700000) return; // 6xxxxx 属于限时弹窗礼包，后面单独查已触发列表
+      if (pid === 400041 || pid === 400042 || pid === 400045 || pid === 400046) return;
+      var pay = payTbl[pid];
+      if (!pay || Number(pay.cash || 0) <= 0) return;
+      var pname = String(pay.nameCN || "");
+      if (/保护|保级|回溯/.test(pname)) return;
+      var pk = pkgTbl[pid] || pkgTbl[sg.id];
+      var items = (pk && Array.isArray(pk.item)) ? pk.item : [];
+      var hasEgg = items.indexOf(301000003) >= 0 || items.indexOf(301000002) >= 0 || /魔兽成长|魔兽蛋/.test(pname);
+      if (!hasEgg) return;
+      if (items.indexOf(304000003) >= 0 || items.indexOf(304000001) >= 0) return;
+      var lim = Number(sg.limit || 0);
       var bought = 0;
-      try { bought = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+      try { bought = Number(ob.getBuyItemCount(sg.id)) || 0; } catch (e) {}
       var remain = lim > 0 ? Math.max(0, lim - bought) : 99;
       if (remain > 0) {
-        var buyN = Math.min(remain, batch);
-        addLog(reason + "：钻石不足，花代金购买魔兽【" + petShop648[i].name + "】(payId=" + gid + ") ×" + buyN + " 补钻", "success");
-        var res = await voucherPayOnce(gid, buyN, petShop648[i].name);
-        if (res.ok) { await sleep(450); return true; }
-        addLog(reason + "：购买魔兽礼包(" + gid + ")失败：" + res.reason, "warn");
+        eggPacks.push({ gid: Number(sg.id), payId: pid, name: pname || ("魔兽蛋礼包" + pid), cash: Number(pay.cash), remain: remain });
       }
+    });
+    eggPacks.sort(function (a, b) { return b.cash - a.cash || a.payId - b.payId; });
+    for (var e = 0; e < eggPacks.length; e++) {
+      var ep = eggPacks[e];
+      var buyN = Math.min(ep.remain, ep.cash >= 648 ? batch648 : 99);
+      addLog(reason + "：钻石不足，花代金购买【" + ep.name + "】(payId=" + ep.payId + ") ×" + buyN + " 补钻+拿魔兽蛋", "success");
+      var eRes = await voucherPayOnce(ep.payId, buyN, ep.name);
+      if (eRes.ok) { await sleep(450); return true; }
+      addLog(reason + "：购买【" + ep.name + "】失败：" + eRes.reason, "warn");
     }
-    // 2. 其次买飞刀夺宝（Type 54）648 礼包补钻
+
+    // 2. 检查已触发且未过期的魔兽限时礼包（含橙蛋/蓝蛋，648 每次买 10 个）
+    var livePetEggPack = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064, 608063]);
+    if (livePetEggPack) {
+      var lpCash = Number((payTbl[livePetEggPack] && payTbl[livePetEggPack].cash) || 648);
+      var buyLp = lpCash >= 648 ? batch648 : 99;
+      addLog(reason + "：钻石不足，花代金购买已触发魔兽限时礼包(payId=" + livePetEggPack + ") ×" + buyLp + " 补钻+拿魔兽蛋", "success");
+      var lpRes = await voucherPayOnce(livePetEggPack, buyLp, "魔兽限时礼包补钻");
+      if (lpRes.ok) { await sleep(450); return true; }
+    }
+
+    // 3. 飞刀夺宝（Type 54）648 礼包（每次买 10 个）
     try {
       var act54 = actModel && actModel.GetActivityDataByType(54);
       var pack54 = act54 ? getActivity648Pack(g, act54) : null;
       if (act54 && pack54) {
         var rem54 = getActivityPackRemain(act54, pack54);
         if (rem54 > 0) {
-          var buy54 = Math.min(rem54, batch);
+          var buy54 = Math.min(rem54, batch648);
           addLog(reason + "：钻石不足，花代金购买飞刀夺宝 648 礼包(payId=" + pack54.payId + ") ×" + buy54 + " 补钻", "success");
           var res54 = await voucherPayOnce(pack54.payId, buy54, "飞刀夺宝648补钻");
           if (res54.ok) { await sleep(450); return true; }
@@ -8774,6 +8803,20 @@
         }
       }
     } catch (e) {}
+
+    // 4. 兜底：商城 Shop 46 极品魔能矿 648（400044），严禁买保级花与回溯石
+    var sg44 = sgTbl[400044];
+    var lim44 = Number(sg44 && sg44.limit) || 30;
+    var bought44 = 0;
+    try { bought44 = Number(ob.getBuyItemCount(400044)) || 0; } catch (e) {}
+    var rem44 = lim44 > 0 ? Math.max(0, lim44 - bought44) : 99;
+    if (rem44 > 0) {
+      var buy44 = Math.min(rem44, batch648);
+      addLog(reason + "：钻石不足，花代金购买【高级强化礼包2(极品魔能矿)】(payId=400044) ×" + buy44 + " 补钻", "success");
+      var r44 = await voucherPayOnce(400044, buy44, "高级强化礼包2");
+      if (r44.ok) { await sleep(450); return true; }
+      addLog(reason + "：购买高级强化礼包2失败：" + r44.reason, "warn");
+    }
     return false;
   }
 
@@ -9797,7 +9840,7 @@
       if (haveCost < Number(cost.count || 0)) {
         if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
-            await topUpDiamondsWithVoucher(g, "群雄招募", 5);
+            await topUpDiamondsWithVoucher(g, "群雄招募", 10);
           }
           if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
             useDia = true;
@@ -10077,7 +10120,7 @@
       if (haveCost < Number(cost.count || 0)) {
         if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
-            await topUpDiamondsWithVoucher(g, "秘宝招募", 5);
+            await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
           }
           if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
             useDia = true;
@@ -15923,15 +15966,12 @@
           "<button id='ys_speed_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #d7b46a;border-radius:6px;background:#493d20;" +
           "color:#ffe6a8;font:bold 12px sans-serif'>开箱倍速：5x</button>" +
-          "<button id='ys_mythic_toggle' type='button' style='padding:7px 11px;" +
-          "border:1px solid #718277;border-radius:6px;background:#303a32;" +
-          "color:#dff7ef;font:bold 12px sans-serif'>符文连抽：关闭</button>" +
           "<button id='ys_lv160_run' type='button' style='padding:7px 11px;" +
           "border:1px solid #d7b46a;border-radius:6px;background:#59391e;" +
           "color:#ffe6a8;font:bold 12px sans-serif'>日常任务清单与批量执行</button>" +
         "</div>" +
         "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
-        "这里的按钮可单独启动或关闭并行任务。符文连抽严格独立于主线；" +
+        "这里的按钮可单独启动或关闭并行任务；" +
         "兑换码点击后会打开独立领取窗口并输出明细日志。" +
         "</div>" +
       "</div>" +
@@ -15980,11 +16020,6 @@
       toggleParallelOpenButton;
     panel.querySelector("#ys_speed_toggle").onclick =
       cycleChestSpeedButton;
-    var mythicToggle = panel.querySelector("#ys_mythic_toggle");
-    mythicToggle.onclick = function () {
-      if (mythicParallel.enabled) stopMythicParallelLoop();
-      else startMythicParallelLoop();
-    };
     var lv160Btn = panel.querySelector("#ys_lv160_run");
     if (lv160Btn) {
       lv160Btn.onclick = openDailyTasksPanel;
