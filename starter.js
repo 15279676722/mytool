@@ -14258,6 +14258,8 @@
       refreshDailyRunButton();
       return;
     }
+    var staleDaily = document.getElementById("yd_daily_tasks_panel");
+    if (staleDaily) staleDaily.remove();
     var sel = loadDailySelection();
     var box = document.createElement("div");
     box.id = "yd_daily_tasks_panel";
