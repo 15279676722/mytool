@@ -7376,9 +7376,17 @@
       },
       e2: {
         targetUid: 0,
+        feedUid: 0,
         useSuperOre: true,
         autoBacktrack: true,
         maxLv: 25,
+        hatchRedEgg: true,
+        hatchAllEggs: true,
+        buyDiamondEgg: false,
+        maxDiamondEgg: 300000,
+        buyPackEgg: false,
+        packEggBatch: 10,
+        maxPackEggBatches: 10,
         mergeExpSpirits: true,
         autoComposeAndShard: true,
         autoAwake: true
@@ -8769,7 +8777,10 @@
       return;
     }
     var cfg = Object.assign({
-      targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      targetUid: 0, feedUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      hatchRedEgg: true, hatchAllEggs: true,
+      buyDiamondEgg: false, maxDiamondEgg: 300000,
+      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
       mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
     }, loadDailyAdvCfg().e2 || {});
 
@@ -8790,36 +8801,74 @@
       return null;
     }
 
+    // 确定经验精灵喂食目标超凡魔兽（优先配置 feedUid → 当前上阵超凡 → 首只超凡）
+    function getFeedTargetPet() {
+      if (Number(cfg.feedUid) > 0) {
+        var fp = getPetByUid(cfg.feedUid);
+        if (fp && !fp.inBag) return fp;
+      }
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var eqPet = eqUid ? getPetByUid(eqUid) : null;
+      if (eqPet && !eqPet.inBag && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
+      var mythics = (pm.petList || []).filter(function (p) {
+        return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1 && Number(wcMap[p.id].quality) >= 8;
+      });
+      mythics.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        return (Number(wb.quality) - Number(wa.quality)) || (Number(wb.star) - Number(wa.star)) || (Number(b.lv || 0) - Number(a.lv || 0));
+      });
+      return mythics[0] || null;
+    }
+
     // 启动总览日志（便于核对初始资源与格子）
     var initEmpty = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
     var initExpCnt = (pm.petList || []).filter(function (p) { return p && wcMap[p.id] && Number(wcMap[p.id].type) === 2 && !p.inBag; }).length;
-    addLog("魔兽自动化启动：宠物总数=" + (pm.petList || []).length + "，空格=" + initEmpty +
-      "，经验精灵=" + initExpCnt + "，超凡碎片=" + Number(ob.getItemCountById(303000001) || 0) +
-      "，超凡箱=" + Number(ob.getItemCountById(302000008) || 0) +
+    var initFeedPet = getFeedTargetPet();
+    addLog("魔兽自动化启动：宠物=" + (pm.petList || []).length + "，空格=" + initEmpty +
+      "，红蛋=" + Number(ob.getItemCountById(301000003) || 0) +
+      "，蓝蛋=" + Number(ob.getItemCountById(301000002) || 0) +
+      "，绿蛋=" + Number(ob.getItemCountById(301000001) || 0) +
+      "，经验精灵=" + initExpCnt +
+      "，超凡碎片=" + Number(ob.getItemCountById(303000001) || 0) +
       "，魔能矿=" + Number(ob.getItemCountById(304000000) || 0) +
-      "，极品魔能矿=" + Number(ob.getItemCountById(304000002) || 0), "info");
+      "，极品矿=" + Number(ob.getItemCountById(304000002) || 0) +
+      (initFeedPet ? ("，喂食目标=" + getPetDisplayName(g, initFeedPet)) : ""), "info");
 
-    // 1. 经验精灵全部合并到一起（避免占格子）
-    async function mergeAllExpSpirits(verbose) {
-      if (!cfg.mergeExpSpirits || typeof pm.sendWarcraftCompRequest !== "function") {
-        if (verbose) addLog("魔兽步骤1[经验精灵合并]：已关闭或接口未就绪，跳过", "info");
-        return 0;
-      }
-      var merged = 0;
-      var startExps = (pm.petList || []).filter(function (p) {
-        var wc = p && wcMap[p.id];
-        return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
-      });
-      if (verbose && startExps.length < 2) {
-        addLog("魔兽步骤1[经验精灵合并]：当前未锁定经验精灵仅 " + startExps.length + " 只，无需合并", "info");
-        return 0;
-      }
+    // 经验精灵处理：优先喂给指定超凡魔兽（未满级时），否则全部合并到一起不占格子
+    var totalFed = 0;
+    var totalExpMerged = 0;
+    async function handleExpSpirits(verbose) {
+      if (typeof pm.sendWarcraftCompRequest !== "function") return 0;
+      var acted = 0;
       for (var guard = 0; guard < 60 && dailyTaskStillAlive(token); guard++) {
         var exps = (pm.petList || []).filter(function (p) {
           var wc = p && wcMap[p.id];
           return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
         });
-        if (exps.length < 2) break;
+        if (!exps.length) break;
+        // 先尝试喂给指定的超凡魔兽
+        var feedTarget = getFeedTargetPet();
+        var ftCfg = feedTarget && wcMap[feedTarget.id];
+        var ftQ = ftCfg && qMap[ftCfg.quality];
+        var canFeedTarget = feedTarget && ftCfg && ftQ && Number(feedTarget.lv || 0) < Number(ftQ.gradeLimit || 999);
+        if (canFeedTarget) {
+          var fedOne = false;
+          for (var i = 0; i < exps.length; i++) {
+            if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(feedTarget.uid, exps[i].uid) === 7) {
+              try {
+                pm.sendWarcraftCompRequest(feedTarget.uid, exps[i].uid, false);
+                totalFed++;
+                acted++;
+                fedOne = true;
+                await sleep(240);
+                break;
+              } catch (e) {}
+            }
+          }
+          if (fedOne) continue;
+        }
+        // 目标已满级或无超凡喂食目标时，把多个经验精灵合并成 1 只释放格子
+        if (!cfg.mergeExpSpirits || exps.length < 2) break;
         exps.sort(function (a, b) {
           var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
           return (Number(wb.quality) || 0) - (Number(wa.quality) || 0) ||
@@ -8827,120 +8876,32 @@
             (Number(b.exp) || 0) - (Number(a.exp) || 0) ||
             (Number(a.slot) || 0) - (Number(b.slot) || 0);
         });
-        var mainExp = exps[0];
         var subExp = null;
         for (var k = 1; k < exps.length; k++) {
-          if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(mainExp.uid, exps[k].uid) === 7) {
+          if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(exps[0].uid, exps[k].uid) === 7) {
             subExp = exps[k];
             break;
           }
         }
         if (!subExp) break;
         try {
-          pm.sendWarcraftCompRequest(mainExp.uid, subExp.uid, false);
-          merged++;
+          pm.sendWarcraftCompRequest(exps[0].uid, subExp.uid, false);
+          totalExpMerged++;
+          acted++;
+          await sleep(240);
         } catch (e) { break; }
-        await sleep(260);
       }
-      if (merged > 0) {
-        var leftEmpty = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        addLog("魔兽步骤1[经验精灵合并]：已合并经验精灵 ×" + merged + "，当前空格=" + leftEmpty, "success");
+      if (verbose) {
+        addLog("魔兽步骤1[经验精灵处理]：喂给超凡 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
+          "，当前空格=" + (typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0),
+          acted > 0 ? "success" : "info");
       }
-      return merged;
+      return acted;
     }
 
-    await mergeAllExpSpirits(true);
+    await handleExpSpirits(true);
 
-    // 2. 5 超凡碎片合成超凡魔兽 + 低阶魔兽自动合成到超凡
-    if (cfg.autoComposeAndShard) {
-      var shardCrafted = 0;
-      var composed = 0;
-      for (var round = 0; round < 60 && dailyTaskStillAlive(token); round++) {
-        var didAny = false;
-        // 2a. 5 个超凡碎片（303000001）合成超凡魔兽
-        var shardItem = itemsCfg[303000001];
-        var shardNeed = (shardItem && exchMap[shardItem.useArg] && Number(exchMap[shardItem.useArg].need)) || 5;
-        var haveShard = Number(ob.getItemCountById(303000001)) || 0;
-        var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        if (haveShard >= shardNeed && emptySlots > 0) {
-          var craftN = Math.min(Math.floor(haveShard / shardNeed), emptySlots);
-          if (craftN > 0) {
-            try {
-              await gameRpc(ob, 10025, { index: 303000001, count: craftN * shardNeed, selects: null }, 15000);
-              shardCrafted += craftN;
-              didAny = true;
-              addLog("魔兽步骤2[超凡碎片合成]：消耗 " + (craftN * shardNeed) + " 个超凡碎片 → 合成超凡魔兽 ×" + craftN +
-                "（剩余碎片 " + Number(ob.getItemCountById(303000001) || 0) + "）", "success");
-              await sleep(320);
-            } catch (e) {
-              addLog("魔兽步骤2[超凡碎片合成] 异常：" + errorText(e), "warn");
-            }
-          }
-        } else if (round === 0 && haveShard >= shardNeed && emptySlots <= 0) {
-          addLog("魔兽步骤2[超凡碎片合成]：有 " + haveShard + " 碎片但无空格，先尝试低阶合成腾格", "warn");
-        }
-        // 2b. 打开超凡魔兽随机箱（302000008）
-        var haveBox = Number(ob.getItemCountById(302000008)) || 0;
-        emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        if (haveBox > 0 && emptySlots > 0) {
-          var openN = Math.min(haveBox, emptySlots);
-          try {
-            await gameRpc(ob, 10025, { index: 302000008, count: openN, selects: null }, 15000);
-            shardCrafted += openN;
-            didAny = true;
-            addLog("魔兽步骤2[超凡随机箱]：开启超凡魔兽随机箱 ×" + openN, "success");
-            await sleep(320);
-          } catch (e) {
-            addLog("魔兽步骤2[超凡随机箱] 异常：" + errorText(e), "warn");
-          }
-        }
-        // 2c. 低阶魔兽两两合成（上限到超凡 quality=8）
-        if (typeof pm.sendWarcraftCompRequest === "function") {
-          var cands = (pm.petList || []).filter(function (p) {
-            var wc = p && wcMap[p.id];
-            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 8 || Number(wc.star) > 0) return false;
-            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
-            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-            if (isTrained(p)) return false;
-            var qc = qMap[wc.quality];
-            return qc && Number(qc.canCompose) === 1;
-          });
-          cands.sort(function (a, b) {
-            return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0) || (Number(a.slot) - Number(b.slot));
-          });
-          var paired = null;
-          for (var i = 0; i < cands.length && !paired; i++) {
-            for (var j = i + 1; j < cands.length; j++) {
-              if (Number(wcMap[cands[i].id].quality) !== Number(wcMap[cands[j].id].quality)) continue;
-              var key = Math.min(cands[i].id, cands[j].id) + "_" + Math.max(cands[i].id, cands[j].id);
-              var recipe = compMap[key];
-              if (!recipe || !Array.isArray(recipe.composeId) || !recipe.composeId.length) continue;
-              if (typeof pm.checkCompOrUpgrade === "function" && pm.checkCompOrUpgrade(cands[i].uid, cands[j].uid) !== 6) continue;
-              paired = [cands[i], cands[j]];
-              break;
-            }
-          }
-          if (paired) {
-            try {
-              pm.sendWarcraftCompRequest(paired[0].uid, paired[1].uid, true);
-              composed++;
-              didAny = true;
-              await sleep(280);
-              await mergeAllExpSpirits();
-            } catch (e) {}
-          }
-        }
-        if (!didAny) break;
-      }
-      if (shardCrafted > 0 || composed > 0) {
-        addLog("魔兽步骤2汇总：碎片/箱子获超凡 ×" + shardCrafted + "，低阶合成 ×" + composed, "success");
-      } else {
-        addLog("魔兽步骤2[超凡获取]：无可合成的超凡碎片/随机箱/低阶魔兽，进入底子与觉醒检查", "info");
-      }
-    }
-
-    // 3. 保留 4 底子（雷神/德古拉/史矛格/月之祭司）+ 觉醒辅助
+    // 3. 保留 4 底子（雷神/德古拉/史矛格/月之祭司）+ 觉醒辅助（提前定义以便合成腾格时直接调用）
     function getBaseTypeKey(p) {
       var wc = p && wcMap[p.id];
       if (!wc) return String(p && p.id || 0);
@@ -8978,7 +8939,6 @@
         protectedUids[arr[0].uid] = true;
         bases.push(arr[0]);
       });
-      // 多余的 0 星未培养未锁定超凡作为觉醒狗粮
       var fodders = list.filter(function (p) {
         if (protectedUids[p.uid]) return false;
         var wc = wcMap[p.id] || {};
@@ -9018,7 +8978,6 @@
           var ap = (priorityUid && Number(a.uid) === Number(priorityUid)) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
           var bp = (priorityUid && Number(b.uid) === Number(priorityUid)) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
           if (ap !== bp) return ap - bp;
-          // 优先把 0 星底子觉醒到 1 星以开启强化
           var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
           var a0 = (Number(wa.quality) === 8 && Number(wa.star) === 0) ? 0 : 1;
           var b0 = (Number(wb.quality) === 8 && Number(wb.star) === 0) ? 0 : 1;
@@ -9060,6 +9019,178 @@
         addLog("魔兽步骤3[觉醒]：当前底子均未达觉醒条件（需0星或1~3星强化满20级且狗粮足够），暂不觉醒", "info");
       }
       return didCount;
+    }
+
+    // 2. 参考助手逻辑：开红蛋/蓝蛋/绿蛋 + 5超凡碎片 + 超凡箱 + 全自动合成到超凡 + 喂经验精灵 + 可选买蛋
+    if (cfg.autoComposeAndShard) {
+      var shardCrafted = 0;
+      var hatchedTotal = 0;
+      var hatchedRed = 0;
+      var composed = 0;
+      var diaSpentEgg = 0;
+      var maxDiaEgg = Math.max(0, Number(cfg.maxDiamondEgg) || 0);
+      var packEggBatches = 0;
+      var packEggBatch = Math.max(1, Number(cfg.packEggBatch) || 10);
+      var maxPackEggBatches = Math.max(0, Number(cfg.maxPackEggBatches) || 10);
+      var petPackPayId = findLimitPackPayIdForItem(g, 301000003, [608066, 608065, 608064]);
+
+      function pickEggToHatch() {
+        if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
+        if (cfg.hatchAllEggs !== false) {
+          if (Number(ob.getItemCountById(301000002)) > 0) return 301000002;
+          if (Number(ob.getItemCountById(301000001)) > 0) return 301000001;
+        }
+        return 0;
+      }
+
+      for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+        // 2a. 先合并/喂食经验精灵，时刻腾出格子
+        var fedOrMerged = await handleExpSpirits(false);
+        if (fedOrMerged > 0) continue;
+
+        // 2b. 助手逻辑优先合成所有可合成的超凡以下魔兽（quality < 8，低品质优先）
+        var didCompose = false;
+        if (typeof pm.sendWarcraftCompRequest === "function") {
+          var cands = (pm.petList || []).filter(function (p) {
+            var wc = p && wcMap[p.id];
+            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 8 || Number(wc.star) > 0) return false;
+            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+            if (isTrained(p)) return false;
+            var qc = qMap[wc.quality];
+            return qc && Number(qc.canCompose) === 1;
+          });
+          cands.sort(function (a, b) {
+            return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0) || (Number(a.slot) - Number(b.slot));
+          });
+          var paired = null;
+          for (var i = 0; i < cands.length && !paired; i++) {
+            for (var j = i + 1; j < cands.length; j++) {
+              if (Number(wcMap[cands[i].id].quality) !== Number(wcMap[cands[j].id].quality)) continue;
+              var key = Math.min(cands[i].id, cands[j].id) + "_" + Math.max(cands[i].id, cands[j].id);
+              var recipe = compMap[key];
+              if (!recipe || !Array.isArray(recipe.composeId) || !recipe.composeId.length) continue;
+              if (typeof pm.checkCompOrUpgrade === "function" && pm.checkCompOrUpgrade(cands[i].uid, cands[j].uid) !== 6) continue;
+              paired = [cands[i], cands[j]];
+              break;
+            }
+          }
+          if (paired) {
+            try {
+              pm.sendWarcraftCompRequest(paired[0].uid, paired[1].uid, true);
+              composed++;
+              didCompose = true;
+              if (composed % 25 === 0) {
+                updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
+              }
+              await sleep(230);
+            } catch (e) {}
+          }
+        }
+        if (didCompose) continue;
+
+        // 2c. 如果有多余 0 星超凡可立刻把底子觉醒到 1 星，顺手觉醒腾格子
+        if (cfg.autoAwake) {
+          var awMid = await tryAwakeBases(Number(cfg.targetUid || 0), false);
+          if (awMid > 0) continue;
+        }
+
+        // 2d. 检查空格：开超凡碎片 / 超凡箱 / 开红蛋蓝蛋绿蛋
+        var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        if (emptySlots <= 0) {
+          addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
+          break;
+        }
+
+        // 5 个超凡碎片（303000001）
+        var shardItem = itemsCfg[303000001];
+        var shardNeed = (shardItem && exchMap[shardItem.useArg] && Number(exchMap[shardItem.useArg].need)) || 5;
+        var haveShard = Number(ob.getItemCountById(303000001)) || 0;
+        if (haveShard >= shardNeed) {
+          var craftN = Math.min(Math.floor(haveShard / shardNeed), emptySlots);
+          if (craftN > 0) {
+            try {
+              await gameRpc(ob, 10025, { index: 303000001, count: craftN * shardNeed, selects: null }, 15000);
+              shardCrafted += craftN;
+              addLog("魔兽步骤2[超凡碎片合成]：消耗 " + (craftN * shardNeed) + " 碎片 → 超凡魔兽 ×" + craftN, "success");
+              await sleep(300);
+              continue;
+            } catch (e) {
+              addLog("魔兽步骤2[超凡碎片合成] 异常：" + errorText(e), "warn");
+            }
+          }
+        }
+
+        // 超凡随机箱（302000008）
+        var haveBox = Number(ob.getItemCountById(302000008)) || 0;
+        if (haveBox > 0) {
+          var openN = Math.min(haveBox, emptySlots);
+          try {
+            await gameRpc(ob, 10025, { index: 302000008, count: openN, selects: null }, 15000);
+            shardCrafted += openN;
+            addLog("魔兽步骤2[超凡随机箱]：开启 ×" + openN, "success");
+            await sleep(300);
+            continue;
+          } catch (e) {
+            addLog("魔兽步骤2[超凡随机箱] 异常：" + errorText(e), "warn");
+          }
+        }
+
+        // 开背包里的红蛋 / 蓝蛋 / 绿蛋
+        var eggId = pickEggToHatch();
+        if (eggId && typeof pm.sendWarcraftSummonRequest === "function") {
+          try {
+            pm.sendWarcraftSummonRequest(eggId);
+            hatchedTotal++;
+            if (eggId === 301000003) hatchedRed++;
+            if (hatchedTotal === 1 || hatchedTotal % 20 === 0) {
+              updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
+            }
+            await sleep(230);
+            continue;
+          } catch (e) {
+            addLog("魔兽步骤2[开蛋] 异常：" + errorText(e), "warn");
+            break;
+          }
+        }
+
+        // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
+        if (cfg.buyPackEgg && petPackPayId && packEggBatches < maxPackEggBatches) {
+          addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买魔兽限时礼包（payId=" + petPackPayId + "）×" + packEggBatch +
+            "（第 " + (packEggBatches + 1) + "/" + maxPackEggBatches + " 批）", "success");
+          var pRes = await voucherPayOnce(petPackPayId, packEggBatch, "魔兽限时礼包");
+          if (pRes.ok) {
+            packEggBatches++;
+            await sleep(450);
+            continue;
+          } else {
+            addLog("魔兽步骤2[礼包买蛋] 失败：" + pRes.reason, "warn");
+          }
+        }
+        if (cfg.buyDiamondEgg && diaSpentEgg < maxDiaEgg) {
+          var eggPrice = 150;
+          var haveDia = Number(ob.getItemCountById(10300000)) || 0;
+          var canAfford = Math.floor(Math.min(haveDia, maxDiaEgg - diaSpentEgg) / eggPrice);
+          var buyCnt = Math.min(canAfford, 200);
+          if (buyCnt > 0) {
+            addLog("魔兽步骤2[钻石买蛋]：购买蓝蛋(301000002) ×" + buyCnt + "（耗钻 " + (buyCnt * eggPrice) + "）", "success");
+            try {
+              await gameRpc(pm, 11407, { itemId: 301000002, count: buyCnt }, 15000);
+              diaSpentEgg += buyCnt * eggPrice;
+              await sleep(420);
+              continue;
+            } catch (e) {
+              addLog("魔兽步骤2[钻石买蛋] 异常：" + errorText(e), "warn");
+            }
+          }
+        }
+        break;
+      }
+      addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含红蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
+        "，合成 ×" + composed + "，喂食经验精灵 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
+        (packEggBatches ? ("，礼包买蛋 " + (packEggBatches * packEggBatch) + " 份") : "") +
+        (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
     }
 
     await tryAwakeBases(Number(cfg.targetUid || 0), true);
@@ -12008,16 +12139,23 @@
   function openE2ConfigModal() {
     var g = window.GameGlobalYDXZ;
     var pm = g && g.PetModel;
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
     var cfg = Object.assign({
-      targetUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      targetUid: 0, feedUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      hatchRedEgg: true, hatchAllEggs: true,
+      buyDiamondEgg: false, maxDiamondEgg: 300000,
+      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
       mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
     }, loadDailyAdvCfg().e2 || {});
     var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
     var unlockedPets = petList.filter(function (p) { return isPetEnhanceUnlocked(g, p); });
+    var mythicPets = petList.filter(function (p) {
+      return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1 && Number(wcMap[p.id].quality) >= 8;
+    });
     var eqUid = Number(pm && pm.petSlot && pm.petSlot.uid) || 0;
     var opts = "<option value='0'" + (!Number(cfg.targetUid) ? " selected" : "") + ">默认：上阵魔兽（需超凡1星+）</option>";
     if (!unlockedPets.length) {
-      opts += "<option value='0' disabled>当前暂无超凡1星及以上魔兽（请先觉醒1星）</option>";
+      opts += "<option value='0' disabled>当前暂无超凡1星及以上魔兽（请先开蛋合成觉醒1星）</option>";
     } else {
       unlockedPets.forEach(function (p) {
         var nm = getPetDisplayName(g, p);
@@ -12026,15 +12164,31 @@
           escapeHtml(nm + tag + " · 强化Lv." + Number(p.enhanceLv || 0) + " (uid=" + p.uid + ")") + "</option>";
       });
     }
+    var feedOpts = "<option value='0'" + (!Number(cfg.feedUid) ? " selected" : "") + ">默认：上阵超凡 / 首只超凡</option>";
+    mythicPets.forEach(function (p) {
+      var nm = getPetDisplayName(g, p);
+      var tag = Number(p.uid) === eqUid ? " [上阵]" : "";
+      feedOpts += "<option value='" + p.uid + "'" + (Number(cfg.feedUid) === Number(p.uid) ? " selected" : "") + ">" +
+        escapeHtml(nm + tag + " · 等级Lv." + Number(p.lv || 1) + " (uid=" + p.uid + ")") + "</option>";
+    });
     var html =
-      "<div style='display:flex;flex-direction:column;gap:9px'>" +
-        "<label>强化目标魔兽（仅显示超凡1星+）：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:300px'>" + opts + "</select></label>" +
-        "<label>强化目标上限等级：<input id='ys_e2_lv' type='number' min='1' max='30' value='" + (Number(cfg.maxLv) || 25) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 经验精灵全部合并到一起（释放格子）</label>" +
-        "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 自动合成低阶魔兽 + 5超凡碎片/超凡箱合成超凡</label>" +
+      "<div style='display:flex;flex-direction:column;gap:8px'>" +
+        "<label>经验精灵喂食目标（超凡魔兽）：<select id='ys_e2_feed' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:290px'>" + feedOpts + "</select></label>" +
+        "<label>强化目标魔兽（仅超凡1星+）：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:290px'>" + opts + "</select></label>" +
+        "<label>强化目标上限等级：<input id='ys_e2_lv' type='number' min='1' max='30' value='" + (Number(cfg.maxLv) || 25) + "' style='width:80px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "<label><input id='ys_e2_red' type='checkbox' " + (cfg.hatchRedEgg !== false ? "checked" : "") + "> 自动打开背包全部红蛋（301000003）</label>" +
+        "<label><input id='ys_e2_all_egg' type='checkbox' " + (cfg.hatchAllEggs !== false ? "checked" : "") + "> 同时自动打开蓝蛋/绿蛋（301000002/301000001）</label>" +
+        "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 参考助手逻辑：超凡以下全部自动合成 + 5碎片/超凡箱合成</label>" +
+        "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 喂食目标满级时，经验精灵合并到一起释放格子</label>" +
         "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
         "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
+        "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
+          "<label><input id='ys_e2_dia_en' type='checkbox' " + (cfg.buyDiamondEgg ? "checked" : "") + "> 背包无蛋时允许「钻石买蛋」（蓝蛋 150钻/个）</label>" +
+          "<label>钻石买蛋上限：<input id='ys_e2_dia_max' type='number' min='0' step='15000' value='" + (Number(cfg.maxDiamondEgg) || 300000) + "' style='width:120px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+          "<label><input id='ys_e2_pack_en' type='checkbox' " + (cfg.buyPackEgg ? "checked" : "") + "> 背包无蛋时允许「礼包买蛋」（魔兽限时礼包 608066）</label>" +
+          "<label>每次买礼包数：<input id='ys_e2_pack_batch' type='number' min='1' max='99' value='" + (Number(cfg.packEggBatch) || 10) + "' style='width:70px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'> 最多批数：<input id='ys_e2_pack_max' type='number' min='0' max='100' value='" + (Number(cfg.maxPackEggBatches) || 10) + "' style='width:70px;margin-left:4px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
+        "</div>" +
         "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽全自动配置</button>" +
       "</div>";
     openDailySubModal("E2 魔兽全自动配置", html, function (m) {
@@ -12042,12 +12196,20 @@
         var adv = loadDailyAdvCfg();
         adv.e2 = {
           targetUid: Number(m.querySelector("#ys_e2_pet").value) || 0,
+          feedUid: Number(m.querySelector("#ys_e2_feed").value) || 0,
           maxLv: Math.max(1, Number(m.querySelector("#ys_e2_lv").value) || 25),
-          mergeExpSpirits: !!m.querySelector("#ys_e2_exp").checked,
+          hatchRedEgg: !!m.querySelector("#ys_e2_red").checked,
+          hatchAllEggs: !!m.querySelector("#ys_e2_all_egg").checked,
           autoComposeAndShard: !!m.querySelector("#ys_e2_comp").checked,
+          mergeExpSpirits: !!m.querySelector("#ys_e2_exp").checked,
           autoAwake: !!m.querySelector("#ys_e2_awake").checked,
           useSuperOre: !!m.querySelector("#ys_e2_super").checked,
-          autoBacktrack: !!m.querySelector("#ys_e2_bt").checked
+          autoBacktrack: !!m.querySelector("#ys_e2_bt").checked,
+          buyDiamondEgg: !!m.querySelector("#ys_e2_dia_en").checked,
+          maxDiamondEgg: Math.max(0, Number(m.querySelector("#ys_e2_dia_max").value) || 0),
+          buyPackEgg: !!m.querySelector("#ys_e2_pack_en").checked,
+          packEggBatch: Math.max(1, Number(m.querySelector("#ys_e2_pack_batch").value) || 10),
+          maxPackEggBatches: Math.max(0, Number(m.querySelector("#ys_e2_pack_max").value) || 10)
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E2 魔兽全自动配置", "success");
