@@ -9554,13 +9554,9 @@
       for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
         var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
         var priorityPet = priorityUid && getPetByUid(priorityUid);
-        var feedingPet = getFeedTargetPet();
-        var feedingCfg = feedingPet && wcMap[feedingPet.id];
-        var needsBrilliantFeed = feedingCfg && Number(feedingCfg.quality) >= 9 &&
-          Number(feedingPet.lv || 0) < getPetLevelLimit(g, feedingPet);
-        if (!needsBrilliantFeed && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
-          (Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25) || Number((wcMap[priorityPet.id] || {}).quality) >= 9)) {
-          addLog("魔兽步骤2：等级补充已完成或已有可强化目标，进入强化目标检查", "info");
+        if (!arguments[0] && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) {
+          addLog("魔兽步骤2：已有可强化目标【" + getPetDisplayName(g, priorityPet) + "】(+" + Number(priorityPet.enhanceLv || 0) + "/" + Number(cfg.maxLv || 25) + ")，优先进入强化与技能升级", "info");
           break;
         }
         // 2a. 先合并/喂食经验精灵，时刻腾出格子
@@ -9754,15 +9750,90 @@
         (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
     }
 
-    await runPetEggPipeline();
+    async function runPetSkillAndSwallow(battleUid, tag) {
+      if (!(battleUid > 0)) return;
+      // 5. 魔晶对出战魔兽技能进阶（Rpc 11413）
+      if (typeof pm.sendWarcraftTierUpgrade === "function") {
+        var tierUpCnt = 0;
+        for (var ti = 0; ti < 30 && dailyTaskStillAlive(token); ti++) {
+          var canTier = typeof pm.checkCanTierUpgrade === "function" ? !!pm.checkCanTierUpgrade(battleUid) : false;
+          if (!canTier) break;
+          try {
+            pm.sendWarcraftTierUpgrade(battleUid);
+            tierUpCnt++;
+            await sleep(280);
+          } catch (e) { break; }
+        }
+        if (tierUpCnt > 0) addLog("魔兽步骤5[魔晶技能进阶-" + tag + "]：出战魔兽技能进阶 ×" + tierUpCnt, "success");
+      }
+      // 5b. 魔晶升级出战魔兽被动技能（Rpc 11408）
+      if (typeof pm.sendWarcraftPassiveSkillUpgradeRequest === "function") {
+        var passiveUpCnt = 0;
+        for (var pi = 0; pi < 200 && dailyTaskStillAlive(token); pi++) {
+          var bp = getPetByUid(battleUid);
+          if (!bp) break;
+          if (Array.isArray(bp.refiningSkillList) && bp.refiningSkillList.length > 0) {
+            addLog("魔兽步骤5b[魔晶被动升级]：检测到存在待确认洗练技能，暂跳过被动升级", "info");
+            break;
+          }
+          var curPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(battleUid) || 0) : 0;
+          var maxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(battleUid) || 0) : 0;
+          if (maxPLv <= 0 || curPLv >= maxPLv) break;
+          var pCosts = typeof pm.getCostByUid === "function" ? (pm.getCostByUid(battleUid) || []) : [];
+          if (!pCosts.length) break;
+          var pEnough = pCosts.every(function (c) {
+            return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+          });
+          if (!pEnough) break;
+          try {
+            pm.sendWarcraftPassiveSkillUpgradeRequest(battleUid);
+            passiveUpCnt++;
+            await sleep(240);
+          } catch (e) { break; }
+        }
+        if (passiveUpCnt > 0) {
+          var endPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(battleUid) || 0) : 0;
+          var endMaxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(battleUid) || 0) : 0;
+          addLog("魔兽步骤5b[魔晶被动升级-" + tag + "]：出战魔兽被动技能升级 ×" + passiveUpCnt + "（总等级 " + endPLv + "/" + endMaxPLv + "）", "success");
+        }
+      }
+      // 6. 魔兽吞噬（仅放入魔兽精华 14500000，不吃魔兽蛋）
+      if (typeof pm.sendWarcraftSwallow === "function") {
+        var swallowCfg = (g.Config && g.Config.KnightsWarcraftSwallowLevelConfig) || {};
+        var swUsed = 0;
+        for (var si = 0; si < 30 && dailyTaskStillAlive(token); si++) {
+          var sp = getPetByUid(battleUid);
+          var swc = sp && wcMap[sp.id];
+          if (!sp || !swc) break;
+          var qTbl = swallowCfg[swc.quality];
+          if (qTbl) {
+            var maxSwLv = Math.max.apply(null, Object.keys(qTbl).map(Number));
+            if (Number(sp.swallowLv || 0) >= maxSwLv &&
+              Number((sp.swallowMap && sp.swallowMap["14500000"]) || 0) >= Number((qTbl[maxSwLv] && qTbl[maxSwLv].growthValue) || 0)) {
+              break;
+            }
+          }
+          var haveEss = Number(ob.getItemCountById(14500000)) || 0;
+          if (haveEss <= 0) break;
+          var feedN = Math.min(haveEss, 999);
+          try {
+            var matMap = {};
+            matMap[14500000] = feedN;
+            pm.sendWarcraftSwallow(battleUid, matMap);
+            swUsed += feedN;
+            await sleep(300);
+          } catch (e) { break; }
+        }
+        if (swUsed > 0) addLog("魔兽步骤6[魔兽吞噬-" + tag + "]：出战魔兽已吞噬魔兽精华(14500000) ×" + swUsed, "success");
+      }
+    }
+
+    await runPetEggPipeline(false);
     await tryAwakeBases(Number(cfg.targetUid || 0), true);
     await ensureBestPetEquipped("觉醒后检查");
     await handleExpSpirits(false);
-    var postAwakeFeed = getFeedTargetPet();
-    if (postAwakeFeed && Number((wcMap[postAwakeFeed.id] || {}).quality) >= 9 &&
-        Number(postAwakeFeed.lv || 0) < getPetLevelLimit(g, postAwakeFeed)) {
-      await runPetEggPipeline();
-    }
+    // 先立即执行一次魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬，避免被后续流程阻塞
+    await runPetSkillAndSwallow(Number(pm.petSlot && pm.petSlot.uid) || 0, "强化前");
 
     // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
     var wantUid = Number(cfg.targetUid || 0);
@@ -9805,190 +9876,148 @@
 
     var attempts = 0;
     var enhanceStop = "";
-    for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
-      var pet = getPetByUid(petUid);
-      if (!pet || !isPetEnhanceUnlocked(g, pet)) break;
-      var curLv = Number(pet.enhanceLv || 0);
-      if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
-        try {
-          addLog("魔兽步骤4[回溯]：【" + petName + "】检测到 failEnhanceLv=" + pet.failEnhanceLv + "，自动放弃回溯继续强化", "info");
-          pm.sendBacktrack(petUid, true);
-          await sleep(280);
-          pet = getPetByUid(petUid);
-          if (!pet) break;
-          curLv = Number(pet.enhanceLv || 0);
-        } catch (e) {}
-      }
-      // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨）
-      if (curLv >= 20 && cfg.autoAwake) {
-        var aw = await tryAwakeBases(petUid, false);
-        if (aw > 0) {
-          pet = getPetByUid(petUid);
-          if (!pet) break;
-          petName = getPetDisplayName(g, pet);
-          curLv = Number(pet.enhanceLv || 0);
-          addLog("魔兽步骤4[满20联动觉醒]：目标已升阶为【" + petName + "】(Lv." + curLv + ")，继续强化", "success");
-          await handleExpSpirits(false);
-          if (Number((wcMap[pet.id] || {}).quality) >= 9 && Number(pet.lv || 0) < getPetLevelLimit(g, pet)) {
-            addLog("魔兽璀璨培养：等级上限已提升，继续开蛋补充经验精灵至 " + getPetLevelLimit(g, pet) + " 级，再继续强化", "info");
-            await runPetEggPipeline();
+
+    async function enhanceSinglePetToMax(curUid, roleTag) {
+      var p0 = getPetByUid(curUid);
+      if (!p0 || !isPetEnhanceUnlocked(g, p0)) return "not_unlocked";
+      var curName = getPetDisplayName(g, p0);
+      var localStart = Number(p0.enhanceLv || 0);
+      addLog("魔兽强化[" + roleTag + "]：开始强化【" + curName + "】(uid=" + curUid + ")，当前 Lv." + localStart + " → 目标 Lv." + maxLv, "info");
+      orePackExhausted = false;
+      for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
+        var pet = getPetByUid(curUid);
+        if (!pet || !isPetEnhanceUnlocked(g, pet)) return "missing";
+        var curLv = Number(pet.enhanceLv || 0);
+        if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
+          try {
+            addLog("魔兽步骤4[回溯]：【" + curName + "】检测到 failEnhanceLv=" + pet.failEnhanceLv + "，自动放弃回溯继续强化", "info");
+            pm.sendBacktrack(curUid, true);
+            await sleep(280);
+            pet = getPetByUid(curUid);
+            if (!pet) return "missing";
+            curLv = Number(pet.enhanceLv || 0);
+          } catch (e) {}
+        }
+        // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨），觉醒后直接继续强化不卡在开蛋
+        if (curLv >= 20 && cfg.autoAwake) {
+          var aw = await tryAwakeBases(curUid, false);
+          if (aw > 0) {
+            pet = getPetByUid(curUid);
+            if (!pet) return "missing";
+            curName = getPetDisplayName(g, pet);
+            curLv = Number(pet.enhanceLv || 0);
+            addLog("魔兽步骤4[满20联动觉醒-" + roleTag + "]：已升阶为【" + curName + "】(Lv." + curLv + ")，继续强化", "success");
+            await handleExpSpirits(false);
+            orePackExhausted = false;
+            continue;
           }
-          orePackExhausted = false;
-          continue;
         }
-      }
-      if (curLv >= maxLv) {
-        enhanceStop = "强化已达目标 +" + curLv;
-        addLog("魔兽强化：【" + petName + "】已达目标等级 Lv." + curLv + "，共强化 " + attempts + " 次", "success");
-        break;
-      }
-      var enhCfg = typeof pm.getKnightsWarcraftEnhanceConfig === "function"
-        ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
-      var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
-      if (!enhCfg || !costs.length) {
-        enhanceStop = "当前品阶强化配置上限 +" + curLv;
-        addLog("魔兽强化：【" + petName + "】已达当前星级最高强化（Lv." + curLv + "），共强化 " + attempts + " 次", "success");
-        break;
-      }
-      var enoughMain = costs.every(function (c) {
-        return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
-      });
-      var addItemId = 0;
-      var mat = enhCfg.material;
-      var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
-      var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
-      var needSuperShort = needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper;
-      var needBuyOre = !enoughMain || needSuperShort;
-      if (needBuyOre && cfg.buyEnhanceOrePack !== false && !orePackExhausted) {
-        // 缺极品矿优先买 400043/400044；仅缺普通魔能矿优先买 643005/643006（未触发则回退 400043/400044）
-        var buyOrderDefs = needSuperShort
-          ? PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; })
-          : PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return !d.hasSuper; }).concat(PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; }));
-        var oRes = await buyNextConfiguredPack(g, buyOrderDefs, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
-          needSuperShort ? ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")") : "普通魔能矿不足");
-        if (oRes.ok) {
-          orePacksBought += oRes.qty;
-          continue;
-        } else {
-          orePackExhausted = true;
+        if (curLv >= maxLv) {
+          enhanceStop = roleTag + "强化已达目标 +" + curLv;
+          addLog("魔兽强化[" + roleTag + "]：【" + curName + "】已达目标等级 Lv." + curLv + "！", "success");
+          return "maxed";
         }
-      }
-      if (!enoughMain) {
-        enhanceStop = "魔能矿不足，强化未完成 +" + curLv + "/" + maxLv;
-        addLog("魔兽强化：魔能矿不足，停止强化（当前【" + petName + "】Lv." + curLv + "，共强化 " + attempts + " 次" + (orePacksBought ? ("，购矿包 " + orePacksBought + " 份") : "") + "）", "info");
-        break;
-      }
-      if (needSuper > 0 && cfg.useSuperOre) {
-        haveSuper = Number(ob.getItemCountById(304000002)) || 0;
-        if (haveSuper < needSuper) {
-          enhanceStop = "极品魔能矿不足，强化未完成 +" + curLv + "/" + maxLv;
-          addLog("魔兽强化：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
-          break;
+        var enhCfg = typeof pm.getKnightsWarcraftEnhanceConfig === "function"
+          ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
+        var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
+        if (!enhCfg || !costs.length) {
+          enhanceStop = roleTag + "已达品阶上限 +" + curLv;
+          addLog("魔兽强化[" + roleTag + "]：【" + curName + "】已达当前品阶最高强化（Lv." + curLv + "）", "success");
+          return "cap";
         }
-        addItemId = 304000002;
-      }
-      try {
-        pm.sendUpgrade(petUid, addItemId);
-        attempts++;
-        updateDailyRowBadge("pet_auto_enhance", petName + " Lv." + curLv + " (×" + attempts + ")", "#ffd27a");
-      } catch (e) {
-        enhanceStop = "强化异常：" + errorText(e);
-        addLog("魔兽强化异常：" + errorText(e), "warn");
-        break;
-      }
-      await sleep(320);
-      var postPet = getPetByUid(petUid);
-      var newLv = postPet ? Number(postPet.enhanceLv || 0) : curLv;
-      var mainCostCnt = costs[0] ? Number(costs[0].count || 0) : 0;
-      var statusStr = newLv > curLv ? ("成功 Lv." + curLv + "→Lv." + newLv)
-        : (newLv < curLv ? ("掉级 Lv." + curLv + "→Lv." + newLv) : ("未升 Lv." + curLv));
-      addLog("魔兽步骤4[强化第" + attempts + "次]：【" + petName + "】" + statusStr +
-        "（魔能矿×" + mainCostCnt + (addItemId === 304000002 ? (" + 极品矿×" + needSuper) : "") + "）",
-        newLv > curLv ? "success" : "info");
-    }
-    var endPet = getPetByUid(petUid);
-    if (endPet) {
-      addLog("魔兽自动化完成：【" + getPetDisplayName(g, endPet) + "】强化 Lv." + startLv + " → Lv." + Number(endPet.enhanceLv || 0) +
-        "（强化 " + attempts + " 次，觉醒 " + totalAwakened + " 次）", "success");
-    }
-
-    // 5. 魔晶对出战魔兽技能进阶（PetModel.checkCanTierUpgrade + sendWarcraftTierUpgrade）
-    var eqBattleUid = Number(pm.petSlot && pm.petSlot.uid) || petUid || 0;
-    if (eqBattleUid > 0 && typeof pm.sendWarcraftTierUpgrade === "function") {
-      var tierUpCnt = 0;
-      for (var ti = 0; ti < 30 && dailyTaskStillAlive(token); ti++) {
-        var canTier = typeof pm.checkCanTierUpgrade === "function" ? !!pm.checkCanTierUpgrade(eqBattleUid) : false;
-        if (!canTier) break;
-        try {
-          pm.sendWarcraftTierUpgrade(eqBattleUid);
-          tierUpCnt++;
-          await sleep(280);
-        } catch (e) { break; }
-      }
-      if (tierUpCnt > 0) addLog("魔兽步骤5[魔晶技能进阶]：出战魔兽技能进阶 ×" + tierUpCnt, "success");
-    }
-
-    // 5b. 魔晶升级出战魔兽被动技能（PetModel.sendWarcraftPassiveSkillUpgradeRequest，Rpc 11408）
-    if (eqBattleUid > 0 && typeof pm.sendWarcraftPassiveSkillUpgradeRequest === "function") {
-      var passiveUpCnt = 0;
-      for (var pi = 0; pi < 200 && dailyTaskStillAlive(token); pi++) {
-        var bp = getPetByUid(eqBattleUid);
-        if (!bp) break;
-        if (Array.isArray(bp.refiningSkillList) && bp.refiningSkillList.length > 0) {
-          addLog("魔兽步骤5b[魔晶被动升级]：检测到存在待确认洗练技能，暂跳过被动升级", "info");
-          break;
-        }
-        var curPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(eqBattleUid) || 0) : 0;
-        var maxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(eqBattleUid) || 0) : 0;
-        if (maxPLv <= 0 || curPLv >= maxPLv) break;
-        var pCosts = typeof pm.getCostByUid === "function" ? (pm.getCostByUid(eqBattleUid) || []) : [];
-        if (!pCosts.length) break;
-        var pEnough = pCosts.every(function (c) {
+        var enoughMain = costs.every(function (c) {
           return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
         });
-        if (!pEnough) break;
+        var addItemId = 0;
+        var mat = enhCfg.material;
+        var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
+        var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+        var needSuperShort = needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper;
+        var needBuyOre = !enoughMain || needSuperShort;
+        if (needBuyOre && cfg.buyEnhanceOrePack !== false && !orePackExhausted) {
+          var buyOrderDefs = needSuperShort
+            ? PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; })
+            : PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return !d.hasSuper; }).concat(PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; }));
+          var oRes = await buyNextConfiguredPack(g, buyOrderDefs, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
+            needSuperShort ? ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")") : "普通魔能矿不足");
+          if (oRes.ok) {
+            orePacksBought += oRes.qty;
+            continue;
+          } else {
+            orePackExhausted = true;
+          }
+        }
+        if (!enoughMain) {
+          enhanceStop = "魔能矿不足(" + roleTag + " +" + curLv + "/" + maxLv + ")";
+          addLog("魔兽强化[" + roleTag + "]：魔能矿不足，停止强化（当前【" + curName + "】Lv." + curLv + "，共强化 " + attempts + " 次" + (orePacksBought ? ("，购矿包 " + orePacksBought + " 份") : "") + "）", "info");
+          return "no_ore";
+        }
+        if (needSuper > 0 && cfg.useSuperOre) {
+          haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+          if (haveSuper < needSuper) {
+            enhanceStop = "极品魔能矿不足(" + roleTag + " +" + curLv + "/" + maxLv + ")";
+            addLog("魔兽强化[" + roleTag + "]：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
+            return "no_super";
+          }
+          addItemId = 304000002;
+        }
         try {
-          pm.sendWarcraftPassiveSkillUpgradeRequest(eqBattleUid);
-          passiveUpCnt++;
-          await sleep(240);
-        } catch (e) { break; }
+          pm.sendUpgrade(curUid, addItemId);
+          attempts++;
+          updateDailyRowBadge("pet_auto_enhance", roleTag + " " + curName + " Lv." + curLv + " (×" + attempts + ")", "#ffd27a");
+        } catch (e) {
+          enhanceStop = "强化异常：" + errorText(e);
+          addLog("魔兽强化异常：" + errorText(e), "warn");
+          return "error";
+        }
+        await sleep(320);
+        var postPet = getPetByUid(curUid);
+        var newLv = postPet ? Number(postPet.enhanceLv || 0) : curLv;
+        var mainCostCnt = costs[0] ? Number(costs[0].count || 0) : 0;
+        var statusStr = newLv > curLv ? ("成功 Lv." + curLv + "→Lv." + newLv)
+          : (newLv < curLv ? ("掉级 Lv." + curLv + "→Lv." + newLv) : ("未升 Lv." + curLv));
+        addLog("魔兽步骤4[" + roleTag + "强化第" + attempts + "次]：【" + curName + "】" + statusStr +
+          "（魔能矿×" + mainCostCnt + (addItemId === 304000002 ? (" + 极品矿×" + needSuper) : "") + "）",
+          newLv > curLv ? "success" : "info");
       }
-      if (passiveUpCnt > 0) {
-        var endPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(eqBattleUid) || 0) : 0;
-        var endMaxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(eqBattleUid) || 0) : 0;
-        addLog("魔兽步骤5b[魔晶被动升级]：出战魔兽被动技能升级 ×" + passiveUpCnt + "（当前总等级 " + endPLv + "/" + endMaxPLv + "）", "success");
+      return "stopped";
+    }
+
+    // 4a. 先强化满出战魔兽
+    var mainRes = await enhanceSinglePetToMax(petUid, "出战");
+
+    // 4b. 出战魔兽强化达标/封顶后，自动走另外 3 个助战魔兽的强化 & 觉醒升阶
+    if ((mainRes === "maxed" || mainRes === "cap") && dailyTaskStillAlive(token)) {
+      await tryAwakeBases(petUid, false);
+      var stAssist = splitBasesAndFodders();
+      var assistBases = stAssist.bases.filter(function (b) {
+        return b && Number(b.uid) > 0 && Number(b.uid) !== petUid && !b.inBag;
+      });
+      if (assistBases.length) {
+        addLog("魔兽步骤4b[助战强化升阶]：出战魔兽已强满，开始依次对 " + assistBases.length + " 只助战底子执行觉醒升阶与强化", "success");
+        for (var abi = 0; abi < assistBases.length && dailyTaskStillAlive(token); abi++) {
+          var abPet = getPetByUid(assistBases[abi].uid);
+          if (!abPet) continue;
+          if (!isPetEnhanceUnlocked(g, abPet) && cfg.autoAwake) {
+            await tryAwakeBases(Number(abPet.uid), false);
+            abPet = getPetByUid(assistBases[abi].uid);
+          }
+          if (!abPet || !isPetEnhanceUnlocked(g, abPet)) continue;
+          var aRes = await enhanceSinglePetToMax(Number(abPet.uid), "助战#" + (abi + 1));
+          if (aRes === "no_ore" || aRes === "no_super" || aRes === "stopped") break;
+        }
       }
     }
 
-    // 6. 魔兽吞噬（仅放入魔兽精华 14500000，不吃魔兽蛋）
-    if (eqBattleUid > 0 && typeof pm.sendWarcraftSwallow === "function") {
-      var swallowCfg = (g.Config && g.Config.KnightsWarcraftSwallowLevelConfig) || {};
-      var swUsed = 0;
-      for (var si = 0; si < 30 && dailyTaskStillAlive(token); si++) {
-        var sp = getPetByUid(eqBattleUid);
-        var swc = sp && wcMap[sp.id];
-        if (!sp || !swc) break;
-        var qTbl = swallowCfg[swc.quality];
-        if (qTbl) {
-          var maxSwLv = Math.max.apply(null, Object.keys(qTbl).map(Number));
-          if (Number(sp.swallowLv || 0) >= maxSwLv &&
-            Number((sp.swallowMap && sp.swallowMap["14500000"]) || 0) >= Number((qTbl[maxSwLv] && qTbl[maxSwLv].growthValue) || 0)) {
-            break;
-          }
-        }
-        var haveEss = Number(ob.getItemCountById(14500000)) || 0;
-        if (haveEss <= 0) break;
-        var feedN = Math.min(haveEss, 999);
-        try {
-          var matMap = {};
-          matMap[14500000] = feedN;
-          pm.sendWarcraftSwallow(eqBattleUid, matMap);
-          swUsed += feedN;
-          await sleep(300);
-        } catch (e) { break; }
-      }
-      if (swUsed > 0) addLog("魔兽步骤6[魔兽吞噬]：出战魔兽已吞噬魔兽精华(14500000) ×" + swUsed, "success");
+    var endPet = getPetByUid(petUid);
+    if (endPet) {
+      addLog("魔兽强化汇总：【" + getPetDisplayName(g, endPet) + "】强化 Lv." + startLv + " → Lv." + Number(endPet.enhanceLv || 0) +
+        "（总强化 " + attempts + " 次，觉醒 " + totalAwakened + " 次）", "success");
     }
+
+    // 5~6. 强化完成后再次收尾：魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬
+    var eqBattleUid = Number(pm.petSlot && pm.petSlot.uid) || petUid || 0;
+    await runPetSkillAndSwallow(eqBattleUid, "强化后");
 
     // 7. 除出战魔兽外，另外 3 个超凡底子自动挂上助战位（0/3 → 3/3）
     if (typeof pm.sendAssist === "function") {
