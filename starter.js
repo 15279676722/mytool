@@ -9203,7 +9203,12 @@
           var useUids = useFodders.map(function (f) { return f.uid; });
           var fodderNames = useFodders.map(function (f) { return getPetDisplayName(g, f) + "(uid=" + f.uid + ")"; }).join("+");
           var bName = getPetDisplayName(g, b);
+          var wasAssist = typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid);
           try {
+            if (wasAssist && typeof pm.sendAssist === "function") {
+              pm.sendAssist(b.uid);
+              await sleep(240);
+            }
             pm.sendAwakening(b.uid, useUids);
             didCount++;
             totalAwakened++;
@@ -9248,7 +9253,7 @@
         return 0;
       }
 
-      for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+      for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
         // 2a. 先合并/喂食经验精灵，时刻腾出格子
         var fedOrMerged = await handleExpSpirits(false);
         if (fedOrMerged > 0) continue;
@@ -9525,6 +9530,74 @@
     if (endPet) {
       addLog("魔兽自动化完成：【" + getPetDisplayName(g, endPet) + "】强化 Lv." + startLv + " → Lv." + Number(endPet.enhanceLv || 0) +
         "（强化 " + attempts + " 次，觉醒 " + totalAwakened + " 次）", "success");
+    }
+
+    // 5. 魔晶对出战魔兽技能进阶（PetModel.checkCanTierUpgrade + sendWarcraftTierUpgrade）
+    var eqBattleUid = Number(pm.petSlot && pm.petSlot.uid) || petUid || 0;
+    if (eqBattleUid > 0 && typeof pm.sendWarcraftTierUpgrade === "function") {
+      var tierUpCnt = 0;
+      for (var ti = 0; ti < 30 && dailyTaskStillAlive(token); ti++) {
+        var canTier = typeof pm.checkCanTierUpgrade === "function" ? !!pm.checkCanTierUpgrade(eqBattleUid) : false;
+        if (!canTier) break;
+        try {
+          pm.sendWarcraftTierUpgrade(eqBattleUid);
+          tierUpCnt++;
+          await sleep(280);
+        } catch (e) { break; }
+      }
+      if (tierUpCnt > 0) addLog("魔兽步骤5[魔晶技能进阶]：出战魔兽技能进阶 ×" + tierUpCnt, "success");
+    }
+
+    // 6. 魔兽吞噬（仅放入魔兽精华 14500000，不吃魔兽蛋）
+    if (eqBattleUid > 0 && typeof pm.sendWarcraftSwallow === "function") {
+      var swallowCfg = (g.Config && g.Config.KnightsWarcraftSwallowLevelConfig) || {};
+      var swUsed = 0;
+      for (var si = 0; si < 30 && dailyTaskStillAlive(token); si++) {
+        var sp = getPetByUid(eqBattleUid);
+        var swc = sp && wcMap[sp.id];
+        if (!sp || !swc) break;
+        var qTbl = swallowCfg[swc.quality];
+        if (qTbl) {
+          var maxSwLv = Math.max.apply(null, Object.keys(qTbl).map(Number));
+          if (Number(sp.swallowLv || 0) >= maxSwLv &&
+            Number((sp.swallowMap && sp.swallowMap["14500000"]) || 0) >= Number((qTbl[maxSwLv] && qTbl[maxSwLv].growthValue) || 0)) {
+            break;
+          }
+        }
+        var haveEss = Number(ob.getItemCountById(14500000)) || 0;
+        if (haveEss <= 0) break;
+        var feedN = Math.min(haveEss, 999);
+        try {
+          var matMap = {};
+          matMap[14500000] = feedN;
+          pm.sendWarcraftSwallow(eqBattleUid, matMap);
+          swUsed += feedN;
+          await sleep(300);
+        } catch (e) { break; }
+      }
+      if (swUsed > 0) addLog("魔兽步骤6[魔兽吞噬]：出战魔兽已吞噬魔兽精华(14500000) ×" + swUsed, "success");
+    }
+
+    // 7. 除出战魔兽外，另外 3 个超凡底子自动挂上助战位（0/3 → 3/3）
+    if (typeof pm.sendAssist === "function") {
+      var assistLimit = Number((g.Config && g.Config.KnightsWarcraftBaseConfig && g.Config.KnightsWarcraftBaseConfig.assistCount) || 3);
+      var stFinal = splitBasesAndFodders();
+      var assistCandidates = stFinal.bases.filter(function (b) {
+        return b && Number(b.uid) > 0 && Number(b.uid) !== eqBattleUid && !b.inBag;
+      });
+      var assistAdded = 0;
+      for (var ai = 0; ai < assistCandidates.length && dailyTaskStillAlive(token); ai++) {
+        var curAssists = Array.isArray(pm.petAssistList) ? pm.petAssistList.length : 0;
+        if (curAssists >= assistLimit) break;
+        var ab = assistCandidates[ai];
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(ab.uid)) continue;
+        try {
+          pm.sendAssist(ab.uid);
+          assistAdded++;
+          addLog("魔兽步骤7[自动助战]：已将底子【" + getPetDisplayName(g, ab) + "】放入助战位", "success");
+          await sleep(260);
+        } catch (e) {}
+      }
     }
   }
 
@@ -10670,18 +10743,20 @@
     } catch (e) { return false; }
   }
 
-  // E9: 挑战试炼自动爬塔（爬塔前切换李寻欢/关闭重特效，无三选一一直爬到打不过即停）
+  // E9: 试炼主线自动爬塔（底部中间「试炼」按钮 = case 101 chapterinfo，爬塔前换装李寻欢/关重特效，自动领章节通关奖励）
   async function runTrialTowerAutoClimb(g, token) {
     var fm = g && g.CkFightingModel;
     var ob = g && g.OpenBoxModel;
+    var advM = g && g.AdventureModel;
     var skinM = g && g.OpenBoxEquipmentSkinModel;
-    if (!fm || typeof fm.sendFight !== "function" || !ob) {
-      addLog("挑战试炼：战斗模块未就绪", "warn");
+    var chCfgMap = (g && g.Config && g.Config.KnightsChapterConfig) || {};
+    if (!fm || typeof fm.sendFight !== "function" || !ob || !advM) {
+      addLog("挑战试炼：战斗或试炼模块未就绪", "warn");
       return;
     }
-    var info0 = wildBossInfo(g);
-    if (!info0) {
-      addLog("挑战试炼：野外试炼数据未就绪，请先进入主城", "warn");
+    var ch0 = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+    if (!ch0) {
+      addLog("挑战试炼：试炼进度数据未就绪，请先进入主城", "warn");
       return;
     }
 
@@ -10718,27 +10793,40 @@
       } catch (e) {}
     }
 
-    var startId = Number(info0.id) || 1;
-    var maxId = wildBossMaxId(g) || 99999;
+    function curKey() {
+      var c = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+      return c ? (Number(c.chapter) * 1000 + Number(c.level)) : 0;
+    }
+    var startStr = ch0.chapter + "-" + ch0.level;
     var climbed = 0;
     var fails = 0;
-    addLog("挑战试炼自动爬塔开始：当前第 " + startId + " 关（最高 " + maxId + " 关）", "info");
+    addLog("挑战试炼自动爬塔开始：当前 " + startStr, "info");
 
-    for (var step = 0; step < 300 && dailyTaskStillAlive(token); step++) {
-      var info = wildBossInfo(g);
-      var bossId = Number(info && info.id) || 0;
-      if (bossId <= 0 || bossId > maxId) {
-        addLog("挑战试炼：已通关全部试炼关卡（当前 " + bossId + " / " + maxId + "）！", "success");
+    for (var step = 0; step < 500 && dailyTaskStillAlive(token); step++) {
+      // 1. 有可领章节通关奖励时先领取
+      try {
+        var rew = typeof advM.getChapterRewardsData === "function" ? advM.getChapterRewardsData() : null;
+        if (rew && rew.show && typeof advM.SendChapterGetReward === "function") {
+          advM.SendChapterGetReward(rew.chapter);
+          addLog("挑战试炼：领取第 " + rew.chapter + " 章通关奖励", "success");
+          await sleep(300);
+        }
+      } catch (e) {}
+
+      var ch = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+      if (!ch || !chCfgMap[ch.chapter]) {
+        addLog("挑战试炼：已通关当前全部试炼章节（" + (ch ? (ch.chapter + "-" + ch.level) : "满") + "）！", "success");
         break;
       }
-      var bossCfg = wildBossConfigOf(g, bossId);
-      var monsterId = bossCfg && bossCfg.monsterId;
+      var advData = typeof advM.getNowAdventureData === "function" ? advM.getNowAdventureData(ch.chapter, ch.level) : null;
+      var stageId = chCfgMap[ch.chapter].contain && chCfgMap[ch.chapter].contain[Number(ch.level) - 1];
+      var monsterId = (advData && (advData.monsterId || advData.enemyId || advData.monster)) || stageId || 0;
       if (!monsterId) {
-        addLog("挑战试炼：第 " + bossId + " 关配置缺失，停止爬塔", "info");
+        addLog("挑战试炼：未读取到 " + ch.chapter + "-" + ch.level + " 怪物配置，停止爬塔", "warn");
         break;
       }
       var enemyModel = createWildBossEnemyModel(g, monsterId);
-      var beforeId = bossId;
+      var beforeKey = curKey();
       var fightResult = await new Promise(function (resolve) {
         var settled = false;
         function finish(val) {
@@ -10751,43 +10839,42 @@
         var timer = setTimeout(function () { finish("timeout"); }, 35000);
         var poll = setInterval(function () {
           if (!dailyTaskStillAlive(token)) { finish("stop"); return; }
-          var cur = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
-          if (cur > beforeId) finish("win");
+          if (curKey() > beforeKey) finish("win");
         }, 400);
         try {
-          fm.sendFight(102, String(monsterId), enemyModel, undefined, undefined,
-            function () {
-              // 战斗回包成功后再稍等 wildbossinfo.id 刷新
+          fm.sendFight(101, String(monsterId), enemyModel, 0, false,
+            function (reply) {
               setTimeout(function () {
-                var cur = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
-                finish(cur > beforeId ? "win" : "ok_no_advance");
-              }, 800);
+                if (curKey() > beforeKey || (reply && reply.win)) finish("win");
+                else finish(reply && reply.result ? ("err:" + reply.result) : "defeat");
+              }, 700);
             },
             function () { finish("fail"); });
         } catch (e) {
           finish("error");
         }
       });
-      await sleep(450);
-      var afterId = Number((wildBossInfo(g) && wildBossInfo(g).id) || beforeId);
-      if (afterId > beforeId) {
+      await sleep(420);
+      var afterKey = curKey();
+      if (afterKey > beforeKey) {
         climbed++;
         fails = 0;
-        updateDailyRowBadge("trial_tower_climb", "第" + afterId + "关 (+" + climbed + ")", "#ffd27a");
+        var nc = ob.info.raidinfo.chapterinfo;
+        updateDailyRowBadge("trial_tower_climb", nc.chapter + "-" + nc.level + " (+" + climbed + ")", "#ffd27a");
         if (climbed === 1 || climbed % 5 === 0) {
-          addLog("挑战试炼：已推进至第 " + afterId + " 关（本轮 +" + climbed + " 关）", "success");
+          addLog("挑战试炼：已推进至 " + nc.chapter + "-" + nc.level + "（本轮 +" + climbed + " 关）", "success");
         }
       } else {
         fails++;
         if (fails >= 2 || fightResult === "stop") {
-          addLog("挑战试炼：第 " + beforeId + " 关未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
+          addLog("挑战试炼：" + ch.chapter + "-" + ch.level + " 未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
           break;
         }
         await sleep(600);
       }
     }
-    var endId = Number((wildBossInfo(g) && wildBossInfo(g).id) || startId);
-    addLog("挑战试炼自动爬塔完成：第 " + startId + " 关 → 第 " + endId + " 关（共推进 " + climbed + " 关）", "success");
+    var endCh = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+    addLog("挑战试炼自动爬塔完成：" + startStr + " → " + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "（共推进 " + climbed + " 关）", "success");
   }
 
   // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
@@ -10926,12 +11013,13 @@
       addLog("四部位[战旗]：自动升级/进阶 ×" + wUp, wUp > 0 ? "success" : "info");
     }
 
-    // 4. 神器（MythicModel：全部升星升级 + 自动装备最高战力神器；符文连抽已独立为 E11）
+    // 4. 神器/符文（MythicModel：先用各自碎片全升级 → 万能符文 11800000 全部升级血量符文 → 装备血量符文）
     if (cfg.mythic && g.MythicModel && dailyTaskStillAlive(token)) {
       var mm = g.MythicModel;
       var mapCfg = (g.Config && g.Config.KnightsMythicsMapConfig) || {};
       var mUp = 0;
-      // 4a. 全部可升级神器自动升星升级
+      var hpUp = 0;
+      // 4a. 先用各自碎片把全部符文升级
       for (var mu = 0; mu < 300 && dailyTaskStillAlive(token); mu++) {
         var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
         var upgradedOne = false;
@@ -10949,20 +11037,43 @@
         }
         if (!upgradedOne) break;
       }
-      // 4b. 自动切换战力最高神器
-      var bestMId = 0;
-      var bestMPower = -1;
-      (mm.mythicJackpotInfos || []).forEach(function (item) {
-        var mc = item && mapCfg[item.mapId];
-        var itemId = mc && Number(mc.itemID);
-        if (!itemId || Number(item.level || 0) <= 0) return;
-        var pw = typeof mm.getMythicPower === "function" ? Number(mm.getMythicPower(itemId, item.level) || 0) : Number(item.level || 0);
-        if (pw > bestMPower) { bestMPower = pw; bestMId = itemId; }
-      });
-      if (bestMId > 0 && mm.mythicInfo && Number(mm.mythicInfo.equipId) !== bestMId && typeof mm.sendKnightMythicSwitch === "function") {
-        try { mm.sendKnightMythicSwitch(bestMId); await sleep(240); } catch (e) {}
+      // 4b. 定位血量符文（按名称/描述匹配生命/血量），把全部万能符文（11800000）全用来升级血量符文并装备
+      function findHpMythicEntry() {
+        var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
+        var cands = infos.filter(function (it) {
+          var mc = it && mapCfg[it.mapId];
+          var iid = mc && Number(mc.itemID);
+          if (!iid || Number(it.level || 0) <= 0) return false;
+          var meta = ic[iid] || {};
+          var txt = translatedText(meta.name, "") + " " + translatedText(meta.desc, "");
+          return /生命|血量|HP/i.test(txt);
+        });
+        if (!cands.length) return null;
+        cands.sort(function (a, b) {
+          var ia = Number(mapCfg[a.mapId].itemID), ib = Number(mapCfg[b.mapId].itemID);
+          var qa = Number((ic[ia] && ic[ia].quality) || 0), qb = Number((ic[ib] && ic[ib].quality) || 0);
+          return (qb - qa) || (Number(b.level || 0) - Number(a.level || 0));
+        });
+        return cands[0];
       }
-      addLog("四部位[神器]：升星升级 ×" + mUp + (bestMId ? ("，已装备最高战力神器(" + bestMId + ")") : ""), mUp > 0 ? "success" : "info");
+      var hpEntry = findHpMythicEntry();
+      var hpItemId = hpEntry ? Number(mapCfg[hpEntry.mapId].itemID) : 0;
+      if (hpEntry && hpItemId > 0) {
+        for (var hu = 0; hu < 150 && dailyTaskStillAlive(token); hu++) {
+          var curHp = (mm.mythicJackpotInfos || []).find(function (x) { return x && x.mapId === hpEntry.mapId; });
+          if (!curHp || Number(curHp.level || 0) <= 0) break;
+          var hCost = typeof mm.getLvUpCost === "function" ? Number(mm.getLvUpCost(curHp) || 0) : 0;
+          var haveUni = Number(ob.getItemCountById(11800000)) || 0;
+          if (hCost <= 0 || (Number(curHp.fragments || 0) + haveUni) < hCost) break;
+          try { mm.sendKnightMythicUpgrade(hpItemId); hpUp++; } catch (e) { break; }
+          await sleep(220);
+        }
+        if (mm.mythicInfo && Number(mm.mythicInfo.equipId) !== hpItemId && typeof mm.sendKnightMythicSwitch === "function") {
+          try { mm.sendKnightMythicSwitch(hpItemId); await sleep(240); } catch (e) {}
+        }
+      }
+      var hpName = hpItemId ? translatedText((ic[hpItemId] && ic[hpItemId].name) || "", String(hpItemId)) : "未找到";
+      addLog("四部位[神器/符文]：常规升星 ×" + mUp + "，万能符文升血量符文【" + hpName + "】×" + hpUp + " 并已装备", (mUp + hpUp) > 0 ? "success" : "info");
     }
   }
 
@@ -13335,7 +13446,7 @@
         "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
           "<label><input id='ys_e2_dia_en' type='checkbox' " + (cfg.buyDiamondEgg ? "checked" : "") + "> 背包无蛋时允许「钻石买蛋」（蓝蛋 150钻/个）</label>" +
           "<label>钻石买蛋上限：<input id='ys_e2_dia_max' type='number' min='0' step='15000' value='" + (Number(cfg.maxDiamondEgg) || 300000) + "' style='width:120px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-          "<label><input id='ys_e2_pack_en' type='checkbox' " + (cfg.buyPackEgg ? "checked" : "") + "> 背包无蛋时允许「礼包买蛋」（魔兽限时礼包 608066）</label>" +
+          "<label><input id='ys_e2_pack_en' type='checkbox' " + (cfg.buyPackEgg ? "checked" : "") + "> 背包无蛋时允许「礼包买蛋」（魔兽限时礼包 608066，¥648/份=10橙蛋+10蓝蛋+6480钻）</label>" +
           "<label>每次买礼包数：<input id='ys_e2_pack_batch' type='number' min='1' max='99' value='" + (Number(cfg.packEggBatch) || 10) + "' style='width:70px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'> 最多批数：<input id='ys_e2_pack_max' type='number' min='0' max='100' value='" + (Number(cfg.maxPackEggBatches) || 10) + "' style='width:70px;margin-left:4px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "</div>" +
         "<button id='ys_e2_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存魔兽全自动配置</button>" +
