@@ -8932,8 +8932,10 @@
   }
 
   var PET_ENHANCE_ORE_PACK_DEFS = [
-    { id: 400043, name: "高级强化礼包1(魔兽强化1)", cash: 328, desc: "1极品矿+20魔能矿+3280钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false },
-    { id: 400044, name: "高级强化礼包2(魔兽强化2)", cash: 648, desc: "2极品矿+40魔能矿+6480钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false }
+    { id: 400043, name: "高级强化礼包1(极品矿1)", cash: 328, desc: "1极品矿+20魔能矿+3280钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false, hasSuper: true },
+    { id: 400044, name: "高级强化礼包2(极品矿2)", cash: 648, desc: "2极品矿+40魔能矿+6480钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false, hasSuper: true },
+    { id: 643005, name: "魔兽强化礼包5(魔能矿)",  cash: 328, desc: "350魔能矿+3280钻(限触发)",      defBatch: 1, defTimes: 20, defEn: true, isLimit: true,  hasSuper: false },
+    { id: 643006, name: "魔兽强化礼包6(魔能矿)",  cash: 648, desc: "700魔能矿+6480钻(限触发)",      defBatch: 1, defTimes: 20, defEn: true, isLimit: true,  hasSuper: false }
   ];
 
   var PET_LIMIT_PACK_DEFS = [
@@ -9831,6 +9833,8 @@
             addLog("魔兽璀璨培养：等级上限已提升，继续开蛋补充经验精灵至 " + getPetLevelLimit(g, pet) + " 级，再继续强化", "info");
             await runPetEggPipeline();
           }
+          orePackExhausted = false;
+          continue;
         }
       }
       if (curLv >= maxLv) {
@@ -9853,10 +9857,15 @@
       var mat = enhCfg.material;
       var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
       var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
-      var needBuyOre = !enoughMain || (needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper);
+      var needSuperShort = needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper;
+      var needBuyOre = !enoughMain || needSuperShort;
       if (needBuyOre && cfg.buyEnhanceOrePack !== false && !orePackExhausted) {
-        var oRes = await buyNextConfiguredPack(g, PET_ENHANCE_ORE_PACK_DEFS, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
-          !enoughMain ? "魔能矿不足" : ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")"));
+        // 缺极品矿优先买 400043/400044；仅缺普通魔能矿优先买 643005/643006（未触发则回退 400043/400044）
+        var buyOrderDefs = needSuperShort
+          ? PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; })
+          : PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return !d.hasSuper; }).concat(PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; }));
+        var oRes = await buyNextConfiguredPack(g, buyOrderDefs, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
+          needSuperShort ? ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")") : "普通魔能矿不足");
         if (oRes.ok) {
           orePacksBought += oRes.qty;
           continue;
@@ -9917,6 +9926,38 @@
         } catch (e) { break; }
       }
       if (tierUpCnt > 0) addLog("魔兽步骤5[魔晶技能进阶]：出战魔兽技能进阶 ×" + tierUpCnt, "success");
+    }
+
+    // 5b. 魔晶升级出战魔兽被动技能（PetModel.sendWarcraftPassiveSkillUpgradeRequest，Rpc 11408）
+    if (eqBattleUid > 0 && typeof pm.sendWarcraftPassiveSkillUpgradeRequest === "function") {
+      var passiveUpCnt = 0;
+      for (var pi = 0; pi < 200 && dailyTaskStillAlive(token); pi++) {
+        var bp = getPetByUid(eqBattleUid);
+        if (!bp) break;
+        if (Array.isArray(bp.refiningSkillList) && bp.refiningSkillList.length > 0) {
+          addLog("魔兽步骤5b[魔晶被动升级]：检测到存在待确认洗练技能，暂跳过被动升级", "info");
+          break;
+        }
+        var curPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(eqBattleUid) || 0) : 0;
+        var maxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(eqBattleUid) || 0) : 0;
+        if (maxPLv <= 0 || curPLv >= maxPLv) break;
+        var pCosts = typeof pm.getCostByUid === "function" ? (pm.getCostByUid(eqBattleUid) || []) : [];
+        if (!pCosts.length) break;
+        var pEnough = pCosts.every(function (c) {
+          return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+        });
+        if (!pEnough) break;
+        try {
+          pm.sendWarcraftPassiveSkillUpgradeRequest(eqBattleUid);
+          passiveUpCnt++;
+          await sleep(240);
+        } catch (e) { break; }
+      }
+      if (passiveUpCnt > 0) {
+        var endPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(eqBattleUid) || 0) : 0;
+        var endMaxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(eqBattleUid) || 0) : 0;
+        addLog("魔兽步骤5b[魔晶被动升级]：出战魔兽被动技能升级 ×" + passiveUpCnt + "（当前总等级 " + endPLv + "/" + endMaxPLv + "）", "success");
+      }
     }
 
     // 6. 魔兽吞噬（仅放入魔兽精华 14500000，不吃魔兽蛋）
