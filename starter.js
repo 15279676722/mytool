@@ -9540,7 +9540,7 @@
       var packBoughtSummary = [];
       var petPackDisabled = false;
 
-    async function runPetEggPipeline() {
+    async function runPetEggPipeline(forceRun, fodderForUid) {
       if (!cfg.autoComposeAndShard) return;
       function pickEggToHatch() {
         if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
@@ -9552,9 +9552,21 @@
       }
 
       for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+        // 若是为了给指定满20魔兽凑觉醒狗粮：一旦狗粮数量已足够该魔兽觉醒，立刻停止开蛋回去觉醒+强化
+        if (fodderForUid > 0) {
+          var fpTarget = getPetByUid(fodderForUid);
+          var fpWc = fpTarget && wcMap[fpTarget.id];
+          if (!fpTarget || !fpWc || Number(fpWc.quality) >= 9) break;
+          var fpAwCfg = awakeMap[fpWc.quality] && awakeMap[fpWc.quality][fpWc.star];
+          var fpNeed = (fpAwCfg && Array.isArray(fpAwCfg.awakeCost)) ? fpAwCfg.awakeCost.length : 0;
+          if (fpNeed <= 0 || splitBasesAndFodders().fodders.length >= fpNeed) {
+            addLog("魔兽补狗粮：已凑齐 " + fpNeed + " 只超凡狗粮，立即返回觉醒升阶！", "success");
+            break;
+          }
+        }
         var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
         var priorityPet = priorityUid && getPetByUid(priorityUid);
-        if (!arguments[0] && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+        if (!forceRun && priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
           Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) {
           addLog("魔兽步骤2：已有可强化目标【" + getPetDisplayName(g, priorityPet) + "】(+" + Number(priorityPet.enhanceLv || 0) + "/" + Number(cfg.maxLv || 25) + ")，优先进入强化与技能升级", "info");
           break;
@@ -9898,9 +9910,21 @@
             curLv = Number(pet.enhanceLv || 0);
           } catch (e) {}
         }
-        // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨），觉醒后直接继续强化不卡在开蛋
-        if (curLv >= 20 && cfg.autoAwake) {
+        // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨）；若场上狗粮不够但背包有余蛋/碎片，先补开蛋凑狗粮再觉醒
+        if (curLv >= 20 && cfg.autoAwake && Number((wcMap[pet.id] || {}).quality) < 9) {
           var aw = await tryAwakeBases(curUid, false);
+          if (aw <= 0) {
+            var remEggOrShard = (Number(ob.getItemCountById(301000003)) || 0) +
+              (Number(ob.getItemCountById(301000002)) || 0) +
+              (Number(ob.getItemCountById(301000001)) || 0) +
+              (Number(ob.getItemCountById(302000008)) || 0) +
+              Math.floor((Number(ob.getItemCountById(303000001)) || 0) / 5);
+            if (remEggOrShard > 0 || cfg.buyPackEgg || cfg.buyDiamondEgg) {
+              addLog("魔兽步骤4[满20补狗粮-" + roleTag + "]：【" + curName + "】已+20但狗粮不足，自动开蛋/合成凑觉醒狗粮（余蛋/箱=" + remEggOrShard + "）", "info");
+              await runPetEggPipeline(true, curUid);
+              aw = await tryAwakeBases(curUid, false);
+            }
+          }
           if (aw > 0) {
             pet = getPetByUid(curUid);
             if (!pet) return "missing";
