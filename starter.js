@@ -7392,6 +7392,7 @@
         autoAwake: true
       },
       e3: {
+        minQuality: 7,
         allowDiamond: true,
         maxDiamond: 500000,
         buyLimitPack: true,
@@ -7402,6 +7403,7 @@
       },
       e5: {
         poolId: 101,
+        minQuality: 7,
         allowDiamond: true,
         maxDiamond: 500000,
         buyLimitPack: true,
@@ -9384,7 +9386,24 @@
     }
   }
 
-  // E3: 群雄招募（阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 择低 + 允许耗钻 + 缺高级招募令买限时礼包×10）
+  // 辅助：读取卡池奖励品质（完全对齐原生助手 poolRewardQuality：7=红, 6=橙/黄）
+  function getPoolRewardQuality(p, g, isWarlord) {
+    if (!p || !g || !g.Config) return 0;
+    var ic = g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[p.id];
+    if (ic && Number(ic.quality) > 0) return Number(ic.quality);
+    if (!isWarlord) {
+      var rc = g.Config.RarityConfig && g.Config.RarityConfig[p.id];
+      return rc ? (Number(rc.quality) || 0) : 0;
+    }
+    var lib = g.Config.WarlordDrawLibraryConfig || {};
+    var qs = Object.keys(lib);
+    for (var i = 0; i < qs.length; i++) {
+      if (lib[qs[i]] && lib[qs[i]][p.id]) return Number(qs[i]) || 0;
+    }
+    return 0;
+  }
+
+  // E3: 群雄招募（参考助手品质筛选：无目标时首抽普通令后免费放弃 + 阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）
   async function runWarlordAutoRecruit(g, token) {
     var wm = g && g.WarlordModel;
     var ob = g && g.OpenBoxModel;
@@ -9401,9 +9420,10 @@
       return;
     }
     var cfg = Object.assign({
-      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
+      minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
       useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
     }, loadDailyAdvCfg().e3 || {});
+    var minQuality = Number(cfg.minQuality) || 0;
     var warlordCfgMap = (g && g.Config && g.Config.WarlordConfig) || {};
     var priorityHeroes = Array.isArray(cfg.priorityHeroes) && cfg.priorityHeroes.length
       ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"];
@@ -9587,9 +9607,23 @@
       }
       var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
       var drawnCount = pool.pool.length - available.length;
+      var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
+      var canAbandon = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1);
+      var canTimedFree = Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 &&
+        nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime);
 
-      if (!available.length) {
-        // 本轮已抽完，刷新卡池
+      // 参考助手品质过滤：若配置了只抽红(7)/只抽红橙(6)，且池内剩余项均未达标：
+      // 已抽≥1次或免费刷新就绪 → 立刻免费放弃/刷新；未抽过(drawnCount===0) → 用普通招募令首抽1次后下轮免费放弃
+      var needRefresh = !available.length;
+      if (!needRefresh && minQuality > 0) {
+        var hasTarget = available.some(function (p) { return getPoolRewardQuality(p, g, true) >= minQuality; });
+        if (!hasTarget && (canAbandon || canTimedFree)) {
+          needRefresh = true;
+        }
+      }
+
+      if (needRefresh) {
+        // 本轮已抽完或无目标放弃，刷新卡池
         var low = getLowestRatioCamp();
         if (cfg.useCampSelectBox) {
           var box = findCampSelectBox();
@@ -9621,10 +9655,7 @@
           await sleep(360);
           continue;
         }
-        var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
-        var canFree = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) ||
-          (Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 && nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime));
-        if (canFree) {
+        if (canAbandon || canTimedFree) {
           wm.sendPoolRefreshRequest(1, 0, 0);
           await sleep(360);
           continue;
@@ -9784,9 +9815,10 @@
       addLog("秘宝招募：秘宝系统尚未解锁", "warn");
       return;
     }
-    var cfg = (loadDailyAdvCfg().e5) || {
-      poolId: 101, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
-    };
+    var cfg = Object.assign({
+      poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
+    }, loadDailyAdvCfg().e5 || {});
+    var minQuality = Number(cfg.minQuality) || 0;
     var selectedPool = Number(cfg.poolId) === 102 ? 102 : 101;
     var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
     var advTokenId = (drawCosts[1] && Number(drawCosts[1].id)) || (drawCosts[0] && Number(drawCosts[0].id)) || 0;
@@ -9827,14 +9859,24 @@
       }
       var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
       var drawnCount = Number(pool.drawCount) || (pool.pool.length - available.length);
+      var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
+      var canAbandon = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1);
+      var canTimedFree = Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 &&
+        nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime);
 
-      if (!available.length) {
-        var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
-        var canFree = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) ||
-          (Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 && nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime));
+      // 参考助手品质过滤：无目标且已抽≥1次或免费刷新就绪 → 免费放弃刷新；未抽过则用普通令首抽1次后下轮免费放弃
+      var needRefresh = !available.length;
+      if (!needRefresh && minQuality > 0) {
+        var hasTarget = available.some(function (p) { return getPoolRewardQuality(p, g, false) >= minQuality; });
+        if (!hasTarget && (canAbandon || canTimedFree)) {
+          needRefresh = true;
+        }
+      }
+
+      if (needRefresh) {
         var refFn = rm.sendPoolRefreshRequest || rm.sendRefresh;
         if (!refFn) break;
-        if (canFree) {
+        if (canAbandon || canTimedFree) {
           refFn.call(rm, 1, 0, 0, pool.poolId);
           await sleep(360);
           continue;
@@ -12631,17 +12673,22 @@
 
   function openE3ConfigModal() {
     var cfg = Object.assign({
-      allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
+      minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
       useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
     }, loadDailyAdvCfg().e3 || {});
     var heroesText = (Array.isArray(cfg.priorityHeroes) ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"]).join(",");
     var html =
       "<div style='display:flex;flex-direction:column;gap:10px'>" +
+        "<label>目标品质筛选（参考助手逻辑）：<select id='ys_e3_q' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='7'" + (Number(cfg.minQuality) === 7 ? " selected" : "") + ">只抽红色及以上（无红则普通令首抽1次后免费放弃）</option>" +
+          "<option value='6'" + (Number(cfg.minQuality) === 6 ? " selected" : "") + ">只抽红+橙/黄（无红橙则普通令首抽1次后免费放弃）</option>" +
+          "<option value='0'" + (Number(cfg.minQuality) === 0 ? " selected" : "") + ">不限品质（整轮全部抽完）</option>" +
+        "</select></label>" +
         "<label>指定武将自选优先级（逗号分隔，靠前优先）：<input id='ys_e3_heroes' type='text' value='" + escapeHtml(heroesText) + "' style='width:100%;margin-top:4px;padding:6px;box-sizing:border-box;background:#16241b;color:#ffe6a8;border:1px solid #587064;border-radius:5px'></label>" +
         "<label><input id='ys_e3_box' type='checkbox' " + (cfg.useCampSelectBox !== false ? "checked" : "") + "> 阵营自选刷新令按 魏:蜀:吴:群 = 1.5:1.5:1.5:1 自动选最低阵营</label>" +
         "<label><input id='ys_e3_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e3_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时自动买群雄限时礼包</label>" +
+        "<label><input id='ys_e3_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级招募令不足时自动买已触发的群雄限时礼包</label>" +
         "<label>每次购买礼包数：<input id='ys_e3_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label>最多购买批数上限：<input id='ys_e3_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<button id='ys_e3_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存群雄招募配置</button>" +
@@ -12652,6 +12699,7 @@
         var rawH = String(m.querySelector("#ys_e3_heroes").value || "");
         var hList = rawH.split(/[,，、\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
         adv.e3 = {
+          minQuality: Number(m.querySelector("#ys_e3_q").value) || 0,
           priorityHeroes: hList.length ? hList : ["吕布", "司马懿", "周瑜", "诸葛亮"],
           useCampSelectBox: !!m.querySelector("#ys_e3_box").checked,
           allowDiamond: !!m.querySelector("#ys_e3_dia_en").checked,
@@ -12668,18 +12716,23 @@
   }
 
   function openE5ConfigModal() {
-    var cfg = (loadDailyAdvCfg().e5) || {
-      poolId: 101, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
-    };
+    var cfg = Object.assign({
+      poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
+    }, loadDailyAdvCfg().e5 || {});
     var html =
       "<div style='display:flex;flex-direction:column;gap:10px'>" +
         "<label>秘宝卡池：<select id='ys_e5_pool' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
           "<option value='101'" + (Number(cfg.poolId) !== 102 ? " selected" : "") + ">常驻秘宝池（101）</option>" +
           "<option value='102'" + (Number(cfg.poolId) === 102 ? " selected" : "") + ">限时秘宝池（102）</option>" +
         "</select></label>" +
+        "<label>目标品质筛选（参考助手逻辑）：<select id='ys_e5_q' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='7'" + (Number(cfg.minQuality) === 7 ? " selected" : "") + ">只抽红色及以上（无红则普通令首抽1次后免费放弃）</option>" +
+          "<option value='6'" + (Number(cfg.minQuality) === 6 ? " selected" : "") + ">只抽红+橙/黄（无红橙则普通令首抽1次后免费放弃）</option>" +
+          "<option value='0'" + (Number(cfg.minQuality) === 0 ? " selected" : "") + ">不限品质（整轮全部抽完）</option>" +
+        "</select></label>" +
         "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时自动买秘宝限时礼包</label>" +
+        "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时自动买已触发的秘宝限时礼包</label>" +
         "<label>每次购买礼包数：<input id='ys_e5_batch' type='number' min='1' max='99' value='" + (Number(cfg.packBatch) || 10) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label>最多购买批数上限：<input id='ys_e5_maxb' type='number' min='0' max='200' value='" + (Number(cfg.maxPackBatches) || 20) + "' style='width:90px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
@@ -12689,6 +12742,7 @@
         var adv = loadDailyAdvCfg();
         adv.e5 = {
           poolId: Number(m.querySelector("#ys_e5_pool").value) === 102 ? 102 : 101,
+          minQuality: Number(m.querySelector("#ys_e5_q").value) || 0,
           allowDiamond: !!m.querySelector("#ys_e5_dia_en").checked,
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e5_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e5_pack_en").checked,
