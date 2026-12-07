@@ -7407,6 +7407,18 @@
         buyLimitPack: true,
         packBatch: 10,
         maxPackBatches: 20
+      },
+      e8: {
+        openRandomBags: true,
+        craftShards: true,
+        openPetRandomBags: true,
+        openSoulRandomBags: true,
+        openCosmeticSelect: true,
+        cosmeticFallback: "egg",
+        openArtifactSelect: true,
+        openSoulSelect: false,
+        dualChoicePref: "warlord",
+        petSelectPref: "pet"
       }
     };
   }
@@ -7430,6 +7442,7 @@
           if (parsed.e2) def.e2 = Object.assign(def.e2, parsed.e2);
           if (parsed.e3) def.e3 = Object.assign(def.e3, parsed.e3);
           if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
+          if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
         }
       }
     } catch (e) {}
@@ -8825,7 +8838,7 @@
     var initExpCnt = (pm.petList || []).filter(function (p) { return p && wcMap[p.id] && Number(wcMap[p.id].type) === 2 && !p.inBag; }).length;
     var initFeedPet = getFeedTargetPet();
     addLog("魔兽自动化启动：宠物=" + (pm.petList || []).length + "，空格=" + initEmpty +
-      "，红蛋=" + Number(ob.getItemCountById(301000003) || 0) +
+      "，橙蛋=" + Number(ob.getItemCountById(301000003) || 0) +
       "，蓝蛋=" + Number(ob.getItemCountById(301000002) || 0) +
       "，绿蛋=" + Number(ob.getItemCountById(301000001) || 0) +
       "，经验精灵=" + initExpCnt +
@@ -9187,7 +9200,7 @@
         }
         break;
       }
-      addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含红蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
+      addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含橙蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
         "，合成 ×" + composed + "，喂食经验精灵 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
         (packEggBatches ? ("，礼包买蛋 " + (packEggBatches * packEggBatch) + " 份") : "") +
         (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
@@ -9930,6 +9943,288 @@
     }
     var endTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
     addLog("精炼自动化完成：共精炼 " + refined + " 次，共鸣 " + startTier + " 阶 → " + endTier + " 阶，剩余至尊神石 " + Number(ob.getItemCountById(14600000) || 0), "success");
+  }
+
+  // E8: 背包全自动开箱（动态识别新ID：资源随机包 + 碎片合成 + 魔兽/魂卡随机包 + 外观/神器/二选一自选箱）
+  async function runBackpackAutoOpen(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var pm = g && g.PetModel;
+    var sm = g && g.SoulCardModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var sc = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var ex = (g && g.Config && g.Config.KnightsUseItemExchangeConfig) || {};
+    var lootCfg = (g && g.Config && g.Config.KnightsUseItemLootConfig) || {};
+    var gemCfg = (g && g.Config && g.Config.KnightsGemConfig) || {};
+    var tokCfg = (g && g.Config && g.Config.WarlordTokenRefreshConfig) || {};
+    if (!ob) {
+      addLog("背包开箱：OpenBoxModel 未就绪", "warn");
+      return;
+    }
+    var cfg = Object.assign({
+      openRandomBags: true, craftShards: true, openPetRandomBags: true, openSoulRandomBags: true,
+      openCosmeticSelect: true, cosmeticFallback: "egg", openArtifactSelect: true,
+      openSoulSelect: false, dualChoicePref: "warlord", petSelectPref: "pet"
+    }, loadDailyAdvCfg().e8 || {});
+    var playerLv = typeof ob.getPlayerLv === "function" ? Number(ob.getPlayerLv() || 0) : 999;
+
+    function isGemBox(it, rewards) {
+      var nm = translatedText(it && it.name, "");
+      if (/宝石/.test(nm)) return true;
+      if (Array.isArray(rewards) && rewards.length && rewards.every(function (r) { return !!gemCfg[r.id]; })) return true;
+      return false;
+    }
+
+    function isWarlordTokenBox(rewards) {
+      if (!Array.isArray(rewards) || !rewards.length) return false;
+      return rewards.some(function (r) { return !!tokCfg[r.id]; });
+    }
+
+    function isPetRelatedItem(it) {
+      if (!it) return false;
+      var id = Number(it.id);
+      if (id >= 302000000 && id <= 303999999) return true;
+      return false;
+    }
+
+    function isSoulCardBag(it) {
+      if (!it) return false;
+      var id = Number(it.id);
+      if (id >= 102000000 && id <= 103999999) return true;
+      return /ui_hk_/i.test(String(it.icon || ""));
+    }
+
+    function getSoulCardFreeSlots() {
+      try {
+        var info = sm && typeof sm.getBaseInfo === "function" ? sm.getBaseInfo() : null;
+        var limit = Number(g.Config && g.Config.SoulCardBaseConfig && g.Config.SoulCardBaseConfig.cardCountLimit) || 300;
+        var cur = (info && Array.isArray(info.realSoulCards)) ? info.realSoulCards.length : 0;
+        return Math.max(0, limit - cur);
+      } catch (e) { return 50; }
+    }
+
+    function isOwnedCosmeticOrArtifact(itemId) {
+      var id = Number(itemId);
+      if (Number(ob.getItemCountById(id)) > 0) return true;
+      try {
+        var skinM = g.OpenBoxEquipmentSkinModel;
+        if (skinM && typeof skinM.isHasSkin === "function" && skinM.isHasSkin(id)) return true;
+      } catch (e) {}
+      try {
+        var hm = g.HorseModel;
+        if (hm && Array.isArray(hm.horseList) && hm.horseList.some(function (h) { return Number(h.id) === id; })) return true;
+      } catch (e) {}
+      return false;
+    }
+
+    var stat = { rand: 0, shard: 0, petRand: 0, soulRand: 0, sel: 0, skipped: 0 };
+
+    // 多轮扫描（因为开出来的箱子可能套娃出新箱子，如 15310002 -> 103000007）
+    for (var pass = 0; pass < 3 && dailyTaskStillAlive(token); pass++) {
+      var passActed = 0;
+      var allIds = Object.keys(ic);
+
+      // 1. useType === 1 随机包（资源随机包 / 魔兽随机箱 / 魂卡随机包）
+      for (var i = 0; i < allIds.length && dailyTaskStillAlive(token); i++) {
+        var it = ic[allIds[i]];
+        if (!it || Number(it.useType) !== 1) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        if (isGemBox(it, null)) continue;
+        var lRow = lootCfg[it.useArg];
+        if (lRow && Number(lRow.openLevel || 0) > playerLv) continue;
+
+        var nm = translatedText(it.name, String(it.id));
+        if (isPetRelatedItem(it)) {
+          if (!cfg.openPetRandomBags || !pm) continue;
+          var emptyPet = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+          if (emptyPet <= 0) continue;
+          var openP = Math.min(cnt, emptyPet);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: openP, selects: null }, 15000);
+            stat.petRand += openP;
+            passActed++;
+            addLog("背包开箱[魔兽随机箱]：【" + nm + "】(" + it.id + ") ×" + openP, "success");
+            await sleep(260);
+          } catch (e) {}
+          continue;
+        }
+        if (isSoulCardBag(it)) {
+          if (!cfg.openSoulRandomBags) continue;
+          var freeSoul = getSoulCardFreeSlots();
+          if (freeSoul <= 0) {
+            if (pass === 0) addLog("背包开箱[魂卡随机包]：魂卡背包已满，跳过【" + nm + "】", "warn");
+            continue;
+          }
+          var openS = Math.min(cnt, freeSoul, 50);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: openS, selects: null }, 15000);
+            stat.soulRand += openS;
+            passActed++;
+            addLog("背包开箱[魂卡随机包]：【" + nm + "】(" + it.id + ") ×" + openS, "success");
+            await sleep(260);
+          } catch (e) {}
+          continue;
+        }
+        if (!cfg.openRandomBags) continue;
+        for (var rTry = 0; rTry < 20 && dailyTaskStillAlive(token); rTry++) {
+          var curCnt = Number(ob.getItemCountById(it.id)) || 0;
+          if (curCnt <= 0) break;
+          var batch = Math.min(curCnt, 999);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: batch, selects: null }, 15000);
+            stat.rand += batch;
+            passActed++;
+            if (rTry === 0) addLog("背包开箱[随机包]：【" + nm + "】(" + it.id + ") ×" + curCnt, "success");
+            await sleep(220);
+          } catch (e) { break; }
+        }
+      }
+
+      // 2. useType === 10 碎片合成（动态读取 KnightsUseItemExchangeConfig.need）
+      if (cfg.craftShards) {
+        for (var j = 0; j < allIds.length && dailyTaskStillAlive(token); j++) {
+          var sit = ic[allIds[j]];
+          if (!sit || Number(sit.useType) !== 10) continue;
+          var scnt = Number(ob.getItemCountById(sit.id)) || 0;
+          var eRow = ex[sit.useArg];
+          var need = Number(eRow && eRow.need) || 0;
+          if (need <= 0 || scnt < need) continue;
+          var times = Math.floor(scnt / need);
+          if (isPetRelatedItem(sit)) {
+            if (!pm) continue;
+            var ePet = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+            times = Math.min(times, ePet);
+            if (times <= 0) continue;
+          }
+          var snm = translatedText(sit.name, String(sit.id));
+          try {
+            await gameRpc(ob, 10025, { index: sit.id, count: times * need, selects: null }, 15000);
+            stat.shard += times;
+            passActed++;
+            addLog("背包开箱[碎片合成]：【" + snm + "】(" + sit.id + ") 消耗 " + (times * need) + " → 合成 ×" + times, "success");
+            await sleep(260);
+          } catch (e) {}
+        }
+      }
+
+      // 3. useType === 5 自选箱（按选项特征动态分类，兼容未来新ID）
+      for (var k = 0; k < allIds.length && dailyTaskStillAlive(token); k++) {
+        var bit = ic[allIds[k]];
+        if (!bit || Number(bit.useType) !== 5) continue;
+        var bcnt = Number(ob.getItemCountById(bit.id)) || 0;
+        if (bcnt <= 0) continue;
+        var sRow = sc[bit.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (!rewards.length) continue;
+        // 宝石选择包交给 E1，群雄刷新令箱交给 E3
+        if (isGemBox(bit, rewards) || isWarlordTokenBox(rewards)) continue;
+
+        var bnm = translatedText(bit.name, String(bit.id));
+        var pickIdx = -1;
+        var category = "";
+
+        // 3a. 魔兽自选箱（如 302010007：魔兽随机箱 vs 魂核）
+        if (isPetRelatedItem(bit)) {
+          category = "魔兽自选箱";
+          if (cfg.petSelectPref === "soulcore") {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) === 14200000; });
+          } else {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) >= 302000000 && Number(r.id) <= 302999999; });
+          }
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        // 3b. 魂卡/群雄二选一箱（如 15310002：103000007 魂卡自选 vs 3000019 群雄红将箱）
+        else if (rewards.length === 2 &&
+          rewards.some(function (r) { return Number(r.id) === 103000007 || (ic[r.id] && /ui_hk_/i.test(String(ic[r.id].icon || ""))); }) &&
+          rewards.some(function (r) { return Number(r.id) >= 3000000 && Number(r.id) <= 3009999; })) {
+          category = "魂卡/群雄二选一";
+          if (cfg.dualChoicePref === "skip") continue;
+          pickIdx = rewards.findIndex(function (r) {
+            return cfg.dualChoicePref === "soul"
+              ? (Number(r.id) === 103000007 || (ic[r.id] && /ui_hk_/i.test(String(ic[r.id].icon || ""))))
+              : (Number(r.id) >= 3000000 && Number(r.id) <= 3009999);
+          });
+        }
+        // 3c. 魂卡自选箱（选项为魂卡 10100xxxx）
+        else if (isSoulCardBag(bit)) {
+          category = "魂卡自选箱";
+          if (!cfg.openSoulSelect) continue;
+          if (getSoulCardFreeSlots() <= 0) continue;
+          pickIdx = 0;
+        }
+        // 3d. 神器自选箱（选项含 90000001~90000099）
+        else if (rewards.some(function (r) { return Number(r.id) >= 90000001 && Number(r.id) <= 90000099; })) {
+          category = "神器自选箱";
+          if (!cfg.openArtifactSelect) continue;
+          for (var a = 0; a < rewards.length; a++) {
+            var aid = Number(rewards[a].id);
+            if (aid >= 90000001 && aid <= 90000099 && !isOwnedCosmeticOrArtifact(aid)) {
+              pickIdx = a;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            var scIdx = rewards.findIndex(function (r) { return Number(r.id) === 14200000; });
+            pickIdx = scIdx >= 0 ? scIdx : 0;
+          }
+        }
+        // 3e. 外观/坐骑/套装自选箱（末尾含 301000003 橙蛋 / 99000023 神谕剑石 / 14200000 魂核）
+        else if (rewards.some(function (r) { return Number(r.id) === 301000003 || Number(r.id) === 99000023 || Number(r.id) === 14200000; })) {
+          category = "外观/坐骑自选箱";
+          if (!cfg.openCosmeticSelect) continue;
+          var matIds = { 301000003: true, 99000023: true, 14200000: true };
+          for (var c = 0; c < rewards.length; c++) {
+            var cid = Number(rewards[c].id);
+            if (!matIds[cid] && !isOwnedCosmeticOrArtifact(cid)) {
+              pickIdx = c;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            var prefOrder = cfg.cosmeticFallback === "sword"
+              ? [99000023, 301000003, 14200000]
+              : (cfg.cosmeticFallback === "soulcore" ? [14200000, 301000003, 99000023] : [301000003, 99000023, 14200000]);
+            for (var po = 0; po < prefOrder.length && pickIdx < 0; po++) {
+              pickIdx = rewards.findIndex(function (r) { return Number(r.id) === prefOrder[po]; });
+            }
+            if (pickIdx < 0) pickIdx = rewards.length - 1;
+          }
+        } else {
+          // 未知新自选箱：安全跳过并打 error 日志（直接进入报错框，方便一键复制反馈）
+          if (pass === 0) {
+            stat.skipped++;
+            var optPreview = rewards.slice(0, 6).map(function (r, idx) {
+              var rit = ic[r.id] || {};
+              return idx + ":" + translatedText(rit.name, String(r.id)) + "(" + r.id + ")×" + (r.count || 1);
+            }).join(", ");
+            addLog("背包开箱[未识别自选箱-已跳过]：【" + bnm + "】(id=" + bit.id + ", useArg=" + bit.useArg + ") ×" + bcnt +
+              " | 选项(" + rewards.length + "): " + optPreview, "error");
+          }
+          continue;
+        }
+
+        if (pickIdx < 0 || !rewards[pickIdx]) continue;
+        var chosenR = rewards[pickIdx];
+        var chosenName = translatedText((ic[chosenR.id] && ic[chosenR.id].name) || "", String(chosenR.id));
+        try {
+          // 外观/神器自选箱逐个开（开完一个后更新拥有状态，避免重复选同一件未拥有外观）
+          var openCnt = (category === "外观/坐骑自选箱" || category === "神器自选箱") ? 1 : Math.min(bcnt, 999);
+          await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
+          stat.sel += openCnt;
+          passActed++;
+          addLog("背包开箱[" + category + "]：【" + bnm + "】(" + bit.id + ") ×" + openCnt +
+            " → 选【" + chosenName + "】×" + (chosenR.count || 1), "success");
+          await sleep(260);
+        } catch (e) {
+          addLog("背包开箱[" + category + "] 异常：" + errorText(e), "warn");
+        }
+      }
+      if (!passActed) break;
+    }
+
+    addLog("背包全自动开箱完成：随机包×" + stat.rand + "，碎片合成×" + stat.shard +
+      "，魔兽随机箱×" + stat.petRand + "，魂卡随机包×" + stat.soulRand +
+      "，自选箱×" + stat.sel + (stat.skipped ? ("，未识别跳过×" + stat.skipped) : ""), "success");
   }
 
   // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
@@ -11848,6 +12143,16 @@
       title: "E7. 精炼自动化（一键精炼至尊神石）",
       desc: "消耗至尊神石（14600000），自动在 12 部位间平均精炼（优先最低阶部位），最大化精炼共鸣加成。",
       run: async function (g, tok) { await runEquipAutoRefine(g, tok); }
+    },
+    {
+      id: "backpack_auto_open",
+      group: "growth",
+      costTag: "背包开箱",
+      defaultChecked: true,
+      configBtn: "e8",
+      title: "E8. 背包全自动开箱（动态识别新ID：随机包/碎片/自选箱）",
+      desc: "点击右侧「⚙ 配置」可设各类箱子策略；动态读取游戏配置表，未来新增 ID 自动识别：秒开资源随机包与碎片、补未拥有外观/神器图鉴、全拥有自动换橙蛋/剑石/魂核。",
+      run: async function (g, tok) { await runBackpackAutoOpen(g, tok); }
     }
   ];
 
@@ -11942,7 +12247,7 @@
     ];
     var postOrder = [
       "bounty_shop", "secret_shop", "limit_exchange40", "huankai_upgrade",
-      "gem_auto_upgrade", "pet_auto_enhance", "warlord_auto_recruit", "warlord_auto_train",
+      "backpack_auto_open", "gem_auto_upgrade", "pet_auto_enhance", "warlord_auto_recruit", "warlord_auto_train",
       "rarity_auto_recruit", "rarity_auto_train", "equip_auto_refine",
       "claim_mails", "claim_all_acts"
     ];
@@ -12176,7 +12481,7 @@
         "<label>经验精灵喂食目标（超凡魔兽）：<select id='ys_e2_feed' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:290px'>" + feedOpts + "</select></label>" +
         "<label>强化目标魔兽（仅超凡1星+）：<select id='ys_e2_pet' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064;max-width:290px'>" + opts + "</select></label>" +
         "<label>强化目标上限等级：<input id='ys_e2_lv' type='number' min='1' max='30' value='" + (Number(cfg.maxLv) || 25) + "' style='width:80px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
-        "<label><input id='ys_e2_red' type='checkbox' " + (cfg.hatchRedEgg !== false ? "checked" : "") + "> 自动打开背包全部红蛋（301000003）</label>" +
+        "<label><input id='ys_e2_red' type='checkbox' " + (cfg.hatchRedEgg !== false ? "checked" : "") + "> 自动打开背包全部橙蛋（301000003）</label>" +
         "<label><input id='ys_e2_all_egg' type='checkbox' " + (cfg.hatchAllEggs !== false ? "checked" : "") + "> 同时自动打开蓝蛋/绿蛋（301000002/301000001）</label>" +
         "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 参考助手逻辑：超凡以下全部自动合成 + 5碎片/超凡箱合成</label>" +
         "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 喂食目标满级时，经验精灵合并到一起释放格子</label>" +
@@ -12286,6 +12591,59 @@
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E5 秘宝招募配置", "success");
+        m.remove();
+      };
+    });
+  }
+
+  function openE8ConfigModal() {
+    var cfg = Object.assign({
+      openRandomBags: true, craftShards: true, openPetRandomBags: true, openSoulRandomBags: true,
+      openCosmeticSelect: true, cosmeticFallback: "egg", openArtifactSelect: true,
+      openSoulSelect: false, dualChoicePref: "warlord", petSelectPref: "pet"
+    }, loadDailyAdvCfg().e8 || {});
+    var html =
+      "<div style='display:flex;flex-direction:column;gap:9px'>" +
+        "<label><input id='ys_e8_rand' type='checkbox' " + (cfg.openRandomBags !== false ? "checked" : "") + "> 秒开全部普通资源随机包（useType=1，自动识别新ID）</label>" +
+        "<label><input id='ys_e8_shard' type='checkbox' " + (cfg.craftShards !== false ? "checked" : "") + "> 自动合成全部达标碎片（useType=10，如神谕剑石碎片等）</label>" +
+        "<label><input id='ys_e8_petrand' type='checkbox' " + (cfg.openPetRandomBags !== false ? "checked" : "") + "> 自动打开魔兽随机箱（检查魔兽空格）</label>" +
+        "<label><input id='ys_e8_soulrand' type='checkbox' " + (cfg.openSoulRandomBags !== false ? "checked" : "") + "> 自动打开魂卡随机包（检查魂卡背包空位）</label>" +
+        "<label><input id='ys_e8_cos' type='checkbox' " + (cfg.openCosmeticSelect !== false ? "checked" : "") + "> 外观/坐骑/套装自选箱：优先补未拥有图鉴</label>" +
+        "<label style='margin-left:18px'>全拥有后保底材料：<select id='ys_e8_cos_fb' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='egg'" + (cfg.cosmeticFallback === "egg" ? " selected" : "") + ">橙魔兽蛋×4（301000003）</option>" +
+          "<option value='sword'" + (cfg.cosmeticFallback === "sword" ? " selected" : "") + ">神谕剑石×4（99000023）</option>" +
+          "<option value='soulcore'" + (cfg.cosmeticFallback === "soulcore" ? " selected" : "") + ">魂核×400（14200000）</option>" +
+        "</select></label>" +
+        "<label><input id='ys_e8_art' type='checkbox' " + (cfg.openArtifactSelect !== false ? "checked" : "") + "> 神器自选箱：优先未拥有，全拥有选魂核/首项</label>" +
+        "<label>魂卡/群雄二选一箱（15310002）：<select id='ys_e8_dual' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='warlord'" + (cfg.dualChoicePref === "warlord" ? " selected" : "") + ">优先选群雄红将箱</option>" +
+          "<option value='soul'" + (cfg.dualChoicePref === "soul" ? " selected" : "") + ">优先选红魂卡自选箱</option>" +
+          "<option value='skip'" + (cfg.dualChoicePref === "skip" ? " selected" : "") + ">暂不自动开（保留手动）</option>" +
+        "</select></label>" +
+        "<label>魔兽自选箱（302010007）：<select id='ys_e8_petsel' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+          "<option value='pet'" + (cfg.petSelectPref !== "soulcore" ? " selected" : "") + ">选 7 级魔兽随机箱</option>" +
+          "<option value='soulcore'" + (cfg.petSelectPref === "soulcore" ? " selected" : "") + ">选魂核×1500</option>" +
+        "</select></label>" +
+        "<label><input id='ys_e8_soulsel' type='checkbox' " + (cfg.openSoulSelect ? "checked" : "") + "> 自动开紫/橙/红魂卡自选箱（默认关闭留着自选）</label>" +
+        "<button id='ys_e8_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存背包开箱配置</button>" +
+      "</div>";
+    openDailySubModal("E8 背包全自动开箱配置", html, function (m) {
+      m.querySelector("#ys_e8_save").onclick = function () {
+        var adv = loadDailyAdvCfg();
+        adv.e8 = {
+          openRandomBags: !!m.querySelector("#ys_e8_rand").checked,
+          craftShards: !!m.querySelector("#ys_e8_shard").checked,
+          openPetRandomBags: !!m.querySelector("#ys_e8_petrand").checked,
+          openSoulRandomBags: !!m.querySelector("#ys_e8_soulrand").checked,
+          openCosmeticSelect: !!m.querySelector("#ys_e8_cos").checked,
+          cosmeticFallback: m.querySelector("#ys_e8_cos_fb").value,
+          openArtifactSelect: !!m.querySelector("#ys_e8_art").checked,
+          dualChoicePref: m.querySelector("#ys_e8_dual").value,
+          petSelectPref: m.querySelector("#ys_e8_petsel").value,
+          openSoulSelect: !!m.querySelector("#ys_e8_soulsel").checked
+        };
+        saveDailyAdvCfg(adv);
+        addLog("已保存 E8 背包开箱配置", "success");
         m.remove();
       };
     });
@@ -12620,6 +12978,7 @@
         else if (k === "e2") openE2ConfigModal();
         else if (k === "e3") openE3ConfigModal();
         else if (k === "e5") openE5ConfigModal();
+        else if (k === "e8") openE8ConfigModal();
       };
     });
     box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
