@@ -3344,7 +3344,7 @@
         var iid = mc && Number(mc.itemID);
         if (!iid || Number(it.level || 0) <= 0) return false;
         var meta = ic[iid] || {};
-        var txt = translatedText(meta.name, "") + " " + translatedText(meta.desc, "");
+        var txt = translatedText(meta.name, "");
         return /生命|血量|HP/i.test(txt);
       });
       if (!cands.length) return 0;
@@ -15821,7 +15821,8 @@
 
     lv160State.running = true;
     lv160State.doneActor = actor;
-    addLog("起号里程碑达成（当前 Lv." + lv + (taskTargetLv >= 160 ? ("，任务目标 " + taskTargetLv + " 级") : "") + "），自动唤起日常任务批量执行！", "success");
+    addLog("起号里程碑达成（当前 Lv." + lv + (taskTargetLv >= 160 ? ("，任务目标 " + taskTargetLv + " 级") : "") + "），自动打开日常任务清单并开始批量执行！", "success");
+    try { openDailyTasksPanel(); } catch (e) {}
     (async function () {
       try {
         await runSelectedDailyTasks(loadDailySelection());
@@ -17355,9 +17356,10 @@
         continue;
       }
       if (mainTaskChainComplete(task, g.OpenBoxModel.info.taskinfo.tasks)) {
-        addLog("当前主线任务链已全部完成", "success");
-        setStatus("起号完成：主线任务链已经全部完成", "success");
+        addLog("当前主线任务链已全部完成，自动唤起日常任务清单执行", "success");
+        setStatus("起号完成：主线任务链已全部完成，正在执行日常任务", "success");
         updateStarterProgress(task);
+        triggerLv160MilestoneFlow(token, true, task, null);
         return { complete: true };
       }
       var config = null;
