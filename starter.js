@@ -18922,7 +18922,18 @@
       petAssists: "",
       partnerMain: "",
       partnerAssists: "",
-      einherjarText: ""
+      einherjarText: "",
+      diamonds: 0,
+      voucher: 0,
+      chests: 0,
+      yufu: 0,
+      superOre: 0,
+      hpRuneLv: 0,
+      supremeCnt: 0,
+      minRefineStar: 0,
+      trialStage: "",
+      dailyErrorCount: 0,
+      lastErrorText: ""
     };
     if (!g) return out;
     var ob = g.OpenBoxModel;
@@ -19077,6 +19088,63 @@
       }
     } catch (e) {}
 
+    // 7. 扩展详细信息：核心资源（钻/代金/宝箱/玉符/极品矿/血符）、装备毕业度（至尊件数/精炼最低星）、试炼关卡、日常异常数
+    try {
+      if (ob) {
+        out.diamonds = Number(ob.getItemCountById(10300000)) || 0;
+        out.chests = Number(ob.getItemCountById(10400000)) || 0;
+        out.yufu = Number(ob.getItemCountById(15500002)) || 0;
+        out.superOre = Number(ob.getItemCountById(304000002)) || 0;
+        // 代金券优先读 UserInfo / OpenBoxModel 常见字段或道具 10300001
+        out.voucher = Number(ob.getItemCountById(10300001)) ||
+          Number(window.UserInfo && (window.UserInfo.voucher || window.UserInfo.Voucher || window.UserInfo.coupon)) || 0;
+        var supN = 0;
+        var minRef = 9999;
+        var hasRef = false;
+        var icMap = (g.Config && g.Config.KnightsItemConfig) || {};
+        for (var pt = 1; pt <= 12; pt++) {
+          var eq = typeof ob.getEquipByPart === "function" ? ob.getEquipByPart(pt) : null;
+          if (!eq) continue;
+          var q = Number((icMap[eq.id] && icMap[eq.id].quality) || eq.quality || 0);
+          if (q >= 10) supN++;
+          var rLv = 0;
+          if (eq.refineMap && typeof eq.refineMap === "object") {
+            Object.keys(eq.refineMap).forEach(function (rk) { rLv += Number(eq.refineMap[rk] || 0); });
+            hasRef = true;
+            if (rLv < minRef) minRef = rLv;
+          } else if (Number.isFinite(Number(eq.refineLv))) {
+            rLv = Number(eq.refineLv);
+            hasRef = true;
+            if (rLv < minRef) minRef = rLv;
+          }
+        }
+        out.supremeCnt = supN;
+        out.minRefineStar = hasRef ? minRef : 0;
+      }
+    } catch (e) {}
+    try {
+      if (typeof getHpRuneLevel === "function") out.hpRuneLv = Number(getHpRuneLevel(g)) || 0;
+    } catch (e) {}
+    try {
+      var tm = g.TowerModel || g.TrialTowerModel || (g.OpenBoxModel && g.OpenBoxModel.info && g.OpenBoxModel.info.tower);
+      if (tm) {
+        var stage = Number(tm.curStage || tm.stage || tm.maxStage || tm.towerLv || 0);
+        if (stage > 0) {
+          var ch = Math.floor((stage - 1) / 15) + 1;
+          var st = ((stage - 1) % 15) + 1;
+          out.trialStage = ch + "-" + st;
+        }
+      }
+    } catch (e) {}
+    try {
+      var errs = (dailyBatchState && Array.isArray(dailyBatchState.errorLogs)) ? dailyBatchState.errorLogs : [];
+      out.dailyErrorCount = errs.length;
+      if (errs.length) {
+        var lastE = errs[errs.length - 1];
+        out.lastErrorText = (lastE && lastE.text) ? String(lastE.text) : "";
+      }
+    } catch (e) {}
+
     return out;
   }
 
@@ -19146,6 +19214,17 @@
       partnerMain: metrics.partnerMain,
       partnerAssists: metrics.partnerAssists,
       einherjarText: metrics.einherjarText,
+      diamonds: metrics.diamonds,
+      voucher: metrics.voucher,
+      chests: metrics.chests,
+      yufu: metrics.yufu,
+      superOre: metrics.superOre,
+      hpRuneLv: metrics.hpRuneLv,
+      supremeCnt: metrics.supremeCnt,
+      minRefineStar: metrics.minRefineStar,
+      trialStage: metrics.trialStage,
+      dailyErrorCount: metrics.dailyErrorCount,
+      lastErrorText: metrics.lastErrorText,
       running: !!running,
       dailyRunning: !!(dailyBatchState && dailyBatchState.running),
       dailyActiveCount: activeDailyNames.length,
