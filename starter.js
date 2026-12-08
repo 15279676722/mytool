@@ -682,6 +682,52 @@
     return "兑换码";
   }
 
+  function attachPanelMinimize(panelEl, btnEl, opts) {
+    if (!panelEl || !btnEl) return;
+    opts = opts || {};
+    var minimized = false;
+    var saved = {};
+    btnEl.onclick = function () {
+      minimized = !minimized;
+      var header = panelEl.firstElementChild;
+      if (minimized) {
+        saved.width = panelEl.style.width;
+        saved.maxHeight = panelEl.style.maxHeight;
+        saved.overflow = panelEl.style.overflow;
+        saved.padding = panelEl.style.padding;
+        for (var i = 0; i < panelEl.children.length; i++) {
+          var ch = panelEl.children[i];
+          if (ch === header) continue;
+          ch.setAttribute("data-yd-min-prev", ch.style.display || "");
+          ch.style.display = "none";
+        }
+        panelEl.style.width = opts.minWidth || "auto";
+        panelEl.style.maxHeight = "none";
+        panelEl.style.overflow = "visible";
+        panelEl.style.padding = "7px 11px";
+        if (header) header.style.marginBottom = "0";
+        btnEl.textContent = "展开";
+      } else {
+        for (var j = 0; j < panelEl.children.length; j++) {
+          var ch2 = panelEl.children[j];
+          if (ch2 === header) continue;
+          var prev = ch2.getAttribute("data-yd-min-prev");
+          ch2.style.display = prev != null ? prev : "";
+          ch2.removeAttribute("data-yd-min-prev");
+        }
+        panelEl.style.width = saved.width || "";
+        panelEl.style.maxHeight = saved.maxHeight || "";
+        panelEl.style.overflow = saved.overflow || "";
+        panelEl.style.padding = saved.padding || "";
+        if (header && opts.headerMarginBottom != null) header.style.marginBottom = opts.headerMarginBottom;
+        btnEl.textContent = "最小化";
+      }
+      if (typeof opts.onToggle === "function") {
+        try { opts.onToggle(minimized); } catch (e) {}
+      }
+    };
+  }
+
   function ensureParallelLogPanel() {
     if (parallelLogPanel) {
       parallelLogPanel.style.display = "block";
@@ -699,8 +745,10 @@
       "<div style='display:flex;justify-content:space-between;" +
       "align-items:center;margin-bottom:8px'>" +
         "<b style='color:#bdefff;font-size:16px'>并行任务日志与统计</b>" +
-        "<button id='ys_parallel_logs_close' type='button' " +
-        "style='padding:4px 8px'>关闭</button>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_parallel_logs_min' type='button' style='padding:4px 8px'>最小化</button>" +
+          "<button id='ys_parallel_logs_close' type='button' style='padding:4px 8px'>关闭</button>" +
+        "</div>" +
       "</div>" +
       "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));" +
       "gap:8px;margin-bottom:8px'>" +
@@ -749,6 +797,10 @@
       function () {
         parallelLogPanel.style.display = "none";
       };
+    attachPanelMinimize(parallelLogPanel, parallelLogPanel.querySelector("#ys_parallel_logs_min"), {
+      minWidth: "260px",
+      headerMarginBottom: "8px"
+    });
     Object.keys(parallelLogs).forEach(function (kind) {
       renderParallelLog(kind);
     });
@@ -14131,7 +14183,9 @@
     if (!ob) return false;
     var fk = failedKeys || {};
     var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) {
-      return e.enabled && e.remain > 0 && !fk[e.key];
+      if (!e.enabled || e.remain <= 0 || fk[e.key]) return false;
+      if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) return false;
+      return true;
     });
     for (var i = 0; i < list.length; i++) {
       var e = list[i];
@@ -14142,6 +14196,30 @@
       if (ok) return true;
     }
     return false;
+  }
+
+  function skipUnexchangeableAffordableItems(g, act, shopCfg, getCountFn, prioKey, failedKeys, label) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob || !failedKeys) return 0;
+    var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) {
+      if (!e.enabled || e.remain <= 0 || failedKeys[e.key]) return false;
+      if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) return false;
+      return true;
+    });
+    var skipped = 0;
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e.pays.length) continue;
+      var ok = e.pays.every(function (p) {
+        return (Number(ob.getItemCountById(p.id)) || 0) >= Number(p.count || 1);
+      });
+      if (ok) {
+        failedKeys[e.key] = true;
+        skipped++;
+        addLog(label + "：当前项【" + e.name + "】币够但暂无法兑换，已跳过并降级继续兑换其余商品", "warn");
+      }
+    }
+    return skipped;
   }
 
   async function exchangeActShop(g, token, act, moduleId, shopCfg, getCountFn, prioKey, label, failedKeys) {
@@ -14439,6 +14517,10 @@
         break;
       }
       if (canAffordAnyEnabledShopItem(g, act, shopCfg, getCnt, "d9", failedKeys)) {
+        var skippedD9 = skipUnexchangeableAffordableItems(g, act, shopCfg, getCnt, "d9", failedKeys, "时光宝盒");
+        if (skippedD9 > 0) {
+          continue;
+        }
         addLog("时光宝盒：当前宝盒币已足够兑换但未能继续兑换，停止补购礼包避免浪费", "warn");
         break;
       }
@@ -16170,7 +16252,10 @@
       "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
         "<div><b style='font-size:18px;color:#ffe6a8'>日常 / 160级任务清单与批量执行（5 分组）</b>" +
         "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>支持单选、按组全选、恢复推荐默认，以及 C2/C3 优先级配置与 D1/D3 跑前上限配置。</div></div>" +
-        "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_daily_min' type='button' style='padding:5px 10px'>最小化</button>" +
+          "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
+        "</div>" +
       "</div>" +
       "<div style='display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap'>" +
         "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部勾选</button>" +
@@ -16340,6 +16425,10 @@
     box.querySelector("#ys_daily_close").onclick = function () {
       box.style.display = "none";
     };
+    attachPanelMinimize(box, box.querySelector("#ys_daily_min"), {
+      minWidth: "280px",
+      headerMarginBottom: "8px"
+    });
     box.querySelector("#ys_daily_err_clear").onclick = function () {
       dailyBatchState.errorLogs = [];
       renderDailyErrorBox();
@@ -18363,7 +18452,10 @@
         "<div><b style='font-size:18px;color:#ffe6a8'>自动起号控制台</b>" +
           "<div id='ys_version' style='font-size:10px;color:#9b9f91;" +
           "margin-top:2px'>版本读取中...</div></div>" +
-        "<button id='ys_close' type='button' style='padding:5px 9px'>关闭</button>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_min' type='button' style='padding:5px 9px'>最小化</button>" +
+          "<button id='ys_close' type='button' style='padding:5px 9px'>关闭</button>" +
+        "</div>" +
       "</div>" +
       "<div style='font-size:11px;color:#aeb9aa;margin:7px 0 10px'>" +
         "填写账号、密码和邀请码后只点一次“开始起号”。之后自动完成注册/登录、" +
@@ -18489,6 +18581,10 @@
     if (lv160Btn) {
       lv160Btn.onclick = openDailyTasksPanel;
     }
+    attachPanelMinimize(panel, panel.querySelector("#ys_min"), {
+      minWidth: "260px",
+      headerMarginBottom: "0px"
+    });
     var bgKeepBtn = panel.querySelector("#ys_bg_keepalive_toggle");
     function refreshBgKeepBtn() {
       if (!bgKeepBtn) return;
