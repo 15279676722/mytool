@@ -10914,10 +10914,11 @@
         assistMap[b.uid] = true;
         assistBases.push(b);
       };
-      // 先收录当前助战位魔兽 + 全部已解锁璀璨魔兽 + 其余底子
+      // 先收录当前助战位魔兽（petAssistList 存的是 uid 数字）+ 全部已解锁璀璨魔兽 + 其余底子
       if (Array.isArray(pm.petAssistList)) {
         pm.petAssistList.forEach(function (ap) {
-          if (ap && Number(ap.uid) > 0) pushAssistCand(getPetByUid(ap.uid) || ap);
+          var aUid = (ap && typeof ap === "object") ? Number(ap.uid || 0) : Number(ap || 0);
+          if (aUid > 0) pushAssistCand(getPetByUid(aUid));
         });
       }
       (pm.petList || []).forEach(function (p) {
@@ -18950,16 +18951,27 @@
       }
     } catch (e) {}
 
-    // 3. 秘宝战力
+    // 3. 秘宝战力（动态探测 RarityModel 聚合方法，再回退逐件汇总属性）
     try {
       var rm = g.RarityModel;
       if (rm) {
-        if (typeof rm.getAllRarityAttrMap === "function") {
-          out.rarityPower = calcAttrMapPower(g, rm.getAllRarityAttrMap());
-        } else if (typeof rm.getAllAttrMap === "function") {
-          out.rarityPower = calcAttrMapPower(g, rm.getAllAttrMap());
-        } else if (typeof rm.getAllRarityAttrs === "function") {
-          out.rarityPower = calcAttrListPower(g, rm.getAllRarityAttrs());
+        var rmProto = Object.getPrototypeOf(rm) || {};
+        var rmKeys = Object.keys(rm).concat(Object.getOwnPropertyNames(rmProto));
+        for (var rk = 0; rk < rmKeys.length && !out.rarityPower; rk++) {
+          var fnName = rmKeys[rk];
+          if (typeof rm[fnName] !== "function") continue;
+          if (/^(get|cal|calc).*(all|total|rarity).*(power|fight)/i.test(fnName)) {
+            try {
+              var pv = Number(rm[fnName]());
+              if (Number.isFinite(pv) && pv > 0) { out.rarityPower = Math.floor(pv); break; }
+            } catch (e) {}
+          } else if (/^(get|cal|calc).*(all|total|rarity).*attr/i.test(fnName)) {
+            try {
+              var av = rm[fnName]();
+              if (Array.isArray(av) && av.length) out.rarityPower = calcAttrListPower(g, av);
+              else if (av && typeof av === "object" && Object.keys(av).length) out.rarityPower = calcAttrMapPower(g, av);
+            } catch (e) {}
+          }
         }
         if (rm.rarityDataMap) {
           var rVals = Object.keys(rm.rarityDataMap).map(function (k) { return rm.rarityDataMap[k]; }).filter(Boolean);
@@ -18967,17 +18979,34 @@
           out.rarityCount = rActList.length + "/" + rVals.length;
           if (!out.rarityPower && rActList.length) {
             var rMap = {};
+            var addAttr = function (t, v) {
+              t = Number(t || 0); v = Number(v || 0);
+              if (t > 0 && v) rMap[t] = (rMap[t] || 0) + v;
+            };
+            var mergeAny = function (res) {
+              if (!res) return false;
+              if (Array.isArray(res) && res.length) {
+                res.forEach(function (a) { if (a) addAttr(a.type || a.id || a.attrType, a.value || a.val || a.num); });
+                return true;
+              }
+              if (typeof res === "object" && !Array.isArray(res)) {
+                var ks = Object.keys(res);
+                if (ks.length && ks.some(function (k) { return Number(k) > 0 && Number(res[k]) > 0; })) {
+                  ks.forEach(function (k) { addAttr(k, res[k]); });
+                  return true;
+                }
+              }
+              return false;
+            };
             rActList.forEach(function (r) {
-              var aList = (typeof r.getCurAttrList === "function" && r.getCurAttrList()) ||
-                (typeof r.getAttrList === "function" && r.getAttrList()) ||
-                (typeof r.getAllAttr === "function" && r.getAllAttr()) ||
-                r.attrs || r.attrList || [];
-              if (Array.isArray(aList)) {
-                aList.forEach(function (a) {
-                  var t = Number(a && (a.type || a.id || a.attrType) || 0);
-                  var v = Number(a && (a.value || a.val) || 0);
-                  if (t > 0 && v) rMap[t] = (rMap[t] || 0) + v;
-                });
+              if (mergeAny(r.attrs) || mergeAny(r.attrList) || mergeAny(r.attrMap)) return;
+              var rProto = Object.getPrototypeOf(r) || {};
+              var rNames = Object.getOwnPropertyNames(rProto);
+              for (var mi = 0; mi < rNames.length; mi++) {
+                var mn = rNames[mi];
+                if (typeof r[mn] === "function" && r[mn].length === 0 && /attr/i.test(mn) && !/next|up|preview|cost/i.test(mn)) {
+                  try { if (mergeAny(r[mn]())) return; } catch (e) {}
+                }
               }
             });
             out.rarityPower = calcAttrMapPower(g, rMap);
@@ -18986,10 +19015,19 @@
       }
     } catch (e) {}
 
-    // 4. 魔兽（出战 + 助战 属性/强化/等级）
+    // 4. 魔兽（出战 + 助战 属性/强化/等级；注意 petAssistList 存的是 uid 数字数组）
     try {
       var petM = g.PetModel;
       if (petM) {
+        var petAll = Array.isArray(petM.petList) ? petM.petList : [];
+        var findPetByUid = function (u) {
+          var nu = Number(u || 0);
+          if (!nu) return null;
+          for (var pi = 0; pi < petAll.length; pi++) {
+            if (petAll[pi] && Number(petAll[pi].uid) === nu) return petAll[pi];
+          }
+          return null;
+        };
         var fmtPet = function (p) {
           if (!p) return "";
           var nm = getPetDisplayName(g, p);
@@ -19001,9 +19039,15 @@
           } catch (e) {}
           return nm + "+" + enh + " Lv." + lv + (pwr > 0 ? ("(" + (pwr >= 10000 ? (pwr / 10000).toFixed(1) + "万" : pwr) + ")") : "");
         };
-        var mainPet = petM.petSlot && Number(petM.petSlot.uid) > 0 ? petM.petSlot : null;
+        var mainPet = petM.petSlot && Number(petM.petSlot.uid) > 0 ? (findPetByUid(petM.petSlot.uid) || petM.petSlot) : null;
         out.petMain = mainPet ? fmtPet(mainPet) : "无";
-        var assArr = Array.isArray(petM.petAssistList) ? petM.petAssistList.filter(function (x) { return x && Number(x.uid) > 0; }) : [];
+        var assArr = [];
+        if (Array.isArray(petM.petAssistList)) {
+          petM.petAssistList.forEach(function (x) {
+            var pObj = (x && typeof x === "object" && Number(x.uid) > 0) ? (findPetByUid(x.uid) || x) : findPetByUid(x);
+            if (pObj) assArr.push(pObj);
+          });
+        }
         out.petAssists = assArr.length ? assArr.map(fmtPet).join(" / ") : "无";
       }
     } catch (e) {}
