@@ -7610,7 +7610,7 @@
       if (shouldClaim !== false && round % 10 === 0) await claimSecret36Rewards(g, token);
       var have = normalId > 0 ? (Number(ob.getItemCountById(normalId)) || 0) : 0;
       if (have <= 0) break;
-      var draw = have >= 10 ? 10 : have;
+      var draw = have >= 10 ? 10 : 1;
       try {
         var reply = await sendAct36Rpc(actModel, act.id, 0, draw);
         if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
@@ -7619,7 +7619,7 @@
             await sleep(Number(reply.retryAfterMs) || 2000);
             continue;
           }
-          break;
+          throw new Error("秘境普通骰子请求失败：" + (em || ("result=" + reply.result)));
         }
         totalRolls += draw;
         if (round % 3 === 0) {
@@ -7634,7 +7634,8 @@
           await sleep(2000);
           continue;
         }
-        break;
+        addLog("秘境普通骰子掷骰中断，停止补购：" + errorText(e), "warn");
+        throw e;
       }
     }
     // 2. 黄金骰子（参考网页版 runGoldDice，全部固定 6 点用完）
