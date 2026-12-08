@@ -18712,19 +18712,19 @@
   }
 
   async function runStarterWithThemeRetry(token) {
-    for (var attempt = 1; attempt <= 8; attempt++) {
+    for (var attempt = 1; attempt <= 21; attempt++) {
       ensureRunning(token);
       try { return await runStarter(token); }
       catch (error) {
         if ((error && error.code === "STARTER_STOPPED") || !/loginTheme/i.test(errorText(error))) throw error;
-        if (attempt >= 8) {
-          addLog("登录主题连续8次未就绪，停止自动重试，请检查游戏加载状态", "error");
+        if (attempt >= 21) {
+          addLog("登录主题首次尝试及20次重试均未就绪，停止自动重试，请检查游戏加载状态", "error");
           throw error;
         }
-        addLog("登录主题尚未就绪：" + errorText(error) + "；10秒后自动重试（" + attempt + "/7）", "warn");
+        addLog("登录主题尚未就绪：" + errorText(error) + "；10秒后自动重试（" + attempt + "/20）", "warn");
         for (var remaining = 10; remaining > 0; remaining--) {
           ensureRunning(token);
-          setStatus("登录界面加载中，" + remaining + "秒后重试（" + attempt + "/7，可点击停止）", "warn");
+          setStatus("登录界面加载中，" + remaining + "秒后重试（" + attempt + "/20，可点击停止）", "warn");
           await sleep(1000);
         }
         ensureRunning(token);
