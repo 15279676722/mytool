@@ -18877,6 +18877,10 @@
   function calcAttrMapPower(g, attrMap) {
     if (!attrMap || typeof attrMap !== "object") return 0;
     try {
+      if (window.AttrPowerUtil && typeof window.AttrPowerUtil.calPowerByAttrMap === "function") {
+        var p0 = Number(window.AttrPowerUtil.calPowerByAttrMap(attrMap));
+        if (Number.isFinite(p0) && p0 > 0) return Math.floor(p0);
+      }
       var jt = resolveGameBinding("Jt");
       if (jt && typeof jt.calPowerByAttrMap === "function") {
         var p = Number(jt.calPowerByAttrMap(attrMap));
@@ -18951,67 +18955,30 @@
       }
     } catch (e) {}
 
-    // 3. 秘宝战力（动态探测 RarityModel 聚合方法，再回退逐件汇总属性）
+    // 3. 秘宝战力（优先用 window.RarityUtil.getMyRarityTotalAttrMap / getMyTotalAttrs + window.AttrPowerUtil）
     try {
+      var ru = window.RarityUtil || resolveGameBinding("RarityUtil");
+      if (ru) {
+        if (typeof ru.getMyRarityTotalAttrMap === "function") {
+          var rMap0 = ru.getMyRarityTotalAttrMap();
+          if (rMap0 && typeof rMap0 === "object") out.rarityPower = calcAttrMapPower(g, rMap0);
+        }
+        if (!out.rarityPower && typeof ru.getMyTotalAttrs === "function") {
+          var rArr0 = ru.getMyTotalAttrs();
+          if (Array.isArray(rArr0) && rArr0.length) {
+            if (window.AttrPowerUtil && typeof window.AttrPowerUtil.calPowerByAttr === "function") {
+              out.rarityPower = Math.floor(Number(window.AttrPowerUtil.calPowerByAttr(rArr0)) || 0);
+            } else {
+              out.rarityPower = calcAttrListPower(g, rArr0);
+            }
+          }
+        }
+      }
       var rm = g.RarityModel;
-      if (rm) {
-        var rmProto = Object.getPrototypeOf(rm) || {};
-        var rmKeys = Object.keys(rm).concat(Object.getOwnPropertyNames(rmProto));
-        for (var rk = 0; rk < rmKeys.length && !out.rarityPower; rk++) {
-          var fnName = rmKeys[rk];
-          if (typeof rm[fnName] !== "function") continue;
-          if (/^(get|cal|calc).*(all|total|rarity).*(power|fight)/i.test(fnName)) {
-            try {
-              var pv = Number(rm[fnName]());
-              if (Number.isFinite(pv) && pv > 0) { out.rarityPower = Math.floor(pv); break; }
-            } catch (e) {}
-          } else if (/^(get|cal|calc).*(all|total|rarity).*attr/i.test(fnName)) {
-            try {
-              var av = rm[fnName]();
-              if (Array.isArray(av) && av.length) out.rarityPower = calcAttrListPower(g, av);
-              else if (av && typeof av === "object" && Object.keys(av).length) out.rarityPower = calcAttrMapPower(g, av);
-            } catch (e) {}
-          }
-        }
-        if (rm.rarityDataMap) {
-          var rVals = Object.keys(rm.rarityDataMap).map(function (k) { return rm.rarityDataMap[k]; }).filter(Boolean);
-          var rActList = rVals.filter(function (r) { return r && (r.isActive || Number(r.lv || r.level || 0) > 0 || Number(r.uid || 0) > 0); });
-          out.rarityCount = rActList.length + "/" + rVals.length;
-          if (!out.rarityPower && rActList.length) {
-            var rMap = {};
-            var addAttr = function (t, v) {
-              t = Number(t || 0); v = Number(v || 0);
-              if (t > 0 && v) rMap[t] = (rMap[t] || 0) + v;
-            };
-            var mergeAny = function (res) {
-              if (!res) return false;
-              if (Array.isArray(res) && res.length) {
-                res.forEach(function (a) { if (a) addAttr(a.type || a.id || a.attrType, a.value || a.val || a.num); });
-                return true;
-              }
-              if (typeof res === "object" && !Array.isArray(res)) {
-                var ks = Object.keys(res);
-                if (ks.length && ks.some(function (k) { return Number(k) > 0 && Number(res[k]) > 0; })) {
-                  ks.forEach(function (k) { addAttr(k, res[k]); });
-                  return true;
-                }
-              }
-              return false;
-            };
-            rActList.forEach(function (r) {
-              if (mergeAny(r.attrs) || mergeAny(r.attrList) || mergeAny(r.attrMap)) return;
-              var rProto = Object.getPrototypeOf(r) || {};
-              var rNames = Object.getOwnPropertyNames(rProto);
-              for (var mi = 0; mi < rNames.length; mi++) {
-                var mn = rNames[mi];
-                if (typeof r[mn] === "function" && r[mn].length === 0 && /attr/i.test(mn) && !/next|up|preview|cost/i.test(mn)) {
-                  try { if (mergeAny(r[mn]())) return; } catch (e) {}
-                }
-              }
-            });
-            out.rarityPower = calcAttrMapPower(g, rMap);
-          }
-        }
+      if (rm && rm.rarityDataMap) {
+        var rVals = Object.keys(rm.rarityDataMap).map(function (k) { return rm.rarityDataMap[k]; }).filter(Boolean);
+        var rActList = rVals.filter(function (r) { return r && (r.isActive || Number(r.lv || r.level || 0) > 0 || Number(r.uid || 0) > 0); });
+        out.rarityCount = rActList.length + "/" + rVals.length;
       }
     } catch (e) {}
 
