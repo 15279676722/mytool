@@ -8943,7 +8943,10 @@
         "<div style='font-size:17px;font-weight:bold'>跃动控制台</div>" +
         "<div id='yd_version_line' style='font-size:9px;line-height:1.45;color:#9b9f91'>版本读取中...</div>" +
       "</div>" +
-      "<button id='yd_settings_toggle' type='button' title='设置' style='width:30px;height:28px;padding:0;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:18px;line-height:24px'>⚙</button>" +
+      "<div style='display:flex;gap:5px;align-items:center'>" +
+        "<button id='yd_console_min' type='button' title='最小化' style='height:28px;padding:0 8px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:12px;cursor:pointer'>最小化</button>" +
+        "<button id='yd_settings_toggle' type='button' title='设置' style='width:30px;height:28px;padding:0;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:18px;line-height:24px;cursor:pointer'>⚙</button>" +
+      "</div>" +
     "</div>" +
     "<div id='yd_settings_panel' style='display:none;position:absolute;right:8px;top:47px;width:226px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:20;box-sizing:border-box'>" +
       "<div style='color:#ffe6a8;font-weight:bold;margin-bottom:7px'>日志与记录设置</div>" +
@@ -10136,5 +10139,104 @@
   uiLog("加载成功｜" + currentVersionSummary(), "success");
   renderUiLog();
   renderUiStats();
+
+  // 跃动控制台主面板 + 所有子面板（战宠/魂卡/战魂/神器/秘境/功勋/至尊保留等）通用最小化/展开
+  function bindConsolePanelMinimize(panelEl, btnEl, headerEl) {
+    if (!panelEl || !btnEl || btnEl.getAttribute("data-yd-min-bound")) return;
+    btnEl.setAttribute("data-yd-min-bound", "1");
+    var minimized = false;
+    var saved = {};
+    btnEl.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      minimized = !minimized;
+      var header = headerEl || panelEl.firstElementChild;
+      if (minimized) {
+        saved.width = panelEl.style.width;
+        saved.maxHeight = panelEl.style.maxHeight;
+        saved.height = panelEl.style.height;
+        saved.overflow = panelEl.style.overflow;
+        saved.padding = panelEl.style.padding;
+        for (var i = 0; i < panelEl.children.length; i++) {
+          var ch = panelEl.children[i];
+          if (ch === header || ch.tagName === "STYLE") continue;
+          ch.setAttribute("data-yd-min-prev", ch.style.display || "");
+          ch.style.display = "none";
+        }
+        panelEl.style.maxHeight = "none";
+        panelEl.style.height = "auto";
+        panelEl.style.overflow = "visible";
+        panelEl.style.padding = "7px 10px";
+        btnEl.textContent = "展开";
+      } else {
+        for (var j = 0; j < panelEl.children.length; j++) {
+          var ch2 = panelEl.children[j];
+          if (ch2 === header || ch2.tagName === "STYLE") continue;
+          var prev = ch2.getAttribute("data-yd-min-prev");
+          ch2.style.display = prev != null ? prev : "";
+          ch2.removeAttribute("data-yd-min-prev");
+        }
+        panelEl.style.width = saved.width || "";
+        panelEl.style.maxHeight = saved.maxHeight || "";
+        panelEl.style.height = saved.height || "";
+        panelEl.style.overflow = saved.overflow || "";
+        panelEl.style.padding = saved.padding || "";
+        btnEl.textContent = "最小化";
+      }
+    });
+  }
+
+  bindConsolePanelMinimize(box, box.querySelector("#yd_console_min"), box.querySelector("#yd_drag"));
+
+  var SUB_PANEL_IDS = {
+    yd_chest_sup_attr_modal: 1,
+    yd_secret_purchase_panel: 1,
+    yd_einherjar_refine_panel: 1,
+    yd_einherjar_color_panel: 1,
+    yd_artifact_compose_panel: 1,
+    yd_merit_shop_panel: 1,
+    yd_soul_evolve_panel: 1,
+    yd_soul_panel: 1,
+    yd_partner_panel: 1,
+    yd_gift_panel: 1
+  };
+  function enhanceSubPanelWithMinimize(el) {
+    if (!el || !el.id || !SUB_PANEL_IDS[el.id]) return;
+    if (el.querySelector(".yd-sub-min-btn")) return;
+    var header = null;
+    for (var i = 0; i < el.children.length; i++) {
+      if (el.children[i].tagName !== "STYLE") { header = el.children[i]; break; }
+    }
+    if (!header) return;
+    var closeBtn = null;
+    var btns = header.querySelectorAll("button");
+    for (var b = btns.length - 1; b >= 0; b--) {
+      if (/关闭|×|✕/.test(btns[b].textContent || "")) { closeBtn = btns[b]; break; }
+    }
+    var minBtn = document.createElement("button");
+    minBtn.type = "button";
+    minBtn.className = "yd-sub-min-btn";
+    minBtn.textContent = "最小化";
+    minBtn.style.cssText =
+      "padding:3px 8px;margin-right:6px;border:1px solid #6b715f;border-radius:6px;" +
+      "background:#282d25;color:#e8d9a8;font-size:12px;cursor:pointer";
+    if (closeBtn && closeBtn.parentNode) {
+      closeBtn.parentNode.insertBefore(minBtn, closeBtn);
+    } else {
+      header.appendChild(minBtn);
+    }
+    bindConsolePanelMinimize(el, minBtn, header);
+  }
+  if (typeof window.MutationObserver === "function" && document.body) {
+    var ydSubObs = new MutationObserver(function (muts) {
+      muts.forEach(function (m) {
+        for (var i = 0; i < m.addedNodes.length; i++) {
+          var n = m.addedNodes[i];
+          if (n && n.nodeType === 1) enhanceSubPanelWithMinimize(n);
+        }
+      });
+    });
+    ydSubObs.observe(document.body, { childList: true });
+  }
+
   console.log("[跃动控制台] 已加载（并行版）");
 })();
