@@ -1,6 +1,7 @@
 (function(){
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   var FEATURE_KEYS = {
+    gemPanel: "gemAutomation",
     norm: "normalDice",
     gold: "goldDice",
     claim: "secretClaim",
@@ -9767,7 +9768,179 @@
     refreshAll();
   }
 
-  var NAME = { chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  function openGemPanel() {
+    var existing = document.getElementById("yd_gem_panel");
+    if (existing) { existing.style.display = "block"; return; }
+    var panel = document.createElement("div");
+    panel.id = "yd_gem_panel";
+    panel.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);z-index:2147483640;width:min(520px,94vw);max-height:80vh;overflow:auto;padding:16px;background:#142319;color:#eaffed;border:1px solid #a6bc82;border-radius:10px;font:14px sans-serif";
+    panel.innerHTML = "<b>宝石 · 安卓逻辑移植</b><p>宝石券买光 → 合成6级；双色合成单独启动，不自动镶嵌。</p>" +
+      "<label>组合 <select id='yg_combo'></select></label> <label>目标等级 <select id='yg_level'></select></label>" +
+      "<p><button id='yg_buy'>宝石券买光＋合成6级</button> <button id='yg_compose'>按组合合成</button> <button id='yg_stop'>停止</button> <button id='yg_close'>关闭</button></p>" +
+      "<div id='yg_status'>待启动</div><pre id='yg_log' style='white-space:pre-wrap;max-height:260px;overflow:auto'></pre>";
+    document.body.appendChild(panel);
+    function game() { var g = window.GameGlobalYDXZ; if (!g || !g.JewelModel || !g.OpenBoxModel) throw new Error("游戏数据未就绪"); return g; }
+    function log(text) { var el = panel.querySelector("#yg_log"); el.textContent = (el.textContent + text + "\n").split("\n").slice(-100).join("\n"); el.scrollTop = el.scrollHeight; panel.querySelector("#yg_status").textContent = text; uiLog("宝石：" + text, "info"); }
+    function isRunning() { return ACTIVE.gem && !STOP.gem && panel.isConnected && !!document.getElementById("yd_console_box"); }
+    function invokeRpc(start, label) {
+      return new Promise(function(resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function() { if (!settled) { settled = true; reject(new Error(label + "超时，不自动重发")); } }, 15000);
+        function finish(err, reply) { if (settled) return; settled = true; clearTimeout(timer); if (err) reject(err); else if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) reject(new Error(label + "失败：" + JSON.stringify(reply))); else resolve(reply); }
+        try { start(function(r) { finish(null, r); }, function(e) { finish(e || new Error(label + "失败")); }); } catch (e) { finish(e); }
+      });
+    }
+    var GEM_COLORS = ["", "红", "黄", "蓝", "绿"];
+    var GEM_COMBOS = [[1, 3], [3, 2], [3, 4], [1, 4], [1, 2], [2, 4]];
+    var gemComboIndex = 0;
+    var gemTargetLevel = 7;
+
+    function gemComboText() {
+        var combo = GEM_COMBOS[gemComboIndex];
+        return GEM_COLORS[combo[0]] + GEM_COLORS[combo[1]];
+    }
+
+    async function runGemBuyAll(token) {
+        var g = game();
+        var shop = g.Config.KnightsShopConfig && g.Config.KnightsShopConfig[3];
+        if (!shop || !shop.goods) throw new Error("宝石商城未就绪，请先打开宝石界面");
+        var goodsId = null;
+        for (var i = 0; i < shop.goods.length; i++) {
+            var goods = g.Config.KnightsShopGoodsConfig[shop.goods[i]];
+            if (goods && Array.isArray(goods.costId) && goods.costId.indexOf(10800000) >= 0) {
+                goodsId = shop.goods[i];
+                break;
+            }
+        }
+        if (!goodsId) throw new Error("未找到宝石券商品");
+        var gc = g.Config.KnightsShopGoodsConfig[goodsId];
+        var unit = Number(gc.costCount && gc.costCount[0]) || 1;
+        var tickets = Number(g.OpenBoxModel.getItemCountById(10800000)) || 0;
+        var count = Math.floor(tickets / unit);
+        if (count <= 0) throw new Error("宝石券不足");
+        log("宝石买光：可买 " + count + " 个(单价" + unit + "券)，每次 999");
+        var perBatch = 999;
+        var purchased = 0;
+        while (isRunning(token) && purchased < count) {
+            var batch = Math.min(perBatch, count - purchased);
+            var reply = await invokeRpc(function (resolve, reject) {
+                g.OpenBoxModel.Rpc(10020, { index: goodsId, count: batch }, resolve, reject);
+            }, "宝石购买");
+            if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) {
+                log("购买失败:" + (reply && (reply.error || reply.result)) + "，已买 " + purchased);
+                break;
+            }
+            purchased += batch;
+            log("已购买 " + purchased + "/" + count + "（本次" + batch + "）");
+            await sleep(90);
+        }
+        log("购买结束，共 " + purchased + " 个，等待到账后合成6级");
+        await sleep(900);
+        if (!isRunning(token)) return;
+        await invokeRpc(function (resolve, reject) {
+            g.JewelModel.Rpc(10014, { level: 6 }, resolve, reject);
+        }, "合成6级");
+        log("已合成到6级");
+    }
+
+    async function runGemCombine(token) {
+        var g = game();
+        var combo = GEM_COMBOS[gemComboIndex];
+        var colorA = combo[0], colorB = combo[1];
+        var comboName = GEM_COLORS[colorA] + GEM_COLORS[colorB];
+        log("双色合成开始: " + comboName);
+        var targetId = findTargetGemId(7, colorA, colorB);
+        if (!targetId) { log("没有 7 级 " + comboName + " 配方"); return; }
+        for (var level = 7; level <= gemTargetLevel && isRunning(token); level++) {
+            if (level > 7) {
+                targetId = findNextLevelTarget(targetId, level);
+                if (!targetId) { log(level + "级找不到升级配方"); return; }
+            }
+            var rounds = 0;
+            while (isRunning(token)) {
+                var row = g.Config.KnightsGemConfig[targetId];
+                if (!row || !row.composeCost) break;
+                var enough = true;
+                for (var ci = 0; ci < row.composeCost.length; ci++) {
+                    var cost = row.composeCost[ci];
+                    if ((g.JewelModel.getItemCountById(cost.id) || 0) < cost.count) { enough = false; break; }
+                }
+                if (!enough) { log(level + "级 " + comboName + " 材料不足，跳过"); break; }
+                var beforeCounts = {};
+                row.composeCost.forEach(function(cost) { beforeCounts[cost.id] = g.JewelModel.getItemCountById(cost.id) || 0; });
+                var reply = await invokeRpc(function (resolve, reject) {
+                    g.JewelModel.Rpc(10015, { id: targetId }, resolve, reject);
+                }, level + "级合成");
+                if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) {
+                    log(level + "级合成失败:" + (reply && (reply.error || reply.result)));
+                    return;
+                }
+                var changed = row.composeCost.some(function(cost) { return (g.JewelModel.getItemCountById(cost.id) || 0) < beforeCounts[cost.id]; });
+                if (!changed) throw new Error("合成后材料未减少，停止以避免重复请求，请刷新游戏核对");
+                rounds++;
+                log("合成" + level + "级 " + comboName + " 第" + rounds + "次");
+                await sleep(90);
+            }
+        }
+        log("双色合成结束");
+    }
+
+    function findTargetGemId(level, colorA, colorB) {
+        var g = game();
+        var cfg = g.Config.KnightsGemConfig;
+        for (var id in cfg) {
+            var row = cfg[id];
+            if (!row || row.quality !== level) continue;
+            if (!row.composeCost || !row.composeCost.length) continue;
+            var colors = {};
+            var ok = true;
+            for (var ci = 0; ci < row.composeCost.length; ci++) {
+                var cost = row.composeCost[ci];
+                var mat = cfg[cost.id];
+                if (!mat || mat.colour == null) { ok = false; break; }
+                colors[mat.colour] = (colors[mat.colour] || 0) + cost.count;
+            }
+            if (!ok) continue;
+            var keys = Object.keys(colors).map(Number);
+            if (keys.length === 2 && keys.indexOf(colorA) >= 0 && keys.indexOf(colorB) >= 0) return Number(id);
+        }
+        return null;
+    }
+
+    function findNextLevelTarget(prevTargetId, level) {
+        var g = game();
+        var cfg = g.Config.KnightsGemConfig;
+        for (var id in cfg) {
+            var row = cfg[id];
+            if (!row || row.quality !== level) continue;
+            if (!row.composeCost || !row.composeCost.length) continue;
+            for (var ci = 0; ci < row.composeCost.length; ci++) {
+                if (row.composeCost[ci].id === prevTargetId) return Number(id);
+            }
+        }
+        return null;
+    }
+
+    var comboSelect = panel.querySelector("#yg_combo"), levelSelect = panel.querySelector("#yg_level");
+    GEM_COMBOS.forEach(function(c, i) { var o = document.createElement("option"); o.value = i; o.textContent = GEM_COLORS[c[0]] + GEM_COLORS[c[1]]; comboSelect.appendChild(o); });
+    [7, 8, 9, 10].forEach(function(lv) { var o = document.createElement("option"); o.value = lv; o.textContent = lv + "级"; levelSelect.appendChild(o); });
+    try { var saved = JSON.parse(localStorage.getItem("yd_console_gem_v1") || "{}"); if (GEM_COMBOS[saved.combo]) gemComboIndex = Number(saved.combo); if ([7,8,9,10].indexOf(Number(saved.level)) >= 0) gemTargetLevel = Number(saved.level); } catch (e) {}
+    comboSelect.value = gemComboIndex; levelSelect.value = gemTargetLevel;
+    async function start(fn) {
+      if (ACTIVE.gem || !featureAllowed("gemPanel")) return;
+      gemComboIndex = Number(comboSelect.value); gemTargetLevel = Number(levelSelect.value);
+      try { localStorage.setItem("yd_console_gem_v1", JSON.stringify({combo:gemComboIndex,level:gemTargetLevel})); } catch (e) {}
+      STOP.gem = false; ACTIVE.gem = true; comboSelect.disabled = levelSelect.disabled = true;
+      panel.querySelector("#yg_buy").disabled = panel.querySelector("#yg_compose").disabled = true;
+      try { await fn(); log(STOP.gem ? "任务已停止" : "本次任务结束"); } catch (e) { log("已停止：" + (e.message || e)); } finally { ACTIVE.gem = false; comboSelect.disabled = levelSelect.disabled = false; panel.querySelector("#yg_buy").disabled = panel.querySelector("#yg_compose").disabled = false; }
+    }
+    panel.querySelector("#yg_buy").onclick = function() { start(runGemBuyAll); };
+    panel.querySelector("#yg_compose").onclick = function() { start(runGemCombine); };
+    panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
+    panel.querySelector("#yg_close").onclick = function() { STOP.gem = true; panel.remove(); };
+  }
+
+  var NAME = { gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   var STOP_LABELS = {
     chest: "停止开箱",
     artifact: "停止神器锻造",
@@ -9779,6 +9952,9 @@
   };
   var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var FEATURES = [
+    { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
+      { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
+    ] },
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
@@ -9903,7 +10079,9 @@
           return;
         }
         if (!featureAllowed(item.key)) return;
-        if (item.key === "soul") {
+        if (item.key === "gemPanel") {
+          try { openGemPanel(); } catch(e) { st.textContent = "宝石面板出错：" + (e.message || e); }
+        } else if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
           try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
