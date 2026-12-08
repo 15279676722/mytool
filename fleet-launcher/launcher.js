@@ -1450,6 +1450,7 @@ function renderTable(data) {
     const [stTxt, stCls] = stMap[it.state] || ['未启动','b-off'];
     const runTxt = s.running ? '<span class="badge b-on">起号中</span>' : '';
     const dTxt = s.dailyRunning ? '<span class="badge b-run">日常(' + (s.dailyActiveCount || 0) + ')</span>' : '';
+    if(s.specialist && s.specialist.running){s.taskText='专项 · '+s.specialist.phase+'：'+s.specialist.message;}
     const isAlive = it.state !== 'stopped';
     let actBtns = '<td style="white-space:nowrap">' +
       (!isAlive
