@@ -19539,7 +19539,7 @@
       }else{phase("魔兽升阶、升级、强化与材料补给");await runPetAutoEnhance(g,token);}
       state.message=dailyTaskStillAlive(token)?"本轮已结束：目标达成或现有材料/配置购买额度已用完；详见该账号日志":"用户停止专项";
     }catch(e){state.message="专项停止："+errorText(e);addLog(state.message,"error");}
-    finally{state.running=false;state.cfg=null;state.endedAt=Date.now();state.phase="已结束";addLog(state.message,"info");}
+    finally{state.endedAt=Date.now();state.phase="已结束";addLog(state.message,"info");state.running=false;state.cfg=null;}
   }
 
   function executeFleetCommand(action, payload) {
