@@ -1,6 +1,7 @@
 (function(){
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   var FEATURE_KEYS = {
+    petSkill: "petSkillRefine",
     gemPanel: "gemAutomation",
     norm: "normalDice",
     gold: "goldDice",
@@ -9768,6 +9769,78 @@
     refreshAll();
   }
 
+  var PET_REFINE_TARGETS = {30103:"高级攻击百分比",20103:"中级攻击百分比",30102:"高级血量百分比",20102:"中级血量百分比"};
+  function petRefineHits(skills) {
+    return new Set((skills || []).filter(function(s) { return !!PET_REFINE_TARGETS[Number(s.id)]; }).map(function(s) { return Number(s.id); })).size;
+  }
+  async function runBattlePetRefine(g, alive, log) {
+    var pm = g.PetModel, uid = Number(pm && pm.petSlot && pm.petSlot.uid);
+    if (!uid) throw new Error("没有出战魔兽");
+    var pet = pm.getPetByUid(uid);
+    if (!pet || !Array.isArray(pet.passiveSkillList)) throw new Error("出战魔兽技能数据未就绪");
+    var page = Number(pet.passiveIndex || 0), attempts = 0;
+    var signature = function(list) { return JSON.stringify(list || []); };
+    var current = signature(pet.passiveSkillList);
+    function checkedPet() {
+      var p = pm.getPetByUid(uid);
+      if (Number(pm.petSlot && pm.petSlot.uid) !== uid || !p || Number(p.passiveIndex || 0) !== page || signature(p.passiveSkillList) !== current) throw new Error("出战魔兽或技能方案已变化，已停止");
+      return p;
+    }
+    async function rpc(tag, payload) {
+      return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() { finish(new Error("魔兽洗练请求超时，不自动重发")); },15000);
+        function finish(err,r) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(r); }
+        try { pm.Rpc(tag,payload,function(r) {
+          if(!r || r.error || (r.result != null && Number(r.result)!==0)) { finish(new Error("魔兽洗练失败："+JSON.stringify(r)));return; }
+          var w=r.warcraft;
+          if(!w || Number(w.uid)!==uid || Number(w.passiveIndex||0)!==page || !Array.isArray(w.passiveSkillList)) { finish(new Error("魔兽洗练响应不完整，请刷新游戏核对"));return; }
+          pm.replacePet(uid,w);
+          try { g.MessageCenter.dispatch(tag===11409?237:238,false); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
+          finish(null,w);
+        },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
+      });
+    }
+    if(petRefineHits(pet.passiveSkillList)>=2) { log("当前技能已命中至少2项目标，无需洗练");return; }
+    log("开始洗练出战魔兽；金币模式，四种目标命中任意2种即保留");
+    while(alive()) {
+      pet=checkedPet();
+      var preview=pet.refiningSkillList||[];
+      if(petRefineHits(preview)>=2) {
+        var expected=preview.map(function(s){return Number(s.id);});
+        var applied=await rpc(11410,{uid:uid,giveup:false});
+        if(!Array.isArray(applied.passiveSkillList) || petRefineHits(applied.passiveSkillList)<2 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
+        log("已命中并替换，停止洗练："+applied.passiveSkillList.filter(function(s){return PET_REFINE_TARGETS[s.id];}).map(function(s){return PET_REFINE_TARGETS[s.id];}).join("、")+"；本次洗练"+attempts+"次");return;
+      }
+      var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
+      var costs=quality&&quality.trainingCost;
+      if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
+      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
+      var before=Number(pet.refineCount)||0;
+      var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
+      if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
+      attempts++;
+      log("洗练第"+attempts+"次 · 目标命中"+petRefineHits(w.refiningSkillList)+"/2");
+      await new Promise(function(resolve){ydWorkerSetTimeout(resolve,350);});
+    }
+    log("已停止；未替换未达标的技能");
+  }
+  var petSkillInlinePanel = null;
+  function openPetSkillInline(parent) {
+    if(petSkillInlinePanel){parent.appendChild(petSkillInlinePanel);return;}
+    var panel=document.createElement("div");petSkillInlinePanel=panel;
+    panel.style.cssText="padding:12px;margin-top:10px;border:1px solid #52664b;border-radius:9px;background:#1c2c20;color:#cfe3ca;font:12px/1.7 sans-serif";
+    panel.innerHTML="<b style='color:#ffe3a0'>出战魔兽 · 技能洗练</b><p>高级/中级攻击百分比、高级/中级血量百分比，命中任意两种即替换并停止。当前已达标则不洗练。</p><div style='color:#a6bc9f'>使用金币洗练；金币不足、切换出战魔兽或技能方案时停止。</div><p><button data-go style='padding:8px 14px;background:#315b39;color:#eaffed;border:1px solid #789771;border-radius:6px'>检查并开始</button> <button data-stop style='padding:8px 14px;background:#59392b;color:#ffe4c6;border:1px solid #977156;border-radius:6px'>停止洗练</button></p><div data-status style='color:#ffd987;overflow-wrap:anywhere'>待检查</div>";
+    parent.appendChild(panel);
+    panel.querySelector('[data-go]').onclick=async function(){
+      if(ACTIVE.petSkill || !featureAllowed('petSkill'))return;
+      ACTIVE.petSkill=true;STOP.petSkill=false;this.disabled=true;
+      function log(t){panel.querySelector('[data-status]').textContent=t;uiLog('魔兽技能：'+t,'info');}
+      try{await runBattlePetRefine(window.GameGlobalYDXZ,function(){return !STOP.petSkill&&!!document.getElementById('yd_console_box');},log);}catch(e){log('已停止：'+(e.message||e));}finally{ACTIVE.petSkill=false;panel.querySelector('[data-go]').disabled=false;}
+    };
+    panel.querySelector('[data-stop]').onclick=function(){STOP.petSkill=true;};
+  }
+
   var gemInlinePanel = null;
   function openGemPanel(parent) {
     if (gemInlinePanel) { parent.appendChild(gemInlinePanel); return; }
@@ -9942,7 +10015,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   var STOP_LABELS = {
     chest: "停止开箱",
     artifact: "停止神器锻造",
@@ -9954,6 +10027,7 @@
   };
   var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var FEATURES = [
+    { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "出战技能洗练 · 攻击/血量百分比 · 两条达标停止", buttons: [{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
     ] },
@@ -10045,6 +10119,10 @@
       renderConsole();
     };
 
+    if (feature.name === "魔兽") {
+      if(featureAllowed("petSkill"))openPetSkillInline(content);
+      return;
+    }
     if (feature.name === "宝石") {
       if (featureAllowed("gemPanel")) openGemPanel(content);
       return;
