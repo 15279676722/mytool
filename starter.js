@@ -6516,12 +6516,33 @@
   var warlordRecruitPackExhausted = false;
   var warlordRecruitPackUsed = {};
   var warlordRecruitPackFailed = {};
+  function closeStaleCardWarOverlayIfShown() {
+    var staleNames = ["CardWarBattleChangeHandCardPanel", "CardWarResultWin", "CardWarBattleEndWin"];
+    var closed = false;
+    try {
+      var vm = gameViewManager();
+      for (var i = 0; i < staleNames.length; i++) {
+        var v = gameViewShown(staleNames[i]) && gameView(staleNames[i]);
+        if (v) {
+          if (typeof v.CloseSelf === "function") v.CloseSelf();
+          else if (vm && typeof vm.close === "function") vm.close(v);
+          closed = true;
+        }
+      }
+    } catch (e) {}
+    return closed;
+  }
+
   function advanceWarlordRecruit(now) {
     if (now < warlordRecruitAt || warlordRecruitBuying) return;
-    warlordRecruitAt = now + 800;
+    warlordRecruitAt = now + 1400;
     var g = window.GameGlobalYDXZ;
     var wm = g && g.WarlordModel;
     var ob = g && g.OpenBoxModel;
+    if (closeStaleCardWarOverlayIfShown()) {
+      addLog("群雄招募：已关闭残留的群雄逐鹿手牌/结算浮层", "info");
+      return;
+    }
     var confirm = gameViewShown("ConfirmInputCheckWin") && gameView("ConfirmInputCheckWin");
     if (confirm && confirm.textInput && confirm.numLabel && confirm.comfinBtn) {
       var digits = String(confirm.numLabel.text || "").trim();
@@ -6547,7 +6568,7 @@
         if (typeof wm.sendPoolRefreshRequest === "function") {
           wm.sendPoolRefreshRequest(1, 0, 0);
           addLog("群雄招募：当前卡池已抽完，自动免费刷新卡池");
-          warlordRecruitAt = now + 1000;
+          warlordRecruitAt = now + 1500;
         }
         return;
       }
@@ -6556,7 +6577,7 @@
       var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
       var diaCost = diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
       var hasTok = cost && Number(ob.getItemCountById(cost.id)) >= Number(cost.count || 0);
-      var hasDia = diaCost && Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0);
+      var hasDia = cost && Number(cost.id) !== 15500001 && diaCost && Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0);
       var hasRedInPool = available.some(function (p) {
         try { return getPoolRewardQuality(p, g, true) >= 7; } catch (e) { return false; }
       });
@@ -6564,30 +6585,30 @@
         wm.sendPoolDrawRequest(1);
         addLog("群雄招募：直发招募请求（使用招募令" + (hasRedInPool ? "，池内有红卡" : "") + "）", "success");
         try { ob.refreshTask(); } catch (e) {}
-        warlordRecruitAt = now + 1000;
+        warlordRecruitAt = now + 1500;
         return;
       }
-      // 池内出现红卡且缺高级招募令（15500001）：按 E3 群雄礼包配置自动购包拿下红卡
-      if (hasRedInPool && cost && Number(cost.id) === 15500001 && !warlordRecruitPackExhausted) {
+      // 池内出现红卡且缺高级招募令（15500001），或首抽就需要高级令：按 E3 群雄礼包配置自动购包
+      if ((hasRedInPool || drawnCount === 0) && cost && Number(cost.id) === 15500001 && !warlordRecruitPackExhausted) {
         var e3Cfg = Object.assign({ buyLimitPack: true, packPlans: null }, loadDailyAdvCfg().e3 || {});
         if (e3Cfg.buyLimitPack !== false) {
           warlordRecruitBuying = true;
-          warlordRecruitAt = now + 3000;
+          warlordRecruitAt = now + 3500;
           var wDefs = getWarlordPackDefs(g);
           var wPlans = buildPackPlans(wDefs, e3Cfg.packPlans);
           buyNextConfiguredPack(g, wDefs, wPlans, warlordRecruitPackUsed, warlordRecruitPackFailed,
-            "主线群雄招募(红卡)", "池内出现红卡且缺高级招募令").then(function (res) {
+            "主线群雄招募", hasRedInPool ? "池内出现红卡且缺高级招募令" : "主线招募缺高级招募令").then(function (res) {
             if (res && res.ok) {
-              addLog("群雄招募：已购礼包补充高级招募令，继续拿下红卡", "success");
+              addLog("群雄招募：已购礼包补充高级招募令，继续招募", "success");
             } else {
               warlordRecruitPackExhausted = true;
-              addLog("群雄招募：红卡缺高级招募令但未买到可用礼包：" + ((res && res.reason) || "无可用档位"), "warn");
+              addLog("群雄招募：缺高级招募令但未买到可用礼包：" + ((res && res.reason) || "无可用档位"), "warn");
             }
           }).catch(function () {
             warlordRecruitPackExhausted = true;
           }).finally(function () {
             warlordRecruitBuying = false;
-            warlordRecruitAt = Date.now() + 800;
+            warlordRecruitAt = Date.now() + 1200;
           });
           return;
         }
@@ -6596,13 +6617,13 @@
         wm.sendPoolDrawRequest(1);
         addLog("群雄招募：直发招募请求（使用钻石）", "success");
         try { ob.refreshTask(); } catch (e) {}
-        warlordRecruitAt = now + 1000;
+        warlordRecruitAt = now + 1500;
         return;
       }
       if (!hasRedInPool && drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) && typeof wm.sendPoolRefreshRequest === "function") {
         wm.sendPoolRefreshRequest(1, 0, 0);
         addLog("群雄招募：当前抽次材料不足且无红卡，自动免费放弃并刷新卡池");
-        warlordRecruitAt = now + 1000;
+        warlordRecruitAt = now + 1500;
         return;
       }
     }
@@ -18053,6 +18074,12 @@
         if (hadPreviousTask) {
           triggerChestGrowthAsync(token, "任务完成");
           nextChestGrowthAt = Date.now() + 3000;
+          // 切换主线任务时稍作缓冲并清理上一个玩法的残留浮层，防止页面未关完就跳转导致界面多重折叠
+          if (Number(task.id) !== 2807 && Number(task.id) !== 2808) {
+            closeStaleCardWarOverlayIfShown();
+          }
+          await sleep(750);
+          ensureRunning(token);
         }
       }
       if (progress !== lastProgress || status !== lastStatus) {
