@@ -18711,6 +18711,27 @@
     return { complete: false };
   }
 
+  async function runStarterWithThemeRetry(token) {
+    for (var attempt = 1; attempt <= 8; attempt++) {
+      ensureRunning(token);
+      try { return await runStarter(token); }
+      catch (error) {
+        if ((error && error.code === "STARTER_STOPPED") || !/loginTheme/i.test(errorText(error))) throw error;
+        if (attempt >= 8) {
+          addLog("登录主题连续8次未就绪，停止自动重试，请检查游戏加载状态", "error");
+          throw error;
+        }
+        addLog("登录主题尚未就绪：" + errorText(error) + "；10秒后自动重试（" + attempt + "/7）", "warn");
+        for (var remaining = 10; remaining > 0; remaining--) {
+          ensureRunning(token);
+          setStatus("登录界面加载中，" + remaining + "秒后重试（" + attempt + "/7，可点击停止）", "warn");
+          await sleep(1000);
+        }
+        ensureRunning(token);
+      }
+    }
+  }
+
   async function runStarter(token) {
     var accountInput = panel.querySelector("#ys_account");
     var passwordInput = panel.querySelector("#ys_password");
@@ -18750,7 +18771,9 @@
           if (err && err.code === "STARTER_STOPPED") throw err;
           loginErr = err;
           var em = errorText(err);
-          if (/loginTheme|Cannot read properties of undefined|not defined|未就绪/i.test(em) && loginTry < 8) {
+          // loginTheme 由起号入口统一等待10秒重试，覆盖登录流程外抛出的同类异常。
+          if (/loginTheme/i.test(em)) throw err;
+          if (/Cannot read properties of undefined|not defined|未就绪/i.test(em) && loginTry < 8) {
             addLog("游戏登录界面尚未初始化完成（" + em + "），2 秒后自动重试（" + loginTry + "/8）", "warn");
             setStatus("等待游戏登录界面加载（重试 " + loginTry + "/8）...", "warn");
             await sleep(2000);
@@ -19034,7 +19057,7 @@
       startButton.style.borderColor = "#e07368";
       var hadError = false;
       try {
-        await runStarter(token);
+        await runStarterWithThemeRetry(token);
       } catch (error) {
         hadError = true;
         if (error && error.code === "STARTER_STOPPED") {
