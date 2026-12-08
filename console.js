@@ -15,6 +15,7 @@
     chestSpeed: "chestSpeed",
     chestReplaceThreshold: "chestReplaceThreshold",
     chestPriorityConfig: "chestPriorityConfig",
+    chestSupremeAttr: "chestSupremeAttr",
     equipRefineRecycle: "equipRefineRecycle",
     equipRefine: "equipRefine",
     equipRefineLimit: "equipRefineLimit",
@@ -24,6 +25,202 @@
     redeemCodes: "redeemCodes",
     meritShop: "meritShop"
   };
+
+  // 1. 静默屏蔽「找不到语言包id」刷屏警告
+  (function muteMissingLangWarnings() {
+    if (window.__YD_LANG_WARN_MUTED__) return;
+    window.__YD_LANG_WARN_MUTED__ = true;
+    ["warn", "error", "log"].forEach(function (m) {
+      var orig = window.console && window.console[m];
+      if (typeof orig !== "function") return;
+      window.console[m] = function () {
+        if (arguments.length && typeof arguments[0] === "string" && arguments[0].indexOf("找不到语言包id") >= 0) {
+          return;
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+  })();
+
+  // 2. 后台标签页保活防节流（Web Worker 驱动 sleep + 后台 Egret 补帧）
+  var ydBgWorker = null;
+  var ydBgWorkerOk = false;
+  var ydBgNextId = 1;
+  var ydBgCbs = {};
+  (function initConsoleBgWorker() {
+    if (typeof window.Worker !== "function" || typeof window.Blob !== "function") return;
+    try {
+      var code =
+        "var t={};self.onmessage=function(e){var d=e.data||{};" +
+        "if(d.c==='s'){t[d.i]=setTimeout(function(){delete t[d.i];self.postMessage({i:d.i});},Math.max(0,Number(d.m)||0));}" +
+        "else if(d.c==='x'&&t[d.i]){clearTimeout(t[d.i]);delete t[d.i];}};";
+      var blob = new Blob([code], { type: "application/javascript" });
+      var url = URL.createObjectURL(blob);
+      ydBgWorker = new Worker(url);
+      ydBgWorker.onmessage = function (e) {
+        var id = e.data && e.data.i;
+        var fn = ydBgCbs[id];
+        if (fn) { delete ydBgCbs[id]; try { fn(); } catch (err) {} }
+      };
+      ydBgWorker.onerror = function () { ydBgWorkerOk = false; ydBgWorker = null; };
+      ydBgWorkerOk = true;
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 5000);
+    } catch (e) { ydBgWorkerOk = false; }
+  })();
+
+  function ydWorkerSetTimeout(fn, ms) {
+    if (ydBgWorker && ydBgWorkerOk) {
+      var id = ydBgNextId++;
+      ydBgCbs[id] = fn;
+      try {
+        ydBgWorker.postMessage({ c: "s", i: id, m: Math.max(0, Number(ms) || 0) });
+        return id;
+      } catch (e) { delete ydBgCbs[id]; }
+    }
+    return setTimeout(fn, ms);
+  }
+
+  (function startConsoleBgEgretPump() {
+    function pump() {
+      ydWorkerSetTimeout(function () {
+        if (document.hidden) {
+          try {
+            if (window.egret && window.egret.ticker && typeof window.egret.ticker.update === "function") {
+              window.egret.ticker.update();
+            }
+          } catch (e) {}
+        }
+        pump();
+      }, 160);
+    }
+    pump();
+  })();
+
+  // 3. 开箱至尊装备目标属性保留配置（如：连击+击晕）
+  var CHEST_SUPREME_ATTR_KEY = "yd_console_chest_supreme_attr_v1";
+  var CHEST_SUPREME_ATTR_OPTIONS = [
+    { id: 7, name: "连击" }, { id: 9, name: "击晕" }, { id: 5, name: "暴击" },
+    { id: 8, name: "反击" }, { id: 6, name: "闪避" }, { id: 10, name: "吸血" },
+    { id: 303, name: "抗连击" }, { id: 311, name: "抗击晕" }, { id: 301, name: "抗暴击" },
+    { id: 304, name: "抗反击" }, { id: 302, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+  ];
+  function loadChestSupremeAttrCfg() {
+    var def = { enabled: false, attrIds: [7, 9], mode: "all", action: "stop" };
+    try {
+      var raw = window.localStorage.getItem(CHEST_SUPREME_ATTR_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          def.enabled = !!p.enabled;
+          if (Array.isArray(p.attrIds)) def.attrIds = p.attrIds.map(Number).filter(Boolean);
+          if (p.mode === "any" || p.mode === "all") def.mode = p.mode;
+          if (p.action === "wear" || p.action === "stop") def.action = p.action;
+        }
+      }
+    } catch (e) {}
+    return def;
+  }
+  function saveChestSupremeAttrCfg(cfg) {
+    try { window.localStorage.setItem(CHEST_SUPREME_ATTR_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+  var chestSupremeAttrCfg = loadChestSupremeAttrCfg();
+
+  function formatChestSupremeAttrNames(ids) {
+    var map = {};
+    CHEST_SUPREME_ATTR_OPTIONS.forEach(function (o) { map[o.id] = o.name; });
+    return (ids || []).map(function (id) { return map[id] || String(id); }).join("+");
+  }
+
+  function chestSupremeAttrText() {
+    if (!chestSupremeAttrCfg.enabled || !chestSupremeAttrCfg.attrIds.length) {
+      return "至尊目标属性保留：关闭";
+    }
+    var names = formatChestSupremeAttrNames(chestSupremeAttrCfg.attrIds);
+    var act = chestSupremeAttrCfg.action === "wear" ? "穿戴" : "留箱停手";
+    return "至尊保留：" + names + "(" + (chestSupremeAttrCfg.mode === "all" ? "全中" : "任一") + "/" + act + ")";
+  }
+
+  function matchesChestSupremeAttr(equip) {
+    if (!chestSupremeAttrCfg || !chestSupremeAttrCfg.enabled || !equip) return false;
+    var want = Array.isArray(chestSupremeAttrCfg.attrIds) ? chestSupremeAttrCfg.attrIds : [];
+    if (!want.length) return false;
+    var g = window.GameGlobalYDXZ;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id]) || null;
+    var q = Number((ic && ic.quality) || equip.quality || 0);
+    if (q < 8) return false; // 仅保留至尊及以上（quality >= 8）
+    var have = {};
+    var arr = (equip.attr || equip.attrs || equip.attrList || equip.extraAttr || []);
+    if (Array.isArray(arr)) {
+      arr.forEach(function (a) {
+        var t = Number(a && (a.type || a.id || a.attrType));
+        if (t > 0) have[t] = true;
+      });
+    }
+    if (chestSupremeAttrCfg.mode === "any") {
+      return want.some(function (id) { return !!have[id]; });
+    }
+    return want.every(function (id) { return !!have[id]; });
+  }
+
+  function openChestSupremeAttrPanel(buttonEl, itemObj) {
+    var old = document.getElementById("yd_chest_sup_attr_modal");
+    if (old) { old.remove(); return; }
+    var m = document.createElement("div");
+    m.id = "yd_chest_sup_attr_modal";
+    m.style.cssText =
+      "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483645;" +
+      "width:min(420px,92vw);padding:14px;border:2px solid #d7b46a;border-radius:10px;" +
+      "background:#111b15;color:#eef4ec;box-shadow:0 14px 40px rgba(0,0,0,.8);font:12px/1.5 sans-serif";
+    m.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px'>" +
+        "<b style='font-size:15px;color:#ffe6a8'>开箱：至尊装备目标属性保留</b>" +
+        "<button id='ycs_close' type='button' style='padding:3px 8px'>关闭</button>" +
+      "</div>" +
+      "<label style='display:block;margin-bottom:8px;color:#a8df9b;font-weight:bold'>" +
+        "<input id='ycs_en' type='checkbox' " + (chestSupremeAttrCfg.enabled ? "checked" : "") + "> 开启至尊目标属性保留（仅针对品质≥8 至尊装备）" +
+      "</label>" +
+      "<div style='display:flex;gap:10px;margin-bottom:8px;flex-wrap:wrap'>" +
+        "<label>匹配方式：<select id='ycs_mode' style='padding:3px 6px;background:#0c140f;color:#ffe6a8;border:1px solid #587064;border-radius:4px'>" +
+          "<option value='all'" + (chestSupremeAttrCfg.mode === "all" ? " selected" : "") + ">全部命中（如 连击+击晕 双属性）</option>" +
+          "<option value='any'" + (chestSupremeAttrCfg.mode === "any" ? " selected" : "") + ">任一命中</option>" +
+        "</select></label>" +
+        "<label>命中动作：<select id='ycs_act' style='padding:3px 6px;background:#0c140f;color:#ffe6a8;border:1px solid #587064;border-radius:4px'>" +
+          "<option value='stop'" + (chestSupremeAttrCfg.action === "stop" ? " selected" : "") + ">保留在开箱位并停止开箱</option>" +
+          "<option value='wear'" + (chestSupremeAttrCfg.action === "wear" ? " selected" : "") + ">自动穿戴并保护（继续开箱）</option>" +
+        "</select></label>" +
+      "</div>" +
+      "<div style='margin-bottom:6px;color:#9fc0a8'>勾选目标属性（如同时勾选 连击 + 击晕）：</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px;border:1px solid #354c3e;border-radius:6px;background:#0c150f;margin-bottom:10px'>" +
+        CHEST_SUPREME_ATTR_OPTIONS.map(function (o) {
+          var ck = chestSupremeAttrCfg.attrIds.indexOf(o.id) >= 0 ? " checked" : "";
+          return "<label style='cursor:pointer'><input type='checkbox' data-ycs-id='" + o.id + "'" + ck + "> " + o.name + "</label>";
+        }).join("") +
+      "</div>" +
+      "<button id='ycs_save' type='button' style='width:100%;padding:8px;border:1px solid #8ecf9b;border-radius:7px;background:#265e3a;color:#eaffed;font-weight:bold;cursor:pointer'>保存至尊保留配置</button>";
+    document.body.appendChild(m);
+    m.querySelector("#ycs_close").onclick = function () { m.remove(); };
+    m.querySelector("#ycs_save").onclick = function () {
+      var ids = [];
+      m.querySelectorAll("input[data-ycs-id]:checked").forEach(function (el) {
+        ids.push(Number(el.getAttribute("data-ycs-id")));
+      });
+      chestSupremeAttrCfg = {
+        enabled: !!m.querySelector("#ycs_en").checked,
+        attrIds: ids,
+        mode: m.querySelector("#ycs_mode").value === "any" ? "any" : "all",
+        action: m.querySelector("#ycs_act").value === "wear" ? "wear" : "stop"
+      };
+      saveChestSupremeAttrCfg(chestSupremeAttrCfg);
+      if (itemObj) itemObj.text = chestSupremeAttrText();
+      if (buttonEl) {
+        var titleEl = buttonEl.querySelector("div");
+        if (titleEl) titleEl.textContent = chestSupremeAttrText();
+      }
+      uiLog("已保存" + chestSupremeAttrText(), "success");
+      st.textContent = chestSupremeAttrText();
+      m.remove();
+    };
+  }
   function featureControl() {
     return window.YDFeatureControl || null;
   }
@@ -1173,7 +1370,7 @@
 
   const G = window.GameGlobalYDXZ;
   const model = G.OpenBoxModel;
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
 
   const BOX_ITEM_ID = 10400000;
 
@@ -1511,6 +1708,11 @@
       if (!stillOpen) continue;
       var comparison = compareEquipmentToWorn(item);
       if (!comparison) continue;
+      // 若身上已穿戴符合「至尊目标属性保留」的装备，不用非目标属性装备覆盖
+      if (chestSupremeAttrCfg.enabled && comparison.current && matchesChestSupremeAttr(comparison.current) && !matchesChestSupremeAttr(item)) {
+        uiLog("装备保留：P" + comparison.part + " 身上已穿目标属性至尊装，不替换", "info");
+        continue;
+      }
       var compareText =
         "P" + comparison.part + " 前" + chestReplaceThreshold + "项 " +
         comparison.priorityWins + "/" +
@@ -1568,7 +1770,7 @@
 
   async function sellAllCurrentEquipment() {
     while (true) {
-      const list = getValidOpenList();
+      const list = getValidOpenList().filter(item => !matchesChestSupremeAttr(item));
       if (list.length === 0) return;
 
       const batch = list.slice(0, chestSellBatchSize(CONFIG.sellBatchSize));
@@ -1857,6 +2059,46 @@
 
       openedBoxes += result.count;
       completedBatches++;
+
+      // 优先检查是否开出符合「至尊目标属性保留」的至尊装备（如 连击+击晕）
+      var hitStopSupreme = null;
+      if (chestSupremeAttrCfg.enabled && chestSupremeAttrCfg.attrIds.length) {
+        for (var si = 0; si < equipment.length; si++) {
+          var sEq = equipment[si];
+          if (!matchesChestSupremeAttr(sEq)) continue;
+          var sCfg = (G.Config && G.Config.KnightsItemConfig && G.Config.KnightsItemConfig[sEq.id]) || {};
+          var sPart = Number(sCfg.subtype) || 0;
+          var sAttrs = formatChestSupremeAttrNames(chestSupremeAttrCfg.attrIds);
+          if (chestSupremeAttrCfg.action === "stop") {
+            hitStopSupreme = { eq: sEq, part: sPart, attrs: sAttrs };
+            break;
+          } else if (chestSupremeAttrCfg.action === "wear") {
+            try {
+              var wRep = await sendRpc(10001, { uid: Number(sEq.uid) }, "穿戴目标属性至尊装P" + sPart);
+              if (!wRep || wRep.result === undefined || Number(wRep.result) === 0) {
+                if (typeof model.updateEquipByPart === "function" && sPart > 0) model.updateEquipByPart(sPart, sEq);
+                var ol = model.getOpenList();
+                for (var oi = ol.length - 1; oi >= 0; oi--) {
+                  if (Number(ol[oi].uid) === Number(sEq.uid)) { ol.splice(oi, 1); break; }
+                }
+                equippedUpgrades++;
+                addUiMetric("equipUpgrade", 1, "【命中目标属性至尊装】P" + sPart + " Lv." + (sEq.lv || 0) + "（" + sAttrs + "）已自动穿戴保留！", "success");
+              }
+            } catch (we) {
+              uiLog("穿戴目标属性至尊装失败：" + getErrorMessage(we), "warn");
+            }
+          }
+        }
+      }
+      if (hitStopSupreme) {
+        var hitMsg = "【命中目标属性至尊装备】P" + hitStopSupreme.part + " Lv." + (hitStopSupreme.eq.lv || 0) +
+          "（" + hitStopSupreme.attrs + "），已保留在开箱位并停止开箱！";
+        uiLog(hitMsg, "success");
+        st.textContent = hitMsg;
+        STOP.chest = true;
+        break;
+      }
+
       equippedUpgrades += await equipBetterEquipment(equipment);
 
       console.log(
@@ -1867,10 +2109,16 @@
 
       closeRewardPopups();
 
-      // 每批开完立即出售
+      // 每批开完立即出售（符合至尊目标属性的装备已被过滤保护，不会出售）
       await sellAllCurrentEquipment();
 
-      if (getValidOpenList().length > 0) {
+      var leftAfterSell = getValidOpenList();
+      if (leftAfterSell.some(item => matchesChestSupremeAttr(item))) {
+        uiLog("开箱位保留了目标属性至尊装备，停止继续开箱", "success");
+        STOP.chest = true;
+        break;
+      }
+      if (leftAfterSell.length > 0) {
         throw new Error("出售后仍有装备残留，停止");
       }
 
@@ -2606,7 +2854,7 @@
   const artifactModel = G.ArtifactModel;
   const itemModel = G.OpenBoxModel;
   const messageCenter = G.MessageCenter;
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
 
   const UPGRADE_ITEM_ID = 12800000;
 
@@ -3111,7 +3359,7 @@
 
   const G = window.GameGlobalYDXZ;
   const activityModel = G.OpenBoxActivityModel;
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
   const getActivity = () => activityModel.GetActivityDataByType(36);
 
   let activity = getActivity();
@@ -3831,7 +4079,7 @@
 
   const G = window.GameGlobalYDXZ;
   const activityModel = G.OpenBoxActivityModel;
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
   const getActivity = () => activityModel.GetActivityDataByType(36);
 
   let activity = getActivity();
@@ -7213,7 +7461,7 @@
         var end = Date.now() + ms;
         function check() {
           if (STOP.gift || !running || Date.now() >= end) resolve();
-          else setTimeout(check, 50);
+          else ydWorkerSetTimeout(check, 50);
         }
         check();
       });
@@ -9539,6 +9787,7 @@
       { key: "chestSpeed", text: chestSpeedText(), note: "1~5x稳定 · 8/10/15x极速" },
       { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
       { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
+      { key: "chestSupremeAttr", text: chestSupremeAttrText(), note: "筛选连击+击晕等目标属性至尊装并保留/穿戴" },
       { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
       { key: "equipRefine", text: "一键精炼", note: "最低精炼星级优先 · 神石全部用完" },
       { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
@@ -9701,6 +9950,8 @@
           renderPriorityPanel();
           setPriorityPanelVisible(true);
           st.textContent = chestPrioritySummaryText();
+        } else if (item.key === "chestSupremeAttr") {
+          openChestSupremeAttrPanel(button, item);
         } else if (item.key === "chestSpeed") {
           var speedIndex = CHEST_SPEEDS.indexOf(chestSpeed);
           setChestSpeed(CHEST_SPEEDS[(speedIndex + 1) % CHEST_SPEEDS.length]);
