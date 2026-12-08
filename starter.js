@@ -12794,6 +12794,120 @@
       allGoalDone ? "#a8df9b" : "#ffd27a");
   }
 
+  function artifactDailyPower(g, artifact) {
+    if (!artifact) return 0;
+    var row = g.Config.KnightsArtifactConfig[artifact.id];
+    if (!row || !Array.isArray(row.type) || !Array.isArray(artifact.attrs)) throw new Error("神器战力数据不完整，停止回收");
+    var attrs = artifact.attrs.slice();
+    row.type.forEach(function(type,i) { attrs.push({type:type,value:row.value[i]}); });
+    var total = 0;
+    attrs.forEach(function(a) {
+      var cfg = g.Config.KnightsAttributeConfig[a.type];
+      if (!cfg || !Number.isFinite(Number(a.value))) throw new Error("神器属性战力配置缺失，停止回收");
+      total += Number(cfg.power || 0) * Number(a.value);
+    });
+    return Math.floor(total);
+  }
+
+  // 等待原生回调完成，保留原生库存、体力、矿脉等状态更新。
+  function artifactDailyNative(model, method, args, tag) {
+    return new Promise(function(resolve,reject) {
+      var original = model.Rpc, captured = false, done = false;
+      var timer = setTimeout(function(){finish(new Error("神器请求超时："+method+"；不会自动重发"));},15000);
+      function finish(err, reply) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply); }
+      model.Rpc = function(cmd,payload,ok,fail) {
+        if(Number(cmd)!==tag)return original.apply(this,arguments);
+        captured=true;
+        return original.call(this,cmd,payload,function(reply) {
+          if(done)return;
+          if(!rpcSucceeded(reply)){finish(new Error(method+"失败："+responseMessage(reply,"未知错误")));return;}
+          try{if(ok)ok(reply);finish(null,reply);}catch(e){finish(e);}
+        },function(err){if(fail){try{fail(err);}catch(e){}}finish(err||new Error(method+"请求失败"));});
+      };
+      try{model[method].apply(model,args||[]);if(!captured)finish(new Error("原生操作未发起："+method));}catch(e){finish(e);}finally{model.Rpc=original;}
+    });
+  }
+
+  async function runArtifactDailyOnce(g, token) {
+    var model=g.ArtifactModel, ob=g.OpenBoxModel, base=g.Config.KnightsArtifactBaseConfig;
+    if(!model||!model.checkData()||!base)throw new Error("神器模块尚未解锁或数据未就绪");
+    var stats={draws:0,energyBuys:0,mines:0,claims:0,quick:0,forged:0,equipped:0,recycled:0,diamonds:0};
+    function alive(){return dailyTaskStillAlive(token);}
+    function progress(text){updateDailyRowBadge("artifact_daily_once",text,"#ffd27a");}
+    async function native(method,args,tag){if(!alive())throw new Error("用户停止神器任务");var r=await artifactDailyNative(model,method,args,tag);await sleep(320);return r;}
+    async function mines(){
+      if(model.isCanRecieveMineProduceReward()){
+        await native("getAllMineProduceReward",[],10910);stats.claims++;addLog("神器矿脉：已领取当前产出","success");
+      }
+      while(alive()&&model.isCanUpgradeMineHoles()){
+        var before=JSON.stringify(model.mineHoleList);
+        await native("allMineHoleUpgrade",[],10907);
+        if(JSON.stringify(model.mineHoleList)===before)throw new Error("矿脉开发状态未变化，停止重复请求");
+        stats.mines++;
+      }
+    }
+    async function clean(){
+      var list=model.getAllArtifact().slice(), best=model.getEquipArtifact(),bestPower=artifactDailyPower(g,best);
+      list.forEach(function(a){if(a.lock)return;var power=artifactDailyPower(g,a);if(!best||power>bestPower){best=a;bestPower=power;}});
+      var worn=model.getEquipArtifact();
+      if(best&&(!worn||Number(worn.uid)!==Number(best.uid))){
+        if(!alive())return;
+        model.sendArtifactEquip(best.uid);await sleep(320);
+        if(!model.getEquipArtifact()||Number(model.getEquipArtifact().uid)!==Number(best.uid))throw new Error("神器穿戴未确认，停止回收");
+        stats.equipped++;addLog("神器：自动替换更高战力，属性战力 "+bestPower,"success");
+      }
+      if(!alive()||!best)return;
+      var trash=model.getAllArtifact().filter(function(a){return !a.lock&&Number(a.uid)!==Number(best.uid)&&artifactDailyPower(g,a)<=bestPower;});
+      for(var i=0;i<trash.length&&alive();i+=20){
+        var uids=trash.slice(i,i+20).map(function(a){return Number(a.uid);});
+        // 原生分解会提前移除列表；这里等服务端确认后才移除，避免失败时丢失本地记录。
+        var r=await gameRpc(model,10905,{uids:uids},15000);
+        if(!rpcSucceeded(r))throw new Error("神器分解失败："+responseMessage(r,"未知错误"));
+        var all=model.getAllArtifact();for(var j=all.length-1;j>=0;j--)if(uids.indexOf(Number(all[j].uid))>=0)all.splice(j,1);
+        stats.recycled+=uids.length;await sleep(320);
+      }
+    }
+    progress("矿脉领奖/开发");await mines();
+    while(alive()){
+      var idx=Number(model.getForceSyncTime())||0,price=(base.mineCollectCost||[])[idx];
+      if(price==null)break;
+      if(Number(ob.getItemCountById(10300000))<Number(price)){addLog("神器快速挖矿：钻石不足，停止补购","warn");break;}
+      await native("sendSeedUpMine",[],10911);
+      if(Number(model.getForceSyncTime())<=idx)throw new Error("快速挖矿次数未更新，停止重复购买");
+      stats.quick++;stats.diamonds+=Number(price);progress("快速挖矿×"+stats.quick);
+    }
+    while(alive()){
+      var energy=Number(model.turntableEnergy)||0, cost=Number(base.FortuneWheelEnergyCost)||1;
+      var table=g.Config.KnightsFortuneWheelMagnificateConfig||{},options=Object.keys(table).map(function(k){return {id:Number(k),row:table[k]};}).filter(function(x){return Number(x.row.needWheelLv||1)<=Number(model.turntableLv)&&Number(x.row.Magnification)*cost<=energy;}).sort(function(a,b){return Number(b.row.Magnification)-Number(a.row.Magnification);});
+      if(options.length){
+        model.turntableMultipleId=options[0].id;
+        await native("turntanleDraw",[],10901);stats.draws+=Number(options[0].row.Magnification);progress("转盘×"+stats.draws+" / 购体力"+stats.energyBuys);continue;
+      }
+      var beforeBuy=Number(model.buyTurntableEnergyTimes)||0,energyPrice=model.getBuyEnergyPrice();
+      if(energyPrice==null)break;
+      if(Number(ob.getItemCountById(base.energyBuyItem))<Number(energyPrice)){addLog("神器体力：钻石不足，停止购买","warn");break;}
+      await native("buyTurntableEnergy",[],10902);
+      if(Number(model.buyTurntableEnergyTimes)<=beforeBuy)throw new Error("体力购买次数未更新，停止重复购买");
+      stats.energyBuys++;stats.diamonds+=Number(energyPrice);
+    }
+    await clean();
+    while(alive()&&model.checkMaterialEnough()){
+      if(model.checkArtifactIsFull()){await clean();if(model.checkArtifactIsFull())throw new Error("神器背包已满，剩余均为保留/锁定神器");}
+      var level=Number(model.getMakeLv()),costRow=g.Config.KnightsArtifactForgeCostConfig[level];
+      var beforeMaterials=costRow&&costRow.itemCost.map(function(id){return Number(ob.getItemCountById(id))||0;});
+      var reply=await native("sendArtifactForge",[false],10903);
+      if(!reply||!reply.artifact)throw new Error("锻造未返回神器，停止");
+      if(!beforeMaterials||!costRow.itemCost.some(function(id,i){return Number(ob.getItemCountById(id))<beforeMaterials[i];}))throw new Error("锻造材料未减少，停止重复请求");
+      stats.forged++;await clean();
+      if(Number(model.getMakeLv())!==level)await mines();
+      try{g.ViewManager.closeEasy("ArtifactMakeRewardTip");}catch(e){}
+      progress("锻造×"+stats.forged+" / 换装"+stats.equipped+" / 分解"+stats.recycled);
+    }
+    var reason=alive()?"材料不足，本轮结束":"用户停止";
+    var summary=reason+"；转盘"+stats.draws+"、体力购买"+stats.energyBuys+"、挖矿"+stats.quick+"、开发"+stats.mines+"、锻造"+stats.forged+"、换装"+stats.equipped+"、分解"+stats.recycled+"、耗钻"+stats.diamonds;
+    addLog("神器："+summary,"success");setDailyStopReason("artifact_daily_once",summary,"#a8df9b");
+  }
+
   // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
   async function runFourSlotsAuto(g, token) {
     var ob = g && g.OpenBoxModel;
@@ -14775,6 +14889,11 @@
   ];
 
   var DAILY_TASK_CATALOG = [
+    {id:"artifact_daily_once",group:"growth",costTag:"钻石/神器",defaultChecked:false,
+      title:"E14. 神器一轮全自动（转盘/矿脉/锻造/战力换装）",
+      desc:"领取矿脉产出、开发可升级矿脉；买完每日快速挖矿和体力并转完；矿石锻造至不足，高战力换装，低/同战力未锁定神器分解。单轮结束，不等待产出。",
+      run:async function(g,tok){await runArtifactDailyOnce(g,tok);}},
+
     // 一、特权月卡 & 商城礼包
     {
       id: "mall_cards",
@@ -15455,7 +15574,8 @@
       ["rune_auto_draw", "four_slots_auto"],
       ["partner_pig_auto"],
       ["chest_auto_open"],
-      ["discount_shop_buy"]
+      ["discount_shop_buy"],
+      ["artifact_daily_once"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};
