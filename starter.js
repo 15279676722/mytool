@@ -13674,7 +13674,7 @@
             if (need > 0) qty = Math.min(qty, Math.floor(have / need));
           }
           if (qty <= 0) break;
-          qty = Math.min(qty, 999);
+          qty = Math.min(qty, 99);
           try {
             if (typeof act.checkPetSlot === "function" && !act.checkPetSlot(idx, qty, false)) qty = 1;
           } catch (e) {}
@@ -14368,7 +14368,7 @@
       if (qty <= 0) {
         continue;
       }
-      qty = Math.min(qty, 999);
+      qty = Math.min(qty, 99);
       var beforeCnt = 0;
       try { beforeCnt = Number(getCountFn(e.idx, e.storey)) || 0; } catch (err) {}
       var reqIdx = (e.storey > 0 && typeof act.getShopKey === "function") ? act.getShopKey(e.storey, e.idx) : e.idx;
@@ -14652,6 +14652,21 @@
       }
       var avail = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
       if (avail <= 0) {
+        // 防呆护栏：检查主币（宝盒币 15457001）是否已经足够买光所有剩余勾选的宝盒币商品（避免因外观/稀有币商品未清而无限买648堆积几十万宝盒币）
+        var mainCoinId57 = 15457001;
+        var haveMainCoin57 = Number(ob.getItemCountById(mainCoinId57)) || 0;
+        var needMainCoin57 = 0;
+        var d9Entries = getActivityShopEntries(g, act, shopCfg, getCnt, "d9");
+        d9Entries.forEach(function (e) {
+          if (!e.enabled || e.remain <= 0 || failedKeys[e.key]) return;
+          if (e.pays.length === 1 && Number(e.pays[0].id) === mainCoinId57) {
+            needMainCoin57 += Number(e.pays[0].count || 0) * Number(e.remain || 0);
+          }
+        });
+        if (haveMainCoin57 >= 30000 && (needMainCoin57 <= 0 || haveMainCoin57 >= needMainCoin57)) {
+          addLog("时光宝盒：当前宝盒币（" + haveMainCoin57 + "）已足够/超出剩余宝盒币商品所需（" + needMainCoin57 + "），停止继续买 648 礼包避免浪费", "warn");
+          break;
+        }
         if (!pack) { addLog("时光宝盒：未找到 648 宝盒礼包配置，停止", "warn"); break; }
         if (getActivityPackRemain(act, pack) <= 0) { addLog("时光宝盒：648 宝盒礼包已达限购上限，停止", "info"); break; }
         if (boughtPacks >= 200) { addLog("时光宝盒：已达单轮 200 包安全上限，停止", "warn"); break; }
