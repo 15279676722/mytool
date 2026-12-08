@@ -14061,11 +14061,9 @@
       return e.enabled && e.remain > 0 && !fk[e.key];
     });
     var count = 0;
-    var blockedCostIds = {};
     for (var i = 0; i < list.length && dailyTaskStillAlive(token); i++) {
       var e = list[i];
       if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) continue;
-      if (e.pays.some(function (p) { return p && blockedCostIds[p.id]; })) continue;
       var qty = e.remain;
       for (var p = 0; p < e.pays.length; p++) {
         var need = Number(e.pays[p].count || 1);
@@ -14073,7 +14071,6 @@
         if (need > 0) qty = Math.min(qty, Math.floor(have / need));
       }
       if (qty <= 0) {
-        if (e.limit > 0) e.pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
         continue;
       }
       qty = Math.min(qty, 999);
@@ -14084,6 +14081,10 @@
       try {
         reply = await sendActivityRewardAsync(actModel, act.id, moduleId, reqIdx, qty);
       } catch (err) {
+        if (/socket|disconnected|network|timeout|超时|断线|未登录|请先登录/i.test(errorText(err))) {
+          addLog(label + "商店连接异常，停止本次兑换及补购，请恢复登录后重试：" + errorText(err), "warn");
+          throw err;
+        }
         fk[e.key] = true;
         addLog(label + "商店兑换异常（" + e.name + "，已跳过本项避免死循环）：" + errorText(err), "warn");
         continue;
@@ -14103,9 +14104,6 @@
       }
       addLog(label + "商店兑换：" + e.name + " ×" + qty, "success");
       count += qty;
-      if (e.limit > 0 && qty < e.remain) {
-        e.pays.forEach(function (p) { if (p && p.id) blockedCostIds[p.id] = true; });
-      }
     }
     return count;
   }
