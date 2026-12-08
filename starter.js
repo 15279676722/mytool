@@ -7543,6 +7543,8 @@
   function voucherPayOnce(payId, count, label) {
     // 并发安全：通过串行队列确保多活动并发时不会撞上“购买过于频繁”
     var job = voucherPayQueue.then(function () {
+      var denied=specialistPurchase(payId,count);
+      if(denied)return {ok:false,reason:denied};
       return voucherPayOnceInternal(payId, count, label);
     });
     voucherPayQueue = job.catch(function () {});
@@ -8131,6 +8133,7 @@
         }
       }
     } catch (e) {}
+    if(specialistState&&specialistState.running&&specialistState.cfg)return specialistState.cfg;
     return def;
   }
 
@@ -10638,6 +10641,7 @@
             try {
               await gameRpc(pm, 11407, { itemId: 301000002, count: buyCnt }, 15000);
               diaSpentEgg += buyCnt * eggPrice;
+              if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpentEgg;
               await sleep(420);
               continue;
             } catch (e) {
@@ -11336,7 +11340,7 @@
       }
       wm.sendPoolDrawRequest(1);
       drawTotal++;
-      if (useDia && diaCost) diaSpent += Number(diaCost.count || 0);
+      if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
       if (drawTotal === 1 || drawTotal % 20 === 0) {
         updateDailyRowBadge("warlord_auto_recruit", "已抽×" + drawTotal + (batchesBought ? (" 礼包" + batchesBought + "批") : ""), "#ffd27a");
       }
@@ -11474,6 +11478,10 @@
         await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
         drawThisRound += mult;
         yufuState.draws += mult;
+        if(specialistState.running&&specialistState.type==="warlord"){
+          await openGashapon52Chests(g,token,base);
+          if(Number(ob.getItemCountById(YUFU_ID))>=needCount)break;
+        }
         if (drawThisRound % 15 === 0) {
           updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符(扭" + yufuState.draws + "/购" + yufuState.boughtPacks + "份)", "#ffd27a");
         }
@@ -11768,7 +11776,7 @@
       if (!drawFn) break;
       drawFn.call(rm, pool.poolId, 1);
       drawTotal++;
-      if (useDia && diaCost) diaSpent += Number(diaCost.count || 0);
+      if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
       if (drawTotal === 1 || drawTotal % 20 === 0) {
         updateDailyRowBadge("rarity_auto_recruit", "已抽×" + drawTotal + (batchesBought ? (" 礼包" + batchesBought + "批") : ""), "#ffd27a");
       }
@@ -14873,6 +14881,7 @@
   }
 
   function dailyTaskStillAlive(token) {
+    if(typeof token==="string"&&token.indexOf("special:")===0)return specialistState.running&&token==="special:"+specialistState.token;
     if (typeof token === "string" && token.indexOf("daily:") === 0) {
       return dailyBatchState.running && token === ("daily:" + dailyBatchState.token);
     }
@@ -15464,6 +15473,7 @@
   }
 
   function updateDailyRowBadge(id, text, color) {
+    if(specialistState&&specialistState.running&&specialistState.cfg)specialistState.message=text;
     dailyBatchState.statusMap[id] = { text: text, color: color };
     if (!dailyBatchState.panel) return;
     var el = dailyBatchState.panel.querySelector("[data-daily-status='" + id + "']");
@@ -15526,6 +15536,7 @@
   }
 
   async function runSelectedDailyTasks(selectedIds, externalToken) {
+    if(specialistState&&specialistState.running){addLog("该账号专项强化正在运行，日常暂不启动","warn");return;}
     var g = window.GameGlobalYDXZ;
     if (!g || !g.OpenBoxModel) {
       addLog("游戏数据尚未就绪，请先进入主城", "warn");
@@ -18986,6 +18997,7 @@
       updateFleetOnlineBadge();
     }
     startButton.onclick = async function () {
+      if(specialistState&&specialistState.running){addLog("请先停止专项强化，再启动主线","warn");return;}
       if (running) {
         if (Date.now() - runStartedAt < 1500) {
           addLog("刚点击开始，本次点击已忽略（防止误触停止）", "warn");
@@ -19405,6 +19417,7 @@
     } catch (e) {}
     return {
       tabId: FLEET_TAB_ID,
+      specialist: specialistSnapshot(),
       account: accVal || roleName || ("页签-" + FLEET_TAB_ID.slice(-4)),
       roleName: roleName,
       serverName: srvText,
@@ -19459,8 +19472,86 @@
     try { fleetState.channel.postMessage(msg); } catch (e) {}
   }
 
+  var specialistState = {running:false,token:0,type:"",phase:"",message:"",voucherSpent:0,startedAt:0,cfg:null,packs:{}};
+  function specialistDefinitions(type) {
+    if(type==="warlord"){
+      var g=window.GameGlobalYDXZ,act=g&&g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(52),base=act&&g.Config.KnightsActivityType52BaseConfig&&g.Config.KnightsActivityType52BaseConfig[act.id],pack=act&&findActivity648Pack(g,act,"KnightsActivityType52ShopConfig",Number(base&&base.cost&&base.cost.id)||15400001);
+      return WARLORD_PACK_DEFS.concat([{id:Number(pack&&pack.payId)||520007,name:"幸运扭蛋648礼包（补玉符）",cash:648,desc:"扭蛋券→奖励箱→传奇玉符",defEn:false}]);
+    }
+    if(type==="rarity")return RARITY_PACK_DEFS;
+    if(type==="pet")return PET_LIMIT_PACK_DEFS.concat(PET_ENHANCE_ORE_PACK_DEFS);
+    throw new Error("未知专项类型");
+  }
+  function specialistInfo(type) {
+    var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel;
+    if(!ob)throw new Error("游戏数据未就绪，请先启动并登录账号");
+    var activity=ob.getActivityInfo?ob.getActivityInfo():{},active=(activity.activity_limitpackage||[]).map(function(p){return Number(p.id);});
+    return {ok:true,type:type,state:specialistSnapshot(),packs:specialistDefinitions(type).map(function(d){
+      var sg=(g.Config.KnightsShopGoodsConfig||{})[d.id],bought=0;try{bought=Number(ob.getBuyItemCount(d.id))||0;}catch(e){}
+      return {id:d.id,name:d.name,cash:d.cash,desc:d.desc,limit:sg&&Number(sg.limit)>0?Math.max(0,Number(sg.limit)-bought):null,triggered:active.indexOf(d.id)>=0};
+    })};
+  }
+  function specialistSnapshot(){return {running:specialistState.running,type:specialistState.type,phase:specialistState.phase,message:specialistState.message,voucherSpent:specialistState.voucherSpent,diamondSpent:specialistState.diamondSpent||0,voucherBudget:specialistState.voucherBudget,diamondBudget:specialistState.diamondBudget,startedAt:specialistState.startedAt,endedAt:specialistState.endedAt||0};}
+  function specialistPurchase(payId,count) {
+    if(!specialistState.running||!specialistState.cfg)return null;
+    if(specialistState.cancelled)return "专项已停止，不再购买礼包";
+    var plan=specialistState.packs[payId],qty=Number(count)||1;
+    if(!plan||qty<=0||qty>plan.remaining)return "专项未允许此礼包或已达到购买数量上限";
+    var cost=plan.cash*qty;
+    if(specialistState.voucherSpent+cost>specialistState.voucherBudget)return "专项代金券预算不足，停止此礼包购买";
+    plan.remaining-=qty;specialistState.voucherSpent+=cost;
+    specialistState.phase="补充资源";specialistState.message="购买"+plan.name+"×"+qty+"，累计代金券"+specialistState.voucherSpent+"/"+specialistState.voucherBudget;
+    return null;
+  }
+  async function runSpecialist(type,payload) {
+    var state=specialistState,token="special:"+state.token;
+    function phase(text){state.phase=text;state.message=text;addLog("专项强化："+text,"info");}
+    try{
+      phase("等待该账号旧任务退出");
+      // 主线与日常均先停，防止同一账号同时使用资源。等待原请求与支付队列完成。
+      if(running){running=false;runToken++;}
+      dailyBatchState.running=false;dailyBatchState.token++;
+      var until=Date.now()+120000;
+      while(runSettling||Object.keys(dailyBatchState.runningFlags||{}).some(function(k){return dailyBatchState.runningFlags[k];})){
+        if(!dailyTaskStillAlive(token))return;
+        if(Date.now()>until)throw new Error("旧日常任务尚未退出，请稍后重试；未启动专项购买");
+        await sleep(250);
+      }
+      await voucherPayQueue;await sleep(1500);
+      if(!dailyTaskStillAlive(token))return;
+      var cfg=loadDailyAdvCfg(),defs=specialistDefinitions(type),plans={};
+      defs.forEach(function(d){var qty=Math.max(0,Math.min(9999,Math.floor(Number((payload.packs||{})[d.id])||0)));plans[d.id]={enabled:qty>0,batch:1,maxTimes:qty};state.packs[d.id]={remaining:qty,cash:Number(d.cash),name:d.name};});
+      var dia=state.diamondBudget;
+      if(type==="warlord"){
+        cfg.e3=Object.assign({},cfg.e3,{allowDiamond:dia>0,maxDiamond:dia,buyLimitPack:true,packPlans:plans});
+        cfg.e4=Object.assign({},cfg.e4,{autoGashaponYufu:true,gashapon648Batch:1,gashapon648MaxBatches:plans[defs[defs.length-1].id].maxTimes});
+      }else if(type==="rarity")cfg.e5=Object.assign({},cfg.e5,{allowDiamond:dia>0,maxDiamond:dia,buyLimitPack:true,packPlans:plans});
+      else cfg.e2=Object.assign({},cfg.e2,{maxLv:Math.max(1,Math.min(25,Number(payload.enhanceTarget)||25)),buyDiamondEgg:dia>0,maxDiamondEgg:dia,buyPackEgg:true,packPlans:plans,buyEnhanceOrePack:true,orePackPlans:plans,autoComposeAndShard:true,autoAwake:true,hatchRedEgg:true,hatchAllEggs:true,mergeExpSpirits:true});
+      state.cfg=cfg;
+      var g=window.GameGlobalYDXZ;
+      if(type==="warlord"){
+        phase("群雄招募");await runWarlordAutoRecruit(g,token);
+        if(dailyTaskStillAlive(token)){phase("群雄培养（缺玉符自动扭蛋开箱补给）");await runWarlordAutoTrain(g,token);}
+      }else if(type==="rarity"){
+        phase("秘宝招募");await runRarityAutoRecruit(g,token);
+        if(dailyTaskStillAlive(token)){phase("秘宝培养");await runRarityAutoTrain(g,token);}
+      }else{phase("魔兽升阶、升级、强化与材料补给");await runPetAutoEnhance(g,token);}
+      state.message=dailyTaskStillAlive(token)?"本轮已结束：目标达成或现有材料/配置购买额度已用完；详见该账号日志":"用户停止专项";
+    }catch(e){state.message="专项停止："+errorText(e);addLog(state.message,"error");}
+    finally{state.running=false;state.cfg=null;state.endedAt=Date.now();state.phase="已结束";addLog(state.message,"info");}
+  }
+
   function executeFleetCommand(action, payload) {
     payload = payload || {};
+    if(action==="specialist_info") {try{return specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}}
+    if(action==="specialist_stop"){specialistState.cancelled=true;specialistState.token++;specialistState.message="已请求停止，等待当前操作结束";return {ok:true};}
+    if(action==="specialist_start"){
+      if(specialistState.running)return {ok:false,reason:"该账号已有专项正在执行，请先停止"};
+      try{specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}
+      specialistState={running:true,token:specialistState.token+1,type:payload.type,phase:"准备中",message:"准备中",voucherSpent:0,voucherBudget:Math.max(0,Math.min(1000000000,Number(payload.voucherBudget)||0)),diamondBudget:Math.max(0,Math.min(1000000000,Number(payload.diamondBudget)||0)),startedAt:Date.now(),cfg:null,packs:{}};
+      runSpecialist(payload.type,payload);return {ok:true};
+    }
+    if(specialistState.running&&["start_daily","fill_and_start","start_starter","sync_cfg"].indexOf(action)>=0)return {ok:false,reason:"专项强化运行中，请先停止专项"};
     if (action === "ping") {
       var snap = getFleetSnapshot();
       fleetState.peers[FLEET_TAB_ID] = snap;

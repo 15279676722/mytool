@@ -103,7 +103,7 @@ function normalizePortableConfig(data) {
   function url(value, fallback) { const v = String(value || fallback); if (!/^https?:\/\//i.test(v)) throw new Error('游戏或脚本网址格式错误'); return v; }
   const accounts = raw.accounts.map((a, i) => {
     if (!a || typeof a.account !== 'string' || !a.account.trim()) throw new Error('第' + (i + 1) + '个账号无效');
-    return {id:'acc_import_' + Date.now().toString(36) + '_' + i,account:a.account.trim(),password:String(a.password || ''),server:String(a.server || ''),invite:String(a.invite || ''),starterStorage:portableStorage(a.starterStorage),restoreStarterStorage:true};
+    return {id:'acc_import_' + Date.now().toString(36) + '_' + i,account:a.account.trim(),password:String(a.password || ''),server:String(a.server || ''),invite:String(a.invite || ''),starterStorage:portableStorage(a.starterStorage),specialistPlans:a.specialistPlans&&typeof a.specialistPlans==='object'?a.specialistPlans:{},restoreStarterStorage:true};
   });
   return {gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(5,Math.min(1440,Number(raw.autoRestartMinutes)||60)),perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,accounts};
 }
@@ -493,6 +493,8 @@ async function attachAndInject(inst, autoStart) {
   }
 
   async function doInjectOnce() {
+    const busy = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot && window.YDStarter.getFleetSnapshot().specialist && window.YDStarter.getFleetSnapshot().specialist.running');
+    if(busy)throw new Error('该账号专项正在执行，请停止专项后再重注');
     const bundle = await getBundle(config.loaderUrl, false);
     if (bundle.protectedCode) {
       addInstLog(inst, '运行包已就绪（' + bundle.commit.slice(0, 7) + '，' + Math.round(bundle.protectedCode.length / 1024) + 'KB），秒级直注页面...');
@@ -926,6 +928,9 @@ async function sendAccountCommand(accId, action, payload = {}) {
   const res = await inst.cdp.evalJson(
     'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')'
   );
+  if(realAction==='specialist_start' && res && res.ok && inst.acc){
+    inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
+  }
   addInstLog(inst, '执行指令：' + realAction);
   return res || { ok: true };
 }
@@ -1236,6 +1241,43 @@ async function importSettings(input) {
   }catch(e){alert('导入失败：'+e.message);}finally{input.value='';}
 }
 
+let specialistModal = null;
+async function openSpecialist(id) {
+  if(specialistModal)specialistModal.remove();
+  const modal=document.createElement('div');specialistModal=modal;modal.dataset.accountId=id;
+  modal.style.cssText='position:fixed;inset:0;background:#0009;z-index:10000;display:flex;align-items:center;justify-content:center';
+  const card=document.createElement('div');card.style.cssText='width:min(760px,94vw);max-height:90vh;overflow:auto;background:#122438;border:1px solid #6689ac;border-radius:12px;padding:20px;color:#dfedff';modal.appendChild(card);
+  card.innerHTML='<div style="display:flex;justify-content:space-between"><b style="font-size:18px;color:#ffd97d">单账号专项强化</b><button data-close>关闭</button></div><p data-account></p><p style="color:#a7bfd6">启动后停止该账号起号与日常，等待旧任务退出后执行专项；其他账号继续。预算为0时不购买，只用现有资源。</p><div class="row"><label>强化方向 <select data-type><option value="warlord">群雄强化</option><option value="rarity">秘宝强化</option><option value="pet">魔兽强化</option></select></label><label>钻石上限 <input data-dia type="number" min="0" value="0" style="width:110px"></label><label>代金券上限 <input data-voucher type="number" min="0" value="0" style="width:110px"></label><label data-pet style="display:none">强化目标 <input data-target type="number" min="1" max="25" value="25" style="width:65px"></label></div><p data-route style="color:#9fd8ff"></p><div data-packs></div><p style="color:#9fb5c8;font-size:12px">每项数量为本次最多购买的礼包份数，每次买1份。限时礼包需游戏内已触发；下单即预留预算，失败也不自动追加。</p><div class="row"><button data-start class="btn-green">开始专项</button><button data-stop class="btn-red">停止专项</button><span data-status style="color:#ffd97d"></span></div>';
+  document.body.appendChild(modal);
+  const account=(lastData&&lastData.items||[]).find(x=>x.id===id);card.querySelector('[data-account]').textContent='账号：'+(account?account.account:id);
+  const type=card.querySelector('[data-type]'),packs=card.querySelector('[data-packs]'),status=card.querySelector('[data-status]');let defs=[];
+  async function load(){
+    status.textContent='读取游戏配置...';packs.textContent='';card.querySelector('[data-start]').disabled=true;
+    const r=await api('/api/instance/cmd',{id,action:'specialist_info',payload:{type:type.value}});
+    if(!r.ok){status.textContent=r.reason==='unknown_action'?'请先点击该账号的重注，加载最新起号脚本':r.reason||r.error||'请重注最新起号脚本后重试';return;}
+    defs=r.packs;card.querySelector('[data-pet]').style.display=type.value==='pet'?'':'none';
+    card.querySelector('[data-route]').textContent=type.value==='warlord'?'群雄招募 → 群雄培养 → 缺玉符时扭蛋、开箱补足 → 返回培养':type.value==='rarity'?'秘宝招募 → 秘宝激活、升星、升级':'魔兽开蛋、合成、升阶 → 补经验升级 → 强化；缺材料按勾选礼包补给';
+    const savedAccount=(lastData.config.accounts||[]).find(a=>a.id===id),saved=savedAccount&&savedAccount.specialistPlans&&savedAccount.specialistPlans[type.value];
+    card.querySelector('[data-dia]').value=saved?saved.diamondBudget:0;card.querySelector('[data-voucher]').value=saved?saved.voucherBudget:0;
+    defs.forEach(d=>{const row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:1fr 90px;gap:8px;padding:9px 0;border-top:1px solid #2e4964';const label=document.createElement('div');label.textContent=d.name+' · '+d.cash+'代金券/份 · '+d.desc+(d.limit===null?'':' · 剩余限购'+d.limit)+(d.triggered?' · 已触发':'');const input=document.createElement('input');input.type='number';input.min=0;input.max=9999;input.value=saved&&saved.packs?saved.packs[d.id]||0:0;input.dataset.packId=d.id;input.style.width='75px';row.appendChild(label);row.appendChild(input);packs.appendChild(row);});
+    card.querySelector('[data-start]').disabled=false;status.textContent='配置购买额度后启动';
+  }
+  type.onchange=()=>load().catch(e=>status.textContent=e.message);
+  card.querySelector('[data-close]').onclick=()=>{modal.remove();specialistModal=null;};
+  card.querySelector('[data-start]').onclick=async function(){
+    const quantities={};packs.querySelectorAll('[data-pack-id]').forEach(i=>quantities[i.dataset.packId]=Math.max(0,Math.floor(Number(i.value)||0)));
+    this.disabled=true;try{const r=await api('/api/instance/cmd',{id,action:'specialist_start',payload:{type:type.value,diamondBudget:Number(card.querySelector('[data-dia]').value)||0,voucherBudget:Number(card.querySelector('[data-voucher]').value)||0,enhanceTarget:Number(card.querySelector('[data-target]').value)||25,packs:quantities}});status.textContent=r.ok?'专项已启动，等待账号旧任务退出':r.reason||r.error||'启动失败';await refresh();}finally{this.disabled=false;}
+  };
+  card.querySelector('[data-stop]').onclick=async()=>{const r=await api('/api/instance/cmd',{id,action:'specialist_stop'});status.textContent=r.ok?'已请求停止':r.reason||'停止失败';};
+  await load();
+}
+document.addEventListener('click',event=>{const button=event.target.closest('[data-special-id]');if(button)openSpecialist(button.dataset.specialId).catch(e=>alert(e.message));});
+setInterval(()=>{
+  if(!specialistModal||!lastData)return;const item=lastData.items.find(i=>i.id===specialistModal.dataset.accountId),state=item&&item.snapshot&&item.snapshot.specialist;
+  if(!state||!state.startedAt)return;
+  specialistModal.querySelector('[data-status]').textContent=(state.running?'运行中：':'已结束：')+state.phase+' · '+state.message+' · 钻石 '+(state.diamondSpent||0)+'/'+(state.diamondBudget||0)+' · 代金券预留 '+state.voucherSpent+'/'+state.voucherBudget;
+},1000);
+
 function exportCsv() {
   if (!lastData || !lastData.items) return;
   const header = ['账号','角色','区服','等级','总战力','群雄战力','秘宝战力','钻石','宝箱','传奇玉符','极品矿','血符Lv','至尊件数','精炼最低','魔兽出战','魔兽助战','战宠出战','战宠助战','战魂','状态进度'];
@@ -1409,7 +1451,7 @@ function renderTable(data) {
     const runTxt = s.running ? '<span class="badge b-on">起号中</span>' : '';
     const dTxt = s.dailyRunning ? '<span class="badge b-run">日常(' + (s.dailyActiveCount || 0) + ')</span>' : '';
     const isAlive = it.state !== 'stopped';
-    const actBtns = '<td style="white-space:nowrap">' +
+    let actBtns = '<td style="white-space:nowrap">' +
       (!isAlive
         ? '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'launch\\')">启动</button> '
         : '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'focus\\')" title="切换置顶该浏览器窗口">切窗</button> ' +
@@ -1420,6 +1462,7 @@ function renderTable(data) {
       '<button onclick="selectLog(\\'' + it.id + '\\')">日志</button> ' +
       '<button onclick="delAcc(\\'' + it.id + '\\')">删</button>' +
     '</td>';
+    actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const accCell = '<td><b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.account) + '</b>' +
       (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div></td>';
