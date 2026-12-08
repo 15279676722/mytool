@@ -15355,6 +15355,35 @@
     }
   }
 
+  function renderDailyExecutionGraph() {
+    var panel = dailyBatchState.panel;
+    var host = panel && panel.querySelector("#ys_daily_execution_graph");
+    if (!host) return;
+    var records = dailyBatchState.executionRecords || [];
+    function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+    function duration(ms) { var sec = Math.max(0, Math.floor(ms / 1000)); return Math.floor(sec / 60) + "分" + (sec % 60) + "秒"; }
+    function clock(ms) { return ms ? new Date(ms).toLocaleTimeString() : "—"; }
+    var history = dailyBatchState.durationHistory || {};
+    var active = records.filter(function(r) { return r.started && !r.ended; });
+    var done = records.filter(function(r) { return !!r.ended; }).length;
+    var html = "<b style='color:#ffe6a8'>任务执行图 · 已结束 " + done + "/" + records.length + " · 正在执行 " + active.length + " 项</b>" +
+      "<div style='margin:6px 0;color:#9fd8ff'>前置顺序 → 大活动并行 → 兑换/开箱顺序 → 养成多路并行 → 收尾</div>" +
+      "<div style='color:#9fb3a7'>每阶段等待前一阶段全部结束；养成各路同时运行，符文完成后才运行四部位。耗时参考上次正常结束记录，并非承诺。</div>";
+    if (!records.length) html += "<p>启动批量任务后显示实际队列。</p>";
+    html += "<div style='max-height:300px;overflow:auto;margin-top:6px'>";
+    records.forEach(function(r) {
+      var blockers = records.filter(function(b) { return !b.ended && (b.stage < r.stage || (b.stage === r.stage && b.lane === r.lane && b.index < r.index)); });
+      var waiting = blockers.map(function(b) { return b.title; }).join("、");
+      var status = r.ended ? r.outcome : r.started ? "执行中" : dailyBatchState.executionFinished ? "未执行：批次已停止" : "等待：" + (waiting || "即将启动");
+      var elapsed = r.started ? duration((r.ended || Date.now()) - r.started) : "—";
+      var estimate = Number(history[r.id]) || 0;
+      var eta = r.ended ? "已结束" : estimate ? (r.started ? "约剩 " + duration(Math.max(0, estimate - (Date.now() - r.started))) + (Date.now() - r.started >= estimate ? "（已超上次耗时，继续等待结束条件）" : "") : "上次耗时 " + duration(estimate)) : "无法可靠估算（等待目标达成、材料/预算耗尽或停止）";
+      html += "<div style='padding:7px 0;border-top:1px solid #40584a;color:" + (r.ended ? "#a8df9b" : r.started ? "#ffd27a" : "#9fd8ff") + "'><b>" + esc(r.title) + "</b> · " + esc(r.phase) + "<br>" + esc(status) +
+        "<br><span style='color:#becbc2'>开始 " + clock(r.started) + " / 结束 " + clock(r.ended) + " · 耗时 " + elapsed + " · " + esc(eta) + "<br>结束条件/任务说明：" + esc(r.condition) + "</span></div>";
+    });
+    host.innerHTML = html + "</div>";
+  }
+
   function refreshDailyRunButton() {
     if (!dailyBatchState.panel) return;
     var btn = dailyBatchState.panel.querySelector("#ys_daily_run");
@@ -15436,10 +15465,25 @@
     DAILY_TASK_CATALOG.forEach(function (t) {
       updateDailyRowBadge(t.id, sel[t.id] ? "排队中" : "未勾选", sel[t.id] ? "#9fd8ff" : "#6c786e");
     });
+    dailyBatchState.executionRecords = [];
+    dailyBatchState.executionFinished = false;
+    try { dailyBatchState.durationHistory = JSON.parse(window.localStorage.getItem("yd_daily_duration_v1") || "{}"); } catch (e) { dailyBatchState.durationHistory = {}; }
+    function trackQueue(queue, stage, lane, phase) {
+      queue.forEach(function(t, index) { dailyBatchState.executionRecords.push({ id: t.id, title: t.title.split("（")[0], condition: t.desc, stage: stage, lane: lane, index: index, phase: phase, started: 0, ended: 0 }); });
+    }
+    trackQueue(preQueue, 0, 0, "前置顺序");
+    parQueue.forEach(function(t, i) { trackQueue([t], 1, i, "大活动并行"); });
+    trackQueue(midQueue, 2, 0, "兑换/开箱顺序");
+    growthQueues.forEach(function(q, i) { trackQueue(q, 3, i, "养成并行#" + (i + 1)); });
+    trackQueue(finalQueue, 4, 0, "收尾");
+    renderDailyExecutionGraph();
     addLog("批量日常任务开始：共勾选 " + totalCount + " 项（前置 " + preQueue.length + " → 并发大活动 " + parQueue.length +
       " → 兑换/开箱 " + midQueue.length + " → 并发养成 " + growthCount + "（" + growthQueues.length + "路并行）→ 收尾 " + finalQueue.length + "）", "success");
 
     async function execOne(taskItem, labelTag) {
+      var record = dailyBatchState.executionRecords.find(function(r) { return r.id === taskItem.id && !r.started; });
+      if (record) record.started = Date.now();
+      renderDailyExecutionGraph();
       dailyBatchState.currentTask = taskItem.title.split("（")[0];
       dailyBatchState.stopReasons = dailyBatchState.stopReasons || {};
       dailyBatchState.runningFlags = dailyBatchState.runningFlags || {};
@@ -15462,6 +15506,16 @@
         addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
       } finally {
         dailyBatchState.runningFlags[taskItem.id] = false;
+        if (record) {
+          record.ended = Date.now();
+          record.outcome = (dailyBatchState.statusMap[taskItem.id] || {}).text || "已结束";
+          if (dailyTaskStillAlive(tok) && !/异常/.test(record.outcome)) {
+            dailyBatchState.durationHistory[record.id] = record.ended - record.started;
+            try { window.localStorage.setItem("yd_daily_duration_v1", JSON.stringify(dailyBatchState.durationHistory)); } catch (e) {}
+          }
+          addLog("任务结束：" + record.title + "；" + record.outcome + "；耗时 " + Math.round((record.ended - record.started) / 1000) + " 秒");
+        }
+        renderDailyExecutionGraph();
       }
     }
 
@@ -15502,6 +15556,8 @@
         addLog("批量日常任务已停止", "warn");
       }
     } finally {
+      dailyBatchState.executionFinished = true;
+      renderDailyExecutionGraph();
       if (useOwnToken) {
         dailyBatchState.running = false;
         refreshDailyRunButton();
@@ -16405,6 +16461,7 @@
         "<button id='ys_daily_export' type='button' style='flex:1;padding:6px;border:1px solid #d7b46a;border-radius:6px;background:#3a2f18;color:#ffe6a8'>导出配置</button>" +
         "<button id='ys_daily_import' type='button' style='flex:1;padding:6px;border:1px solid #6b9dc4;border-radius:6px;background:#1e3346;color:#d6eeff'>导入配置</button>" +
       "</div>" +
+      "<div id='ys_daily_execution_graph' style='padding:10px;margin-bottom:10px;border:1px solid #587064;border-radius:8px;background:#101913'></div>" +
       "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
       "<div style='margin-top:10px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#101913'>" +
         "<div style='font-size:12px;font-weight:bold;color:#9fd8ff;margin-bottom:5px'>实时执行日志（含并发大活动进度）</div>" +
@@ -16429,6 +16486,12 @@
       "按顺序执行已勾选任务</button>";
     document.body.appendChild(box);
     dailyBatchState.panel = box;
+    renderDailyExecutionGraph();
+    if (dailyBatchState.executionTimer) clearInterval(dailyBatchState.executionTimer);
+    dailyBatchState.executionTimer = setInterval(function() {
+      if (!box.isConnected) { clearInterval(dailyBatchState.executionTimer); dailyBatchState.executionTimer = null; return; }
+      renderDailyExecutionGraph();
+    }, 1000);
 
     function collectAndSave() {
       var next = {};
