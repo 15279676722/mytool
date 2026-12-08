@@ -369,14 +369,30 @@
           parallelChest.retryWear = false;
           return starterChestGapMs();
         }
-        if (Date.now() - parallelChest.waitingSince > 8000) {
+        // 开箱位残留装备卖不掉（如被标为 keptEquipmentUids / protectedEquip 且战力更高未穿戴）→ 先强制尝试穿戴，仍残留则强制出售清位
+        if (Date.now() - parallelChest.waitingSince > 2500) {
+          var stuckList = [];
+          try { stuckList = (model.getOpenList() || []).filter(function (eq) { return eq && Number(eq.uid) > 0; }); } catch (e) {}
+          if (stuckList.length) {
+            stuckList.forEach(function (eq) { delete keptEquipmentUids[eq.uid]; });
+            lockedEquipParts = {};
+            try { await keepHighPowerEquipment(token); } catch (e) {}
+            var stillStuck = [];
+            try { stillStuck = (model.getOpenList() || []).filter(function (eq) { return eq && Number(eq.uid) > 0; }); } catch (e) {}
+            if (stillStuck.length && !sellRequestRunning && typeof model.sendSellEquip === "function") {
+              addParallelLog("chest", "并行开箱：检测到 " + stillStuck.length + " 件残留阻塞装备，强制清理以恢复开箱", "warn");
+              sellRequestRunning = true;
+              try {
+                model.sendSellEquip(stillStuck, 0, []);
+                await sleep(220);
+              } catch (e) {} finally {
+                sellRequestRunning = false;
+              }
+            }
+          }
           parallelChest.waitingSince = Date.now();
-          addParallelLog("chest",
-            "并行开箱：宝箱装备卖不掉，等待游戏同步（" +
-            openList.length + " 件）", "warn"
-          );
         }
-        return 500;
+        return 400;
       }
       if (Date.now() - parallelChest.waitingSince < 3000) return 400;
       parallelChest.waitingSince = Date.now();
@@ -8338,6 +8354,11 @@
       var leftNorm36 = Number(ob.getItemCountById(normId36)) || 0;
       var leftGold36 = Number(ob.getItemCountById(goldId36)) || 0;
       if (leftNorm36 > 0 || leftGold36 > 0) {
+        if (rolled > 0) {
+          // 刚刚掷骰/领进度奖又新拿到了骰子，继续下一轮用完，不中断也不买包
+          await sleep(300);
+          continue;
+        }
         addLog("秘境寻宝：背包仍有普通骰子 " + leftNorm36 + " 颗 / 黄金骰子 " + leftGold36 + " 颗，不重复买礼包（若掷骰中断请查看上方报错）", "warn");
         break;
       }
@@ -10097,23 +10118,36 @@
 
     await ensureBestPetEquipped("启动检查");
 
-    // 确定经验精灵喂食目标超凡魔兽（优先配置 feedUid → 当前上阵超凡 → 首只超凡）
+    // 确定经验精灵喂食目标魔兽（优先未满级的配置目标 → 未满级的出战超凡/璀璨 → 其余未满级品阶最高助战/底子）
     function getFeedTargetPet() {
+      var notMax = function (p) {
+        if (!p || p.inBag) return false;
+        var lim = getPetLevelLimit(g, p);
+        return Number(p.lv || 0) < lim;
+      };
       if (Number(cfg.feedUid) > 0) {
         var fp = getPetByUid(cfg.feedUid);
-        if (fp && !fp.inBag) return fp;
+        if (notMax(fp)) return fp;
       }
       var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
       var eqPet = eqUid ? getPetByUid(eqUid) : null;
-      if (eqPet && !eqPet.inBag && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
+      if (eqPet && notMax(eqPet) && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
       var mythics = (pm.petList || []).filter(function (p) {
         return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1 && Number(wcMap[p.id].quality) >= 8;
       });
-      mythics.sort(function (a, b) {
+      var unmaxed = mythics.filter(notMax);
+      var pool = unmaxed.length ? unmaxed : mythics;
+      pool.sort(function (a, b) {
         var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
-        return (Number(wb.quality) - Number(wa.quality)) || (Number(wb.star) - Number(wa.star)) || (Number(b.lv || 0) - Number(a.lv || 0));
+        var aa = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(a.uid)) ? 1 : 0;
+        var ba = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid)) ? 1 : 0;
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (ba - aa) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0));
       });
-      return mythics[0] || null;
+      return pool[0] || null;
     }
 
     // 启动总览日志（便于核对初始资源与格子）
@@ -10753,6 +10787,7 @@
       var localStart = Number(p0.enhanceLv || 0);
       addLog("魔兽强化[" + roleTag + "]：开始强化【" + curName + "】(uid=" + curUid + ")，当前 Lv." + localStart + " → 目标 Lv." + maxLv, "info");
       orePackExhausted = false;
+      oreFailed = {};
       for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
         var pet = getPetByUid(curUid);
         if (!pet || !isPetEnhanceUnlocked(g, pet)) return "missing";
@@ -10879,7 +10914,12 @@
         assistMap[b.uid] = true;
         assistBases.push(b);
       };
-      // 先收录全部已解锁的璀璨魔兽（防止同种多只璀璨漏掉），再收录其余底子
+      // 先收录当前助战位魔兽 + 全部已解锁璀璨魔兽 + 其余底子
+      if (Array.isArray(pm.petAssistList)) {
+        pm.petAssistList.forEach(function (ap) {
+          if (ap && Number(ap.uid) > 0) pushAssistCand(getPetByUid(ap.uid) || ap);
+        });
+      }
       (pm.petList || []).forEach(function (p) {
         var wc = p && wcMap[p.id];
         if (wc && Number(wc.type) === 1 && Number(wc.quality) >= 9) pushAssistCand(p);
