@@ -96,16 +96,16 @@
     pump();
   })();
 
-  // 3. 开箱至尊装备目标属性保留配置（如：连击+击晕）
-  var CHEST_SUPREME_ATTR_KEY = "yd_console_chest_supreme_attr_v1";
+  // 3. 开箱至尊装备目标属性保留配置（严格按游戏 CkAttrType：连击=7 击晕=10 暴击=9 反击=6 闪避=8 吸血=5）
+  var CHEST_SUPREME_ATTR_KEY = "yd_console_chest_supreme_attr_v2";
   var CHEST_SUPREME_ATTR_OPTIONS = [
-    { id: 7, name: "连击" }, { id: 9, name: "击晕" }, { id: 5, name: "暴击" },
-    { id: 8, name: "反击" }, { id: 6, name: "闪避" }, { id: 10, name: "吸血" },
-    { id: 303, name: "抗连击" }, { id: 311, name: "抗击晕" }, { id: 301, name: "抗暴击" },
-    { id: 304, name: "抗反击" }, { id: 302, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+    { id: 7, name: "连击" }, { id: 10, name: "击晕" }, { id: 9, name: "暴击" },
+    { id: 6, name: "反击" }, { id: 8, name: "闪避" }, { id: 5, name: "吸血" },
+    { id: 311, name: "抗连击" }, { id: 303, name: "抗击晕" }, { id: 302, name: "抗暴击" },
+    { id: 304, name: "抗反击" }, { id: 301, name: "抗闪避" }, { id: 312, name: "抗吸血" }
   ];
   function loadChestSupremeAttrCfg() {
-    var def = { enabled: false, attrIds: [7, 9], mode: "all", action: "stop" };
+    var def = { enabled: false, attrIds: [7, 10], mode: "all", action: "stop" };
     try {
       var raw = window.localStorage.getItem(CHEST_SUPREME_ATTR_KEY);
       if (raw) {
@@ -147,13 +147,14 @@
     var g = window.GameGlobalYDXZ;
     var ic = (g && g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id]) || null;
     var q = Number((ic && ic.quality) || equip.quality || 0);
-    if (q < 8) return false; // 仅保留至尊及以上（quality >= 8）
+    if (q < 10) return false; // 仅保留至尊及以上（EquipmentQuality.Supreme = 10）
     var have = {};
-    var arr = (equip.attr || equip.attrs || equip.attrList || equip.extraAttr || []);
+    var arr = (equip.attrs || equip.attr || equip.attrList || equip.extraAttr || []);
     if (Array.isArray(arr)) {
       arr.forEach(function (a) {
         var t = Number(a && (a.type || a.id || a.attrType));
-        if (t > 0) have[t] = true;
+        var v = Number(a && (a.value !== undefined ? a.value : (a.val !== undefined ? a.val : 1)));
+        if (t > 0 && v > 0) have[t] = true;
       });
     }
     if (chestSupremeAttrCfg.mode === "any") {
@@ -177,7 +178,7 @@
         "<button id='ycs_close' type='button' style='padding:3px 8px'>关闭</button>" +
       "</div>" +
       "<label style='display:block;margin-bottom:8px;color:#a8df9b;font-weight:bold'>" +
-        "<input id='ycs_en' type='checkbox' " + (chestSupremeAttrCfg.enabled ? "checked" : "") + "> 开启至尊目标属性保留（仅针对品质≥8 至尊装备）" +
+        "<input id='ycs_en' type='checkbox' " + (chestSupremeAttrCfg.enabled ? "checked" : "") + "> 开启至尊目标属性保留（仅针对品质=10 至尊装备）" +
       "</label>" +
       "<div style='display:flex;gap:10px;margin-bottom:8px;flex-wrap:wrap'>" +
         "<label>匹配方式：<select id='ycs_mode' style='padding:3px 6px;background:#0c140f;color:#ffe6a8;border:1px solid #587064;border-radius:4px'>" +
@@ -1770,7 +1771,7 @@
 
   async function sellAllCurrentEquipment() {
     while (true) {
-      const list = getValidOpenList().filter(item => !matchesChestSupremeAttr(item));
+      const list = getValidOpenList().filter(item => !(chestSupremeAttrCfg.enabled && chestSupremeAttrCfg.action === "stop" && matchesChestSupremeAttr(item)));
       if (list.length === 0) return;
 
       const batch = list.slice(0, chestSellBatchSize(CONFIG.sellBatchSize));
@@ -2073,6 +2074,14 @@
             hitStopSupreme = { eq: sEq, part: sPart, attrs: sAttrs };
             break;
           } else if (chestSupremeAttrCfg.action === "wear") {
+            var curWorn = (typeof model.getEquipByPart === "function" && sPart > 0) ? model.getEquipByPart(sPart) : null;
+            var curAlreadyMatch = !!(curWorn && matchesChestSupremeAttr(curWorn));
+            var newIsBetter = !curAlreadyMatch || (Number(sEq.lv || 0) > Number(curWorn.lv || 0)) ||
+              (Number(sEq.comparePower || 0) > 0);
+            if (!newIsBetter) {
+              uiLog("【目标属性至尊装】P" + sPart + " Lv." + (sEq.lv || 0) + "（" + sAttrs + "）弱于身上已穿戴的同属性至尊装 Lv." + (curWorn.lv || 0) + "，跳过替换", "info");
+              continue;
+            }
             try {
               var wRep = await sendRpc(10001, { uid: Number(sEq.uid) }, "穿戴目标属性至尊装P" + sPart);
               if (!wRep || wRep.result === undefined || Number(wRep.result) === 0) {

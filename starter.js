@@ -9812,10 +9812,10 @@
 
   // E13: 宝箱自动开启（参考助手配置：倍速 / 最低品质 / 双属性筛选 / 穿戴或停止 / 回收方式 / 数量与等级上限）
   var CHEST_ASSIST_ATTR_DEFS = [
-    { id: 7, name: "连击" }, { id: 8, name: "反击" }, { id: 5, name: "暴击" },
-    { id: 9, name: "击晕" }, { id: 6, name: "闪避" }, { id: 10, name: "吸血" },
-    { id: 303, name: "抗连击" }, { id: 304, name: "抗反击" }, { id: 301, name: "抗暴击" },
-    { id: 311, name: "抗击晕" }, { id: 302, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+    { id: 7, name: "连击" }, { id: 10, name: "击晕" }, { id: 9, name: "暴击" },
+    { id: 6, name: "反击" }, { id: 8, name: "闪避" }, { id: 5, name: "吸血" },
+    { id: 311, name: "抗连击" }, { id: 303, name: "抗击晕" }, { id: 302, name: "抗暴击" },
+    { id: 304, name: "抗反击" }, { id: 301, name: "抗闪避" }, { id: 312, name: "抗吸血" }
   ];
 
   async function runDailyChestAutoOpen(g, token) {
