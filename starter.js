@@ -1333,12 +1333,15 @@
   }
 
   async function registerAndLogin(account, password, inviteCode, allowExisting, token) {
-    setStatus("正在查找游戏注册接口...");
-    var hasAuthConstructor =
-      !!resolveGameBinding("Zit") || !!resolveGameBinding("HttpLogic");
-    var auth = hasAuthConstructor
-      ? await waitFor(authClient, 20000)
-      : null;
+    setStatus("正在等待游戏登录引擎就绪...");
+    var auth = await waitFor(function () {
+      try {
+        if (resolveGameBinding("Zit") || resolveGameBinding("HttpLogic")) {
+          return authClient();
+        }
+      } catch (e) {}
+      return null;
+    }, 20000);
     if (!auth) {
       setStatus("内部注册接口不可用，切换游戏注册页...", "warn");
       await registerViaGameUi(
@@ -18432,13 +18435,33 @@
         (inviteCode ? "，已填写邀请码" : ""));
       addLog("开始注册/登录账号 " + maskAccount(account) +
         (targetServerZone > 0 ? "，目标区服：" + targetServerZone + "区" : ""));
-      await registerAndLogin(
-        account,
-        secretPassword,
-        inviteCode,
-        true,
-        token
-      );
+      var loginErr = null;
+      for (var loginTry = 1; loginTry <= 8; loginTry++) {
+        ensureRunning(token);
+        try {
+          await registerAndLogin(
+            account,
+            secretPassword,
+            inviteCode,
+            true,
+            token
+          );
+          loginErr = null;
+          break;
+        } catch (err) {
+          if (err && err.code === "STARTER_STOPPED") throw err;
+          loginErr = err;
+          var em = errorText(err);
+          if (/loginTheme|Cannot read properties of undefined|not defined|未就绪/i.test(em) && loginTry < 8) {
+            addLog("游戏登录界面尚未初始化完成（" + em + "），2 秒后自动重试（" + loginTry + "/8）", "warn");
+            setStatus("等待游戏登录界面加载（重试 " + loginTry + "/8）...", "warn");
+            await sleep(2000);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (loginErr) throw loginErr;
       addLog("登录成功，等待选区并进入游戏主城", "success");
       await waitMainScene(token, targetServerZone);
     }
