@@ -689,6 +689,7 @@
   function addLog(text, level) {
     var line = "[" + formatClock() + "] " + String(text || "");
     logLines.push({ text: line, level: level || "info" });
+    if(specialistState&&specialistState.running){specialistState.logs=specialistState.logs||[];specialistState.logs.push(line);if(specialistState.logs.length>100)specialistState.logs.shift();}
     if (logLines.length > 80) logLines.shift();
     if (level === "error" || level === "warn") {
       window.console.log("[YDStarter] " + text);
@@ -19491,7 +19492,7 @@
       return {id:d.id,name:d.name,cash:d.cash,desc:d.desc,limit:sg&&Number(sg.limit)>0?Math.max(0,Number(sg.limit)-bought):null,triggered:active.indexOf(d.id)>=0};
     })};
   }
-  function specialistSnapshot(){return {running:specialistState.running,type:specialistState.type,phase:specialistState.phase,message:specialistState.message,voucherSpent:specialistState.voucherSpent,diamondSpent:specialistState.diamondSpent||0,voucherBudget:specialistState.voucherBudget,diamondBudget:specialistState.diamondBudget,startedAt:specialistState.startedAt,endedAt:specialistState.endedAt||0};}
+  function specialistSnapshot(){return {running:specialistState.running,type:specialistState.type,phase:specialistState.phase,message:specialistState.message,voucherSpent:specialistState.voucherSpent,diamondSpent:specialistState.diamondSpent||0,voucherBudget:specialistState.voucherBudget,diamondBudget:specialistState.diamondBudget,startedAt:specialistState.startedAt,endedAt:specialistState.endedAt||0,logs:(specialistState.logs||[]).slice(-80)};}
   function specialistPurchase(payId,count) {
     if(!specialistState.running||!specialistState.cfg)return null;
     if(specialistState.cancelled)return "专项已停止，不再购买礼包";
@@ -19548,7 +19549,7 @@
     if(action==="specialist_start"){
       if(specialistState.running)return {ok:false,reason:"该账号已有专项正在执行，请先停止"};
       try{specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}
-      specialistState={running:true,token:specialistState.token+1,type:payload.type,phase:"准备中",message:"准备中",voucherSpent:0,voucherBudget:Math.max(0,Math.min(1000000000,Number(payload.voucherBudget)||0)),diamondBudget:Math.max(0,Math.min(1000000000,Number(payload.diamondBudget)||0)),startedAt:Date.now(),cfg:null,packs:{}};
+      specialistState={running:true,logs:[],token:specialistState.token+1,type:payload.type,phase:"准备中",message:"准备中",voucherSpent:0,voucherBudget:Math.max(0,Math.min(1000000000,Number(payload.voucherBudget)||0)),diamondBudget:Math.max(0,Math.min(1000000000,Number(payload.diamondBudget)||0)),startedAt:Date.now(),cfg:null,packs:{}};
       runSpecialist(payload.type,payload);return {ok:true};
     }
     if(specialistState.running&&["start_daily","fill_and_start","start_starter","sync_cfg"].indexOf(action)>=0)return {ok:false,reason:"专项强化运行中，请先停止专项"};
