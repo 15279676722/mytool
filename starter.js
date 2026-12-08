@@ -126,6 +126,85 @@
     }
   }
 
+  // 静默屏蔽游戏引擎的「找不到语言包id」刷屏警告（避免控制台数十万条警告拖慢页面）
+  (function muteMissingLangWarnings() {
+    if (window.__YD_LANG_WARN_MUTED__) return;
+    window.__YD_LANG_WARN_MUTED__ = true;
+    ["warn", "error", "log"].forEach(function (m) {
+      var orig = window.console && window.console[m];
+      if (typeof orig !== "function") return;
+      window.console[m] = function () {
+        if (arguments.length && typeof arguments[0] === "string" && arguments[0].indexOf("找不到语言包id") >= 0) {
+          return;
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+  })();
+
+  // ===== 至尊装备目标属性保留配置（如：连击+击晕） =====
+  var SUPREME_ATTR_CFG_KEY = "yd_starter_sup_attr_v1";
+  var SUPREME_KEEP_ATTR_OPTIONS = [
+    { id: 7, name: "连击" },
+    { id: 9, name: "击晕" },
+    { id: 5, name: "暴击" },
+    { id: 8, name: "反击" },
+    { id: 6, name: "闪避" },
+    { id: 10, name: "吸血" }
+  ];
+  function loadSupremeAttrCfg() {
+    var def = { enabled: false, attrIds: [7, 9], mode: "all", action: "wear" };
+    try {
+      var raw = window.localStorage.getItem(SUPREME_ATTR_CFG_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          def.enabled = !!p.enabled;
+          if (Array.isArray(p.attrIds)) def.attrIds = p.attrIds.map(Number).filter(Boolean);
+          if (p.mode === "any" || p.mode === "all") def.mode = p.mode;
+          if (p.action === "wear" || p.action === "stop") def.action = p.action;
+        }
+      }
+    } catch (e) {}
+    return def;
+  }
+  function saveSupremeAttrCfg(cfg) {
+    try { window.localStorage.setItem(SUPREME_ATTR_CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+  var supremeAttrCfg = loadSupremeAttrCfg();
+
+  function getEquipAttrTypeMap(equip) {
+    var set = {};
+    var arr = (equip && (equip.attr || equip.attrs || equip.attrList || equip.extraAttr)) || [];
+    if (Array.isArray(arr)) {
+      arr.forEach(function (a) {
+        var t = Number(a && (a.type || a.id || a.attrType));
+        if (t > 0) set[t] = true;
+      });
+    }
+    return set;
+  }
+
+  function matchesSupremeKeepAttr(g, equip) {
+    if (!supremeAttrCfg || !supremeAttrCfg.enabled || !equip) return false;
+    var want = Array.isArray(supremeAttrCfg.attrIds) ? supremeAttrCfg.attrIds : [];
+    if (!want.length) return false;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id]) || null;
+    var q = Number((ic && ic.quality) || equip.quality || 0);
+    if (q < EQUIP_SUPREME_QUALITY) return false;
+    var have = getEquipAttrTypeMap(equip);
+    if (supremeAttrCfg.mode === "any") {
+      return want.some(function (id) { return !!have[id]; });
+    }
+    return want.every(function (id) { return !!have[id]; });
+  }
+
+  function formatSupremeAttrNames(ids) {
+    var map = {};
+    SUPREME_KEEP_ATTR_OPTIONS.forEach(function (o) { map[o.id] = o.name; });
+    return (ids || []).map(function (id) { return map[id] || String(id); }).join("+");
+  }
+
   // ===== 后台标签页保活防节流（Web Worker 驱动 sleep + 后台 Egret 补帧） =====
   var bgKeepAlive = {
     enabled: true,
@@ -1884,7 +1963,10 @@
     try {
       if (window.GameGlobalYDXZ && window.GameGlobalYDXZ.Config) {
         var lang = window.GameGlobalYDXZ.Config.KnightsLangConfig;
-        if (lang && lang[value]) return String(lang[value]);
+        if (lang) {
+          if (lang[value]) return String(lang[value]);
+          return fallback || String(value);
+        }
       }
     } catch (e) {}
     try {
@@ -3320,6 +3402,7 @@
     var candidates = list.filter(function (equip) {
       if (!equip || Number(equip.uid) <= 0) return false;
       if (keptEquipmentUids[equip.uid]) return false;
+      if (matchesSupremeKeepAttr(g, equip)) return false;
       try {
         if (window.EquipmentCraft &&
           window.EquipmentCraft.protectedEquip(equip)) return false;
@@ -4214,10 +4297,9 @@
       var list = model.getOpenList() || [];
       if (!list.length) return 0;
       var bestByPart = {};
+      var stopHitSupreme = null;
       list.forEach(function (equip) {
         if (!equip || Number(equip.uid) <= 0) return;
-        var comparePower = Number(equip.comparePower);
-        if (!Number.isFinite(comparePower) || comparePower <= 0) return;
         var itemConfig = null;
         try {
           itemConfig = g.Config.KnightsItemConfig[equip.id];
@@ -4226,21 +4308,43 @@
         var part = Number(itemConfig.subtype) || 0;
         if (part < 1 || part > 12) return;
         var quality = Number(itemConfig.quality) || 0;
+        var isTargetSup = matchesSupremeKeepAttr(g, equip);
+        if (isTargetSup && supremeAttrCfg.action === "stop") {
+          keptEquipmentUids[equip.uid] = true;
+          if (!stopHitSupreme) stopHitSupreme = { equip: equip, part: part, quality: quality, lv: Number(equip.lv) || 0 };
+          return;
+        }
+        var comparePower = Number(equip.comparePower);
+        if (!isTargetSup && (!Number.isFinite(comparePower) || comparePower <= 0)) return;
         var currentEquip = previousOf(model, part);
         var currentCfg = currentEquip && g.Config.KnightsItemConfig[currentEquip.id];
         var currentQuality = Number(currentCfg && currentCfg.quality) || 0;
         if (currentQuality >= EQUIP_SUPREME_QUALITY && quality < EQUIP_SUPREME_QUALITY) return;
+        // 身上已穿着符合目标属性的至尊装备时，不用非目标属性的装备覆盖它
+        if (supremeAttrCfg.enabled && currentEquip && matchesSupremeKeepAttr(g, currentEquip) && !isTargetSup) return;
         var lv = Number(equip.lv) || 0;
-        var score = quality * 1000000 + lv * 1000 +
-          Math.min(999, comparePower);
+        var score = (isTargetSup ? 100000000 : 0) + quality * 1000000 + lv * 1000 +
+          Math.min(999, Math.max(0, Number.isFinite(comparePower) ? comparePower : 0));
         var current = bestByPart[part];
         if (!current || score > current.score) {
           bestByPart[part] = {
             equip: equip, part: part, quality: quality, lv: lv,
-            score: score, comparePower: comparePower
+            score: score, comparePower: Number.isFinite(comparePower) ? comparePower : 0,
+            isTargetSup: isTargetSup
           };
         }
       });
+      if (stopHitSupreme) {
+        stopParallelChestLoop();
+        var attrDesc = formatSupremeAttrNames(supremeAttrCfg.attrIds);
+        var hitMsg = "【命中目标属性至尊装备】部位 " + stopHitSupreme.part + " Lv." + stopHitSupreme.lv +
+          "（" + attrDesc + "），已保留在开箱位并暂停自动开箱！";
+        addLog(hitMsg, "success");
+        addParallelLog("chest", hitMsg, "success");
+        setStatus(hitMsg, "success");
+        updateFeatureButtons();
+        return 0;
+      }
       var parts = Object.keys(bestByPart);
       for (var index = 0; index < parts.length; index++) {
         if (token !== undefined) ensureRunning(token);
@@ -18521,6 +18625,22 @@
         "</div>" +
         "<div style='margin-top:8px;color:#cfd8ca;font-size:11px'>折扣商店购买：<label><input id='ys_discount_gem' type='checkbox' checked> 宝石券</label> <label><input id='ys_discount_rune' type='checkbox' checked> 符文石</label>（刷新耗钻，钻石不足自动停）</div>" +
         "<div id='ys_discount_stats' style='margin-top:6px;color:#9fd8ff;font-size:11px'></div>" +
+        "<div style='margin-top:8px;padding:7px 8px;border:1px solid #486352;border-radius:6px;background:#121e16;font-size:11px;color:#d6e6da'>" +
+          "<div style='display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center'>" +
+            "<label style='color:#ffe6a8;font-weight:bold'><input id='ys_sup_attr_en' type='checkbox'> 开箱至尊目标属性保留</label>" +
+            "<select id='ys_sup_attr_mode' style='padding:2px 5px;background:#0e1711;color:#dff7ef;border:1px solid #587064;border-radius:4px;font-size:11px'>" +
+              "<option value='all'>全部命中(双属性)</option><option value='any'>任一命中</option>" +
+            "</select>" +
+            "<select id='ys_sup_attr_act' style='padding:2px 5px;background:#0e1711;color:#dff7ef;border:1px solid #587064;border-radius:4px;font-size:11px'>" +
+              "<option value='wear'>自动穿戴并保护</option><option value='stop'>留开箱位并暂停开箱</option>" +
+            "</select>" +
+          "</div>" +
+          "<div style='display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:5px'>" +
+            SUPREME_KEEP_ATTR_OPTIONS.map(function (o) {
+              return "<label><input type='checkbox' data-sup-attr='" + o.id + "'> " + o.name + "</label>";
+            }).join("") +
+          "</div>" +
+        "</div>" +
         "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
         "这里的按钮可单独启动或关闭并行任务；" +
         "兑换码点击后会打开独立领取窗口并输出明细日志。" +
@@ -18577,6 +18697,40 @@
     panel.querySelector("#ys_discount_gem").onchange = function () { discountShop.gem = this.checked; };
     panel.querySelector("#ys_discount_rune").onchange = function () { discountShop.rune = this.checked; };
     updateDiscountShopButton();
+    (function bindSupremeAttrControls() {
+      var enEl = panel.querySelector("#ys_sup_attr_en");
+      var modeEl = panel.querySelector("#ys_sup_attr_mode");
+      var actEl = panel.querySelector("#ys_sup_attr_act");
+      var cbs = panel.querySelectorAll("input[data-sup-attr]");
+      if (enEl) enEl.checked = !!supremeAttrCfg.enabled;
+      if (modeEl) modeEl.value = supremeAttrCfg.mode || "all";
+      if (actEl) actEl.value = supremeAttrCfg.action || "wear";
+      cbs.forEach(function (cb) {
+        cb.checked = supremeAttrCfg.attrIds.indexOf(Number(cb.getAttribute("data-sup-attr"))) >= 0;
+      });
+      function syncSupCfg() {
+        var ids = [];
+        cbs.forEach(function (cb) {
+          if (cb.checked) ids.push(Number(cb.getAttribute("data-sup-attr")));
+        });
+        supremeAttrCfg = {
+          enabled: !!(enEl && enEl.checked),
+          attrIds: ids,
+          mode: (modeEl && modeEl.value === "any") ? "any" : "all",
+          action: (actEl && actEl.value === "stop") ? "stop" : "wear"
+        };
+        saveSupremeAttrCfg(supremeAttrCfg);
+        addLog("开箱至尊属性保留已更新：" + (supremeAttrCfg.enabled
+          ? ("开启 [" + (formatSupremeAttrNames(ids) || "未选属性") + "] / " +
+            (supremeAttrCfg.mode === "all" ? "全部命中" : "任一命中") + " / " +
+            (supremeAttrCfg.action === "stop" ? "保留并暂停" : "自动穿戴并保护"))
+          : "关闭"), "info");
+      }
+      if (enEl) enEl.onchange = syncSupCfg;
+      if (modeEl) modeEl.onchange = syncSupCfg;
+      if (actEl) actEl.onchange = syncSupCfg;
+      cbs.forEach(function (cb) { cb.onchange = syncSupCfg; });
+    })();
     var lv160Btn = panel.querySelector("#ys_lv160_run");
     if (lv160Btn) {
       lv160Btn.onclick = openDailyTasksPanel;
@@ -18649,9 +18803,11 @@
       startButton.textContent = "停止起号";
       startButton.style.background = "#752f29";
       startButton.style.borderColor = "#e07368";
+      var hadError = false;
       try {
         await runStarter(token);
       } catch (error) {
+        hadError = true;
         if (error && error.code === "STARTER_STOPPED") {
           setStatus("已停止" + (stopReason ? "：" + stopReason : ""), "warn");
           addLog("起号任务已停止" +
@@ -18666,8 +18822,10 @@
         running = false;
         runSettling = false;
         secretPassword = "";
-        passwordInput.value = "";
-        inviteInput.value = "";
+        if (!hadError) {
+          passwordInput.value = "";
+          inviteInput.value = "";
+        }
         resetStartButton();
       }
     };
