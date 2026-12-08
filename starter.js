@@ -18185,10 +18185,23 @@
         await sleep(500);
         continue;
       }
-      if (!parallelOpen && isOpenBoxTask(task, config) &&
-        now >= nextChestAt && !sellRequestRunning && !keepEquipRunning) {
-        var mainChestStarted = openTaskChest(task, config, false, false);
-        nextChestAt = now + (mainChestStarted ? 1000 : 2500);
+      if (isOpenBoxTask(task, config)) {
+        if (now >= nextChestAt && !sellRequestRunning && !keepEquipRunning) {
+          var obOpen = [];
+          try { obOpen = (g.OpenBoxModel && typeof g.OpenBoxModel.getOpenList === "function" && g.OpenBoxModel.getOpenList()) || []; } catch (e) {}
+          if (obOpen.length > 0) {
+            try { await keepHighPowerEquipment(token); } catch (e) {}
+            try { await autoSellOpenList(token, true); } catch (e) {}
+          }
+          if (!parallelOpen || (now - progressChangedAt > 5000)) {
+            var mainChestStarted = openTaskChest(task, config, true, false);
+            nextChestAt = now + (mainChestStarted ? 600 : 1500);
+          } else {
+            nextChestAt = now + 800;
+          }
+        }
+        await sleep(300);
+        continue;
       }
       if (isEquipTask(task, config) && now >= nextEquipAt) {
         var equippedSomething = await equipTaskItems(
@@ -18820,6 +18833,202 @@
     uiTimer: null
   };
 
+  function calcAttrMapPower(g, attrMap) {
+    if (!attrMap || typeof attrMap !== "object") return 0;
+    try {
+      var jt = resolveGameBinding("Jt");
+      if (jt && typeof jt.calPowerByAttrMap === "function") {
+        var p = Number(jt.calPowerByAttrMap(attrMap));
+        if (Number.isFinite(p) && p > 0) return Math.floor(p);
+      }
+    } catch (e) {}
+    var attrCfg = (g && g.Config && g.Config.KnightsAttributeConfig) || {};
+    var sum = 0;
+    Object.keys(attrMap).forEach(function (k) {
+      var v = Number(attrMap[k] || 0);
+      if (!v) return;
+      var row = attrCfg[k];
+      var w = Number(row && (row.power || row.fightPower || row.weight) || 0);
+      if (w > 0) sum += v * w;
+    });
+    return Math.floor(sum);
+  }
+
+  function calcAttrListPower(g, arr) {
+    if (!Array.isArray(arr) || !arr.length) return 0;
+    var map = {};
+    arr.forEach(function (a) {
+      if (!a) return;
+      var t = Number(a.type || a.id || a.attrType || 0);
+      var v = Number(a.value || a.val || a.num || 0);
+      if (t > 0 && v) map[t] = (map[t] || 0) + v;
+    });
+    return calcAttrMapPower(g, map);
+  }
+
+  function collectAccountDetailedMetrics(g) {
+    var out = {
+      power: 0,
+      warlordPower: 0,
+      warlordCount: "",
+      rarityPower: 0,
+      rarityCount: "",
+      petMain: "",
+      petAssists: "",
+      partnerMain: "",
+      partnerAssists: "",
+      einherjarText: ""
+    };
+    if (!g) return out;
+    var ob = g.OpenBoxModel;
+    // 1. 总战力
+    try {
+      if (ob) {
+        out.power = Number(ob._serverPower) || Number(ob.SelfPowerCache) || Number(ob.attrCachePower) ||
+          Number(ob.info && ob.info.power) || 0;
+      }
+      if (!out.power) {
+        var jt = resolveGameBinding("Jt");
+        if (jt && typeof jt.getSelfPower === "function") out.power = Number(jt.getSelfPower()) || 0;
+      }
+    } catch (e) {}
+
+    // 2. 群雄战力
+    try {
+      var wm = g.WarlordModel;
+      if (wm) {
+        if (typeof wm.getAllWarlordAttrMap === "function") {
+          out.warlordPower = calcAttrMapPower(g, wm.getAllWarlordAttrMap());
+        } else if (typeof wm.getAllWarlordAttrsArray === "function") {
+          out.warlordPower = calcAttrListPower(g, wm.getAllWarlordAttrsArray());
+        }
+        if (typeof wm.getWarlordList === "function") {
+          var wList = wm.getWarlordList() || [];
+          var wAct = wList.filter(function (w) { return w && Number(w.uid) > 0; }).length;
+          out.warlordCount = wAct + "/" + wList.length;
+        }
+      }
+    } catch (e) {}
+
+    // 3. 秘宝战力
+    try {
+      var rm = g.RarityModel;
+      if (rm) {
+        if (typeof rm.getAllRarityAttrMap === "function") {
+          out.rarityPower = calcAttrMapPower(g, rm.getAllRarityAttrMap());
+        } else if (typeof rm.getAllAttrMap === "function") {
+          out.rarityPower = calcAttrMapPower(g, rm.getAllAttrMap());
+        } else if (typeof rm.getAllRarityAttrs === "function") {
+          out.rarityPower = calcAttrListPower(g, rm.getAllRarityAttrs());
+        }
+        if (rm.rarityDataMap) {
+          var rVals = Object.keys(rm.rarityDataMap).map(function (k) { return rm.rarityDataMap[k]; }).filter(Boolean);
+          var rActList = rVals.filter(function (r) { return r && (r.isActive || Number(r.lv || r.level || 0) > 0 || Number(r.uid || 0) > 0); });
+          out.rarityCount = rActList.length + "/" + rVals.length;
+          if (!out.rarityPower && rActList.length) {
+            var rMap = {};
+            rActList.forEach(function (r) {
+              var aList = (typeof r.getCurAttrList === "function" && r.getCurAttrList()) ||
+                (typeof r.getAttrList === "function" && r.getAttrList()) ||
+                (typeof r.getAllAttr === "function" && r.getAllAttr()) ||
+                r.attrs || r.attrList || [];
+              if (Array.isArray(aList)) {
+                aList.forEach(function (a) {
+                  var t = Number(a && (a.type || a.id || a.attrType) || 0);
+                  var v = Number(a && (a.value || a.val) || 0);
+                  if (t > 0 && v) rMap[t] = (rMap[t] || 0) + v;
+                });
+              }
+            });
+            out.rarityPower = calcAttrMapPower(g, rMap);
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 4. 魔兽（出战 + 助战 属性/强化/等级）
+    try {
+      var petM = g.PetModel;
+      if (petM) {
+        var fmtPet = function (p) {
+          if (!p) return "";
+          var nm = getPetDisplayName(g, p);
+          var enh = Number(p.enhanceLv || 0);
+          var lv = Number(p.lv || p.level || 1);
+          var pwr = 0;
+          try {
+            if (typeof petM.getPetAttr === "function") pwr = calcAttrMapPower(g, petM.getPetAttr(p));
+          } catch (e) {}
+          return nm + "+" + enh + " Lv." + lv + (pwr > 0 ? ("(" + (pwr >= 10000 ? (pwr / 10000).toFixed(1) + "万" : pwr) + ")") : "");
+        };
+        var mainPet = petM.petSlot && Number(petM.petSlot.uid) > 0 ? petM.petSlot : null;
+        out.petMain = mainPet ? fmtPet(mainPet) : "无";
+        var assArr = Array.isArray(petM.petAssistList) ? petM.petAssistList.filter(function (x) { return x && Number(x.uid) > 0; }) : [];
+        out.petAssists = assArr.length ? assArr.map(fmtPet).join(" / ") : "无";
+      }
+    } catch (e) {}
+
+    // 5. 战宠（出战 + 助战 品阶 + 等级）
+    try {
+      var partM = g.PartnerModel;
+      var pCfg = (g.Config && g.Config.PartnerConfig) || {};
+      if (partM && typeof partM.getOutboundDatas === "function") {
+        var obMap = partM.getOutboundDatas() || {};
+        var typeNames = { 1: "猪", 2: "兔", 3: "狗", 4: "猫" };
+        var qNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "神赐", 9: "璀璨" };
+        var fmtPartner = function (p) {
+          if (!p) return "";
+          var c = pCfg[p.id] || {};
+          var sp = typeNames[Number(c.type)] || ("宠" + (c.type || 0));
+          var qt = qNames[Number(c.quality || 0)] || ("Q" + (c.quality || 0));
+          var st = Number(c.star || 0) + "星";
+          var ly = Number(p.elementLayer || 0) > 0 ? ("-" + p.elementLayer + "层") : "";
+          return sp + "·" + qt + st + ly + " Lv." + Number(p.lv || 1);
+        };
+        out.partnerMain = obMap[0] ? fmtPartner(obMap[0]) : "无";
+        var pAss = [];
+        for (var pos = 1; pos <= 3; pos++) {
+          if (obMap[pos]) pAss.push(fmtPartner(obMap[pos]));
+        }
+        out.partnerAssists = pAss.length ? pAss.join(" / ") : "无";
+      }
+    } catch (e) {}
+
+    // 6. 战魂（品阶 + 红星/彩星个数）
+    try {
+      var em = g.EinherjarModel;
+      var heroMap = em && em.einherjarInfo && em.einherjarInfo.heroList;
+      if (heroMap) {
+        var heroes = Object.values(heroMap).filter(Boolean);
+        var eQNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "超凡", 9: "璀璨" };
+        if (heroes.length) {
+          heroes.sort(function (a, b) {
+            var ea = (a.isEquip || a.isBattle || Number(a.uid) === Number(em.einherjarInfo.equipUid)) ? 1 : 0;
+            var eb = (b.isEquip || b.isBattle || Number(b.uid) === Number(em.einherjarInfo.equipUid)) ? 1 : 0;
+            if (ea !== eb) return eb - ea;
+            var qa = Number(a.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[a.id] && g.Config.EinherjarConfig[a.id].quality) || 0);
+            var qb = Number(b.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[b.id] && g.Config.EinherjarConfig[b.id].quality) || 0);
+            return qb - qa;
+          });
+          var topH = heroes[0];
+          var hq = Number(topH.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[topH.id] && g.Config.EinherjarConfig[topH.id].quality) || 0);
+          var attrs = Array.isArray(topH.attrLocal) ? topH.attrLocal : [];
+          var redCnt = 0, colorCnt = 0;
+          attrs.forEach(function (a) {
+            var sl = Number(a && a.starLv || 0);
+            if (sl >= 8) colorCnt++;
+            else if (sl === 7) redCnt++;
+          });
+          out.einherjarText = (eQNames[hq] || ("Q" + hq)) + " · 彩" + colorCnt + " 红" + redCnt + " (" + attrs.length + "条)";
+        } else {
+          out.einherjarText = "未解锁";
+        }
+      }
+    } catch (e) {}
+
+    return out;
+  }
+
   function getFleetSnapshot() {
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
@@ -18837,18 +19046,17 @@
     } catch (e) {}
     var roleName = "";
     var lv = 0;
-    var power = 0;
     try {
       if (ob) {
         if (typeof ob.getPlayerLv === "function") lv = Number(ob.getPlayerLv()) || 0;
-        var pi = ob.playerInfo || ob.roleInfo || ob._playerInfo || null;
+        var pi = ob.playerInfo || ob.roleInfo || ob._playerInfo || ob.info || null;
         if (pi) {
           roleName = String(pi.name || pi.nickName || pi.roleName || "");
-          power = Number(pi.power || pi.combatPower || pi.fight || 0) || 0;
         }
-        if (!power && typeof ob.getPower === "function") power = Number(ob.getPower()) || 0;
       }
     } catch (e) {}
+    var metrics = collectAccountDetailedMetrics(g);
+    var power = metrics.power;
     var mainTaskTxt = "";
     try {
       var mt = currentMainTask();
@@ -18878,6 +19086,15 @@
       serverName: srvText,
       lv: lv,
       power: power,
+      warlordPower: metrics.warlordPower,
+      warlordCount: metrics.warlordCount,
+      rarityPower: metrics.rarityPower,
+      rarityCount: metrics.rarityCount,
+      petMain: metrics.petMain,
+      petAssists: metrics.petAssists,
+      partnerMain: metrics.partnerMain,
+      partnerAssists: metrics.partnerAssists,
+      einherjarText: metrics.einherjarText,
       running: !!running,
       dailyRunning: !!(dailyBatchState && dailyBatchState.running),
       dailyActiveCount: activeDailyNames.length,
