@@ -9768,20 +9768,23 @@
     refreshAll();
   }
 
-  function openGemPanel() {
-    var existing = document.getElementById("yd_gem_panel");
-    if (existing) { existing.style.display = "block"; return; }
+  var gemInlinePanel = null;
+  function openGemPanel(parent) {
+    if (gemInlinePanel) { parent.appendChild(gemInlinePanel); return; }
     var panel = document.createElement("div");
     panel.id = "yd_gem_panel";
-    panel.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);z-index:2147483640;width:min(520px,94vw);max-height:80vh;overflow:auto;padding:16px;background:#142319;color:#eaffed;border:1px solid #a6bc82;border-radius:10px;font:14px sans-serif";
-    panel.innerHTML = "<b>宝石 · 安卓逻辑移植</b><p>宝石券买光 → 合成6级；双色合成单独启动，不自动镶嵌。</p>" +
-      "<label>组合 <select id='yg_combo'></select></label> <label>目标等级 <select id='yg_level'></select></label>" +
-      "<p><button id='yg_buy'>宝石券买光＋合成6级</button> <button id='yg_compose'>按组合合成</button> <button id='yg_stop'>停止</button> <button id='yg_close'>关闭</button></p>" +
-      "<div id='yg_status'>待启动</div><pre id='yg_log' style='white-space:pre-wrap;max-height:260px;overflow:auto'></pre>";
-    document.body.appendChild(panel);
+    panel.style.cssText = "margin-top:10px;padding:12px;background:linear-gradient(145deg,#203226,#152219);color:#eaffed;border:1px solid #4b6652;border-radius:10px;font:12px/1.6 sans-serif";
+    panel.innerHTML = "<style>#yd_gem_panel select{width:100%;box-sizing:border-box;margin-top:4px;padding:8px;background:#101c14;color:#eaffed;border:1px solid #52694d;border-radius:7px;font:13px sans-serif}#yd_gem_panel button{padding:10px 8px;border:1px solid #66896b;border-radius:8px;color:#eff8e9;background:#2b5136;font:bold 12px sans-serif;cursor:pointer}#yd_gem_panel button:disabled{opacity:.45;cursor:wait}#yd_gem_panel #yg_stop{background:#563429;border-color:#9b6a4a}</style>" +
+      "<div style='color:#91e5dd;font-weight:bold;font-size:14px'>宝石养成</div><div style='color:#a8b9a7;margin:4px 0 12px'>用券购买并合成6级，再按组合逐级合成。</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px'><label style='color:#c6d8bd'>双色组合<select id='yg_combo'></select></label><label style='color:#c6d8bd'>目标等级<select id='yg_level'></select></label></div>" +
+      "<div style='display:grid;gap:8px;margin:14px 0'><button id='yg_buy'>① 用完宝石券 · 合成6级</button><div style='display:grid;grid-template-columns:2fr 1fr;gap:8px'><button id='yg_compose'>② 按组合合成</button><button id='yg_stop'>停止宝石</button></div></div>" +
+      "<div id='yg_status' role='status' style='padding:8px 10px;border-radius:7px;background:#101b13;color:#ffd987;overflow-wrap:anywhere'>待启动</div><details style='margin-top:9px;color:#a4b79d'><summary style='cursor:pointer'>宝石执行记录</summary><pre id='yg_log' style='white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;font:11px/1.5 monospace;color:#bed9c4'></pre></details>";
+    gemInlinePanel = panel;
+    parent.appendChild(panel);
+    function sleep(ms) { return new Promise(function(resolve) { ydWorkerSetTimeout(resolve, ms); }); }
     function game() { var g = window.GameGlobalYDXZ; if (!g || !g.JewelModel || !g.OpenBoxModel) throw new Error("游戏数据未就绪"); return g; }
     function log(text) { var el = panel.querySelector("#yg_log"); el.textContent = (el.textContent + text + "\n").split("\n").slice(-100).join("\n"); el.scrollTop = el.scrollHeight; panel.querySelector("#yg_status").textContent = text; uiLog("宝石：" + text, "info"); }
-    function isRunning() { return ACTIVE.gem && !STOP.gem && panel.isConnected && !!document.getElementById("yd_console_box"); }
+    function isRunning() { return ACTIVE.gem && !STOP.gem && !!document.getElementById("yd_console_box"); }
     function invokeRpc(start, label) {
       return new Promise(function(resolve, reject) {
         var settled = false;
@@ -9937,7 +9940,6 @@
     panel.querySelector("#yg_buy").onclick = function() { start(runGemBuyAll); };
     panel.querySelector("#yg_compose").onclick = function() { start(runGemCombine); };
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
-    panel.querySelector("#yg_close").onclick = function() { STOP.gem = true; panel.remove(); };
   }
 
   var NAME = { gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
@@ -10043,6 +10045,10 @@
       renderConsole();
     };
 
+    if (feature.name === "宝石") {
+      if (featureAllowed("gemPanel")) openGemPanel(content);
+      return;
+    }
     feature.buttons.forEach(function(item) {
       var button = document.createElement("button");
       button.type = "button";
@@ -10080,7 +10086,7 @@
         }
         if (!featureAllowed(item.key)) return;
         if (item.key === "gemPanel") {
-          try { openGemPanel(); } catch(e) { st.textContent = "宝石面板出错：" + (e.message || e); }
+          try { openGemPanel(content); } catch(e) { st.textContent = "宝石面板出错：" + (e.message || e); }
         } else if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
