@@ -1697,6 +1697,19 @@
     };
   }
 
+  function syncChestEquipmentSwap(part, item, previous) {
+    if (typeof model.updateEquipByPart === "function") model.updateEquipByPart(part, item);
+    var list = model.getOpenList();
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (Number(list[i].uid) === Number(item.uid)) list.splice(i, 1);
+    }
+    if (previous && Number(previous.uid) > 0 && Number(previous.uid) !== Number(item.uid) &&
+        !list.some(function(e) { return Number(e.uid) === Number(previous.uid); })) {
+      list.push(typeof previous.getProtoData === "function" ? previous.getProtoData() : previous);
+    }
+    try { G.MessageCenter.ins().dispatch(16); } catch (e) {}
+  }
+
   async function equipBetterEquipment(candidates) {
     if (chestReplaceThreshold <= 0) return 0;
     var replaced = 0;
@@ -1740,16 +1753,7 @@
         ) {
           throw new Error(JSON.stringify(reply));
         }
-        if (typeof model.updateEquipByPart === "function") {
-          model.updateEquipByPart(comparison.part, item);
-        }
-        var list = model.getOpenList();
-        for (var li = list.length - 1; li >= 0; li--) {
-          if (Number(list[li].uid) === Number(item.uid)) {
-            list.splice(li, 1);
-            break;
-          }
-        }
+        syncChestEquipmentSwap(comparison.part, item, comparison.current);
         replaced++;
         addUiMetric(
           "equipUpgrade",
@@ -2085,11 +2089,7 @@
             try {
               var wRep = await sendRpc(10001, { uid: Number(sEq.uid) }, "穿戴目标属性至尊装P" + sPart);
               if (!wRep || wRep.result === undefined || Number(wRep.result) === 0) {
-                if (typeof model.updateEquipByPart === "function" && sPart > 0) model.updateEquipByPart(sPart, sEq);
-                var ol = model.getOpenList();
-                for (var oi = ol.length - 1; oi >= 0; oi--) {
-                  if (Number(ol[oi].uid) === Number(sEq.uid)) { ol.splice(oi, 1); break; }
-                }
+                syncChestEquipmentSwap(sPart, sEq, curWorn);
                 equippedUpgrades++;
                 addUiMetric("equipUpgrade", 1, "【命中目标属性至尊装】P" + sPart + " Lv." + (sEq.lv || 0) + "（" + sAttrs + "）已自动穿戴保留！", "success");
               }
