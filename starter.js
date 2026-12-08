@@ -15370,7 +15370,7 @@
       "<div style='margin:6px 0;color:#9fd8ff'>前置顺序 → 大活动并行 → 兑换/开箱顺序 → 养成多路并行 → 收尾</div>" +
       "<div style='color:#9fb3a7'>每阶段等待前一阶段全部结束；养成各路同时运行，符文完成后才运行四部位。耗时参考上次正常结束记录，并非承诺。</div>";
     if (!records.length) html += "<p>启动批量任务后显示实际队列。</p>";
-    html += "<div style='max-height:300px;overflow:auto;margin-top:6px'>";
+    html += "<div data-daily-graph-scroll style='max-height:300px;overflow:auto;margin-top:6px;overflow-anchor:none'>";
     records.forEach(function(r) {
       var blockers = records.filter(function(b) { return !b.ended && (b.stage < r.stage || (b.stage === r.stage && b.lane === r.lane && b.index < r.index)); });
       var waiting = blockers.map(function(b) { return b.title; }).join("、");
@@ -15381,7 +15381,14 @@
       html += "<div style='padding:7px 0;border-top:1px solid #40584a;color:" + (r.ended ? "#a8df9b" : r.started ? "#ffd27a" : "#9fd8ff") + "'><b>" + esc(r.title) + "</b> · " + esc(r.phase) + "<br>" + esc(status) +
         "<br><span style='color:#becbc2'>开始 " + clock(r.started) + " / 结束 " + clock(r.ended) + " · 耗时 " + elapsed + " · " + esc(eta) + "<br>结束条件/任务说明：" + esc(r.condition) + "</span></div>";
     });
+    var oldScroll = host.querySelector("[data-daily-graph-scroll]");
+    var scrollTop = oldScroll ? oldScroll.scrollTop : 0;
+    var scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
+    var panelTop = panel.scrollTop;
     host.innerHTML = html + "</div>";
+    var newScroll = host.querySelector("[data-daily-graph-scroll]");
+    if (newScroll) { newScroll.scrollTop = scrollTop; newScroll.scrollLeft = scrollLeft; }
+    panel.scrollTop = panelTop;
   }
 
   function refreshDailyRunButton() {
