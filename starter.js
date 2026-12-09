@@ -7598,6 +7598,7 @@
         if (timeoutId) clearTimeout(timeoutId);
         if (reply && reply.ok) {
           var paid = reply.data || {};
+          updateFleetVoucherBalanceFromPay(paid);
           try {
             if (g && g.RechargeModel && typeof g.RechargeModel.applyVoucherPayResult === "function") {
               g.RechargeModel.applyVoucherPayResult(paid);
@@ -19389,7 +19390,38 @@
     return out;
   }
 
+  var fleetVoucherCache = {owner:"",balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
+  function fleetVoucherOwner() {
+    var u=window.UserInfo;
+    return u&&u.openId&&u.ServerID?JSON.stringify([String(u.openId),String(u.ServerID)]):"";
+  }
+  function refreshFleetVoucherBalance() {
+    var owner=fleetVoucherOwner(),now=Date.now();
+    if(fleetVoucherCache.owner!==owner)fleetVoucherCache={owner:owner,balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
+    var state=fleetVoucherCache;
+    if(!owner||!window.VOUCHER_API||state.pending||now<state.nextAt)return;
+    state.pending=true;state.nextAt=now+15000;
+    var version=state.version,controller=window.AbortController?new window.AbortController():null,request={};state.request=request;
+    var timeout=setTimeout(function(){if(controller)controller.abort();if(state.request===request){state.version++;state.pending=false;state.request=null;}},10000);
+    var u=window.UserInfo;
+    window.fetch(window.VOUCHER_API,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"query",key:window.VOUCHER_KEY||"",username:u.openId,serverId:u.ServerID}),signal:controller?controller.signal:undefined})
+      .then(function(r){if(!r.ok)throw new Error("balance query failed");return r.json();})
+      .then(function(r){
+        if(fleetVoucherCache!==state||fleetVoucherOwner()!==owner||state.version!==version||!r||!r.ok||!r.data)return;
+        var raw=r.data.balance,value=Number(raw);
+        if((typeof raw!=="number"&&typeof raw!=="string")||String(raw).trim()===""||!Number.isFinite(value)||value<0)return;
+        state.balance=value;state.updatedAt=Date.now();
+      }).catch(function(){}).finally(function(){clearTimeout(timeout);if(state.request===request){state.pending=false;state.request=null;}});
+  }
+  function updateFleetVoucherBalanceFromPay(paid) {
+    var owner=fleetVoucherOwner(),value=Number(paid&&paid.balance);
+    if(!owner||!paid||paid.balance==null||String(paid.balance).trim()===""||!Number.isFinite(value)||value<0)return;
+    if(fleetVoucherCache.owner!==owner)fleetVoucherCache={owner:owner,balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
+    fleetVoucherCache.version++;fleetVoucherCache.balance=value;fleetVoucherCache.updatedAt=Date.now();fleetVoucherCache.nextAt=Date.now()+15000;
+  }
+
   function getFleetSnapshot() {
+    refreshFleetVoucherBalance();
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
     var accVal = "";
@@ -19441,6 +19473,8 @@
     } catch (e) {}
     return {
       tabId: FLEET_TAB_ID,
+      voucherBalance: fleetVoucherCache.balance,
+      voucherBalanceUpdatedAt: fleetVoucherCache.updatedAt,
       specialist: specialistSnapshot(),
       account: accVal || roleName || ("页签-" + FLEET_TAB_ID.slice(-4)),
       roleName: roleName,

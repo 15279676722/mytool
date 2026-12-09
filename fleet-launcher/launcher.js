@@ -1485,6 +1485,7 @@ function renderTable(data) {
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
           '<div>钻: <b style="color:#8fc6ff">' + fmtPower(s.diamonds) + '</b> · 箱: <b style="color:#ffd97d">' + fmtPower(s.chests) + '</b></div>' +
+          '<div title="'+esc(s.voucherBalanceUpdatedAt ? '更新于 '+new Date(s.voucherBalanceUpdatedAt).toLocaleTimeString() : '请重注最新脚本，等待读取余额')+'">代金券: <b style="color:#ffd97d">'+(s.voucherBalance != null && Number.isFinite(Number(s.voucherBalance)) ? Number(s.voucherBalance).toLocaleString() : '未读取')+'</b>'+ (s.voucherBalanceUpdatedAt && Date.now()-s.voucherBalanceUpdatedAt>60000?' <span style="color:#bda779">待更新</span>':'')+'</div>' +
           '<div>玉符: <b style="color:#c9a8ff">' + (s.yufu || 0) + '</b> · 极品矿: <b style="color:#7ee08f">' + (s.superOre || 0) + '</b> · 血符: <b>Lv.' + (s.hpRuneLv || 0) + '</b></div>' +
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
