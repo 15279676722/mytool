@@ -383,7 +383,7 @@
               addParallelLog("chest", "并行开箱：检测到 " + stillStuck.length + " 件残留阻塞装备，强制清理以恢复开箱", "warn");
               sellRequestRunning = true;
               try {
-                model.sendSellEquip(stillStuck, 0, []);
+                await recycleOpenEquipmentConfirmed(model,stillStuck,0,token);
                 await sleep(220);
               } catch (e) {} finally {
                 sellRequestRunning = false;
@@ -3238,6 +3238,59 @@
     return /出售.*装备|装备.*出售/.test(description);
   }
 
+  var equipmentRecycleQueue=Promise.resolve(),equipmentRecycleHoldUntil=0;
+  function recycleOpenEquipmentConfirmed(model,items,type,token) {
+    var wanted=(items||[]).map(function(e){return Number(e.uid);}).filter(function(uid){return uid>0;});
+    var job=equipmentRecycleQueue.then(async function(){
+      if(Date.now()<equipmentRecycleHoldUntil)return 0;
+      var deadline=Date.now()+15000;
+      while(model._sellEquipPending){
+        if(Date.now()>deadline)throw new Error("原生装备出售仍在等待确认，请刷新游戏核对");
+        if(token!==undefined&&!dailyTaskStillAlive(token))return 0;
+        await sleep(100);
+      }
+      var marker={info:model.info,starter:true};model._sellEquipPending=marker;
+      var total=0;
+      try{
+        try{var auto=model.getAutoModel();if(auto)auto.isOpen=false;}catch(e){}
+        for(var round=0;round<4;round++){
+          if(token!==undefined&&!dailyTaskStillAlive(token))return total;
+          var worn={};for(var part=1;part<=12;part++){var eq=model.getEquipByPart&&model.getEquipByPart(part);if(eq)worn[Number(eq.uid)]=true;}
+          var list=(model.getOpenList()||[]).filter(function(e){
+            if(!e||wanted.indexOf(Number(e.uid))<0||worn[Number(e.uid)])return false;
+            try{if(window.EquipmentCraft&&window.EquipmentCraft.protectedEquip(e))return false;}catch(err){}
+            return true;
+          });
+          if(!list.length)return total;
+          var batch=list.slice(0,50);
+          if(Number(type)===1&&typeof model.getSurplusElfResolutionCount==="function"){
+            var quota=Math.max(0,Number(model.getSurplusElfResolutionCount())||0);
+            if(!quota){addParallelLog("chest","今日分解次数不足，保留未处理装备","warn");return total;}
+            batch=batch.slice(0,quota);
+          }
+          var uids=batch.map(function(e){return Number(e.uid);});
+          if(model.info!==marker.info)throw new Error("账号装备数据已切换，停止出售");
+          var r=await gameRpc(model,10002,{uids:uids,type:type||0,decomposes:[]},15000);
+          if(!r||!Array.isArray(r.uids)||[0,1].indexOf(Number(r.result))<0||r.uids.some(function(uid){return uids.indexOf(Number(uid))<0;}))throw new Error("装备出售响应异常："+responseMessage(r,"未确认"));
+          if(model.info!==marker.info)throw new Error("出售回包时账号装备数据已变化，请刷新核对");
+          var confirmed=Array.from(new Set(r.uids.map(Number))),open=model.getOpenList();
+          for(var i=open.length-1;i>=0;i--)if(confirmed.indexOf(Number(open[i].uid))>=0)open.splice(i,1);
+          total+=confirmed.length;
+          try{var g=window.GameGlobalYDXZ;g.MessageCenter.ins().dispatch(23,type||0,r.items||[]);g.MessageCenter.ins().dispatch(16);g.MessageCenter.ins().dispatch(18);}catch(e){}
+          var remaining=uids.filter(function(uid){return confirmed.indexOf(uid)<0;});
+          if(remaining.length)addParallelLog("chest","出售部分确认：成功"+confirmed.length+"件，剩余"+remaining.length+"件，等待后只重试残留UID","warn");
+          if(confirmed.length===uids.length&&list.length<=50)return total;
+          await sleep(500*(round+1));
+        }
+        equipmentRecycleHoldUntil=Date.now()+10000;
+        addParallelLog("chest","出售残留已重试4轮，暂停10秒再核对；未确认装备保留，不继续发送重复请求","warn");
+        return total;
+      }catch(e){equipmentRecycleHoldUntil=Date.now()+10000;throw e;}
+      finally{if(model._sellEquipPending===marker)model._sellEquipPending=null;}
+    });
+    equipmentRecycleQueue=job.catch(function(){});return job;
+  }
+
   async function sellTaskEquipment(task, config, token) {
     var g = window.GameGlobalYDXZ;
     var model = g && g.OpenBoxModel;
@@ -3303,8 +3356,8 @@
     );
     sellRequestRunning = true;
     try {
-      var started = model.sendSellEquip(candidates, 0, []);
-      if (started === false) {
+      var started = await recycleOpenEquipmentConfirmed(model,candidates,0,token);
+      if (!started) {
         sellRequestRunning = false;
         addLog("装备出售正在处理中，稍后重试", "warn");
         return false;
@@ -3380,12 +3433,8 @@
     ensureRunning(token);
     sellRequestRunning = true;
     try {
-      var started = model.sendSellEquip(
-        candidates,
-        decomposeMode ? 1 : 0,
-        []
-      );
-      if (started === false) {
+      var started = await recycleOpenEquipmentConfirmed(model,candidates,decomposeMode ? 1 : 0,token);
+      if (!started) {
         sellRequestRunning = false;
         return false;
       }
@@ -3415,7 +3464,7 @@
           "success"
         );
       }
-      addParallelStat("chest", "items", candidates.length);
+      addParallelStat("chest", "items", started);
       await sleep(fast ? 25 : 180);
       try { model.refreshTask(); } catch (e) {}
       sellRequestRunning = false;
@@ -9926,16 +9975,15 @@
         for (var wi = 0; wi < wearKeys.length && dailyTaskStillAlive(token); wi++) {
           var weq = toWearByPart[wearKeys[wi]].eq;
           try {
-            await gameRpc(ob, 10001, { uid: Number(weq.uid) }, 10000);
-            worn++;
+            var wearPart=Number(wearKeys[wi]);
+            if(await equipKeptItem(ob,weq,wearPart,ob.getEquipByPart(wearPart)))worn++;
             await sleep(80);
           } catch (e) {}
         }
         if (toSell.length && typeof ob.sendSellEquip === "function") {
           var chunk = toSell.slice(0, 80);
           try {
-            ob.sendSellEquip(chunk, Number(cfg.recycleMode) === 1 ? 1 : 0, []);
-            sold += chunk.length;
+            sold += await recycleOpenEquipmentConfirmed(ob,chunk,Number(cfg.recycleMode) === 1 ? 1 : 0,token);
             await sleep(stepDelay + 40);
           } catch (e) {}
           continue;
@@ -10416,6 +10464,14 @@
         if (!st.fodders.length) break;
         var bases = st.bases.slice();
         var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+        var focusUid = Number(cfg.targetUid) || eqUid;
+        var focusPet = getPetByUid(focusUid), focusCfg = focusPet && wcMap[focusPet.id];
+        if(focusCfg && Number(focusCfg.quality)===8){
+          // 出战未升璀璨前不分散消耗狗粮，即使本次为助战触发检查也先保留给出战。
+          priorityUid=focusUid;
+          bases=bases.filter(function(b){return Number(b.uid)===focusUid;});
+          if(!bases.length && focusPet)bases=[focusPet];
+        }
         bases.sort(function (a, b) {
           var ap = (priorityUid && Number(a.uid) === Number(priorityUid)) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
           var bp = (priorityUid && Number(b.uid) === Number(priorityUid)) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
@@ -10446,12 +10502,13 @@
               pm.sendAssist(b.uid);
               await sleep(240);
             }
-            pm.sendAwakening(b.uid, useUids);
+            await artifactDailyNative(pm,"sendAwakening",[b.uid,useUids],11419);
+            var afterB = getPetByUid(b.uid), afterCfg = afterB && wcMap[afterB.id];
+            if(!afterCfg || (Number(afterCfg.quality)<=Number(wc.quality) && Number(afterCfg.star)<=Number(wc.star)))throw new Error("觉醒回包后品阶未提升，停止重复消耗");
             didCount++;
             totalAwakened++;
             did = true;
-            await sleep(420);
-            var afterB = getPetByUid(b.uid);
+            await sleep(120);
             var afterName = afterB ? getPetDisplayName(g, afterB) : bName;
             addLog("魔兽步骤3[觉醒]：【" + bName + " Lv." + Number(b.enhanceLv || 0) + "】消耗 " + costNeed +
               " 只狗粮（" + fodderNames + "）→ 变为【" + afterName + "】", "success");
