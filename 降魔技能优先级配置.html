@@ -92,6 +92,42 @@
       const children=n.$children||n.children;if(children)for(const c of children)stack.push(c);
     }return null;
   }
+  function heroRecordsSignature(list){
+    return (list||[]).map(h=>[Number(h.uid),Number(h.id),Number(h.level),Number(h.pos),Number(h.shapeId||0)].join(':')).sort().join('|');
+  }
+  function synchronizeReadyView(m,view){
+    const layer=view.compBagLayer,operate=view.readyOperate;
+    if(!layer||!operate)throw Error('备战棋盘尚未初始化');
+    const deployed=m.getBagHeroInfoList(),nodes=layer.heroItemList||[];
+    if(heroRecordsSignature(deployed)!==heroRecordsSignature(nodes.map(n=>n.data))){
+      if(typeof layer.removeRefreshItem!=='function'||typeof layer.initRefreshList!=='function')throw Error('当前版本缺少棋盘同步接口，停止开战');
+      if(typeof operate.updateUnlockTileData==='function')operate.updateUnlockTileData();
+      nodes.slice().forEach(n=>layer.removeRefreshItem(n.data.uid));
+      layer.initRefreshList();
+      if(typeof layer.updateTileWithData==='function')layer.updateTileWithData();
+      if(typeof layer.updateTileList==='function')layer.updateTileList(false);
+      if(typeof layer.resetTipShow==='function')layer.resetTipShow();
+    }
+    const fall=view.fallLayer,refresh=m.getRefreshHeroInfoList();
+    if(fall&&heroRecordsSignature(refresh)!==heroRecordsSignature((fall.refreshList||[]).map(n=>n.data))){
+      fall.updateRefreshList();if(typeof fall.updateRefreshItemPos==='function')fall.updateRefreshItemPos();
+    }
+    const staging=view.stagingLayer,staged=m.getStagingHeroInfoList();
+    if(staging){
+      const current=(staging.stagingItemList||[]).map(n=>n.data&&n.data.heroInfo).filter(Boolean);
+      if(heroRecordsSignature(staged)!==heroRecordsSignature(current)){
+        (staging.stagingItemList||[]).forEach((n,i)=>n.updateData({heroInfo:staged[i]?staging.deepCopyHeroInfo(staged[i]):null,isLock:n.data.isLock}));
+      }
+    }
+  }
+  function verifyReadyView(m,view){
+    const expected=m.getBagHeroInfoList(),actual=view.compBagLayer&&view.compBagLayer.heroItemList||[];
+    if(!expected.length||expected.some(h=>Number(h.id)<=0))throw Error('没有已确认的出战神灵，停止开战');
+    if(heroRecordsSignature(expected)!==heroRecordsSignature(actual.map(n=>n.data)))
+      throw Error('上阵数据与画面不一致（数据'+expected.length+' / 画面'+actual.length+'），停止开战');
+    if(actual.some(n=>!n.hero||!n.hero.heroSpine||!n.hero.modelGr))throw Error('上阵神灵画面尚未就绪，停止开战');
+    return actual.length;
+  }
   async function native(m,plan){
     return new Promise((resolve,reject)=>{
       const original=m.Rpc;let captured=false,settled=false,applied=false;
@@ -149,22 +185,32 @@
         if(view.game&&view.game.result===0){view._battleSpeed=cfg.speed;view.game.setSpeed(cfg.speed);if(view.game.fire)view.game.fire.hold(cfg.autoFire);}
         state.action='第'+round+'关战斗中 · '+cfg.speed+'倍速 · 等待技能或结算';renderStatus();
       }else if(!(view.clickMaskGr&&view.clickMaskGr.visible)&&!view._bulwarkUnlockPending){
+        synchronizeReadyView(m,view);
         const plan=planReady(g,m,cfg);
         if(plan){
           log('第'+round+'关 · '+plan.kind+(plan.hero?' '+(Number(plan.hero.id)===0?'地块':text(g,g.Config.BulwarkHeroConfig[plan.hero.id][1].name)):'')+(plan.target?' → '+String.fromCharCode(65+plan.target.col)+(plan.target.row+1):''));
-          try{await native(m,plan);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply){state.rejected.add(plan.key);log('该扩格位置未通过，改试其他四周位置');}else throw e;}
+          try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply){state.rejected.add(plan.key);log('该扩格位置未通过，改试其他四周位置');}else throw e;}
         }else{
           const base=g.Config.BulwarkBaseConfig,coins=Number(g.OpenBoxModel.getItemCountById(base.coinItem)),boardState=board(g,m);
           const needsGrowth=boardState.unlocked.size<Number(base.maxRow)*Number(base.maxCol)||boardState.occupied.size<boardState.unlocked.size||[1002,1005].some(id=>!boardState.deployed.some(h=>Number(h.id)===id))||boardState.deployed.some(h=>Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[h.id]||{}).map(Number)));
           if(needsGrowth&&state.refreshed<cfg.refreshPerRound&&coins>=Number(base.refreshCoin)){
             log('刷新神灵 '+(++state.refreshed)+'/'+cfg.refreshPerRound+'（本轮铜钱 '+coins+'）');
             await native(m,{kind:'刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});
+            synchronizeReadyView(m,view);
           }else{
             const wrong=boardState.deployed.filter(h=>![1001,1002,1005].includes(Number(h.id)));
             if(wrong.length)throw Error('场上有阵容外神灵，请先移回备选区；脚本不会擅自丢弃已有神灵');
             if(!boardState.deployed.some(h=>Number(h.id)===1001))throw Error('当前没有上阵后羿，且本轮刷新已结束；请调整刷新次数或手动补入后羿');
             if([1002,1005].some(id=>boardState.deployed.filter(h=>Number(h.id)===id).length>1))throw Error('同种辅助上阵超过1个且当前无法合成，请手动移走多余辅助');
             const supports=[1002,1005].filter(id=>!boardState.deployed.some(h=>Number(h.id)===id));
+            synchronizeReadyView(m,view);
+            for(let wait=0;wait<15;wait++){
+              try{verifyReadyView(m,view);break;}catch(e){if(wait===14)throw e;await sleep(100);}
+              if(!alive(token))return;
+            }
+            if(!alive(token))return;
+            const confirmedCount=verifyReadyView(m,view);
+            log('开战核对：数据与画面均为 '+confirmedCount+' 位神灵，上阵位置一致');
             log('第'+round+'关开战：后羿'+boardState.deployed.filter(h=>Number(h.id)===1001).length+'，孙悟空'+boardState.deployed.filter(h=>Number(h.id)===1002).length+'，雷震子'+boardState.deployed.filter(h=>Number(h.id)===1005).length+(supports.length?'（缺少辅助，后续关卡继续补齐）':''));
             view.clickMaskGr.visible=true;
             try{
@@ -172,6 +218,9 @@
               if(view._close)throw Error('开战页面已关闭，请重新进入本局');
               view.compBagLayer.touchChildren=false;view.compBagLayer.touchEnabled=false;
               await view.startFight();
+              const entities=view.game&&view.game.entityMgr&&view.game.entityMgr.getAliveHeroList();
+              if(!entities||entities.length===0)throw Error('战斗未生成出战神灵，已停止；请重新进入挑战核对');
+              log('战斗已启动：实际出战 '+entities.length+' 位神灵');
             }finally{if(!view._close)view.clickMaskGr.visible=false;}
 
           }
@@ -225,7 +274,7 @@
     rows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v2",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,action:state.action,logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,placements,footprint,planReady,uidPos,decode,defaults}};
+  w.YDBulwark={version:"console-v3",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,action:state.action,logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,placements,footprint,planReady,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);
 </script><script>

@@ -34,4 +34,17 @@ heroes=[{uid:5,id:1006,shapeId:2,level:1,pos:-1}];
 assert.equal(core.planReady(g,model,cfg),null,'combat heroes are never consumed as expansion tiles');
 const malformed=core.normalize({order:[11,11,999999],disabled:[999999],stopRound:0},skills.map(s=>s.id));
 assert.equal(malformed.order.length,35);assert.equal(malformed.disabled.length,0);assert.equal(malformed.stopRound,149);
-console.log('PASS: all 35 skills, skill limits/disable/order, 149 boundary, legal placement, support merge and tile-only adjacent expansion');
+// Native drag callbacks can update model positions but skip the view without _flyItem.
+// The battle engine reads compBagLayer.heroItemList, so model-only checks are unsafe.
+const deployed=[{uid:21,id:1001,level:1,shapeId:1,pos:core.uidPos(3,1)},{uid:22,id:1005,level:1,shapeId:6,pos:core.uidPos(2,2)}];
+let bench=[{uid:23,id:1002,level:1,shapeId:8,pos:-1}];
+const syncModel={getBagHeroInfoList:()=>deployed,getRefreshHeroInfoList:()=>bench,getStagingHeroInfoList:()=>[]};
+const view={readyOperate:{updateUnlockTileData(){}},compBagLayer:{heroItemList:[],removeRefreshItem(uid){this.heroItemList=this.heroItemList.filter(n=>n.data.uid!==uid);},initRefreshList(){this.heroItemList.push(...deployed.map(h=>({data:{...h},hero:{heroSpine:{},modelGr:{}}})));},updateTileWithData(){},updateTileList(){},resetTipShow(){}},fallLayer:{refreshList:[],updateRefreshList(){this.refreshList=bench.map(h=>({data:{...h}}));},updateRefreshItemPos(){}},stagingLayer:{stagingItemList:[]}};
+assert.throws(()=>core.verifyReadyView(syncModel,view),/数据与画面不一致/,'never start with a model-only formation');
+core.synchronizeReadyView(syncModel,view);assert.equal(core.verifyReadyView(syncModel,view),2);
+assert.equal(view.fallLayer.refreshList[0].data.uid,23);
+deployed[0].level=2;assert.throws(()=>core.verifyReadyView(syncModel,view),/不一致/);
+core.synchronizeReadyView(syncModel,view);assert.equal(core.verifyReadyView(syncModel,view),2);assert.equal(view.compBagLayer.heroItemList[0].data.level,2);
+view.compBagLayer.heroItemList[0].hero=null;assert.throws(()=>core.verifyReadyView(syncModel,view),/画面尚未就绪/);
+bench=[];core.synchronizeReadyView(syncModel,view);assert.equal(view.fallLayer.refreshList.length,0);
+console.log('PASS: all 35 skills, limits/priority, 149 boundary, placement, tile-only expansion and model-to-view formation synchronization');
