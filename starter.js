@@ -20459,3 +20459,19 @@
     version: starterVersionText
   };
 })(window);
+
+// Independent Bulwark strategy editor; loads only when explicitly opened.
+(function(w){
+  var id="yd_bulwark_launcher",old=w.document.getElementById(id);if(old)old.remove();
+  var button=w.document.createElement("button");button.id=id;button.textContent="降魔策略";
+  button.style.cssText="position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer";
+  button.onclick=async function(){
+    button.disabled=true;button.textContent="加载降魔策略…";
+    try{
+      var response=await w.fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/b2b2ea01e6697b870d50f7c7ca00a165ab776f4f/bulwark.protected.js",{cache:"no-store"});
+      if(!response.ok)throw new Error("HTTP "+response.status);
+      var code=await response.text();button.remove();(0,w.eval)(code);
+    }catch(error){button.disabled=false;button.textContent="降魔策略（重试）";if(!button.isConnected)w.document.body.appendChild(button);w.alert("降魔策略加载失败："+error.message);}
+  };
+  w.document.body.appendChild(button);
+})(window);
