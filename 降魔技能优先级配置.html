@@ -225,7 +225,7 @@
     rows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v1",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,action:state.action,logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,placements,footprint,planReady,uidPos,decode,defaults}};
+  w.YDBulwark={version:"console-v2",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,action:state.action,logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,placements,footprint,planReady,uidPos,decode,defaults}};
   openPanel();
 })(window);
 </script><script>
