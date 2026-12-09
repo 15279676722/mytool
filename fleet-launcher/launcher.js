@@ -64,6 +64,7 @@ function loadConfig() {
     autoRestartMinutes: 60,
     perfMode: 'standard',
     sharedCdpPort: 0,
+    recruitCaps: {warlordWan:0,rarityWan:0},
     accounts: []
   };
   try {
@@ -105,7 +106,7 @@ function normalizePortableConfig(data) {
     if (!a || typeof a.account !== 'string' || !a.account.trim()) throw new Error('第' + (i + 1) + '个账号无效');
     return {id:'acc_import_' + Date.now().toString(36) + '_' + i,account:a.account.trim(),password:String(a.password || ''),server:String(a.server || ''),invite:String(a.invite || ''),starterStorage:portableStorage(a.starterStorage),specialistPlans:a.specialistPlans&&typeof a.specialistPlans==='object'?a.specialistPlans:{},restoreStarterStorage:true};
   });
-  return {gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(5,Math.min(1440,Number(raw.autoRestartMinutes)||60)),perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,accounts};
+  return {gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(5,Math.min(1440,Number(raw.autoRestartMinutes)||60)),perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,recruitCaps:normalizeRecruitCaps(raw.recruitCaps),accounts};
 }
 async function exportPortableConfig() {
   const missing = [];
@@ -533,6 +534,8 @@ async function attachAndInject(inst, autoStart) {
     return;
   }
 
+  inst.recruitCapsSignature='';
+  await syncRecruitCaps(inst);
   inst.state = 'online';
   addInstLog(inst, '脚本注入成功！后台保活已激活');
 
@@ -908,6 +911,17 @@ async function focusAccountWindow(accId) {
   return { ok: true, focused: winOk };
 }
 
+function normalizeRecruitCaps(value) {
+  return {warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0))};
+}
+async function syncRecruitCaps(inst) {
+  if(!inst.cdp||!inst.cdp.connected)return;
+  const caps=normalizeRecruitCaps(config.recruitCaps),signature=JSON.stringify(caps);
+  if(inst.recruitCapsSignature===signature)return;
+  const reply=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("set_recruit_caps",'+signature+')');
+  if(reply&&reply.ok)inst.recruitCapsSignature=signature;
+}
+
 async function sendAccountCommand(accId, action, payload = {}) {
   const inst = instances.get(accId);
   if (!inst || !inst.cdp || !inst.cdp.connected) {
@@ -1052,6 +1066,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
     if (!inst.cdp || !inst.cdp.connected) continue;
     jobs.push((async () => {
       try {
+        await syncRecruitCaps(inst);
         const snap = await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
@@ -1131,7 +1146,10 @@ function getDashboardHtml() {
       <label><input id="autoRestartEnabled" type="checkbox" /> 开启定时重启全部账号</label>
       <label>间隔（分钟）：<input id="autoRestartMinutes" type="number" min="5" max="1440" style="width:80px" /></label>
       <span id="restartCountdown" style="color:#ffd97d;font-size:12px"></span>
-      <button class="btn-green" onclick="saveGlobal()">保存全局设置</button>
+      <label>群雄招募上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <label>秘宝招募上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募，已有材料仍可培养</span>
+      <button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button>
     </div>
   </div>
 
@@ -1328,6 +1346,7 @@ async function saveGlobal() {
     autoStartOnLaunch: document.getElementById('autoStartOnLaunch').checked,
     autoRestartEnabled: document.getElementById('autoRestartEnabled').checked,
     autoRestartMinutes: Math.max(5, Math.min(1440, Number(document.getElementById('autoRestartMinutes').value) || 60)),
+    recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0},
     perfMode: document.getElementById('perfMode').value || 'standard'
   });
   refresh();
@@ -1385,13 +1404,15 @@ function esc(s) {
 async function refresh() {
   const data = await api('/api/state');
   lastData = data;
-  if (!document.activeElement || !['gameUrl','loaderUrl','browserPath','autoRestartMinutes','perfMode'].includes(document.activeElement.id)) {
+  if (!document.activeElement || !['gameUrl','loaderUrl','browserPath','autoRestartMinutes','perfMode','warlordCapWan','rarityCapWan'].includes(document.activeElement.id)) {
     document.getElementById('gameUrl').value = data.config.gameUrl || '';
     document.getElementById('loaderUrl').value = data.config.loaderUrl || '';
     document.getElementById('browserPath').value = data.config.browserPath || '';
     document.getElementById('autoStartOnLaunch').checked = !!data.config.autoStartOnLaunch;
     document.getElementById('autoRestartEnabled').checked = !!data.config.autoRestartEnabled;
     document.getElementById('autoRestartMinutes').value = data.config.autoRestartMinutes || 60;
+    document.getElementById('warlordCapWan').value = (data.config.recruitCaps||{}).warlordWan||0;
+    document.getElementById('rarityCapWan').value = (data.config.recruitCaps||{}).rarityWan||0;
     const pm = document.getElementById('perfMode');
     if (pm) pm.value = data.config.perfMode || 'standard';
   }
@@ -1620,6 +1641,8 @@ async function startServer() {
         if (b.autoRestartEnabled != null) config.autoRestartEnabled = !!b.autoRestartEnabled;
         if (b.autoRestartMinutes != null) config.autoRestartMinutes = Math.max(5, Math.min(1440, Number(b.autoRestartMinutes) || 60));
         if (b.perfMode && PERF_MODES[b.perfMode]) config.perfMode = b.perfMode;
+        if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps(b.recruitCaps);
+        await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i)));
         rescheduleAutoRestart();
         saveConfig(config);
         return sendJson({ ok: true });

@@ -11036,6 +11036,18 @@
     return 0;
   }
 
+  var recruitPowerCaps = {warlordWan:0,rarityWan:0};
+  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);}catch(e){}
+  function recruitCapReached(g,type) {
+    var wan=Number(recruitPowerCaps[type+"Wan"])||0;
+    if(wan<=0)return false;
+    var metrics=collectAccountDetailedMetrics(g),power=Number(metrics[type==="warlord"?"warlordPower":"rarityPower"])||0;
+    if(power<wan*10000)return false;
+    var name=type==="warlord"?"群雄":"秘宝",id=type==="warlord"?"warlord_auto_recruit":"rarity_auto_recruit";
+    var message=name+"战力已达上限："+(power/10000).toFixed(1)+"万 / "+wan+"万，停止招募";
+    setDailyStopReason(id,message,"#a8df9b");addLog(message,"success");return true;
+  }
+
   // E3: 群雄招募（参考助手品质筛选：无目标时首抽普通令后免费放弃 + 阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）
   async function runWarlordAutoRecruit(g, token) {
     var wm = g && g.WarlordModel;
@@ -11052,6 +11064,7 @@
       addLog("群雄招募：群雄系统尚未解锁", "warn");
       return;
     }
+    if(recruitCapReached(g,"warlord"))return;
     var cfg = Object.assign({
       minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
       useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
@@ -11218,6 +11231,7 @@
     var warlordFailed = {};
 
     async function tryBuyWarlordPack(reason) {
+      if(recruitCapReached(g,"warlord"))return false;
       if (!cfg.buyLimitPack || packDisabled) return false;
       var r = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
       if (r.ok) {
@@ -11230,6 +11244,8 @@
     }
 
     for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.warlordWan)>0)await runWarlordAutoTrain(g,token);
+      if(recruitCapReached(g,"warlord"))return;
       var pool = wm.warlordPoolData;
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
         addLog("群雄招募：卡池数据尚未同步，请先打开一次群雄界面", "warn");
@@ -11340,6 +11356,7 @@
           break;
         }
       }
+      if(recruitCapReached(g,"warlord"))return;
       wm.sendPoolDrawRequest(1);
       drawTotal++;
       if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
@@ -11652,6 +11669,7 @@
       addLog("秘宝招募：秘宝系统尚未解锁", "warn");
       return;
     }
+    if(recruitCapReached(g,"rarity"))return;
     var cfg = Object.assign({
       poolId: 101, minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20
     }, loadDailyAdvCfg().e5 || {});
@@ -11673,6 +11691,7 @@
     var rarityFailed = {};
 
     async function tryBuyRarityPack(reason) {
+      if(recruitCapReached(g,"rarity"))return false;
       if (!cfg.buyLimitPack || packDisabled) return false;
       var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
       if (r.ok) {
@@ -11696,6 +11715,8 @@
     }
 
     for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.rarityWan)>0)await runRarityAutoTrain(g,token);
+      if(recruitCapReached(g,"rarity"))return;
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
       var pool = rawPool && (rawPool.poolData || rawPool);
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
@@ -11774,6 +11795,7 @@
           break;
         }
       }
+      if(recruitCapReached(g,"rarity"))return;
       var drawFn = rm.sendPoolDrawRequest || rm.sendDraw;
       if (!drawFn) break;
       drawFn.call(rm, pool.poolId, 1);
@@ -19475,6 +19497,7 @@
       tabId: FLEET_TAB_ID,
       voucherBalance: fleetVoucherCache.balance,
       voucherBalanceUpdatedAt: fleetVoucherCache.updatedAt,
+      recruitPowerCaps: recruitPowerCaps,
       specialist: specialistSnapshot(),
       account: accVal || roleName || ("页签-" + FLEET_TAB_ID.slice(-4)),
       roleName: roleName,
@@ -19601,6 +19624,11 @@
 
   function executeFleetCommand(action, payload) {
     payload = payload || {};
+    if(action==="set_recruit_caps"){
+      recruitPowerCaps={warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0))};
+      try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
+      addLog("总控台已设置招募战力上限：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万，秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万","info");return {ok:true};
+    }
     if(action==="specialist_info") {try{return specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}}
     if(action==="specialist_stop"){specialistState.cancelled=true;specialistState.token++;specialistState.message="已请求停止，等待当前操作结束";return {ok:true};}
     if(action==="specialist_start"){
