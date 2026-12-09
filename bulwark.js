@@ -1,0 +1,228 @@
+(function (w) {
+  'use strict';
+  if (w.YDBulwark) w.YDBulwark.dispose();
+  const KEY = 'yd_bulwark_strategy_v1';
+  const DEFAULT_ORDER = [11,10,4,22,23,12,29,28,1,2,3,6,7,5,13,16,17,24,25];
+  const state = {busy:false,running:false, token:0, timer:null, panel:null, logs:[], action:'未启动', refreshed:0, lastRound:0, rejected:new Set()};
+  const defaults = () => ({stopRound:149, order:DEFAULT_ORDER.slice(), disabled:[], speed:3, autoFire:true, refreshPerRound:5});
+  let cfg = defaults();
+  try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
+  function normalize(raw, ids) {
+    const c=Object.assign(defaults(),raw),valid=new Set(ids.map(Number));
+    c.order=[...new Set((Array.isArray(c.order)?c.order:DEFAULT_ORDER).map(Number).filter(id=>valid.has(id)))];
+    ids.forEach(id=>{if(!c.order.includes(id))c.order.push(id);});
+    c.disabled=[...new Set((Array.isArray(c.disabled)?c.disabled:[]).map(Number).filter(id=>valid.has(id)))];
+    c.stopRound=Math.max(1,Math.min(9999,Math.floor(Number(c.stopRound)||149)));
+    c.refreshPerRound=Math.max(0,Math.min(30,Math.floor(Number(c.refreshPerRound)||0)));
+    c.speed=[1,2,3].includes(Number(c.speed))?Number(c.speed):3;
+    c.autoFire=!!c.autoFire;return c;
+  }
+  function game() {const g=w.GameGlobalYDXZ;if(!g||!g.BulwarkModel)throw Error('请先进入降魔玩法');return g;}
+  function text(g,key){return String((g.Config.KnightsLangConfig||{})[key]||key||'');}
+  function catalog(g){return Object.values(g.Config.BulwarkAbilityConfig||{}).map(a=>({id:Number(a.id),name:text(g,a.name),desc:text(g,a.desc),limit:Number(a.limit),heroId:Number(a.param&&a.param.id)||0}));}
+  function cleanCfg(g){cfg=normalize(cfg,catalog(g).map(a=>a.id));return cfg;}
+  function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+  function log(t){state.action=t;state.logs.push('['+new Date().toLocaleTimeString()+'] '+t);if(state.logs.length>100)state.logs.shift();renderStatus();}
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  function alive(token){return state.running&&token===state.token;}
+  function uidPos(row,col){return (row<<16)|col;}
+  function decode(pos){return {row:(pos>>16)&65535,col:pos&65535};}
+  function footprint(g,hero,row,col){
+    const hc=((g.Config.BulwarkHeroConfig||{})[hero.id]||{})[hero.level||1];
+    const shape=(g.Config.BulwarkShapeConfig||{})[hero.shapeId||(hc&&hc.shapeId)];
+    if(!shape||!Array.isArray(shape.shape))return [];
+    return shape.shape.map(p=>({row:row+Number(p[0]),col:col+Number(p[1])}));
+  }
+  function hasReachedTarget(round,target){return Number(round)>Number(target);}
+  function chooseAbility(offered,c,counts,definitions){
+    const disabled=new Set(c.disabled),rank=new Map(c.order.map((id,i)=>[id,i]));
+    return offered.map(x=>Number(x&&typeof x==='object'?x.id:x)).filter(id=>{
+      const a=definitions[id];return a&&!disabled.has(id)&&(Number(a.limit)<0||Number(counts[id]||0)<Number(a.limit));
+    }).sort((a,b)=>(rank.has(a)?rank.get(a):1e9)-(rank.has(b)?rank.get(b):1e9)||a-b)[0]||null;
+  }
+  function board(g,m){
+    const base=g.Config.BulwarkBaseConfig,unlocked=new Set(m.getunlockGrids().map(Number)),heroes=(m.info.heroInfos||[]),deployed=heroes.filter(h=>Number(h.id)>0&&h.pos>=0),occupied=new Set();
+    deployed.forEach(h=>{const p=decode(h.pos);footprint(g,h,p.row,p.col).forEach(p=>occupied.add(uidPos(p.row,p.col)));});
+    return {base,unlocked,heroes,deployed,occupied};
+  }
+  function placements(g,h,b,expand){
+    const options=[],base=b.base,centerR=(base.maxRow-1)/2,centerC=(base.maxCol-1)/2;
+    for(let row=0;row<base.maxRow;row++)for(let col=0;col<base.maxCol;col++){
+      const cells=footprint(g,h,row,col);if(!cells.length||cells.some(p=>p.row<0||p.col<0||p.row>=base.maxRow||p.col>=base.maxCol))continue;
+      if(expand){
+        if(cells.some(p=>b.unlocked.has(uidPos(p.row,p.col))))continue;
+        if(!cells.some(p=>[[1,0],[-1,0],[0,1],[0,-1]].some(([r,c])=>b.unlocked.has(uidPos(p.row+r,p.col+c)))))continue;
+      }else if(cells.some(p=>!b.unlocked.has(uidPos(p.row,p.col))||b.occupied.has(uidPos(p.row,p.col))))continue;
+      const distance=cells.reduce((n,p)=>n+Math.abs(p.row-centerR)+Math.abs(p.col-centerC),0)/cells.length;
+      options.push({row,col,pos:uidPos(row,col),distance});
+    }
+    return options.sort((a,b)=>a.distance-b.distance||a.row-b.row||a.col-b.col);
+  }
+  function planReady(g,m,c){
+    const b=board(g,m),bench=b.heroes.filter(h=>h.pos<0),wanted=[1001,1002,1005];
+    // Prefer combining matching bench duplicates into an already deployed hero.
+    for(const h of bench.filter(h=>wanted.includes(Number(h.id)))){
+      const target=b.deployed.find(t=>Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(t.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[t.id]).map(Number)));
+      if(target)return {kind:'合成',method:'sendHeroCompRequest',args:[target.uid,h.uid],tag:14705,key:'merge:'+h.uid};
+    }
+    // Support heroes are limited to one of each; all other combat positions are Hou Yi.
+    const available=bench.filter(h=>wanted.includes(Number(h.id))&&(Number(h.id)===1001||!b.deployed.some(d=>Number(d.id)===Number(h.id))));
+    available.sort((a,b)=>Number(b.id!==1001)-Number(a.id!==1001)||Number(b.level)-Number(a.level));
+    for(const h of available){const p=placements(g,h,b,false)[0];if(p)return {kind:'上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'place:'+h.uid+':'+p.pos,hero:h,target:p};}
+    // Only dedicated tiles (id=0) are expansion material; never sacrifice a combat hero.
+    for(const h of bench.filter(h=>Number(h.id)===0)){
+      for(const p of placements(g,h,b,true)){const key='expand:'+h.uid+':'+p.pos;if(!state.rejected.has(key))return {kind:'扩格',method:'sendHeroUnlockGirdRequest',args:[h.uid,p.row,p.col],tag:14708,key,hero:h,target:p};}
+    }
+    for(const h of bench.filter(h=>wanted.includes(Number(h.id)))){
+      const other=bench.find(t=>t.uid!==h.uid&&Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level));
+      if(other&&Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[h.id]).map(Number)))
+        return {kind:'合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'merge:'+other.uid};
+    }
+    // When extra supports have already been placed manually, merge equal copies only.
+    for(const id of [1002,1005]){const list=b.deployed.filter(h=>Number(h.id)===id);if(list.length>1){
+      for(const h of list){const other=list.find(t=>t.uid!==h.uid&&Number(t.level)===Number(h.level));
+        if(other&&Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[id]).map(Number)))return {kind:'合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'merge:'+other.uid};}
+    }}
+    return null;
+  }
+  function findView(name){
+    const root=w.egret&&w.egret.MainContext&&w.egret.MainContext.instance.stage;if(!root)return null;
+    const stack=[root];while(stack.length){const n=stack.pop();let cls='';try{cls=w.egret.getQualifiedClassName(n);}catch(_){}
+      if(!n._close&&(cls===name||String(n.skinName||'')===name+'Skin'))return n;
+      const children=n.$children||n.children;if(children)for(const c of children)stack.push(c);
+    }return null;
+  }
+  async function native(m,plan){
+    return new Promise((resolve,reject)=>{
+      const original=m.Rpc;let captured=false,settled=false,applied=false;
+      const before=JSON.stringify(m.info&&[m.info.heroInfos,m.info.posList,m.info.fightStartTime]);
+      const timer=setTimeout(()=>finish(Error(plan.kind+'等待服务器确认超时，已停止，避免重复消耗')),30000);
+      function finish(err,r){if(settled)return;settled=true;clearTimeout(timer);err?reject(err):resolve(r);}
+      m.Rpc=function(tag,payload,ok,fail){if(Number(tag)!==plan.tag)return original.apply(this,arguments);captured=true;
+        return original.call(this,tag,payload,r=>{
+          if(!r||r.result!=null&&Number(r.result)!==0){finish(Object.assign(Error(plan.kind+'未成功：'+(r&&(r.error||r.message||r.desc||r.result)||'无回包')),{rejectedReply:r}));return;}
+          try{if(!applied){applied=true;if(ok)ok(r);}
+            if(JSON.stringify(m.info&&[m.info.heroInfos,m.info.posList,m.info.fightStartTime])===before){finish(Error(plan.kind+"回包未更新状态，已停止以避免重复操作"));return;}
+            finish(null,r);}catch(e){finish(e);}
+        },e=>{if(fail)try{fail(e);}catch(_){}finish(Error(plan.kind+'网络异常：'+String(e)));});
+      };
+      try{m[plan.method].apply(m,plan.args);if(!captured)finish(Error(plan.kind+'未发起请求'));}catch(e){finish(e);}finally{m.Rpc=original;}
+    });
+  }
+  function stop(reason){
+    state.running=false;state.token++;clearTimeout(state.timer);state.timer=null;
+    const view=findView('BulwarkBattlePanel');if(view&&view.game&&view.game.fire)view.game.fire.hold(false);
+    log(reason||'已停止；当前已开始的战斗由游戏继续结算');
+  }
+  function renderStatus(){
+    if(!state.panel)return;const status=state.panel.querySelector('[data-status]'),logs=state.panel.querySelector('[data-logs]');
+    if(status)status.textContent=(state.running?'运行中 · ':'已停止 · ')+state.action;
+    if(logs){const follow=logs.scrollHeight-logs.scrollTop-logs.clientHeight<25;logs.textContent=state.logs.slice(-35).join('\n');if(follow)logs.scrollTop=logs.scrollHeight;}
+    const btn=state.panel.querySelector('[data-start]');if(btn)btn.disabled=state.running||state.busy;
+  }
+  async function tick(token){
+    if(!alive(token))return;
+    state.busy=true;
+    try{
+      const g=game(),m=g.BulwarkModel,view=findView('BulwarkBattlePanel');cleanCfg(g);
+      if(!view||!m.info)throw Error('请打开降魔备战/战斗页面，再启动脚本');
+      const round=Number(m.info.round)||0;
+      if(hasReachedTarget(round,cfg.stopRound)){stop('已通关第'+cfg.stopRound+'关，不再进入下一关');return;}
+      if(!round)throw Error('当前没有进行中的降魔挑战，请先手动进入一局');
+      if(m.info.isDie){stop('本局已失败，停止；不自动复活、不重新开局');return;}
+      if(round!==state.lastRound){state.lastRound=round;state.refreshed=0;state.rejected.clear();log('当前第 '+round+' 关，目标通关 '+cfg.stopRound+' 关');}
+      const selection=findView('BulwarkAbilitySelectPanel');
+      if(selection&&selection._game&&selection.abilityList){
+        const provider=selection.abilityList.dataProvider,items=provider&&(provider.source||Array.from({length:provider.length||0},(_,i)=>provider.getItemAt(i)));
+        if(items&&items.length){
+          const picked=chooseAbility(items,cfg,selection._game.getCurAbilityMap(),g.Config.BulwarkAbilityConfig);
+          if(!picked){stop('本次候选技能全部被禁用，请在配置中调整后继续');return;}
+          const level=selection._level,currentGame=selection._game;
+          if(currentGame.chooseAbilitiyMap[level]==null){
+            log('候选：'+items.map(x=>text(g,g.Config.BulwarkAbilityConfig[x.id].name)).join(' / ')+' → 选择 '+text(g,g.Config.BulwarkAbilityConfig[picked].name));
+            currentGame.chooseAbility(level,picked);selection.CloseSelf();
+          }
+        }
+      }else if(m.isInFighting()){
+        if(view.game&&view.game.result===0){view._battleSpeed=cfg.speed;view.game.setSpeed(cfg.speed);if(view.game.fire)view.game.fire.hold(cfg.autoFire);}
+        state.action='第'+round+'关战斗中 · '+cfg.speed+'倍速 · 等待技能或结算';renderStatus();
+      }else if(!(view.clickMaskGr&&view.clickMaskGr.visible)&&!view._bulwarkUnlockPending){
+        const plan=planReady(g,m,cfg);
+        if(plan){
+          log('第'+round+'关 · '+plan.kind+(plan.hero?' '+(Number(plan.hero.id)===0?'地块':text(g,g.Config.BulwarkHeroConfig[plan.hero.id][1].name)):'')+(plan.target?' → '+String.fromCharCode(65+plan.target.col)+(plan.target.row+1):''));
+          try{await native(m,plan);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply){state.rejected.add(plan.key);log('该扩格位置未通过，改试其他四周位置');}else throw e;}
+        }else{
+          const base=g.Config.BulwarkBaseConfig,coins=Number(g.OpenBoxModel.getItemCountById(base.coinItem)),boardState=board(g,m);
+          const needsGrowth=boardState.unlocked.size<Number(base.maxRow)*Number(base.maxCol)||boardState.occupied.size<boardState.unlocked.size||[1002,1005].some(id=>!boardState.deployed.some(h=>Number(h.id)===id))||boardState.deployed.some(h=>Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[h.id]||{}).map(Number)));
+          if(needsGrowth&&state.refreshed<cfg.refreshPerRound&&coins>=Number(base.refreshCoin)){
+            log('刷新神灵 '+(++state.refreshed)+'/'+cfg.refreshPerRound+'（本轮铜钱 '+coins+'）');
+            await native(m,{kind:'刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});
+          }else{
+            const wrong=boardState.deployed.filter(h=>![1001,1002,1005].includes(Number(h.id)));
+            if(wrong.length)throw Error('场上有阵容外神灵，请先移回备选区；脚本不会擅自丢弃已有神灵');
+            if(!boardState.deployed.some(h=>Number(h.id)===1001))throw Error('当前没有上阵后羿，且本轮刷新已结束；请调整刷新次数或手动补入后羿');
+            if([1002,1005].some(id=>boardState.deployed.filter(h=>Number(h.id)===id).length>1))throw Error('同种辅助上阵超过1个且当前无法合成，请手动移走多余辅助');
+            const supports=[1002,1005].filter(id=>!boardState.deployed.some(h=>Number(h.id)===id));
+            log('第'+round+'关开战：后羿'+boardState.deployed.filter(h=>Number(h.id)===1001).length+'，孙悟空'+boardState.deployed.filter(h=>Number(h.id)===1002).length+'，雷震子'+boardState.deployed.filter(h=>Number(h.id)===1005).length+(supports.length?'（缺少辅助，后续关卡继续补齐）':''));
+            view.clickMaskGr.visible=true;
+            try{
+              await native(m,{kind:'开战',method:'sendFightStartRequest',args:[],tag:14701});
+              if(view._close)throw Error('开战页面已关闭，请重新进入本局');
+              view.compBagLayer.touchChildren=false;view.compBagLayer.touchEnabled=false;
+              await view.startFight();
+            }finally{if(!view._close)view.clickMaskGr.visible=false;}
+
+          }
+        }
+      }
+    }catch(e){stop(e.message||String(e));return;}finally{state.busy=false;renderStatus();}
+    if(alive(token))state.timer=setTimeout(()=>tick(token),450);
+  }
+  function save(){cleanCfg(game());w.localStorage.setItem(KEY,JSON.stringify(cfg));log('策略已保存；运行中会在下一次操作时读取新配置');}
+  function openPanel(){
+    let g;try{g=game();cleanCfg(g);}catch(e){w.alert(e.message);return;}
+    if(state.panel){state.panel.style.display='block';return;}
+    const panel=w.document.createElement('section');state.panel=panel;panel.id='yd_bulwark_automation';
+    panel.style.cssText='position:fixed;right:18px;top:35px;width:min(690px,94vw);max-height:90vh;overflow:auto;z-index:2147483000;background:#111e24;color:#d9e8eb;border:1px solid #8da79a;border-radius:16px;padding:18px;box-shadow:0 15px 60px #0008;font:14px/1.55 system-ui;box-sizing:border-box';
+    panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:22px;color:#ffe0a1">降魔 · 阵容与技能策略</b><button data-hide>收起</button></div><p data-status style="padding:10px;background:#233637;border-radius:8px"></p>'+ 
+      '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>通关后停止 <input data-stop type="number" min="1" max="9999" style="width:65px"></label><label>每关最多刷新 <input data-refresh type="number" min="0" max="30" style="width:50px"></label><label>倍速 <select data-speed><option>1</option><option>2</option><option>3</option></select></label><label><input data-fire type="checkbox">自动释放万法无疆</label></div>'+ 
+      '<p style="color:#a5c4c4">阵容：其余全部后羿 + 1孙悟空 + 1雷震子。自动寻找合法位置；专用地块从初始区域向四周扩展。只用现有材料和局内铜钱，不买礼包、不花钻开局或复活。</p>'+ 
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button data-start>开始自动玩</button><button data-stop-run>停止</button><button data-save>保存配置</button><button data-export>导出</button><button data-import>导入</button><input data-file type="file" accept="application/json" style="display:none"></div>'+ 
+      '<div style="margin-top:15px;display:flex;justify-content:space-between"><b>全部技能优先级 · 数字越小越优先</b><select data-filter><option value="all">全部技能</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="0">通用</option><option value="other">其他神灵</option></select></div>'+ 
+      '<div style="color:#9cb3bc;font-size:12px">只有当次真实候选中的技能会被选择；禁用的不会选，全部禁用时暂停。两个同名的神谕启运按效果分别配置。</div><div data-skills style="margin-top:8px;max-height:360px;overflow:auto"></div><pre data-logs style="white-space:pre-wrap;max-height:140px;overflow:auto;background:#0a1419;padding:10px;border-radius:8px;font:12px/1.6 monospace"></pre>';
+    const style=w.document.createElement('style');style.textContent='#yd_bulwark_automation input:not([type=checkbox]),#yd_bulwark_automation select{background:#0e1b21;color:#dfedeb;border:1px solid #426261;border-radius:6px;padding:5px;box-sizing:border-box}#yd_bulwark_automation input[type=checkbox]{accent-color:#80c8ac}#yd_bulwark_automation button{background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:6px 10px;cursor:pointer}#yd_bulwark_automation button:disabled{opacity:.5;cursor:default}';panel.appendChild(style);
+    w.document.body.appendChild(panel);
+    panel.querySelectorAll('button').forEach(b=>b.style.cssText='background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:7px 12px;cursor:pointer');
+    const field=s=>panel.querySelector(s);
+    field('[data-stop]').value=cfg.stopRound;field('[data-refresh]').value=cfg.refreshPerRound;field('[data-speed]').value=cfg.speed;field('[data-fire]').checked=cfg.autoFire;
+    function read(){cfg.stopRound=Number(field('[data-stop]').value);cfg.refreshPerRound=Number(field('[data-refresh]').value);cfg.speed=Number(field('[data-speed]').value);cfg.autoFire=field('[data-fire]').checked;cleanCfg(g);}
+    function rows(){
+      const host=field('[data-skills]'),scroll=host.scrollTop,filter=field('[data-filter]').value,map=new Map(catalog(g).map(a=>[a.id,a]));
+      host.innerHTML=cfg.order.map((id,i)=>{
+        const a=map.get(id);if(!a)return '';if(filter!=='all'&&(filter==='other'?[0,1001,1002,1005].includes(a.heroId):a.heroId!==Number(filter)))return '';
+        return '<div data-skill="'+id+'" style="display:grid;grid-template-columns:26px 52px 1fr 58px;gap:8px;padding:10px 4px;border-bottom:1px solid #304249;align-items:center"><input data-enable type="checkbox" '+(!cfg.disabled.includes(id)?'checked':'')+'><input data-rank type="number" min="1" max="'+cfg.order.length+'" value="'+(i+1)+'" style="width:46px"><div><b>'+esc(a.name)+'</b><div style="color:#aac0c8;font-size:12px">'+esc(a.desc)+'</div><small style="color:#7f999f">'+(a.limit<0?'可重复选择':'每局最多'+a.limit+'次')+' · #'+id+'</small></div><div><button data-up style="padding:3px 6px">↑</button><button data-down style="padding:3px 6px">↓</button></div></div>';
+      }).join('');host.scrollTop=scroll;
+    }
+    field('[data-skills]').onchange=e=>{
+      const row=e.target.closest('[data-skill]');if(!row)return;const id=Number(row.dataset.skill);
+      if(e.target.matches('[data-enable]'))cfg.disabled=e.target.checked?cfg.disabled.filter(x=>x!==id):[...new Set(cfg.disabled.concat(id))];
+      else if(e.target.matches('[data-rank]')){const n=Math.max(0,Math.min(cfg.order.length-1,Number(e.target.value)-1));cfg.order.splice(cfg.order.indexOf(id),1);cfg.order.splice(n,0,id);}
+      save();rows();
+    };
+    field('[data-skills]').onclick=e=>{
+      if(!e.target.matches('[data-up],[data-down]'))return;const id=Number(e.target.closest('[data-skill]').dataset.skill),i=cfg.order.indexOf(id),j=i+(e.target.matches('[data-up]')?-1:1);
+      if(j>=0&&j<cfg.order.length){[cfg.order[i],cfg.order[j]]=[cfg.order[j],cfg.order[i]];save();rows();}
+    };
+    field('[data-filter]').onchange=rows;field('[data-save]').onclick=()=>{read();save();};
+    field('[data-start]').onclick=()=>{if(state.busy){log('正在等待上一次操作确认，请稍后启动');return;}read();save();if(state.running)return;state.running=true;const token=++state.token;state.lastRound=0;log('开始，真实战斗运行至通关'+cfg.stopRound+'关');tick(token);};
+    field('[data-stop-run]').onclick=()=>stop();field('[data-hide]').onclick=()=>{panel.style.display='none';};
+    field('[data-export]').onclick=()=>{read();const a=w.document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({version:1,config:cfg},null,2)],{type:'application/json'}));a.href=url;a.download='降魔策略.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    field('[data-import]').onclick=()=>field('[data-file]').click();field('[data-file]').onchange=async e=>{
+      try{const f=e.target.files[0];if(!f)return;if(f.size>1000000)throw Error('配置文件过大');const data=JSON.parse(await f.text());cfg=normalize(data.config||data,catalog(g).map(a=>a.id));save();panel.remove();state.panel=null;openPanel();}catch(e){log('导入失败：'+e.message);}
+    };
+    rows();renderStatus();
+  }
+  const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;w.document.body.appendChild(button);
+  w.YDBulwark={openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,action:state.action,logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,placements,footprint,planReady,uidPos,decode,defaults}};
+  openPanel();
+})(window);

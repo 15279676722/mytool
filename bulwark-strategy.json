@@ -1,0 +1,75 @@
+{
+  "mode": "bulwark",
+  "state": "ready",
+  "targetCompletedRound": 149,
+  "enterRound150": false,
+  "formation": {
+    "fillHero": {
+      "id": 1001,
+      "name": "后羿"
+    },
+    "fixedHeroes": [
+      {
+        "id": 1002,
+        "name": "孙悟空",
+        "count": 1
+      },
+      {
+        "id": 1005,
+        "name": "雷震子",
+        "count": 1
+      }
+    ],
+    "positions": "auto_fit",
+    "coordinateSystem": {
+      "rows": 7,
+      "columns": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "rowDirection": "top_to_bottom",
+      "columnDirection": "left_to_right"
+    },
+    "expansion": "initial_area_outward_four_directions"
+  },
+  "abilityPriority": [
+    {
+      "id": 11,
+      "name": "落日破军",
+      "intent": "后羿秒杀"
+    },
+    {
+      "id": 10,
+      "name": "烬羽追魂",
+      "intent": "后羿增伤"
+    },
+    {
+      "id": 4,
+      "name": "灵泉灌顶",
+      "intent": "经验加成"
+    },
+    {
+      "id": 22,
+      "name": "金乌锐弓",
+      "intent": "后羿攻击力加成"
+    },
+    {
+      "id": 23,
+      "name": "金乌烬羽",
+      "intent": "后羿暴击加成"
+    },
+    {
+      "id": 12,
+      "name": "斗战增幅",
+      "intent": "孙悟空增伤"
+    },
+    {
+      "id": 29,
+      "name": "雷殛追魂",
+      "intent": "雷震子增伤"
+    }
+  ]
+}
