@@ -8008,6 +8008,7 @@
         mergeExpSpirits: true,
         autoComposeAndShard: true,
         autoAwake: true,
+        autoSkillRefine: true,
         buyEnhanceOrePack: true,
         orePackPlans: {
           "400043": { enabled: true, batch: 1, maxTimes: 30 },
@@ -10048,6 +10049,62 @@
   }
 
   // E2: 魔兽全自动（经验精灵合并 + 5碎片/合成超凡 + 保留4底子觉醒 + 超凡1星起极品魔能矿强化）
+  var GROWTH_PET_REFINE_TARGETS = {30103:"高级攻击百分比",20103:"中级攻击百分比",30102:"高级血量百分比",20102:"中级血量百分比"};
+  function growthPetRefineHits(skills) {
+    return new Set((skills || []).filter(function(s) { return !!GROWTH_PET_REFINE_TARGETS[Number(s.id)]; }).map(function(s) { return Number(s.id); })).size;
+  }
+  async function runGrowthPetSkillRefine(g, alive, log) {
+    var pm = g.PetModel, uid = Number(pm && pm.petSlot && pm.petSlot.uid);
+    if (!uid) throw new Error("没有出战魔兽");
+    var pet = pm.getPetByUid(uid);
+    if (!pet || !Array.isArray(pet.passiveSkillList)) throw new Error("出战魔兽技能数据未就绪");
+    var page = Number(pet.passiveIndex || 0), attempts = 0;
+    var signature = function(list) { return JSON.stringify(list || []); };
+    var current = signature(pet.passiveSkillList);
+    function checkedPet() {
+      var p = pm.getPetByUid(uid);
+      if (Number(pm.petSlot && pm.petSlot.uid) !== uid || !p || Number(p.passiveIndex || 0) !== page || signature(p.passiveSkillList) !== current) throw new Error("出战魔兽或技能方案已变化，已停止");
+      return p;
+    }
+    async function rpc(tag, payload) {
+      return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() { finish(new Error("魔兽洗练请求超时，不自动重发")); },15000);
+        function finish(err,r) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(r); }
+        try { pm.Rpc(tag,payload,function(r) {
+          if(!r || r.error || (r.result != null && Number(r.result)!==0)) { finish(new Error("魔兽洗练失败："+JSON.stringify(r)));return; }
+          var w=r.warcraft;
+          if(!w || Number(w.uid)!==uid || Number(w.passiveIndex||0)!==page || !Array.isArray(w.passiveSkillList)) { finish(new Error("魔兽洗练响应不完整，请刷新游戏核对"));return; }
+          pm.replacePet(uid,w);
+          try { g.MessageCenter.dispatch(tag===11409?237:238,false); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
+          finish(null,w);
+        },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
+      });
+    }
+    if(growthPetRefineHits(pet.passiveSkillList)>=2) { log("当前技能已命中至少2项目标，无需洗练");return; }
+    log("开始洗练出战魔兽；金币模式，四种目标命中任意2种即保留");
+    while(alive()) {
+      pet=checkedPet();
+      var preview=pet.refiningSkillList||[];
+      if(growthPetRefineHits(preview)>=2) {
+        var expected=preview.map(function(s){return Number(s.id);});
+        var applied=await rpc(11410,{uid:uid,giveup:false});
+        if(!Array.isArray(applied.passiveSkillList) || growthPetRefineHits(applied.passiveSkillList)<2 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
+        log("已命中并替换，停止洗练："+applied.passiveSkillList.filter(function(s){return GROWTH_PET_REFINE_TARGETS[s.id];}).map(function(s){return GROWTH_PET_REFINE_TARGETS[s.id];}).join("、")+"；本次洗练"+attempts+"次");return;
+      }
+      var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
+      var costs=quality&&quality.trainingCost;
+      if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
+      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
+      var before=Number(pet.refineCount)||0;
+      var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
+      if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
+      attempts++;
+      log("洗练第"+attempts+"次 · 目标命中"+growthPetRefineHits(w.refiningSkillList)+"/2");
+      await sleep(350);
+    }
+    log("已停止；未替换未达标的技能");
+  }
   async function runPetAutoEnhance(g, token) {
     var pm = g && g.PetModel;
     var ob = g && g.OpenBoxModel;
@@ -10066,7 +10123,7 @@
       hatchRedEgg: true, hatchAllEggs: true,
       buyDiamondEgg: false, maxDiamondEgg: 300000,
       buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
-      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true
     }, loadDailyAdvCfg().e2 || {});
 
     function isTrained(p) {
@@ -10661,6 +10718,11 @@
 
     async function runPetSkillAndSwallow(battleUid, tag) {
       if (!(battleUid > 0)) return;
+      if(cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
+        updateDailyRowBadge("pet_auto_enhance","出战技能洗练（"+tag+"）","#ffd27a");
+        await runGrowthPetSkillRefine(g,function(){return dailyTaskStillAlive(token);},function(text){addLog("魔兽技能洗练["+tag+"]："+text,"info");});
+      }
+      if(!dailyTaskStillAlive(token))return;
       // 5. 魔晶对出战魔兽技能进阶（Rpc 11413）
       if (typeof pm.sendWarcraftTierUpgrade === "function") {
         var tierUpCnt = 0;
@@ -15872,7 +15934,7 @@
       hatchRedEgg: true, hatchAllEggs: true,
       buyDiamondEgg: false, maxDiamondEgg: 300000,
       buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
-      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true
     }, loadDailyAdvCfg().e2 || {});
     var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
     var unlockedPets = petList.filter(function (p) { return isPetEnhanceUnlocked(g, p); });
@@ -15921,6 +15983,7 @@
         "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 参考助手逻辑：超凡以下全部自动合成 + 5碎片/超凡箱合成</label>" +
         "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 喂食目标满级时，经验精灵合并到一起释放格子</label>" +
         "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
+        "<label><input id='ys_e2_skill_refine' type='checkbox' " + (cfg.autoSkillRefine !== false ? "checked" : "") + "> 出战技能金币洗练：高级/中级攻击百分比、血量百分比命中任意2种后保留；已达标不洗</label>" +
         "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
         "<div style='border-top:1px solid #354c3e;padding-top:6px;display:flex;flex-direction:column;gap:6px'>" +
@@ -15968,6 +16031,7 @@
           autoComposeAndShard: !!m.querySelector("#ys_e2_comp").checked,
           mergeExpSpirits: !!m.querySelector("#ys_e2_exp").checked,
           autoAwake: !!m.querySelector("#ys_e2_awake").checked,
+          autoSkillRefine: !!m.querySelector("#ys_e2_skill_refine").checked,
           useSuperOre: !!m.querySelector("#ys_e2_super").checked,
           autoBacktrack: !!m.querySelector("#ys_e2_bt").checked,
           buyDiamondEgg: !!m.querySelector("#ys_e2_dia_en").checked,
