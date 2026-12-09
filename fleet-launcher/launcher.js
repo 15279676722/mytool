@@ -1146,9 +1146,9 @@ function getDashboardHtml() {
       <label><input id="autoRestartEnabled" type="checkbox" /> 开启定时重启全部账号</label>
       <label>间隔（分钟）：<input id="autoRestartMinutes" type="number" min="5" max="1440" style="width:80px" /></label>
       <span id="restartCountdown" style="color:#ffd97d;font-size:12px"></span>
-      <label>群雄招募上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
-      <label>秘宝招募上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
-      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募，已有材料仍可培养</span>
+      <label>群雄战力上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <label>秘宝战力上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给；单次提升可能略超目标</span>
       <button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button>
     </div>
   </div>
@@ -1472,6 +1472,9 @@ function renderTable(data) {
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = items.map(it => {
     const s = it.snapshot || {};
+    const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
+    const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
+    const capText='<div style="font-size:11px;color:#9fb5c8">战力上限：'+(capSynced?'已下发':'待下发，请重注')+' · 群雄'+(cap.warlordWan||'不限')+' / 秘宝'+(cap.rarityWan||'不限')+'万</div>';
     const pwr = fmtPower(s.power);
     const wPwr = fmtPower(s.warlordPower);
     const rPwr = fmtPower(s.rarityPower);
@@ -1548,7 +1551,7 @@ function renderTable(data) {
       '</td>' +
       '<td style="white-space:nowrap;font-size:11px;color:#ffb8d8">' + esc(s.einherjarText || '-') + '</td>' +
       '<td style="max-width:200px">' +
-        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' +
+        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' + capText +
         '<div style="margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8;font-size:11px" title="' + esc(s.taskText || s.statusText || it.lastMsg) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
       '</td>' +
       actBtns +

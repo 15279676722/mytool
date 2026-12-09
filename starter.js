@@ -7594,10 +7594,35 @@
   var lastVoucherPayAt = 0;
   var voucherPayQueue = Promise.resolve();
 
+  function monsterPurchaseGoalReached(g) {
+    var pm=g&&g.PetModel, configs=g&&g.Config&&g.Config.KnightsWarcraftConfig||{}, families={};
+    (pm&&pm.petList||[]).forEach(function(p){
+      var c=p&&configs[p.id];
+      if(!c||Number(c.type)!==1||Number(c.quality)<9||p.inBag||Number(p.enhanceLv||0)<25)return;
+      var key=Number(p.id)>=70000?"sp_"+Math.floor((Number(p.id)%10000)/100):String(c.name||Math.floor(Number(p.id)/100));
+      families[key]=true;
+    });
+    return Object.keys(families).length>=4;
+  }
+  function monsterPurchaseDenied(g,payId,label) {
+    if(!monsterPurchaseGoalReached(g))return "";
+    var config=g&&g.Config||{},id=Number(payId),pay=(config.PayItemsConfig||{})[id]||{};
+    var packs=config.KnightsPackageConfig||{},goods=config.KnightsShopGoodsConfig||{};
+    var petItem=function(item){return (Number(item)>=301000001&&Number(item)<=304999999);};
+    var petPack=/魔兽/.test(String(label||"")+String(pay.nameCN||""));
+    [400043,400044,643005,643006,608061,608062,608063,608064,608065,608066].forEach(function(pid){if(pid===id)petPack=true;});
+    Object.keys(goods).forEach(function(k){var row=goods[k];if(Number(row.payId)!==id)return;
+      var pkg=packs[id]||packs[row.id]||{};
+      if((pkg.item||[]).some(petItem))petPack=true;
+    });
+    var direct=packs[id]||{};if((direct.item||[]).some(petItem))petPack=true;
+    return petPack?"四种璀璨魔兽已全部强化+25，禁止购买魔兽礼包":"";
+  }
+
   function voucherPayOnce(payId, count, label) {
     // 并发安全：通过串行队列确保多活动并发时不会撞上“购买过于频繁”
     var job = voucherPayQueue.then(function () {
-      var denied=specialistPurchase(payId,count);
+      var denied=monsterPurchaseDenied(window.GameGlobalYDXZ,payId,label)||specialistPurchase(payId,count);
       if(denied)return {ok:false,reason:denied};
       return voucherPayOnceInternal(payId, count, label);
     });
@@ -7622,6 +7647,8 @@
       // 强制两次代金券下单至少间隔 1350ms，避免触发“购买过于频繁”
       var waitMs = Math.max(0, 1350 - (Date.now() - lastVoucherPayAt));
       if (waitMs > 0) await sleep(waitMs);
+      var goalDenied=monsterPurchaseDenied(g,payId,label);
+      if(goalDenied){addLog(goalDenied,"success");return {ok:false,reason:goalDenied};}
       lastVoucherPayAt = Date.now();
       var controller = window.AbortController ? new window.AbortController() : null;
       var timeoutId = null;
@@ -11195,14 +11222,16 @@
 
   var recruitPowerCaps = {warlordWan:0,rarityWan:0};
   try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);}catch(e){}
-  function recruitCapReached(g,type) {
+  function recruitCapReached(g,type,stage) {
     var wan=Number(recruitPowerCaps[type+"Wan"])||0;
     if(wan<=0)return false;
     var metrics=collectAccountDetailedMetrics(g),power=Number(metrics[type==="warlord"?"warlordPower":"rarityPower"])||0;
     if(power<wan*10000)return false;
     var name=type==="warlord"?"群雄":"秘宝",id=type==="warlord"?"warlord_auto_recruit":"rarity_auto_recruit";
-    var message=name+"战力已达上限："+(power/10000).toFixed(1)+"万 / "+wan+"万，停止招募";
-    setDailyStopReason(id,message,"#a8df9b");addLog(message,"success");return true;
+    var message=name+"战力已达上限："+(power/10000).toFixed(1)+"万 / "+wan+"万，停止招募、培养与补给";
+    setDailyStopReason(id,message,"#a8df9b");setDailyStopReason(type==="warlord"?"warlord_auto_train":"rarity_auto_train",message,"#a8df9b");
+    var noticeKey=type+":"+wan+":"+(stage||"recruit");
+    if(recruitCapReached.lastNotice!==noticeKey){addLog(message,"success");recruitCapReached.lastNotice=noticeKey;}return true;
   }
 
   // E3: 群雄招募（参考助手品质筛选：无目标时首抽普通令后免费放弃 + 阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）
@@ -11550,6 +11579,7 @@
       return /吕布|司马懿|周瑜|诸葛亮/.test(nm);
     }
 
+    if(recruitCapReached(g,"warlord","train"))return;
     var activated = 0;
     var starred = 0;
     var upgraded = 0;
@@ -11588,6 +11618,7 @@
     }
 
     async function replenishYufuViaGashapon52(needCount) {
+      if(recruitCapReached(g,"warlord","supply"))return false;
       if (e4Cfg.autoGashaponYufu === false || yufuState.exhausted) return false;
       var actModel = g.OpenBoxActivityModel;
       if (!actModel) { yufuState.exhausted = true; return false; }
@@ -11632,6 +11663,7 @@
         var buyQty = Math.min(batch, remain);
         addLog("群雄培养：升阶缺传奇玉符（" + afterPreOpen + "/" + needCount + "），参与幸运扭蛋买 648×" + buyQty + "（第 " + (yufuState.boughtRounds + 1) + "/" + maxRounds + " 轮）", "success");
         updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符: 买648×" + buyQty, "#ffd27a");
+        if(recruitCapReached(g,"warlord","supply"))return false;
         var pr = await voucherPayOnce(pack.payId, buyQty, "幸运扭蛋648礼包(补玉符)");
         if (!pr.ok) {
           addLog("群雄培养：购买幸运扭蛋 648 礼包失败：" + (pr.reason || "未知错误"), "error");
@@ -11646,6 +11678,7 @@
       // 3. 把当前所有扭蛋券全部扭完
       var drawThisRound = 0;
       for (var dStep = 0; dStep < 600 && dailyTaskStillAlive(token); dStep++) {
+        if(recruitCapReached(g,"warlord","supply"))return false;
         act = actModel.GetActivityDataByType(52) || act;
         tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
         if (tickets <= 0) break;
@@ -11674,6 +11707,7 @@
     // 1~2. 循环培养：激活 + 升星 + 升级；若群雄招募(E3)仍在并行运行，则等待新碎片继续培养+分解换令，直到 E3 结束且无剩余可培养项
     var waitNoticeLogged = false;
     for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+      if(recruitCapReached(g,"warlord","train"))return;
       var did = false;
       // 激活可激活武将
       var list0 = wm.getWarlordList() || [];
@@ -11688,7 +11722,8 @@
           canAct = !!tk && Number(tk.status) === 10;
         }
         if (canAct) {
-          wm.sendWarlordActive(w0.id);
+          if(recruitCapReached(g,"warlord","train"))return;
+          await artifactDailyNative(wm,"sendWarlordActive",[w0.id],13400);
           activated++;
           did = true;
           await sleep(240);
@@ -11712,7 +11747,8 @@
             canStar = hasEnough(w.getStarUpCost());
           }
           if (canStar) {
-            wm.sendWarlordStarUp(w.uid);
+            if(recruitCapReached(g,"warlord","train"))return;
+            await artifactDailyNative(wm,"sendWarlordStarUp",[w.uid],13402);
             starred++;
             did = true;
             await sleep(220);
@@ -11722,7 +11758,8 @@
         // 其次升级
         if (typeof w.IsLimitMaxLevel === "function" && !w.IsLimitMaxLevel() && typeof w.getLevelUpCost === "function") {
           if (hasEnough(w.getLevelUpCost())) {
-            wm.sendWarlordUpgrade(w.uid);
+            if(recruitCapReached(g,"warlord","train"))return;
+            await artifactDailyNative(wm,"sendWarlordUpgrade",[w.uid],13401);
             upgraded++;
             did = true;
             await sleep(200);
@@ -11765,6 +11802,7 @@
 
   // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
   async function disbandAndExchangeWarlordShop(g, token) {
+    if(recruitCapReached(g,"warlord","supply"))return 0;
     var wm = g && g.WarlordModel;
     var ob = g && g.OpenBoxModel;
     var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
@@ -11985,6 +12023,7 @@
       if (!Array.isArray(list) || !list.length) return false;
       return list.every(function (c) { return Number(ob.getItemCountById(c.costId || c.id)) >= Number(c.costCount || c.count || 0); });
     }
+    if(recruitCapReached(g,"rarity","train"))return;
     var activated = 0;
     var starred = 0;
     var upgraded = 0;
@@ -11994,6 +12033,7 @@
 
     var waitNoticeLoggedR = false;
     for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+      if(recruitCapReached(g,"rarity","train"))return;
       var rows = Object.keys(rm.rarityDataMap || {}).map(function (k) { return rm.rarityDataMap[k]; })
         .filter(Boolean)
         .sort(function (a, b) { return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id)); });
@@ -12001,7 +12041,8 @@
       for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
         var p = rows[i];
         if (!p.isActive && fnAct && typeof p.getActiveCostDataList === "function" && enoughCostList(p.getActiveCostDataList())) {
-          fnAct.call(rm, p.id);
+          if(recruitCapReached(g,"rarity","train"))return;
+          await artifactDailyNative(rm,rm.sendActiveRequest===fnAct?"sendActiveRequest":"sendActive",[p.id],null);
           activated++;
           did = true;
           await sleep(220);
@@ -12013,7 +12054,8 @@
         var p2 = rows[j];
         if (p2.isActive && fnStar && typeof p2.isMaxStar === "function" && !p2.isMaxStar() &&
           typeof p2.getStarUpCostDataList === "function" && enoughCostList(p2.getStarUpCostDataList())) {
-          fnStar.call(rm, p2.id);
+          if(recruitCapReached(g,"rarity","train"))return;
+          await artifactDailyNative(rm,rm.sendStarUpRequest===fnStar?"sendStarUpRequest":"sendStarUp",[p2.id],null);
           starred++;
           did = true;
           await sleep(220);
@@ -12021,7 +12063,8 @@
         }
         if (p2.isActive && fnUp && typeof p2.isMaxLevel === "function" && !p2.isMaxLevel() &&
           typeof p2.getLevelUpCostDataList === "function" && enoughCostList(p2.getLevelUpCostDataList())) {
-          fnUp.call(rm, p2.id);
+          if(recruitCapReached(g,"rarity","train"))return;
+          await artifactDailyNative(rm,rm.sendUpgradeRequest===fnUp?"sendUpgradeRequest":"sendUpgrade",[p2.id],null);
           upgraded++;
           did = true;
           await sleep(200);
@@ -12053,6 +12096,7 @@
 
   // 辅助：秘宝满星多余碎片自动分解 + 秘宝商店优先换普通寻宝令（11002 半价限100 → 11001 无限）
   async function disbandAndExchangeRarityShop(g, token) {
+    if(recruitCapReached(g,"rarity","supply"))return 0;
     var rm = g && g.RarityModel;
     var ob = g && g.OpenBoxModel;
     var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
@@ -13005,7 +13049,7 @@
       var timer = setTimeout(function(){finish(new Error("神器请求超时："+method+"；不会自动重发"));},15000);
       function finish(err, reply) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply); }
       model.Rpc = function(cmd,payload,ok,fail) {
-        if(Number(cmd)!==tag)return original.apply(this,arguments);
+        if(tag!=null&&Number(cmd)!==tag)return original.apply(this,arguments);
         captured=true;
         return original.call(this,cmd,payload,function(reply) {
           if(done)return;
