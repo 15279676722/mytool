@@ -5837,6 +5837,7 @@
   }
 
   function startSoulCardSummonTask(task, config, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
     var now = Date.now();
     if (soulCardSummonState.running ||
       now < soulCardSummonState.nextAt) return false;
@@ -5984,6 +5985,7 @@
   }
 
   function startSoulCardInlayTask(task, config, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
     var now = Date.now();
     if (soulCardInlayState.running || now < soulCardInlayState.nextAt) return false;
     var g = window.GameGlobalYDXZ;
@@ -6118,6 +6120,7 @@
   var soulCardGrowthState = { running: false, nextAt: 0, completedKey: "" };
 
   function startSoulCardGrowthTask(task, action, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
     var state = soulCardGrowthState;
     var now = Date.now();
     if (state.running || now < state.nextAt) return;
@@ -15122,7 +15125,263 @@
     { id: "growth", title: "六、养成自动化组（宝石 / 魔兽 / 群雄 / 秘宝 / 精炼）" }
   ];
 
+  // A single owner prevents the main quest and daily pipeline consuming the same soul cards.
+  var soulCardAutomationState = {running:false};
+
+  function soulCardAutomationInventory(g, model) {
+    var info=model.getBaseInfo(), defs=g.Config.SoulCardConfig||{}, worn=new Set(), current=new Set();
+    if(!info||!Array.isArray(info.realSoulCards))throw new Error("魂卡背包数据尚未就绪");
+    Object.keys(info.pages||{}).forEach(function(k){var slots=info.pages[k].equips||{};Object.keys(slots).forEach(function(s){if(slots[s])worn.add(String(slots[s]));});});
+    if(typeof model.getNowPageEquipsUID==="function")model.getNowPageEquipsUID().forEach(function(uid){current.add(String(uid));});
+    var cards=info.realSoulCards.filter(function(c){return c&&c.uid&&defs[c.id]&&!c.temp;});
+    function pristine(c){return !c.lock&&!c.isLock&&!c.temp&&!worn.has(String(c.uid))&&Number(c.lv||0)===0&&Number(c.starLv||0)===0&&
+      !(c.baseQuenchAttr||[]).length&&!(c.awakeQuenchAttr||[]).length&&!(c.divineQuenchAttr||[]).length&&!(c.evolveAttrList||[]).length;}
+    var reserved=new Set(), groups={};
+    cards.slice().sort(function(a,b){return Number(current.has(String(b.uid)))-Number(current.has(String(a.uid)))||
+      Number(worn.has(String(b.uid)))-Number(worn.has(String(a.uid)))||Number(defs[b.id].quality)-Number(defs[a.id].quality)||
+      Number(b.starLv||0)-Number(a.starLv||0)||Number(b.lv||0)-Number(a.lv||0)||Number(a.uid)-Number(b.uid);
+    }).forEach(function(c){
+      var row=defs[c.id],key=String(row.group||c.id);
+      if(Number(row.quality)<7)return;
+      if(worn.has(String(c.uid))||!groups[key]){reserved.add(String(c.uid));groups[key]=true;}
+    });
+    return {info:info,defs:defs,cards:cards,worn:worn,current:current,reserved:reserved,pristine:pristine};
+  }
+
+  function planSoulCardAutomation(g, model) {
+    var inv=soulCardAutomationInventory(g,model),base=g.Config.SoulCardBaseConfig||{},ob=g.OpenBoxModel;
+    var targets=inv.cards.filter(function(c){return inv.reserved.has(String(c.uid))&&Number(inv.defs[c.id].quality)===7&&!c.lock&&!c.isLock;});
+    targets.sort(function(a,b){return Number(inv.current.has(String(b.uid)))-Number(inv.current.has(String(a.uid)))||
+      Number(b.starLv||0)-Number(a.starLv||0)||Number(b.lv||0)-Number(a.lv||0);});
+    var materials=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)===7&&inv.pristine(c)&&!inv.reserved.has(String(c.uid));});
+    function enough(cost){return Array.isArray(cost)&&cost.every(function(it){return Number(ob.getItemCountById(it.id))>=Number(it.count);});}
+    for(var i=0;i<targets.length;i++){
+      var c=targets[i],row=inv.defs[c.id],star=Number(c.starLv||0),lv=Number(c.lv||0);
+      var same=materials.filter(function(m){return Number(m.id)===Number(c.id);});
+      if(star>=Number(row.maxStar)&&row.promoteCard&&Number((inv.defs[row.promoteCard]||{}).quality)===8&&
+        typeof model.isCardMaxLv==="function"&&model.isCardMaxLv(c.id,lv)&&
+        (!ob.isSystemOpen||ob.isSystemOpen(67,false))&&enough(base.promoteItemCost)){
+        var counts=base.promoteCardCost||[],needSame=Number(counts[0]),needOther=Number(counts[1]);
+        if(!Number.isFinite(needSame)||!Number.isFinite(needOther)||needSame<0||needOther<0)continue;
+        var costs=same.slice(0,needSame).map(function(m){return m.uid;});
+        var others=materials.filter(function(m){return costs.indexOf(m.uid)<0;}).sort(function(a,b){return Number(a.id===c.id)-Number(b.id===c.id);})
+          .slice(0,needOther).map(function(m){return m.uid;});
+        if(costs.length===needSame&&others.length===needOther)return {card:c,kind:"觉醒",method:"sendSoulCardPromote",args:[c.uid,costs,others],tag:11110,materials:costs.concat(others)};
+      }
+      if(star<Number(row.maxStar)&&same.length)return {card:c,kind:"突破",method:"onSoulCardStarUpGrade",args:[c.uid,[same[0].uid],[],false],tag:11102,materials:[same[0].uid]};
+      var limit=((g.Config.SoulCardEnhanceLimitConfig||{})[row.quality]||{})[star];
+      if(limit&&lv<Number(limit.levelLimit)){
+        var cost=model.getStrengthenMaterial(c.id,lv);
+        if(cost&&Object.keys(cost).length&&Object.keys(cost).every(function(id){return Number(id)!==10300000&&Number(cost[id])>0&&Number(ob.getItemCountById(id))>=Number(cost[id]);}))
+          return {card:c,kind:"升级",method:"onSoulCardLevelUpGrade",args:[c.uid,cost],tag:11101,materials:[]};
+      }
+    }
+    return null;
+  }
+
+  function soulCardMiraclePack(g,gid) {
+    return goodsContainsMatcher(g,gid,function(iid,nm){return iid===99000041||/奇迹魂石/.test(nm);});
+  }
+
+  async function runSoulCardAutomation(g,token) {
+    var model=g&&g.SoulCardModel,ob=g&&g.OpenBoxModel,id="soulcard_auto_growth";
+    if(!model||!ob||!model.getBaseInfo())throw new Error("魂卡系统尚未解锁或数据未就绪");
+    while(dailyTaskStillAlive(token)&&(soulCardAutomationState.running||soulCardGrowthState.running||soulCardSummonState.running||soulCardInlayState.running))await sleep(250);
+    if(!dailyTaskStillAlive(token))return;
+    soulCardAutomationState.running=true;
+    var stats={draws:0,decomposed:0,levels:0,stars:0,promoted:0},capacityBlocked=false;
+    function alive(){return dailyTaskStillAlive(token);}
+    function badge(text){updateDailyRowBadge(id,text,"#ffd27a");}
+    async function waitFor(check,message){for(var i=0;i<12;i++){if(check())return;await sleep(150);}throw new Error(message+"，停止重复发送");}
+    async function cleanup(){
+      var inv=soulCardAutomationInventory(g,model),uids=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)<7&&!c.lock&&!c.isLock&&!c.temp&&!inv.worn.has(String(c.uid));}).map(function(c){return c.uid;});
+      for(var start=0;start<uids.length&&alive();start+=50){
+        var batch=uids.slice(start,start+50);badge("分解红色以下魂卡 ×"+batch.length);
+        var r=await gameRpc(model,11106,{smeltList:batch},15000);
+        if(!rpcSucceeded(r)||!Array.isArray(r.uids)||!r.uids.length||r.uids.some(function(uid){return !batch.some(function(x){return String(x)===String(uid);});}))throw new Error("魂卡分解未获服务器确认");
+        r.uids.forEach(function(uid){model.onSoulCardBagDelete({uid:uid});});stats.decomposed+=r.uids.length;
+        await sleep(150);
+      }
+    }
+    async function grow(){
+      var count=0;
+      for(var step=0;step<3000&&alive();step++){
+        var plan=planSoulCardAutomation(g,model);if(!plan)return count;
+        var uid=String(plan.card.uid),before=JSON.stringify([plan.card.id,plan.card.lv,plan.card.starLv]);
+        badge(plan.kind+"魂卡 "+plan.card.id+"（仅至超凡）");
+        await artifactDailyNative(model,plan.method,plan.args,plan.tag);
+        await waitFor(function(){var card=model.getBaseInfo().realSoulCards.find(function(c){return String(c.uid)===uid;});return card&&JSON.stringify([card.id,card.lv,card.starLv])!==before;},"魂卡"+plan.kind+"状态未变化");
+        // Material deletions are server pushes; wait before planning another consumption.
+        if(plan.materials.length)await waitFor(function(){return plan.materials.every(function(m){return !model.getBaseInfo().realSoulCards.some(function(c){return String(c.uid)===String(m);});});},"魂卡消耗材料未同步");
+        count++;
+        if(plan.kind==="觉醒"){stats.promoted++;addLog("魂卡："+plan.card.id+"已觉醒为超凡，后续不再突破或升级该卡","success");}
+        else if(plan.kind==="突破")stats.stars++;else stats.levels++;
+        if(count%10===0)addLog("魂卡培养：升级"+stats.levels+" / 突破"+stats.stars+" / 超凡"+stats.promoted,"info");
+        await sleep(150);
+      }
+      if(alive())throw new Error("魂卡培养达到单轮安全次数，请检查状态后再启动");
+      return count;
+    }
+    try{
+      await buyMallShopByIds(g,token,[44],"魂卡奇迹魂石礼包",false,function(sid,gid){return soulCardMiraclePack(g,gid);});
+      await cleanup();
+      var pools=Object.values(g.Config.SoulCardGachaConfig||{}).filter(function(p){return p&&p.cost&&Number(p.cost.id)>0&&Number(p.cost.id)!==10300000&&Number(p.cost.count)>0;}).sort(function(a,b){return Number(b.id)-Number(a.id);});
+      for(var p=0;p<pools.length&&alive();p++){
+        var pool=pools[p],costId=Number(pool.cost.id),unit=Number(pool.cost.count),remaining=Math.floor(Number(ob.getItemCountById(costId))/unit);
+        while(remaining>0&&alive()){
+          var available=Math.min(remaining,Math.floor(Number(ob.getItemCountById(costId))/unit));if(available<=0)break;
+          var info=model.getBaseInfo(),limit=Number(g.Config.SoulCardBaseConfig.cardCountLimit)||300,space=limit-info.realSoulCards.length-1;
+          if(space<1){await grow();await cleanup();space=limit-model.getBaseInfo().realSoulCards.length-1;}
+          if(space<1){capacityBlocked=true;addLog("魂卡背包已满且无可安全分解项，保留剩余召唤材料","warn");break;}
+          var times=available>=10&&space>=10?10:1;
+          if(typeof model.checkSoulCardNumber==="function"&&!model.checkSoulCardNumber(times)){capacityBlocked=true;break;}
+          var before=Number(ob.getItemCountById(costId));badge("材料召唤 ×"+times+"（累计"+stats.draws+"）");
+          var reply=await gameRpc(model,11105,{type:Number(pool.id),times:times},15000);
+          if(!rpcSucceeded(reply))throw new Error("魂卡召唤失败："+responseMessage(reply,"服务器拒绝"));
+          await waitFor(function(){return Number(ob.getItemCountById(costId))<=before-unit*times;},"魂卡召唤材料未扣减");
+          remaining-=times;stats.draws+=times;await sleep(200);await cleanup();
+          addLog("魂卡材料召唤：本次"+times+"，累计"+stats.draws+"；剩余材料 "+ob.getItemCountById(costId),"success");
+        }
+        if(capacityBlocked)break;
+      }
+      await grow();await cleanup();
+      var inv=soulCardAutomationInventory(g,model),protectedLow=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)<7;}).length;
+      var text=(alive()?"本轮完成":"用户停止")+"：召唤"+stats.draws+"、分解"+stats.decomposed+"、升级"+stats.levels+"、突破"+stats.stars+"、觉醒超凡"+stats.promoted+
+        (capacityBlocked?"；背包满，保留剩余抽卡材料":"；材料不足或已达超凡停止")+(protectedLow?"；保留已装备/锁定的低品质卡"+protectedLow+"张":"");
+      addLog("魂卡："+text,"success");setDailyStopReason(id,text,"#a8df9b");
+    }finally{soulCardAutomationState.running=false;}
+  }
+
+  async function runAutoJoinFirstGuild(g,token) {
+    var model=g&&g.OpenBoxGuildModel,ob=g&&g.OpenBoxModel,id="guild_auto_join";
+    if(!model||!ob||typeof model.isJoinGuild!=="function")throw new Error("联盟模块尚未就绪");
+    function finish(text){addLog("自动联盟："+text,"success");setDailyStopReason(id,text,"#a8df9b");}
+    if(model.isJoinGuild()){finish("已有联盟，跳过加入");return;}
+    if(ob.isSystemOpen&&!ob.isSystemOpen(11,false)){finish("联盟尚未解锁，下次启动再检查");return;}
+    if(!dailyTaskStillAlive(token))return;
+    var reply=await gameRpc(model,10400,{},15000);
+    if(!rpcSucceeded(reply)||!Array.isArray(reply.guilds))throw new Error("读取联盟列表失败");
+    var list=reply.guilds.slice().sort(function(a,b){return Number(b.level||0)-Number(a.level||0);}),first=list[0];
+    if(!first){finish("当前无联盟，下次启动再检查");return;}
+    if(!dailyTaskStillAlive(token))return;
+    if(model.isJoinGuild()){finish("已加入联盟，跳过重复申请");return;}
+    var lv=Number(ob.getPlayerLv());
+    if(lv<Number(first.needLevel||0)){finish("第一家联盟等级要求未满足，保留现状");return;}
+    if(typeof model.getMemmberNumByLv==="function"&&Number(first.playercount)>=Number(model.getMemmberNumByLv(first.level))){finish("第一家联盟已满，下次启动再检查");return;}
+    if(!first.id)throw new Error("第一家联盟ID无效");
+    addLog("自动联盟：加入列表第一家「"+String(first.name||first.id)+"」","info");
+    var joined=await gameRpc(model,10402,{id:first.id},15000);
+    if(!rpcSucceeded(joined))throw new Error("联盟加入失败："+responseMessage(joined,"服务器拒绝"));
+    for(var i=0;i<12&&!model.isJoinGuild()&&dailyTaskStillAlive(token);i++)await sleep(250);
+    if(model.isJoinGuild())finish("已加入「"+String(first.name||first.id)+"」");
+    else if(first.needApproval)finish("已向「"+String(first.name||first.id)+"」申请，等待审核");
+    else throw new Error("加入请求成功但联盟状态未同步，下次启动重新检查");
+  }
+
+  function grangeAutomationNow() {
+    var server=window.GameServer||resolveGameBinding("Tet");
+    return Number(server&&server.serverTimeMilli)||Date.now();
+  }
+
+  function planGrangeAutomation(g,model,claimed) {
+    var ob=g.OpenBoxModel,cfg=g.Config,now=grangeAutomationNow(),fields=(model.fieldList||[]).filter(function(f){return Number(f.status)===1;});
+    function enough(cost){return Array.isArray(cost)&&cost.every(function(c){return Number(c.id)!==10300000&&Number(ob.getItemCountById(c.id))>=Number(c.count);});}
+    var tasks=model.getUpgradeTasks().concat(model.getDailyTasks());
+    var claim=tasks.find(function(t){return Number(t.status)===10&&!claimed[String(t.type)+":"+t.id];});
+    if(claim)return {kind:"领取任务",method:"sendGardeTaskReq",args:[claim.type,claim.id],tag:14407,claimKey:String(claim.type)+":"+claim.id};
+    var upgrades=model.getUpgradeTasks();
+    if(!model.isMaxGrangeLv()&&upgrades.length&&upgrades.every(function(t){return Number(t.status)===20;}))
+      return {kind:"升级家园",method:"sendGrangeUpgradeReq",args:[],tag:14406};
+    var mature=fields.find(function(f){return Number(f.plantId)>0&&Number(f.endTime)>0&&Number(f.endTime)<=now;});
+    if(mature)return {kind:"收获",method:"sendGrangeFieldHarvestReq",args:[mature.id],tag:14403};
+    if(model.getCanUnlockFieldCount()>0){
+      var locked=(model.calCanUnlockId()||[]).map(function(id){return model.getField(id);}).filter(function(f){return f&&Number(f.status)===0;});
+      locked.sort(function(a,b){return model.getUnlockFieldCount(a.type)-model.getUnlockFieldCount(b.type)||Number(a.id)-Number(b.id);});
+      if(locked.length)return {kind:"解锁土地",method:"sendGrangeUnlockFieldReq",args:[locked[0].id],tag:14400};
+    }
+    for(var type=1;type<=3;type++){
+      var level=model.getPlantLevel(type),plantLevel=(cfg.GrangePlantLevelConfig[type]||{})[level];
+      if(model.isPlantCanUpgrade(type)&&plantLevel&&enough([plantLevel.cost]))return {kind:"升级种植",method:"sendGrangePlantUpgradeReq",args:[type],tag:14405};
+    }
+    var fieldUp=fields.find(function(f){var c=(cfg.GrangeFieldConfig[f.type]||{})[f.level];return c&&enough(c.cost)&&model.isCanUpgradeField(f);});
+    if(fieldUp)return {kind:"升级土地",method:"sendGrangeFieldUpgradeReq",args:[fieldUp.id],tag:14404};
+    // Sow every empty field before spending fertilizer, using owned seeds first.
+    var empty=fields.filter(function(f){return !Number(f.plantId);});
+    if(model.isEnoughStrength(false))for(var i=0;i<empty.length;i++){
+      var f=empty[i],seeds=Object.values(cfg.GrangePlantConfig||{}).filter(function(p){return Number(p.type)===Number(f.type)&&Number(ob.getItemCountById(p.id))>0;})
+        .sort(function(a,b){return Number(b.level)-Number(a.level);});
+      if(seeds.length)return {kind:"补种",method:"sendGrangeFieldSowReq",args:[f.id,seeds[0].id],tag:14401};
+      // Only buy basic seeds paid entirely in home coins; never buy diamond seeds.
+      var seedGood=Object.values(cfg.KnightsShopGoodsConfig||{}).find(function(row){
+        var plant=cfg.GrangePlantConfig[row.showAwardType];
+        return plant&&Number(plant.type)===Number(f.type)&&Number(row.payId||0)===0&&Number(row.switch)!==0&&
+          Number(row.grangeLevel||0)<=Number(model.grangeLevel)&&Array.isArray(row.costId)&&row.costId.length>0&&
+          row.costId.every(function(id,j){return Number(id)===4000000&&Number(row.costCount[j])>0&&Number(ob.getItemCountById(id))>=Number(row.costCount[j]);})&&
+          (Number(row.limit)<=0||Number(ob.getBuyItemCount(row.id))<Number(row.limit))&&(!ob.isOpenGoods||ob.isOpenGoods(row.id));
+      });
+      if(seedGood)return {kind:"家园币补种子",method:"sendBuyItem",args:[seedGood.id,1],tag:10020,model:ob,seedId:seedGood.showAwardType};
+    }
+    var manure=cfg.GrangeBaseConfig.manure||{},growing=fields.filter(function(f){return Number(f.plantId)>0&&Number(f.endTime)>now;});
+    for(var n=0;n<growing.length;n++){
+      var field=growing[n],items=Object.keys(manure).filter(function(id){return Number(manure[id])>0&&Number(id)!==10300000&&Number(ob.getItemCountById(id))>0;})
+        .sort(function(a,b){return Number(manure[b])-Number(manure[a]);});
+      if(items.length){var item=Number(items[0]),count=Math.min(Number(ob.getItemCountById(item)),Math.ceil((Number(field.endTime)-now)/(Number(manure[item])*1000)));
+        if(count>0)return {kind:"施肥",method:"sendGrangeFieldFertilizerReq",args:[field.id,item,count],tag:14402};}
+    }
+    var talents=model.talentList||[];
+    for(var k=0;k<talents.length;k++){
+      var talent=talents[k],end=Number(talent.endTime)||0;
+      if(end>0&&end<=now)return {kind:"完成科技",method:"sendGrangeTalentCheck",args:[talent.id],tag:14412};
+      var row=model.getBlockConfig(talent);
+      if(!end&&row&&enough(row.cost)&&model.checkBlockCanUpgrade(row))return {kind:"升级科技",method:"sendGrangeTalentUpgrade",args:[talent.id],tag:14410};
+    }
+    return null;
+  }
+
+  async function runGrangeAutomation(g,token) {
+    var model=g&&g.GrangeModel,ob=g&&g.OpenBoxModel,id="grange_auto_growth";
+    if(!model||!ob||!g.Config.GrangeBaseConfig)throw new Error("家园模块尚未就绪");
+    if(!model.isOpen(false)){setDailyStopReason(id,"家园未解锁或尚未加入联盟，下次启动再检查","#ffd27a");return;}
+    if(!Array.isArray(model.fieldList)||!model.fieldList.length)throw new Error("家园数据尚未加载，请稍后重试");
+    var claimed={},stats={},actions=0;
+    addLog("家园：每日肥料礼包 → 收获/补种/施肥 → 任务领奖/家园升级 → 土地、种植和科技升级","info");
+    await buyMallShopByIds(g,token,[41],"家园每日肥料礼包",false,function(sid,gid){return goodsContainsMatcher(g,gid,function(iid,nm){return iid===4000011||/肥料/.test(nm);});});
+    function fingerprint(plan){
+      if(plan.seedId)return String(ob.getItemCountById(plan.seedId));
+      return JSON.stringify([model.grangeLevel,model.fieldList,[1,2,3].map(function(t){return model.getPlantLevel(t);}),model.talentList]);
+    }
+    for(var step=0;step<5000&&dailyTaskStillAlive(token);step++){
+      var plan=planGrangeAutomation(g,model,claimed);if(!plan)break;
+      var before=fingerprint(plan);updateDailyRowBadge(id,plan.kind+"（已执行"+actions+"步）","#ffd27a");
+      await artifactDailyNative(plan.model||model,plan.method,plan.args,plan.tag);
+      if(plan.claimKey)claimed[plan.claimKey]=true;
+      else{
+        for(var wait=0;wait<12&&fingerprint(plan)===before;wait++)await sleep(150);
+        if(fingerprint(plan)===before)throw new Error("家园"+plan.kind+"未同步状态，停止重复请求");
+      }
+      stats[plan.kind]=(stats[plan.kind]||0)+1;actions++;await sleep(150);
+      if(actions%10===0)addLog("家园进度："+Object.keys(stats).map(function(k){return k+"×"+stats[k];}).join(" / "),"info");
+      if(step===4999)throw new Error("家园达到单轮操作保护上限，请检查后再启动");
+    }
+    var growing=(model.fieldList||[]).filter(function(f){return f.plantId&&Number(f.endTime)>grangeAutomationNow();}).length;
+    var text="本轮结束："+(Object.keys(stats).map(function(k){return k+"×"+stats[k];}).join(" / ")||"无可执行项")+
+      "；生长中"+growing+"块，肥料剩"+ob.getItemCountById(4000011)+"，体力剩"+ob.getItemCountById(g.Config.GrangeBaseConfig.strengthCost.id)+"；等待生长或资源恢复，下次启动继续";
+    addLog("家园："+text,"success");setDailyStopReason(id,text,"#a8df9b");
+  }
+
   var DAILY_TASK_CATALOG = [
+    {id:"grange_auto_growth",group:"growth",costTag:"肥料礼包/家园材料",defaultChecked:true,
+      title:"E16. 家园一轮全自动（肥料礼包/种植/施肥/升级）",
+      desc:"买完每日肥料礼包；成熟收获、空地补种、施肥循环，缺种子只花家园币。领取任务，条件满足时升级家园、种植、土地和科技；无即时操作后结束，不等待生长。",
+      run:async function(g,tok){await runGrangeAutomation(g,tok);}},
+    {id:"soulcard_auto_growth",group:"growth",costTag:"材料/奇迹魂石礼包",defaultChecked:true,
+      title:"E15. 魂卡召唤与成长（红卡觉醒至超凡即停）",
+      desc:"买完含奇迹魂石的魂卡礼包；用完现有召唤材料，不耗钻抽卡。分解未装备、未锁定的红色以下卡；优先当前装备红卡，突破、升级、觉醒至超凡，超凡卡不再培养。",
+      run:async function(g,tok){await runSoulCardAutomation(g,tok);}},
+    {id:"guild_auto_join",group:"free",costTag:"免费",defaultChecked:true,
+      title:"B15. 自动加入第一个联盟",
+      desc:"已有联盟即跳过；按页面等级排序加入第一家联盟，需要审核则提交申请并结束。满员或未达等级要求时保留现状，下次启动再检查。",
+      run:async function(g,tok){await runAutoJoinFirstGuild(g,tok);}},
     {id:"artifact_daily_once",group:"growth",costTag:"钻石/神器",defaultChecked:false,
       title:"E14. 神器一轮全自动（转盘/矿脉/锻造/战力换装）",
       desc:"领取矿脉产出、开发可升级矿脉；买完每日快速挖矿和体力并转完；矿石锻造至不足，高战力换装，低/同战力未锁定神器分解。单轮结束，不等待产出。",
@@ -15221,9 +15480,9 @@
       group: "mall",
       costTag: "代金券",
       defaultChecked: false,
-      title: "M4f. 日常礼包 · 魂卡礼包（Shop 44，默认不勾）",
-      desc: "买光日常礼包「魂卡礼包」页签中的所有限购礼包。",
-      run: async function (g, tok) { await buyMallShopByIds(g, tok, [44], "魂卡礼包", false); }
+      title: "M4f. 日常礼包 · 魂卡奇迹魂石礼包（Shop 44）",
+      desc: "只买含奇迹魂石（99000041）的魂卡礼包，并买光限购；E15 魂卡流程也会检查该项限购。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [44], "魂卡奇迹魂石礼包", false, function(sid,gid){return soulCardMiraclePack(g,gid);}); }
     },
     {
       id: "mall_partner45",
@@ -15785,12 +16044,13 @@
       refreshDailyRunButton();
     }
     var sel = selectedIds || loadDailySelection();
+    if(Array.isArray(sel)){var selectedMap={};sel.forEach(function(id){selectedMap[id]=true;});sel=selectedMap;}
     var parallelEventIds = [
       "secret_roll", "classic_treasury8011", "smashing_eggs39",
       "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
     ];
     var preOrder = [
-      "claim_mails", "honor_road",
+      "claim_mails", "guild_auto_join", "honor_road",
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
@@ -15814,7 +16074,9 @@
       ["partner_pig_auto"],
       ["chest_auto_open"],
       ["discount_shop_buy"],
-      ["artifact_daily_once"]
+      ["artifact_daily_once"],
+      ["soulcard_auto_growth"],
+      ["grange_auto_growth"]
     ];
     var finalOrder = ["claim_mails", "claim_all_acts"];
     var byId = {};

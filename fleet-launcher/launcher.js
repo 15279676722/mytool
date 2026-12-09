@@ -1122,8 +1122,9 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版）</h1>
+    <h1>跃动多开起号总控台（便携版 v17）</h1>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
+    <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
       <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
       <label style="flex:1;min-width:260px">脚本加载器 URL：<input id="loaderUrl" style="width:100%;margin-top:4px" /></label>
