@@ -116,6 +116,56 @@ async function testSoul() {
   f2.m.Rpc = (tag, payload, ok) => ok({ result: 0 }); // missing decomposition confirmation
   await assert.rejects(h2.ctx.runSoulCardAutomation(f2.g, 'daily:1'), /分解/);
   assert.equal(h2.ctx.soulCardAutomationState.running, false);
+  const h3 = harness(), f3 = soulFixture();
+  f3.info.realSoulCards[0].lv = 19;
+  f3.counts[99000001] = 3;
+  f3.m.getStrengthenMaterial = (id, lv) => id === 1701 && lv < 20 && f3.counts[99000001] > 0 ? { 99000001: 1 } : null;
+  f3.g.Config.SoulCardEnhanceLimitConfig[7][5].levelLimit = 20;
+  let attempts = 0;
+  const rpc = f3.m.Rpc;
+  f3.m.Rpc = function(tag, payload, ok) {
+    if (tag !== 11101) return rpc.call(this, tag, payload, ok);
+    f3.counts[99000001]--;
+    ok({ result: ++attempts === 1 ? 1 : 0 });
+  };
+  f3.m.onSoulCardLevelUpGrade = function(uid, costMap) {
+    this.Rpc(11101, { uid, costMap }, r => {
+      if (r.result === 0) this.getBaseInfo().realSoulCards.find(c => c.uid === uid).lv++;
+    });
+  };
+  await h3.ctx.runSoulCardAutomation(f3.g, 'daily:1');
+  assert.equal(attempts, 2);
+  assert(h3.stops.soulcard_auto_growth.includes('升级失败1'));
+  assert.equal(f3.info.realSoulCards.find(c => c.uid === 1).id, 1801);
+}
+
+async function testDelayedReplyAndGraph() {
+  const h = harness(); let timeout, callback, applied = 0;
+  h.ctx.setTimeout = fn => { timeout = fn; return 1; };
+  h.ctx.clearTimeout = () => {};
+  const model = { Rpc(tag, payload, ok) { callback = ok; }, upgrade() { this.Rpc(13401, {}, () => applied++); } };
+  const pending = h.ctx.artifactDailyNative(model, 'upgrade', [], 13401);
+  const rejection = assert.rejects(pending, /群雄请求等待45秒/);
+  timeout(); await rejection;
+  callback({ result: 0 }); callback({ result: 0 });
+  assert.equal(applied, 1, 'late reply updates native state exactly once');
+  const scroll = { scrollTop: 123, scrollLeft: 4 };
+  const host = { innerHTML: '', querySelector: () => scroll };
+  const panel = { scrollTop: 99, querySelector: () => host };
+  h.ctx.dailyBatchState = {
+    panel, executionRecords: [
+      { id: 'home', title: '家园任务', condition: '肥料不足结束', started: Date.now() - 3000, ended: 0 },
+      { id: 'soul', title: '魂卡任务', condition: '超凡停止', started: Date.now() - 2000, ended: 0 },
+      { id: 'failed', title: '群雄任务', started: 1, ended: 2, errorText: '网络请求未确认', outcome: '停：异常' }
+    ],
+    statusMap: { home: { text: '正在施肥', updatedAt: Date.now() }, soul: { text: '正在升级' } }, durationHistory: {}
+  };
+  vm.runInContext(extract('renderDailyExecutionGraph'), h.ctx);
+  h.ctx.renderDailyExecutionGraph();
+  const summary = host.innerHTML.split('data-daily-graph-scroll')[0];
+  for (const text of ['家园任务', '魂卡任务', '正在施肥', '正在升级', '肥料不足结束', '网络请求未确认']) assert(summary.includes(text), text);
+  assert.equal(scroll.scrollTop, 123);
+  assert.equal(panel.scrollTop, 99);
 }
 async function testGuild() {
   for (const approval of [false, true]) {
@@ -197,6 +247,7 @@ async function testHome() {
   await testSoul(); console.log('PASS soul: ticket exhaustion, safe decomposition, protected cards, promotion and transcendent stop');
   await testGuild(); console.log('PASS guild: first visible order, existing guild, approval and full guild');
   await testHome(); console.log('PASS home: rewards, harvest/sow/fertilize, resource exhaustion, coin-only seeds and locked system');
+  await testDelayedReplyAndGraph(); console.log('PASS probability failure continues; delayed reply stays consistent; active tasks visible above scroll and scroll preserved');
   for (const id of ['soulcard_auto_growth', 'grange_auto_growth']) assert(source.includes('["' + id + '"]'), 'task scheduled: ' + id);
   assert(source.includes('"claim_mails", "guild_auto_join", "honor_road"'));
   console.log('PASS scheduling: all three tasks connected to execution queues');

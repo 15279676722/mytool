@@ -1135,7 +1135,7 @@
 
   function responseMessage(reply, fallback) {
     return String(
-      reply && (reply.strMsgTxt || reply.message || reply.msg || reply.error) ||
+      reply && (reply.strMsgTxt || reply.message || reply.msg || reply.desc || reply.error) ||
       fallback
     );
   }
@@ -12564,7 +12564,7 @@
               return idx + ":" + translatedText(rit.name, String(r.id)) + "(" + r.id + ")×" + (r.count || 1);
             }).join(", ");
             addLog("背包开箱[未识别自选箱-已跳过]：【" + bnm + "】(id=" + bit.id + ", useArg=" + bit.useArg + ") ×" + bcnt +
-              " | 选项(" + rewards.length + "): " + optPreview, "error");
+              " | 选项(" + rewards.length + "): " + optPreview, "warn");
           }
           continue;
         }
@@ -13046,21 +13046,24 @@
   }
 
   // 等待原生回调完成，保留原生库存、体力、矿脉等状态更新。
-  function artifactDailyNative(model, method, args, tag) {
+  function artifactDailyNative(model, method, args, tag, options) {
+    options=options||{};
+    var prefix=Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
     return new Promise(function(resolve,reject) {
-      var original = model.Rpc, captured = false, done = false;
-      var timer = setTimeout(function(){finish(new Error("神器请求超时："+method+"；不会自动重发"));},15000);
-      function finish(err, reply) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply); }
-      model.Rpc = function(cmd,payload,ok,fail) {
+      var original=model.Rpc,captured=false,done=false,applied=false;
+      var timer=setTimeout(function(){finish(new Error(prefix+"请求等待45秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},45000);
+      function finish(err,reply){if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply);}
+      model.Rpc=function(cmd,payload,ok,fail){
         if(tag!=null&&Number(cmd)!==tag)return original.apply(this,arguments);
         captured=true;
-        return original.call(this,cmd,payload,function(reply) {
-          if(done)return;
-          if(!rpcSucceeded(reply)){finish(new Error(method+"失败："+responseMessage(reply,"未知错误")));return;}
-          try{if(ok)ok(reply);finish(null,reply);}catch(e){finish(e);}
-        },function(err){if(fail){try{fail(err);}catch(e){}}finish(err||new Error(method+"请求失败"));});
+        return original.call(this,cmd,payload,function(reply){
+          var accepted=rpcSucceeded(reply)||(reply&&options.allowFailureResult===Number(reply.result)&&!reply.retryAfterMs);
+          if(!accepted){finish(new Error(prefix+"请求失败："+method+"；"+responseMessage(reply,"返回码 "+(reply&&reply.result))));return;}
+          // A delayed successful reply must still update the native model after our timeout.
+          try{if(!applied){applied=true;if(ok)ok(reply);}finish(null,reply);}catch(e){if(done)addLog(prefix+"延迟回包处理异常："+errorText(e),"warn");else finish(e);}
+        },function(err){if(fail){try{fail(err);}catch(e){}}finish(new Error(prefix+"请求异常："+method+"；"+(typeof err==="string"?err:responseMessage(err,"网络连接未就绪"))));});
       };
-      try{model[method].apply(model,args||[]);if(!captured)finish(new Error("原生操作未发起："+method));}catch(e){finish(e);}finally{model.Rpc=original;}
+      try{model[method].apply(model,args||[]);if(!captured)finish(new Error(prefix+"原生操作未发起："+method));}catch(e){finish(e);}finally{model.Rpc=original;}
     });
   }
 
@@ -13153,6 +13156,7 @@
 
     // 1. 坐骑（HorseModel.horseInfos：领寻宝 + 自动骑乘最高品 + 消耗材料升级，绝不刷/买坐骑商店）
     if (cfg.horse && g.HorseModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理坐骑：解锁、寻宝、升级","#ffd27a");
       var hm = g.HorseModel;
       var slotCost = Number(g.Config.KnightsSettingConfig.mountSlotUnlockCost);
       for (var unlockAttempt = 0; unlockAttempt < 100 && dailyTaskStillAlive(token); unlockAttempt++) {
@@ -13210,7 +13214,7 @@
           if (costCnt <= 0 || Number(ob.getItemCountById(mCfg.levelUpCostType)) < costCnt) break;
           try {
             hm.sendKnightUpgradeHorse(curH.uid);
-            hUp++;
+            hUp++;updateDailyRowBadge("four_slots_auto","坐骑升级 ×"+hUp,"#ffd27a");
           } catch (e) { break; }
           await sleep(180);
         }
@@ -13223,6 +13227,7 @@
 
     // 2. 战鹰（上阵最高品 + 消耗宝珠/辉晶宝珠一键升级 + 自动升阶）
     if (cfg.elfin && g.ElfinModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理战鹰：升级与升阶","#ffd27a");
       var em = g.ElfinModel;
       var unlockedElfs = (em.elfinSelectInfos || []).filter(function (e) { return e && !e.isLock; });
       if (unlockedElfs.length) {
@@ -13301,6 +13306,7 @@
     var wingStop = "";
     // 3. 战旗（消耗全部可用材料，取消固定 300 次截断）
     if (cfg.wing && g.WingModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理战旗：升级与赋能","#ffd27a");
       var wm = g.WingModel;
       var ranks = (g.Config && g.Config.KnightsWingsRankConfig) || {};
       var levels = (g.Config && g.Config.KnightsWingsLevelUpConfig) || {};
@@ -13344,6 +13350,7 @@
         var afterWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
         unchangedWing = beforeWing === afterWing ? unchangedWing + 1 : 0;
         if (unchangedWing >= 3) { wingStop = "战旗连续3次无变化，已停止重试"; break; }
+        updateDailyRowBadge("four_slots_auto","战旗提升 ×"+wUp+" · "+p.rank+"阶"+p.lv+"级","#ffd27a");
         if (wUp % 100 === 0) addLog("四部位[战旗]：已提升 ×" + wUp + "，当前 " + p.rank + "阶" + p.lv + "级，经验 " + p.exp + "/100", "info");
         await sleep(Math.max(0, 300 - (Date.now() - sentAt)));
       }
@@ -13397,6 +13404,7 @@
 
     // 4. 神器/符文（MythicModel：先用各自碎片全升级 → 万能符文 11800000 全部升级血量符文 → 装备血量符文）
     if (cfg.mythic && g.MythicModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理神器：升级与合成","#ffd27a");
       var mm = g.MythicModel;
       var mapCfg = (g.Config && g.Config.KnightsMythicsMapConfig) || {};
       var mUp = 0;
@@ -15102,7 +15110,7 @@
     dailyBatchState.errorLogs.push({
       text: msg,
       level: level || "warn",
-      task: hasOwnPrefix ? "" : (dailyBatchState.currentTask || "")
+      task: hasOwnPrefix ? "" : ((dailyBatchState.executionRecords||[]).filter(function(r){return r.started&&!r.ended;}).length>1 ? "并发日常" : (dailyBatchState.currentTask || ""))
     });
     if (dailyBatchState.errorLogs.length > 200) dailyBatchState.errorLogs.shift();
     renderDailyErrorBox();
@@ -15189,7 +15197,7 @@
     while(dailyTaskStillAlive(token)&&(soulCardAutomationState.running||soulCardGrowthState.running||soulCardSummonState.running||soulCardInlayState.running))await sleep(250);
     if(!dailyTaskStillAlive(token))return;
     soulCardAutomationState.running=true;
-    var stats={draws:0,decomposed:0,levels:0,stars:0,promoted:0},capacityBlocked=false;
+    var stats={draws:0,decomposed:0,levels:0,stars:0,promoted:0,levelFailures:0},capacityBlocked=false;
     function alive(){return dailyTaskStillAlive(token);}
     function badge(text){updateDailyRowBadge(id,text,"#ffd27a");}
     async function waitFor(check,message){for(var i=0;i<12;i++){if(check())return;await sleep(150);}throw new Error(message+"，停止重复发送");}
@@ -15209,7 +15217,15 @@
         var plan=planSoulCardAutomation(g,model);if(!plan)return count;
         var uid=String(plan.card.uid),before=JSON.stringify([plan.card.id,plan.card.lv,plan.card.starLv]);
         badge(plan.kind+"魂卡 "+plan.card.id+"（仅至超凡）");
-        await artifactDailyNative(model,plan.method,plan.args,plan.tag);
+        var costBefore={};
+        if(plan.kind==="升级")Object.keys(plan.args[1]).forEach(function(id){costBefore[id]=Number(ob.getItemCountById(id));});
+        var growthReply=await artifactDailyNative(model,plan.method,plan.args,plan.tag,plan.kind==="升级"?{allowFailureResult:1}:{});
+        if(plan.kind==="升级"&&Number(growthReply.result)===1){
+          await waitFor(function(){return Object.keys(costBefore).some(function(id){return Number(ob.getItemCountById(id))<costBefore[id];});},"魂卡升级失败后的材料扣减未同步");
+          stats.levelFailures++;badge("魂卡升级未成功，继续尝试（失败"+stats.levelFailures+"次）");
+          addLog("魂卡：概率升级本次未成功，已消耗材料，继续尝试（累计失败"+stats.levelFailures+"次）","info");
+          await sleep(350);continue;
+        }
         await waitFor(function(){var card=model.getBaseInfo().realSoulCards.find(function(c){return String(c.uid)===uid;});return card&&JSON.stringify([card.id,card.lv,card.starLv])!==before;},"魂卡"+plan.kind+"状态未变化");
         // Material deletions are server pushes; wait before planning another consumption.
         if(plan.materials.length)await waitFor(function(){return plan.materials.every(function(m){return !model.getBaseInfo().realSoulCards.some(function(c){return String(c.uid)===String(m);});});},"魂卡消耗材料未同步");
@@ -15246,7 +15262,7 @@
       }
       await grow();await cleanup();
       var inv=soulCardAutomationInventory(g,model),protectedLow=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)<7;}).length;
-      var text=(alive()?"本轮完成":"用户停止")+"：召唤"+stats.draws+"、分解"+stats.decomposed+"、升级"+stats.levels+"、突破"+stats.stars+"、觉醒超凡"+stats.promoted+
+      var text=(alive()?"本轮完成":"用户停止")+"：召唤"+stats.draws+"、分解"+stats.decomposed+"、升级"+stats.levels+"、突破"+stats.stars+"、觉醒超凡"+stats.promoted+"、升级失败"+stats.levelFailures+
         (capacityBlocked?"；背包满，保留剩余抽卡材料":"；材料不足或已达超凡停止")+(protectedLow?"；保留已装备/锁定的低品质卡"+protectedLow+"张":"");
       addLog("魂卡："+text,"success");setDailyStopReason(id,text,"#a8df9b");
     }finally{soulCardAutomationState.running=false;}
@@ -15961,7 +15977,7 @@
 
   function updateDailyRowBadge(id, text, color) {
     if(specialistState&&specialistState.running&&specialistState.cfg)specialistState.message=text;
-    dailyBatchState.statusMap[id] = { text: text, color: color };
+    dailyBatchState.statusMap[id] = { text: text, color: color, updatedAt: Date.now() };
     if (!dailyBatchState.panel) return;
     var el = dailyBatchState.panel.querySelector("[data-daily-status='" + id + "']");
     if (el) {
@@ -15985,12 +16001,27 @@
     var html = "<b style='color:#ffe6a8'>任务执行图 · 已结束 " + done + "/" + records.length + " · 正在执行 " + active.length + " 项</b>" +
       "<div style='margin:6px 0;color:#9fd8ff'>前置顺序 → 大活动并行 → 兑换/开箱顺序 → 养成多路并行 → 收尾</div>" +
       "<div style='color:#9fb3a7'>每阶段等待前一阶段全部结束；养成各路同时运行，符文完成后才运行四部位。耗时参考上次正常结束记录，并非承诺。</div>";
+    var failed=records.filter(function(r){return r.ended&&(r.errorText||/停：异常|请求.*失败|未确认|超时/.test(r.outcome||""));});
+    var queued=records.filter(function(r){return !r.started&&!r.ended;});
+    html+="<div data-current-tasks style='margin-top:10px;padding:10px;background:#213326;border:1px solid #658663;border-radius:8px'><b style='color:#ffe6a8'>当前正在执行</b>";
+    if(!active.length)html+="<div style='margin-top:5px'>"+(dailyBatchState.executionFinished?"本轮已结束，没有运行中的任务":"当前没有运行中的任务")+"</div>";
+    active.forEach(function(r){
+      var st=dailyBatchState.statusMap[r.id]||{},elapsedMs=Date.now()-r.started,estimate=Number(history[r.id])||0;
+      var eta=estimate>elapsedMs?"参考剩余 "+duration(estimate-elapsedMs):"剩余时间暂无法可靠估算";
+      html+="<div style='padding:8px 0;border-top:1px solid #40584a;margin-top:7px;color:#ffd27a'><b>▶ "+esc(r.title)+"</b>"+
+        "<div style='color:#fff1c0;margin-top:3px'>当前动作："+esc(st.text||"正在启动")+"</div>"+
+        "<div style='color:#becbc2'>已运行 "+duration(elapsedMs)+" · "+esc(eta)+(st.updatedAt?" · 动作更新于 "+clock(st.updatedAt):"")+"</div>"+
+        "<div style='color:#9fb3a7'>结束条件："+esc(r.condition)+"</div></div>";
+    });
+    html+="</div>";
+    if(failed.length)html+="<div style='margin-top:8px;color:#ff9c8d'><b>本轮异常 "+failed.length+" 项：</b>"+failed.map(function(r){return esc(r.title)+"（"+esc(r.errorText||r.outcome)+"）";}).join("；")+"</div>";
+    if(queued.length)html+="<div style='margin-top:7px;color:#9fd8ff'>排队 "+queued.length+" 项："+queued.map(function(r){return esc(r.title);}).join("、")+"；等待前序任务结束后启动。</div>";
     if (!records.length) html += "<p>启动批量任务后显示实际队列。</p>";
     html += "<div data-daily-graph-scroll style='max-height:300px;overflow:auto;margin-top:6px;overflow-anchor:none'>";
     records.forEach(function(r) {
       var blockers = records.filter(function(b) { return !b.ended && (b.stage < r.stage || (b.stage === r.stage && b.lane === r.lane && b.index < r.index)); });
       var waiting = blockers.map(function(b) { return b.title; }).join("、");
-      var status = r.ended ? r.outcome : r.started ? "执行中" : dailyBatchState.executionFinished ? "未执行：批次已停止" : "等待：" + (waiting || "即将启动");
+      var status = r.ended ? r.outcome : r.started ? "执行中："+((dailyBatchState.statusMap[r.id]||{}).text||"正在启动") : dailyBatchState.executionFinished ? "未执行：批次已停止" : "等待：" + (waiting || "即将启动");
       var elapsed = r.started ? duration((r.ended || Date.now()) - r.started) : "—";
       var estimate = Number(history[r.id]) || 0;
       var eta = r.ended ? "已结束" : estimate ? (r.started ? "约剩 " + duration(Math.max(0, estimate - (Date.now() - r.started))) + (Date.now() - r.started >= estimate ? "（已超上次耗时，继续等待结束条件）" : "") : "上次耗时 " + duration(estimate)) : "无法可靠估算（等待目标达成、材料/预算耗尽或停止）";
@@ -16130,6 +16161,7 @@
           updateDailyRowBadge(taskItem.id, "已完成", "#a8df9b");
         }
       } catch (err) {
+        if(record)record.errorText=errorText(err);
         updateDailyRowBadge(taskItem.id, "停：异常(" + errorText(err).slice(0, 18) + ")", "#ff9c8d");
         addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
       } finally {
