@@ -8058,6 +8058,7 @@
         autoComposeAndShard: true,
         autoAwake: true,
         autoSkillRefine: true,
+        stopFourBrilliant25: true,
         buyEnhanceOrePack: true,
         orePackPlans: {
           "400043": { enabled: true, batch: 1, maxTimes: 30 },
@@ -10171,8 +10172,27 @@
       hatchRedEgg: true, hatchAllEggs: true,
       buyDiamondEgg: false, maxDiamondEgg: 300000,
       buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
-      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true, stopFourBrilliant25: true
     }, loadDailyAdvCfg().e2 || {});
+
+    function fourBrilliantGoal() {
+      var byType={};
+      (pm.petList||[]).forEach(function(p){
+        var wc=p&&wcMap[p.id];if(!wc||Number(wc.type)!==1||Number(wc.quality)<9||p.inBag)return;
+        var key=getBaseTypeKey(p),old=byType[key];
+        if(!old||Number(p.enhanceLv||0)>Number(old.enhanceLv||0))byType[key]=p;
+      });
+      var list=Object.keys(byType).map(function(k){return byType[k];});
+      var ready=list.length>=4,done=list.filter(function(p){return Number(p.enhanceLv||0)>=25;}).length>=4;
+      return {ready:ready,done:done,count:list.length};
+    }
+    function stopForFourBrilliant() {
+      if(cfg.stopFourBrilliant25===false||!fourBrilliantGoal().done)return false;
+      var text="四种璀璨魔兽已全部强化+25，本轮停止；不再买蛋、买矿或补钻礼包";
+      addLog("魔兽："+text,"success");setDailyStopReason("pet_auto_enhance",text,"#a8df9b");return true;
+    }
+    if(stopForFourBrilliant())return;
+    if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready)cfg.maxLv=25;
 
     function isTrained(p) {
       if (!p) return false;
@@ -10547,6 +10567,9 @@
       var petPackDisabled = false;
 
     async function runPetEggPipeline(forceRun, fodderForUid) {
+      if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready){
+        addLog("魔兽：已拥有四种璀璨，停止开蛋及买蛋，优先把四只强化到+25","info");return;
+      }
       if (!cfg.autoComposeAndShard) return;
       function pickEggToHatch() {
         if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
@@ -10558,6 +10581,7 @@
       }
 
       for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready)break;
         // 若是为了给指定满20魔兽凑觉醒狗粮：一旦狗粮数量已足够该魔兽觉醒，立刻停止开蛋回去觉醒+强化
         if (fodderForUid > 0) {
           var fpTarget = getPetByUid(fodderForUid);
@@ -10914,6 +10938,8 @@
       orePackExhausted = false;
       oreFailed = {};
       for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready)maxLv=25;
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().done)return "maxed";
         var pet = getPetByUid(curUid);
         if (!pet || !isPetEnhanceUnlocked(g, pet)) return "missing";
         var curLv = Number(pet.enhanceLv || 0);
@@ -11026,6 +11052,7 @@
 
     // 4a. 先强化满出战魔兽
     var mainRes = await enhanceSinglePetToMax(petUid, "出战");
+    if(stopForFourBrilliant())return;
 
     // 4b. 无论出战魔兽是强满/封顶还是暂时缺高阶矿(如缺极品矿)，都继续尝试对其他 璀璨/助战底子 执行觉醒升阶与强化（优先璀璨，且单只缺矿不中断其余低级璀璨强化）
     if (mainRes !== "stopped" && dailyTaskStillAlive(token)) {
@@ -11072,6 +11099,7 @@
           if (!abPet || !isPetEnhanceUnlocked(g, abPet)) continue;
           if (Number(abPet.enhanceLv || 0) >= maxLv) continue;
           var aRes = await enhanceSinglePetToMax(Number(abPet.uid), "助战#" + (abi + 1));
+          if(stopForFourBrilliant())return;
           if (aRes === "stopped") break;
         }
       }
@@ -15991,7 +16019,7 @@
       hatchRedEgg: true, hatchAllEggs: true,
       buyDiamondEgg: false, maxDiamondEgg: 300000,
       buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
-      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true, stopFourBrilliant25: true
     }, loadDailyAdvCfg().e2 || {});
     var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
     var unlockedPets = petList.filter(function (p) { return isPetEnhanceUnlocked(g, p); });
@@ -16040,6 +16068,7 @@
         "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 参考助手逻辑：超凡以下全部自动合成 + 5碎片/超凡箱合成</label>" +
         "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 喂食目标满级时，经验精灵合并到一起释放格子</label>" +
         "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
+        "<label><input id='ys_e2_four25' type='checkbox' " + (cfg.stopFourBrilliant25 !== false ? "checked" : "") + "> 四种璀璨全部强化+25后停止；已有四种璀璨即停买蛋，不要求等级满500</label>" +
         "<label><input id='ys_e2_skill_refine' type='checkbox' " + (cfg.autoSkillRefine !== false ? "checked" : "") + "> 出战技能金币洗练：高级/中级攻击百分比、血量百分比命中任意2种后保留；已达标不洗</label>" +
         "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
@@ -16089,6 +16118,7 @@
           mergeExpSpirits: !!m.querySelector("#ys_e2_exp").checked,
           autoAwake: !!m.querySelector("#ys_e2_awake").checked,
           autoSkillRefine: !!m.querySelector("#ys_e2_skill_refine").checked,
+          stopFourBrilliant25: !!m.querySelector("#ys_e2_four25").checked,
           useSuperOre: !!m.querySelector("#ys_e2_super").checked,
           autoBacktrack: !!m.querySelector("#ys_e2_bt").checked,
           buyDiamondEgg: !!m.querySelector("#ys_e2_dia_en").checked,
