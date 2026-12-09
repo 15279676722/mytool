@@ -3246,7 +3246,7 @@
       var deadline=Date.now()+15000;
       while(model._sellEquipPending){
         if(Date.now()>deadline)throw new Error("原生装备出售仍在等待确认，请刷新游戏核对");
-        if(token!==undefined&&!dailyTaskStillAlive(token))return 0;
+        if(token!==undefined&&!equipmentTokenAlive(token))return 0;
         await sleep(100);
       }
       var marker={info:model.info,starter:true};model._sellEquipPending=marker;
@@ -3254,10 +3254,11 @@
       try{
         try{var auto=model.getAutoModel();if(auto)auto.isOpen=false;}catch(e){}
         for(var round=0;round<4;round++){
-          if(token!==undefined&&!dailyTaskStillAlive(token))return total;
+          if(token!==undefined&&!equipmentTokenAlive(token))return total;
           var worn={};for(var part=1;part<=12;part++){var eq=model.getEquipByPart&&model.getEquipByPart(part);if(eq)worn[Number(eq.uid)]=true;}
+          refreshComparePower(model);
           var list=(model.getOpenList()||[]).filter(function(e){
-            if(!e||wanted.indexOf(Number(e.uid))<0||worn[Number(e.uid)])return false;
+            if(!e||wanted.indexOf(Number(e.uid))<0||worn[Number(e.uid)]||Number(e.comparePower)>0)return false;
             try{if(window.EquipmentCraft&&window.EquipmentCraft.protectedEquip(e))return false;}catch(err){}
             return true;
           });
@@ -3379,7 +3380,8 @@
     var model = g && g.OpenBoxModel;
     if (!model || typeof model.sendSellEquip !== "function" ||
       typeof model.getOpenList !== "function") return false;
-    if (sellRequestRunning) return false;
+    if (sellRequestRunning || keepEquipRunning || model._sellEquipPending) return false;
+    await keepHighPowerEquipment(token);
     var list = model.getOpenList() || [];
     if (!list.length) return false;
     var decomposeMode = false;
@@ -4245,48 +4247,51 @@
     } catch (e) {}
   }
 
-  function equipKeptItem(model, equip, part, previous) {
-    return new Promise(function (resolve) {
-      var settled = false;
-      var timer = null;
-      function finish(ok) {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        resolve(ok);
+  function equipmentTokenAlive(token) {
+    if(token===undefined)return true;
+    if(typeof token==="string")return dailyTaskStillAlive(token);
+    try{ensureRunning(token);return true;}catch(e){return false;}
+  }
+  var equipmentWearTickets={};
+  function equipKeptItem(model,equip,part,previous) {
+    return new Promise(function(resolve){
+      var settled=false,info=model.info,key=String(equip.uid),ticket=equipmentWearTickets[key];
+      if(!ticket||ticket.info!==info){
+        var payload={uid:Number(equip.uid),assistantAck:1,requestId:"starter-wear-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
+        var slot=model.__equipmentCraftInheritanceSlots&&model.__equipmentCraftInheritanceSlots[part];
+        if(!(model.__equipmentCraftInheritanceDirty&&model.__equipmentCraftInheritanceDirty[part])&&slot&&Number.isFinite(Number(slot.slotVersion)))payload.craftSlotVersion=Number(slot.slotVersion);
+        ticket=equipmentWearTickets[key]={info:info,payload:payload};
       }
-      timer = setTimeout(function () {
-        var worn = null;
-        try { worn = model.getEquipByPart(part); } catch (e) {}
-        finish(!!(worn && Number(worn.uid) === Number(equip.uid)));
-      }, 4000);
-      try {
-        model.Rpc(10001, { uid: Number(equip.uid) }, function (reply) {
-          if (reply && reply.result !== undefined &&
-            Number(reply.result) !== 0) {
-            finish(false);
-            return;
-          }
-          try { model.updateEquipByPart(part, equip); } catch (e) {}
-          var openList = model.getOpenList() || [];
-          for (var index = 0; index < openList.length; index++) {
-            if (Number(openList[index].uid) !== Number(equip.uid)) continue;
-            var proto = null;
-            try {
-              proto = previous && previous.getProtoData
-                ? previous.getProtoData()
-                : previous;
-            } catch (e) {}
-            if (proto) openList[index] = proto;
-            else openList.splice(index, 1);
-            break;
-          }
-          try { model.refreshTask(); } catch (e) {}
-          finish(true);
-        });
-      } catch (e) {
-        finish(false);
-      }
+      var timer=setTimeout(function(){finish(false);},12000);
+      function finish(ok){if(settled)return;settled=true;clearTimeout(timer);resolve(ok);}
+      try{model.Rpc(10001,ticket.payload,function(reply){
+        if(settled||model.info!==info)return;
+        if(!reply||(reply.result!=null&&Number(reply.result)!==0)){finish(false);return;}
+        try{
+        var raw=reply.equip,authoritative=!!raw;
+        if(!raw){if(window.EquipmentCraft){addParallelLog("chest","换装未返回完整装备信息，保留待处理装备，不出售","warn");finish(false);return;}raw=equip;}
+        if(Number(raw.uid)!==Number(equip.uid)||!Array.isArray(raw.attrs)||(raw.type!=null&&Number(raw.type)!==Number(part))){finish(false);return;}
+        var old=authoritative?(reply.previous||null):previous,inheritance=reply.craftInheritance;
+        if(inheritance&&Number(inheritance.slot)!==Number(part)){finish(false);return;}
+        var slots=model.__equipmentCraftInheritanceSlots||(model.__equipmentCraftInheritanceSlots={}),last=slots[part];
+        if(inheritance&&last&&(Number(inheritance.slotVersion)<Number(last.slotVersion)||(Number(inheritance.slotVersion)===Number(last.slotVersion)&&last._equippedUid!=null&&Number(last._equippedUid)!==Number(raw.uid)))){finish(false);return;}
+        raw=JSON.parse(JSON.stringify(raw));delete raw.comparePower;
+        if(authoritative){raw.craftProtected=!!raw.craftProtected;raw.__equipmentCraftProtected=!!raw.craftProtected;}
+        model.updateEquipByPart(part,raw);
+        var worn=model.getEquipByPart&&model.getEquipByPart(part),proto=worn&&(worn.getProtoData?worn.getProtoData():worn._protoData||worn);
+        if(authoritative&&worn){worn.__equipmentCraftProtected=!!raw.craftProtected;if(proto){proto.craftProtected=!!raw.craftProtected;proto.__equipmentCraftProtected=!!raw.craftProtected;}}
+        if(authoritative&&info&&info.equipinfo&&Array.isArray(info.equipinfo.equiplist)){
+          var equipped=info.equipinfo.equiplist,found=false;for(var i=0;i<equipped.length;i++)if(Number(equipped[i].type)===Number(part)){equipped[i]=raw;found=true;break;}if(!found)equipped.push(raw);
+        }
+        var open=model.getOpenList()||[];
+        for(var j=open.length-1;j>=0;j--)if(Number(open[j].uid)===Number(equip.uid)||(old&&Number(open[j].uid)===Number(old.uid)))open.splice(j,1);
+        if(old){var oldRaw=JSON.parse(JSON.stringify(old.getProtoData?old.getProtoData():old));if(authoritative){oldRaw.craftProtected=!!oldRaw.craftProtected;oldRaw.__equipmentCraftProtected=!!oldRaw.craftProtected;}delete oldRaw.comparePower;open.push(oldRaw);}
+        if(inheritance){slots[part]=Object.assign({},inheritance,{_equippedUid:Number(raw.uid)});if(model.__equipmentCraftInheritanceDirty)delete model.__equipmentCraftInheritanceDirty[part];}
+        delete equipmentWearTickets[key];delete keptEquipmentUids[equip.uid];model.attrCachePower=0;
+        try{model.refreshTask();var g=window.GameGlobalYDXZ;g.MessageCenter.ins().dispatch(16);g.MessageCenter.ins().dispatch(18);g.MessageCenter.ins().dispatch(25);}catch(e){}
+        finish(true);
+        }catch(error){addParallelLog("chest","换装数据同步失败："+errorText(error),"warn");finish(false);}
+      },function(){finish(false);});}catch(e){finish(false);}
     });
   }
 
@@ -4317,10 +4322,9 @@
         var currentEquip = previousOf(model, part);
         var currentCfg = currentEquip && g.Config.KnightsItemConfig[currentEquip.id];
         var currentQuality = Number(currentCfg && currentCfg.quality) || 0;
-        if (currentQuality >= EQUIP_SUPREME_QUALITY && quality < EQUIP_SUPREME_QUALITY) return;
+
         var lv = Number(equip.lv) || 0;
-        var score = quality * 1000000 + lv * 1000 +
-          Math.min(999, comparePower);
+        var score = comparePower;
         var current = bestByPart[part];
         if (!current || score > current.score) {
           bestByPart[part] = {
@@ -4331,7 +4335,7 @@
       });
       var parts = Object.keys(bestByPart);
       for (var index = 0; index < parts.length; index++) {
-        if (token !== undefined) ensureRunning(token);
+        if(!equipmentTokenAlive(token))return equippedCount;
         var best = bestByPart[parts[index]];
         var equip = best.equip;
         var stillOpen = false;
