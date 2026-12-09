@@ -1,0 +1,21 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const root=path.join(__dirname,'..'),source=fs.readFileSync(path.join(root,'console.js'),'utf8'),starter=fs.readFileSync(path.join(root,'starter.js'),'utf8');
+assert(!starter.includes('yd_bulwark_launcher'));
+assert(!starter.includes('bulwark.protected.js'));
+assert(source.includes('bulwark: "bulwarkAutomation"'));
+assert(source.includes('{name:"降魔"'));
+assert(source.includes('window.YDBulwark.stop("跃动控制台：全部停止")'));
+assert(source.includes('if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__'));
+const start=source.indexOf('  async function openBulwarkConsole(){'),end=source.indexOf('  var FEATURES = [',start);
+let allowed=true,opened=0,renders=0;
+const box={},st={},ACTIVE={},STOP={},context={box,st,ACTIVE,STOP,bulwarkLoading:null,document:{getElementById:id=>id==='yd_console_box'?box:null},window:{YDBulwark:{version:'console-v1',openPanel(){opened++;}}},__consoleAllowed:()=>allowed,featureAllowed:key=>allowed&&key==='bulwark',refreshStatus(){},renderConsole(){renders++;},uiLog(){}};
+vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+(async()=>{
+ await context.openBulwarkConsole();assert.equal(opened,1);
+ const host=context.window.__YD_BULWARK_CONSOLE_HOST__;assert(host.canRun());
+ host.onStatus({running:true,action:'第15关选择技能'});assert.equal(ACTIVE.bulwark,true);assert.equal(STOP.bulwark,false);assert(st.textContent.includes('第15关'));
+ host.onStatus({running:false,action:'停止'});assert.equal(ACTIVE.bulwark,false);assert.equal(STOP.bulwark,true);assert.equal(renders,2);
+ allowed=false;assert.equal(host.canRun(),false);await context.openBulwarkConsole();assert.equal(opened,1);
+ allowed=true;context.document.getElementById=()=>({});assert.equal(host.canRun(),false,'old console cannot control replacement panel');
+ console.log('PASS: no starter entry; console category, permission gate, active status and stop/close lifecycle');
+})().catch(e=>{console.error(e);process.exitCode=1});

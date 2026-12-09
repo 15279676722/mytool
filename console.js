@@ -1,6 +1,10 @@
 (function(){
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
+  if(window.YDBulwark)window.YDBulwark.dispose();
+  delete window.__YD_BULWARK_CONSOLE_HOST__;
+  var legacyBulwarkEntry=document.getElementById('yd_bulwark_launcher');if(legacyBulwarkEntry)legacyBulwarkEntry.remove();
   var FEATURE_KEYS = {
+    bulwark: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     gemPanel: "gemAutomation",
     norm: "normalDice",
@@ -10015,7 +10019,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { bulwark: "降魔自动化", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   var STOP_LABELS = {
     chest: "停止开箱",
     artifact: "停止神器锻造",
@@ -10026,7 +10030,29 @@
     redeemCodes: "停止领取兑换码"
   };
   var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
+  var bulwarkLoading=null;
+  async function openBulwarkConsole(){
+    if(!__consoleAllowed()||!featureAllowed("bulwark"))return;
+    window.__YD_BULWARK_CONSOLE_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("bulwark");},
+      onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
+    };
+    var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v1"){window.YDBulwark.openPanel();return;}
+    if(!bulwarkLoading){
+      st.textContent="正在加载降魔阵容与技能配置…";
+      bulwarkLoading=(async function(){
+        var response=await fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/ffd2cce440fcb1bb0f23077c993cdd49ef46b81b/bulwark.protected.js",{cache:"no-store"});
+        if(!response.ok)throw new Error("HTTP "+response.status);
+        var code=await response.text();
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);uiLog("已打开降魔：35个技能可排序，目标通关149关","info");
+      })().catch(function(e){st.textContent="降魔加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
+    }
+    await bulwarkLoading;
+  }
   var FEATURES = [
+    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"后羿阵容 · 35个技能排序 · 四周扩格 · 通关149关停止",buttons:[{key:"bulwark",text:"阵容与技能策略",note:"配置优先级、自动布阵与战斗 · 独立开始/停止"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "出战技能洗练 · 攻击/血量百分比 · 两条达标停止", buttons: [{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
@@ -10134,7 +10160,7 @@
       var controlled = featureState(item.key);
       var taskRunning = !!ACTIVE[item.key];
       var taskStopping = !!STOP[item.key];
-      var actionText = !controlled.enabled && !taskRunning
+      var actionText = item.key === "bulwark" && taskRunning ? "查看降魔策略（运行中）" : !controlled.enabled && !taskRunning
         ? "【已失效】" + item.text
         : taskRunning
         ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
@@ -10149,6 +10175,7 @@
         "<div style='font-size:10px;color:#939b8b;margin-top:1px'>" + item.note + "</div>";
       button.onclick = function() {
         if (!__consoleAllowed()) return;
+        if(item.key==="bulwark"){openBulwarkConsole();return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
@@ -10345,6 +10372,7 @@
     });
   }
   box.querySelector("#yd_stop").onclick = function(){
+    if(window.YDBulwark)window.YDBulwark.stop("跃动控制台：全部停止");
     var activeBeforeStop = Object.keys(ACTIVE)
       .filter(function (key) { return ACTIVE[key]; })
       .map(function (key) { return NAME[key]; });
@@ -10372,7 +10400,7 @@
   };
   box.querySelector("#yd_open_report").onclick = openSessionReport;
   box.querySelector("#yd_download_report").onclick = downloadSessionReport;
-  box.querySelector("#yd_close").onclick = function(){ for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
+  box.querySelector("#yd_close").onclick = function(){ if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
 
   var dragHeader = box.querySelector("#yd_drag");
   var dragging = false, dragX = 0, dragY = 0;
