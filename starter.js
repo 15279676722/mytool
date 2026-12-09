@@ -2,6 +2,19 @@
   "use strict";
 
   if (window.__YD_STARTER_LOADED__) return;
+  if(window.YDStarter){
+    try{
+      if(typeof window.YDStarter.dispose==="function")window.YDStarter.dispose();
+      else if(typeof window.YDStarter.executeFleetCommand==="function"){
+        window.YDStarter.executeFleetCommand("stop_starter");
+        window.YDStarter.executeFleetCommand("stop_daily");
+        window.YDStarter.executeFleetCommand("specialist_stop");
+        var oldClose=window.document&&window.document.querySelector("#ys_close");if(oldClose)oldClose.click();
+      }
+    }catch(e){window.console.warn("旧起号实例停止失败",e);}
+  }
+  var starterGeneration=(Number(window.__YD_STARTER_GENERATION__)||0)+1;
+  window.__YD_STARTER_GENERATION__=starterGeneration;
   window.__YD_STARTER_LOADED__ = true;
 
   var running = false;
@@ -7625,6 +7638,7 @@
   function voucherPayOnce(payId, count, label) {
     // 并发安全：通过串行队列确保多活动并发时不会撞上“购买过于频繁”
     var job = voucherPayQueue.then(function () {
+      if(window.__YD_STARTER_GENERATION__!==starterGeneration)return {ok:false,reason:"旧脚本已停止，不再下单"};
       var denied=monsterPurchaseDenied(window.GameGlobalYDXZ,payId,label)||specialistPurchase(payId,count);
       if(denied)return {ok:false,reason:denied};
       return voucherPayOnceInternal(payId, count, label);
@@ -15117,6 +15131,7 @@
   }
 
   function dailyTaskStillAlive(token) {
+    if(window.__YD_STARTER_GENERATION__!==starterGeneration)return false;
     if(typeof token==="string"&&token.indexOf("special:")===0)return specialistState.running&&token==="special:"+specialistState.token;
     if (typeof token === "string" && token.indexOf("daily:") === 0) {
       return dailyBatchState.running && token === ("daily:" + dailyBatchState.token);
@@ -20244,6 +20259,7 @@
       } catch (e) {}
     }
     function hbLoop() {
+      if(window.__YD_STARTER_GENERATION__!==starterGeneration)return;
       var snap = getFleetSnapshot();
       fleetState.peers[FLEET_TAB_ID] = snap;
       sendFleetMessage({ type: "hb", data: snap });
@@ -20418,6 +20434,17 @@
   else document.addEventListener("DOMContentLoaded", createLauncher);
 
   window.YDStarter = {
+    dispose:function(){
+      running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;
+      specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
+      stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();
+      if(discountShop.enabled)stopDiscountShop("脚本更新");
+      redeemRunToken++;redeemIndependentRunning=false;redeemStopped=true;
+      if(dailyBatchState.executionTimer)clearInterval(dailyBatchState.executionTimer);
+      if(fleetState.hbTimer)workerClearTimeout(fleetState.hbTimer);
+      if(fleetState.uiTimer)workerClearTimeout(fleetState.uiTimer);
+      if(fleetState.channel)fleetState.channel.close();
+    },
     openPanel: openPanel,
     openFleetConsole: openFleetConsole,
     getFleetSnapshot: getFleetSnapshot,
