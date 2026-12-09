@@ -19393,7 +19393,7 @@
   var fleetVoucherCache = {owner:"",balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
   function fleetVoucherOwner() {
     var u=window.UserInfo;
-    return u&&u.openId&&u.ServerID?JSON.stringify([String(u.openId),String(u.ServerID)]):"";
+    return u&&(typeof u.openId==="string"||typeof u.openId==="number")&&(typeof u.ServerID==="string"||typeof u.ServerID==="number")&&u.openId&&u.ServerID?JSON.stringify([String(u.openId),String(u.ServerID)]):"";
   }
   function refreshFleetVoucherBalance() {
     var owner=fleetVoucherOwner(),now=Date.now();
