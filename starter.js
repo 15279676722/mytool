@@ -13065,7 +13065,8 @@
     var prefix=Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
     return new Promise(function(resolve,reject) {
       var original=model.Rpc,captured=false,done=false,applied=false;
-      var timer=setTimeout(function(){finish(new Error(prefix+"请求等待45秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},45000);
+      var timeoutMs=Math.max(1000,Number(options.timeoutMs)||45000);
+      var timer=setTimeout(function(){finish(new Error(prefix+"请求等待"+(timeoutMs/1000)+"秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},timeoutMs);
       function finish(err,reply){if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply);}
       model.Rpc=function(cmd,payload,ok,fail){
         if(tag!=null&&Number(cmd)!==tag)return original.apply(this,arguments);
@@ -15309,12 +15310,15 @@
     else throw new Error("加入请求成功但联盟状态未同步，下次启动重新检查");
   }
 
+  var grangeAutomationState={running:false};
+  function grangeHarvestKey(f){return [f.id,f.plantId,f.endTime].join(":");}
   function grangeAutomationNow() {
     var server=window.GameServer||resolveGameBinding("Tet");
-    return Number(server&&server.serverTimeMilli)||Date.now();
+    var now=Number(server&&server.serverTimeMilli);
+    return Number.isFinite(now)&&now>0?now:NaN;
   }
 
-  function planGrangeAutomation(g,model,claimed) {
+  function planGrangeAutomation(g,model,claimed,deferredHarvest) {
     var ob=g.OpenBoxModel,cfg=g.Config,now=grangeAutomationNow(),fields=(model.fieldList||[]).filter(function(f){return Number(f.status)===1;});
     function enough(cost){return Array.isArray(cost)&&cost.every(function(c){return Number(c.id)!==10300000&&Number(ob.getItemCountById(c.id))>=Number(c.count);});}
     var tasks=model.getUpgradeTasks().concat(model.getDailyTasks());
@@ -15323,8 +15327,15 @@
     var upgrades=model.getUpgradeTasks();
     if(!model.isMaxGrangeLv()&&upgrades.length&&upgrades.every(function(t){return Number(t.status)===20;}))
       return {kind:"升级家园",method:"sendGrangeUpgradeReq",args:[],tag:14406};
-    var mature=fields.find(function(f){return Number(f.plantId)>0&&Number(f.endTime)>0&&Number(f.endTime)<=now;});
-    if(mature)return {kind:"收获",method:"sendGrangeFieldHarvestReq",args:[mature.id],tag:14403};
+    var manure=cfg.GrangeBaseConfig.manure||{},growing=fields.filter(function(f){return Number(f.plantId)>0&&Number(f.endTime)>now;});
+    for(var n=0;n<growing.length;n++){
+      var field=growing[n],items=Object.keys(manure).filter(function(id){return Number(manure[id])>0&&Number(id)!==10300000&&Number(ob.getItemCountById(id))>0;})
+        .sort(function(a,b){return Number(manure[b])-Number(manure[a]);});
+      if(items.length){var item=Number(items[0]),count=Math.min(Number(ob.getItemCountById(item)),Math.ceil((Number(field.endTime)-now)/(Number(manure[item])*1000)));
+        if(count>0)return {kind:"施肥",method:"sendGrangeFieldFertilizerReq",args:[field.id,item,count],tag:14402};}
+    }
+    var mature=fields.find(function(f){return Number(f.plantId)>0&&Number(f.endTime)>0&&Number(f.endTime)<=now&&!(deferredHarvest||{})[grangeHarvestKey(f)];});
+    if(mature)return {kind:"收获",method:"sendGrangeFieldOneKeyHarvestReq",args:[[mature.id]],tag:14415,harvestId:mature.id,harvestKey:grangeHarvestKey(mature)};
     if(model.getCanUnlockFieldCount()>0){
       var locked=(model.calCanUnlockId()||[]).map(function(id){return model.getField(id);}).filter(function(f){return f&&Number(f.status)===0;});
       locked.sort(function(a,b){return model.getUnlockFieldCount(a.type)-model.getUnlockFieldCount(b.type)||Number(a.id)-Number(b.id);});
@@ -15352,13 +15363,6 @@
       });
       if(seedGood)return {kind:"家园币补种子",method:"sendBuyItem",args:[seedGood.id,1],tag:10020,model:ob,seedId:seedGood.showAwardType};
     }
-    var manure=cfg.GrangeBaseConfig.manure||{},growing=fields.filter(function(f){return Number(f.plantId)>0&&Number(f.endTime)>now;});
-    for(var n=0;n<growing.length;n++){
-      var field=growing[n],items=Object.keys(manure).filter(function(id){return Number(manure[id])>0&&Number(id)!==10300000&&Number(ob.getItemCountById(id))>0;})
-        .sort(function(a,b){return Number(manure[b])-Number(manure[a]);});
-      if(items.length){var item=Number(items[0]),count=Math.min(Number(ob.getItemCountById(item)),Math.ceil((Number(field.endTime)-now)/(Number(manure[item])*1000)));
-        if(count>0)return {kind:"施肥",method:"sendGrangeFieldFertilizerReq",args:[field.id,item,count],tag:14402};}
-    }
     var talents=model.talentList||[];
     for(var k=0;k<talents.length;k++){
       var talent=talents[k],end=Number(talent.endTime)||0;
@@ -15374,7 +15378,11 @@
     if(!model||!ob||!g.Config.GrangeBaseConfig)throw new Error("家园模块尚未就绪");
     if(!model.isOpen(false)){setDailyStopReason(id,"家园未解锁或尚未加入联盟，下次启动再检查","#ffd27a");return;}
     if(!Array.isArray(model.fieldList)||!model.fieldList.length)throw new Error("家园数据尚未加载，请稍后重试");
-    var claimed={},stats={},actions=0;
+    if(!Number.isFinite(grangeAutomationNow()))throw new Error("家园服务器时间未同步，请稍后重试");
+    if(grangeAutomationState.running)throw new Error("家园任务已在运行");
+    grangeAutomationState.running=true;
+    try{
+    var claimed={},stats={},actions=0,deferredHarvest={};
     addLog("家园：每日肥料礼包 → 收获/补种/施肥 → 任务领奖/家园升级 → 土地、种植和科技升级","info");
     await buyMallShopByIds(g,token,[41],"家园每日肥料礼包",false,function(sid,gid){return goodsContainsMatcher(g,gid,function(iid,nm){return iid===4000011||/肥料/.test(nm);});});
     function fingerprint(plan){
@@ -15382,9 +15390,14 @@
       return JSON.stringify([model.grangeLevel,model.fieldList,[1,2,3].map(function(t){return model.getPlantLevel(t);}),model.talentList]);
     }
     for(var step=0;step<5000&&dailyTaskStillAlive(token);step++){
-      var plan=planGrangeAutomation(g,model,claimed);if(!plan)break;
+      var plan=planGrangeAutomation(g,model,claimed,deferredHarvest);if(!plan)break;
       var before=fingerprint(plan);updateDailyRowBadge(id,plan.kind+"（已执行"+actions+"步）","#ffd27a");
-      await artifactDailyNative(plan.model||model,plan.method,plan.args,plan.tag);
+      try{await artifactDailyNative(plan.model||model,plan.method,plan.args,plan.tag,plan.harvestId?{timeoutMs:12000}:{});}
+      catch(e){if(!plan.harvestId)throw e;deferredHarvest[plan.harvestKey]=true;addLog("家园：地块"+plan.harvestId+"收获待核对，继续其他地块；"+errorText(e),"warn");continue;}
+      if(plan.harvestId){
+        var harvested=(model.fieldList||[]).find(function(f){return Number(f.id)===Number(plan.harvestId);});
+        if(!harvested||Number(harvested.plantId)!==0){deferredHarvest[plan.harvestKey]=true;addLog("家园：地块"+plan.harvestId+"收获回包未确认空地，本轮跳过，继续施肥和其他步骤","warn");continue;}
+      }
       if(plan.claimKey)claimed[plan.claimKey]=true;
       else{
         for(var wait=0;wait<12&&fingerprint(plan)===before;wait++)await sleep(150);
@@ -15397,7 +15410,10 @@
     var growing=(model.fieldList||[]).filter(function(f){return f.plantId&&Number(f.endTime)>grangeAutomationNow();}).length;
     var text="本轮结束："+(Object.keys(stats).map(function(k){return k+"×"+stats[k];}).join(" / ")||"无可执行项")+
       "；生长中"+growing+"块，肥料剩"+ob.getItemCountById(4000011)+"，体力剩"+ob.getItemCountById(g.Config.GrangeBaseConfig.strengthCost.id)+"；等待生长或资源恢复，下次启动继续";
-    addLog("家园："+text,"success");setDailyStopReason(id,text,"#a8df9b");
+    var pending=Object.keys(deferredHarvest).length;
+    if(pending)text+="；待核对收获"+pending+"块，本轮未计为成功";
+    addLog("家园："+text,pending?"warn":"success");setDailyStopReason(id,text,pending?"#ffd27a":"#a8df9b");
+    }finally{grangeAutomationState.running=false;}
   }
 
   var DAILY_TASK_CATALOG = [
@@ -17383,6 +17399,7 @@
   };
 
   function startGrangeSowTask(task, config, token) {
+    if(grangeAutomationState.running)return false;
     var now = Date.now();
     if (now < grangeTaskState.nextAt) return false;
     var g = window.GameGlobalYDXZ;
@@ -17430,11 +17447,11 @@
       }
     }
     // 2. 有成熟作物 -> 先收获腾出空地
-    var nowSec = Math.floor(now / 1000);
+    var serverNow = grangeAutomationNow();
     for (var k = 0; k < fields.length; k++) {
       var hf = fields[k];
       if (hf && Number(hf.status) === 1 && Number(hf.plantId) > 0 &&
-        Number(hf.endTime) > 0 && Number(hf.endTime) <= nowSec &&
+        Number(hf.endTime) > 0 && Number(hf.endTime) <= serverNow &&
         typeof model.sendGrangeFieldHarvestReq === "function") {
         grangeTaskState.nextAt = now + 2000;
         model.sendGrangeFieldHarvestReq(hf.id);
@@ -20139,8 +20156,79 @@
     finally{state.endedAt=Date.now();state.phase="已结束";addLog(state.message,"info");state.running=false;state.cfg=null;}
   }
 
+
+  // 海岛指挥台：读取模型，所有变更等待服务端确认；不自动报名、不自动购买。
+  function islandFleetSnapshot() {
+    var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel,cfg=g&&g.Config;
+    if(!m||!scene||!cfg)throw new Error("海岛模块尚未就绪，请先登录游戏");
+    function text(id){try{var cc=resolveGameBinding("CC");return cc&&cc.ConvertLanguageToText?cc.ConvertLanguageToText(id):String(id||"");}catch(e){return String(id||"");}}
+    var maps=Object.keys(cfg).filter(function(k){return /^Island.*MapConfig$/.test(k);}).map(function(key){
+      var tiles=[];Object.values(cfg[key]||{}).forEach(function(col){Object.values(col||{}).forEach(function(t){if(t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y)))tiles.push({x:Number(t.x),y:Number(t.y),type:t.tileResType,buildingId:t.buildingId||0,name:text(t.name)});});});
+      return {key:key,name:key==="IslandMapConfig"?"当前海岛地图":key,tiles:tiles};
+    });
+    var buildings=Object.values(scene.buildings||{}).map(function(b){var row=scene.getBuildingConfigDataByUid(b.id)||{};
+      return {id:b.id,x:b.id>>>16,y:b.id&65535,type:row.type||0,name:scene.getBuildingUniqueNameByUid(b.id)||text(row.name)||("建筑"+b.id),camp:b.camp,shipLv:b.shipLv,monsterHp:b.monsterHp,atkTime:b.atkTime};
+    });
+    var packs=(cfg.IslandBaseConfig.islandBoxPack||[]).map(function(id){var pkg=(cfg.KnightsPackageConfig||{})[id]||{},good=(cfg.KnightsShopGoodsConfig||{})[pkg.ShopGoodsId]||{},pay=(cfg.PayItemsConfig||{})[good.payId||id]||{};
+      var limit=Number(good.limit)||0,bought=Number(g.OpenBoxModel.getBuyItemCount(good.id||pkg.ShopGoodsId))||0;
+      return {id:Number(id),goodsId:Number(good.id||pkg.ShopGoodsId)||0,payId:Number(good.payId||id),name:pay.nameCN||(Number(id)===830000?"钻石补给礼包":("海岛礼包"+id)),price:Number(pay.cash)||0,costs:(good.costId||[]).map(function(id,i){return {id:Number(id),count:Number((good.costCount||[])[i])||0};}),limit:limit,bought:bought,remaining:limit>0?Math.max(0,limit-bought):null,available:!!good.id&&(!g.OpenBoxModel.isOpenGoods||g.OpenBoxModel.isOpenGoods(good.id)),rewards:(pkg.item||[]).map(function(id,i){return {id:id,count:(pkg.count||[])[i]||0};})};
+    });
+    return {ok:true,updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene,buildings:buildings,maps:maps,packs:packs};
+  }
+  function islandFleetRpc(model,tag,data) {
+    return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error("请求结果待确认，不会自动重发；请刷新数据核对"));},12000);
+      function finish(e,r){if(done)return;done=true;clearTimeout(timer);e?reject(e):resolve(r);}
+      try{model.Rpc(tag,data,function(r){if(!r||Number(r.result||0)!==0||r.pending)finish(new Error(responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
+    });
+  }
+  async function executeIslandFleetCommand(action,payload) {
+    var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
+    if(!m||!scene)throw new Error("请先登录游戏并重注最新脚本");
+    if(action==="island_snapshot")return islandFleetSnapshot();
+    if(action==="role_rename"){
+      var name=String(payload.name||"").trim();if(!name||name.length>24)throw new Error("昵称须为1至24个字符，实际限制以游戏返回为准");
+      var reply=await islandFleetRpc(g.OpenBoxModel,10210,{name:name,userChange:true});
+      g.OpenBoxModel.info.name=name;g.OpenBoxModel.info.nameChanged=true;
+      return {ok:true,message:"游戏昵称已确认修改",name:name};
+    }
+    if(action==="island_refresh"){
+      if(!m.isEntryOpen())return islandFleetSnapshot();
+      await new Promise(function(resolve,reject){var timer=setTimeout(function(){reject(new Error("地图读取超时，请稍后刷新"));},12000);scene.requestEnterScene(function(){clearTimeout(timer);resolve();});});
+      return islandFleetSnapshot();
+    }
+    if(action==="island_purchase"){
+      var snap=islandFleetSnapshot(),pack=snap.packs.find(function(p){return p.id===Number(payload.packId);}),count=Number(payload.count);
+      if(!pack||!pack.available)throw new Error("该海岛礼包当前不可购买");
+      if(m.stage!==2)throw new Error("海岛未在战斗期，暂不购买");
+      if(!Number.isSafeInteger(count)||count<1||count>999)throw new Error("购买数量无效");
+      if(pack.remaining!==null&&count>pack.remaining)throw new Error("购买数量超过该账号剩余限购");
+      if(pack.price>0){var paid=await voucherPayOnce(pack.payId,count,pack.name);if(!paid||!paid.ok)throw new Error(paid&&paid.reason||"购买未确认");}
+      else {
+        if(pack.costs.some(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))<c.count*count;}))throw new Error("礼包所需钻石或材料不足");
+        await artifactDailyNative(g.OpenBoxModel,"sendBuyItem",[pack.goodsId,count],10020);
+      }
+      return {ok:true,message:pack.name+" ×"+count+" 已购买"};
+    }
+    if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
+    if(!scene._isEnterScene)throw new Error("请先点击读取地图，等待地图加载完成");
+    if(action==="island_stop"){await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);return {ok:true,message:"已停止自动支援；在途行军仍按游戏规则继续"};}
+    var target=Number(payload.buildingId),b=scene.getBuildingInfo(target),row=b&&scene.getBuildingConfigDataByUid(target);
+    if(!b||!row||Number(row.type)!==2)throw new Error("请选择当前地图中有效的矿点");
+    if(action!=="island_occupy"&&action!=="island_defend")throw new Error("不支持的海岛指令");
+    if(action==="island_defend"&&Number(b.camp)!==Number(m.camp))throw new Error("防守目标不属于本账号阵营，已跳过");
+    if(action==="island_occupy"&&Number(b.camp)===Number(m.camp))throw new Error("矿点已属于本账号阵营，请使用防守");
+    if(Number(m.troops)<=0)throw new Error("当前兵力不足，请先在游戏中补兵");
+    if(Number(m.building)!==target&&!m.isCanMoveToBuilding(target,false,[]))throw new Error("当前无法前往：行军中、战斗中、保护期或无可达路径");
+    // 使用原生追踪逻辑完成行军、到达排队和攻击；同阵营驻守由游戏自动防守。
+    await islandFleetRpc(m,13123,{id:target});
+    if(window.__YD_STARTER_GENERATION__!==starterGeneration)throw new Error("脚本已更新，请刷新核对追踪状态");
+    m.setTrackBuilding(target);
+    return {ok:true,message:(action==="island_occupy"?"占领":"防守")+"指令已确认，后续由游戏原生行军执行",buildingId:target};
+  }
+
   function executeFleetCommand(action, payload) {
     payload = payload || {};
+    if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){return {ok:false,reason:errorText(e)};});
     if(action==="set_recruit_caps"){
       recruitPowerCaps={warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0))};
       try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}

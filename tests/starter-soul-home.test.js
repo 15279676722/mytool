@@ -17,6 +17,7 @@ function harness() {
     console, setTimeout, clearTimeout, Date, Set, Promise,
     window: { GameServer: { serverTimeMilli: 1000000 } },
     alive: true,
+    grangeAutomationState:{running:false},
     dailyTaskStillAlive: () => ctx.alive,
     sleep: async () => {},
     resolveGameBinding: () => null,
@@ -38,7 +39,7 @@ function harness() {
   vm.createContext(ctx);
   ['gameRpc', 'rpcSucceeded', 'artifactDailyNative', 'soulCardAutomationInventory',
     'planSoulCardAutomation', 'soulCardMiraclePack', 'runSoulCardAutomation',
-    'runAutoJoinFirstGuild', 'grangeAutomationNow', 'planGrangeAutomation', 'runGrangeAutomation']
+    'runAutoJoinFirstGuild', 'grangeHarvestKey', 'grangeAutomationNow', 'planGrangeAutomation', 'runGrangeAutomation']
     .forEach(name => vm.runInContext(extract(name), ctx));
   return { ctx, logs, stops, purchases };
 }
@@ -200,13 +201,13 @@ function homeFixture() {
     isCanUpgradeField: () => false, isEnoughStrength: () => items[4000004] > 0,
     Rpc(tag, payload, ok) {
       if (tag === 14407) { tasks[0].status = 20; ok({ result: 0 }); }
-      else if (tag === 14403) { Object.assign(f, { plantId: 0, endTime: 0 }); ok({ result: 0 }); }
+      else if (tag === 14415) { Object.assign(f, { plantId: 0, endTime: 0 }); ok({ result: 0 }); }
       else if (tag === 14401) { items[4001001]--; items[4000004]--; Object.assign(f, { plantId: payload.plantId, endTime: 8200000 }); ok({ result: 0 }); }
       else if (tag === 14402) { items[4000011] -= payload.itemCount; f.endTime -= payload.itemCount * 3600000; ok({ result: 0 }); }
       else throw Error('Unexpected home RPC ' + tag);
     },
     sendGardeTaskReq(type, id) { this.Rpc(14407, { type, id }, () => {}); },
-    sendGrangeFieldHarvestReq(id) { this.Rpc(14403, { id }, () => {}); },
+    sendGrangeFieldOneKeyHarvestReq(fieldIdList) { this.Rpc(14415, { fieldIdList }, () => {}); },
     sendGrangeFieldSowReq(id, plantId) { this.Rpc(14401, { id, plantId }, () => {}); },
     sendGrangeFieldFertilizerReq(id, itemId, itemCount) { this.Rpc(14402, { id, itemId, itemCount }, () => {}); }
   };
@@ -239,6 +240,24 @@ async function testHome() {
   assert.equal(ctx.planGrangeAutomation(f.g, f.m, {}).args[0], 20001);
   delete f.g.Config.KnightsShopGoodsConfig[20001];
   assert.equal(ctx.planGrangeAutomation(f.g, f.m, {}), null); // no diamond seed fallback
+  // A stale mature crop must not block a growing crop, and an empty harvest reply is not success.
+  const mixed=homeFixture(), mh=harness();
+  mixed.m.getUpgradeTasks=()=>[];mixed.items[4000004]=0;mixed.items[4001001]=0;
+  const growing={...mixed.f,id:40,endTime:8200000};mixed.m.fieldList.push(growing);
+  assert.equal(mh.ctx.planGrangeAutomation(mixed.g,mixed.m,{}).kind,'施肥');
+  let harvestCalls=0;
+  mixed.m.Rpc=function(tag,payload,ok){
+    if(tag===14402){mixed.items[4000011]-=payload.itemCount;growing.endTime-=payload.itemCount*3600000;ok({result:0,endTime:growing.endTime});}
+    else if(tag===14415){harvestCalls++;ok({field:[],rewards:{}});}
+    else throw Error('Unexpected mixed crop RPC '+tag);
+  };
+  await mh.ctx.runGrangeAutomation(mixed.g,'daily:1');
+  assert.equal(mixed.items[4000011],0);assert.equal(harvestCalls,2);
+  assert(mh.stops.grange_auto_growth.includes('施肥×1'));
+  assert(mh.stops.grange_auto_growth.includes('待核对收获2块'));
+  assert(!mh.stops.grange_auto_growth.includes('收获×'));
+  mh.ctx.window.GameServer=null;assert(Number.isNaN(mh.ctx.grangeAutomationNow()));
+  assert.equal(mh.ctx.grangeAutomationState.running,false);
   const h = harness(); f.m.isOpen = () => false;
   await h.ctx.runGrangeAutomation(f.g, 'daily:1');
   assert.equal(h.purchases.length, 0);
