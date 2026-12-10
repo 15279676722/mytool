@@ -198,6 +198,7 @@ function fetchText(url, timeoutMs = 12000) {
   });
 }
 
+const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612102344","commit":"cc0274da8f7bc76dcef273da5d3d39cda5178d16"};
 let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt }
 
 async function getBundle(primaryUrl, forceRefresh = false) {
@@ -212,12 +213,16 @@ async function getBundle(primaryUrl, forceRefresh = false) {
   ).filter((u, i, a) => u && a.indexOf(u) === i);
   let loaderTxt = '';
   let lastErr = null;
-  for (const u of urls) {
-    try {
-      const sep = u.includes('?') ? '&' : '?';
-      const txt = await fetchText(u + sep + '_t=' + Date.now(), 10000);
-      if (txt && txt.length > 100) { loaderTxt = txt; break; }
-    } catch (e) { lastErr = e; }
+  const movingProject=/mytool-dist(?:@master|\/master\/)/i.test(primaryUrl||DEFAULT_LOADER_URLS[0]);
+  const requests=urls.map(async u=>{const sep=u.includes('?')?'&':'?';return fetchText(u+sep+'_t='+Date.now(),10000);});
+  if(movingProject)requests.push(fetchText('https://api.github.com/repos/15279676722/mytool-dist/contents/starter_loader.js?ref=master&_t='+Date.now(),8000).then(txt=>{const api=JSON.parse(txt);if(!api.content)throw new Error('GitHub未返回加载器内容');return Buffer.from(api.content,'base64').toString('utf8');}));
+  const candidates=await Promise.allSettled(requests);
+  const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
+  const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
+  if(movingProject)valid.sort((a,b)=>Number((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-Number((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
+  loaderTxt=valid[0]||'';
+  if(movingProject&&Number((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<Number(MIN_STARTER_BUNDLE.loaderVersion)){
+    loaderTxt='const runtimeToken = "'+MIN_STARTER_BUNDLE.runtimeToken+'"; const loaderVersion = "'+MIN_STARTER_BUNDLE.loaderVersion+'"; const commit = "'+MIN_STARTER_BUNDLE.commit+'";';
   }
   if (!loaderTxt) throw lastErr || new Error('无法拉取 starter_loader.js');
 
