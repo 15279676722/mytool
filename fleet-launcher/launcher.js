@@ -198,7 +198,7 @@ function fetchText(url, timeoutMs = 12000) {
   });
 }
 
-const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612102344","commit":"cc0274da8f7bc76dcef273da5d3d39cda5178d16"};
+const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612110020","commit":"8518bbaa9f1163bcc1e35f9cc86f76b1769dd09e"};
 let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt }
 
 async function getBundle(primaryUrl, forceRefresh = false) {
@@ -1798,7 +1798,7 @@ function islandDashboardClient(){
     mapPointIndex=new Map();
     const pois=tiles.filter(t=>[1,2,3,5].includes(category(t))).sort((a,b)=>pos(a)[1]-pos(b)[1]);
     const buildings=pois.map(t=>{const id=(t.x<<16)|t.y,kind=category(t),b=live.find(b=>Number(b.id)===id),p=pos(t),color=b?campColor(b.camp):'#c5b68d',chosen=Number(selectedPoint)===id,mineLevel=kind===2?Math.max(1,t.buildingId-1):0;
-      let name=t.name;if(!name||/^\d+$/.test(name))name=typeName[kind]+(kind===2?' '+mineLevel+'级':'');
+      let name=(b&&b.name)||t.name;if(!name||/^\d+$/.test(name))name=t.buildingName;if(!name||/^\d+$/.test(name))name=typeName[kind]+(kind===2?' '+mineLevel+'级':'');
       const point={...t,id,kind,name,live:b||null};mapPointIndex.set(id,point);
       const size=kind===1?48:kind===5?46:kind===3?42:28+mineLevel*3;
       const label=$('mapNames').checked||chosen;
