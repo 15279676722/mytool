@@ -16112,6 +16112,7 @@
       renderDailyLiveBox();
       refreshDailyRunButton();
     }
+    var batchOwner={};dailyBatchState.owner=batchOwner;
     var sel = selectedIds || loadDailySelection();
     if(Array.isArray(sel)){var selectedMap={};sel.forEach(function(id){selectedMap[id]=true;});sel=selectedMap;}
     var parallelEventIds = [
@@ -16190,6 +16191,7 @@
       addLog("【" + labelTag + "】" + taskItem.title);
       try {
         await taskItem.run(g, tok);
+        if(dailyBatchState.owner!==batchOwner)return;
         var sr = dailyBatchState.stopReasons[taskItem.id];
         if (!dailyTaskStillAlive(tok)) {
           updateDailyRowBadge(taskItem.id, "停：用户手动停止", "#ff9c8d");
@@ -16199,10 +16201,12 @@
           updateDailyRowBadge(taskItem.id, "已完成", "#a8df9b");
         }
       } catch (err) {
+        if(dailyBatchState.owner!==batchOwner)return;
         if(record)record.errorText=errorText(err);
         updateDailyRowBadge(taskItem.id, "停：异常(" + errorText(err).slice(0, 18) + ")", "#ff9c8d");
         addLog("批量任务异常（" + taskItem.title + "）：" + errorText(err), "error");
       } finally {
+        if(dailyBatchState.owner!==batchOwner)return;
         dailyBatchState.runningFlags[taskItem.id] = false;
         if (record) {
           record.ended = Date.now();
@@ -16247,6 +16251,7 @@
         await execOne(finalQueue[j], "收尾 " + (j + 1) + "/" + finalQueue.length);
         await sleep(200);
       }
+      if(dailyBatchState.owner!==batchOwner)return;
       dailyBatchState.currentTask = "";
       if (dailyTaskStillAlive(tok)) {
         addLog("已勾选的批量日常任务全部执行完毕！", "success");
@@ -16254,6 +16259,7 @@
         addLog("批量日常任务已停止", "warn");
       }
     } finally {
+      if(dailyBatchState.owner!==batchOwner)return;
       dailyBatchState.executionFinished = true;
       renderDailyExecutionGraph();
       if (useOwnToken) {
@@ -17076,6 +17082,7 @@
   }
 
   function openDailyTasksPanel() {
+    if(islandOnlyMode)return;
     if (dailyBatchState.panel) {
       dailyBatchState.panel.style.display = "block";
       syncDailyPanelMaxHeight();
@@ -19404,6 +19411,7 @@
   }
 
   function openPanel() {
+    if(islandOnlyMode)return;
     if (panel) {
       panel.style.display = "block";
       return;
@@ -20169,12 +20177,28 @@
   var islandOnlyMode=false,islandDetailLogs=[];
   try{islandOnlyMode=window.localStorage.getItem("yd_island_only")==="1";}catch(e){}
   function islandLog(text){islandDetailLogs.push("["+new Date().toLocaleTimeString()+"] "+text);if(islandDetailLogs.length>300)islandDetailLogs.shift();}
+  function syncIslandOnlyPanels(){
+    if(typeof document==="undefined")return;
+    var ids=["yd_starter_panel","yd_daily_tasks_panel","yd_daily_sub_modal","yd_parallel_log_panel","yd_fleet_console_panel","yd_starter_toggle"];
+    var style=document.getElementById("yd_island_only_style");
+    if(!style){style=document.createElement("style");style.id="yd_island_only_style";style.textContent=ids.map(function(id){return 'html[data-yd-island-only="1"] #'+id;}).join(",")+"{display:none!important}";(document.head||document.documentElement).appendChild(style);}
+    if(islandOnlyMode){document.documentElement.setAttribute("data-yd-island-only","1");ids.forEach(function(id){var el=document.getElementById(id);if(el)el.style.display="none";});}
+    else{document.documentElement.removeAttribute("data-yd-island-only");var toggle=document.getElementById("yd_starter_toggle");if(toggle)toggle.style.display="";}
+  }
   function setIslandOnlyMode(enabled){
     islandOnlyMode=!!enabled;try{window.localStorage.setItem("yd_island_only",enabled?"1":"0");}catch(e){}
-    if(enabled){running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;specialistState.cancelled=true;specialistState.token++;
+    if(enabled){running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
       stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();if(discountShop.enabled)stopDiscountShop("纯海岛模式");
       redeemRunToken++;redeemIndependentRunning=false;redeemStopped=true;
+      lv160State.running=false;
+      Object.keys(dailyBatchState.runningFlags||{}).forEach(function(id){dailyBatchState.runningFlags[id]=false;});
+      (dailyBatchState.executionRecords||[]).forEach(function(r){if(!r.ended){r.ended=Date.now();r.outcome="已停止：纯海岛模式";}});
+      dailyBatchState.executionFinished=true;dailyBatchState.currentTask="";
+      if(dailyBatchState.executionTimer){clearInterval(dailyBatchState.executionTimer);dailyBatchState.executionTimer=null;}
+      resetStartButton();
     }
+    syncIslandOnlyPanels();
+    if(!enabled){resetStartButton();setStatus("已恢复普通模式，可手动启动起号或日常","info");}
     if(enabled)setStatus("纯海岛模式：仅海岛操作，其他任务已请求停止","info");
     islandLog(enabled?"纯海岛模式已开启：起号、日常、专项及并行任务已请求停止":"纯海岛模式已关闭：不会自动恢复其他任务");
     return {ok:true,message:enabled?"已开启纯海岛模式":"已关闭纯海岛模式",only:islandOnlyMode};
@@ -20614,6 +20638,8 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
+    islandModeVersion:2,
     version: starterVersionText
   };
+  if(islandOnlyMode)setIslandOnlyMode(true);
 })(window);

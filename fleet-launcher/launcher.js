@@ -1129,7 +1129,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v19）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a></p>
+    <h1>跃动多开起号总控台（便携版 v20）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
@@ -1410,6 +1410,7 @@ function esc(s) {
 }
 
 document.addEventListener('click',async function(e){var b=e.target.closest('[data-rename-id]');if(!b)return;var name=prompt('输入账号显示名（本地备注，不修改登录账号）：');if(name===null)return;try{var r=await api('/api/accounts/rename',{id:b.dataset.renameId,name:name});if(r.error)alert(r.error);else await refresh();}catch(e){alert(e.message);}});
+async function restoreNormalMode(){const r=await api('/api/island/mode',{enabled:false});if(r.failed)alert('已退出纯海岛，但有'+r.failed+'个账号未同步');await refresh();}
 async function refresh() {
   const data = await api('/api/state');
   lastData = data;
@@ -1664,8 +1665,21 @@ async function handleIslandRoute(req,res,sendJson) {
   }
   if(req.method==='POST'&&req.url==='/api/island/mode'){
     const b=await readJsonBody(req);config.islandOnly=b.enabled===true;saveConfig(config);rescheduleAutoRestart();
-    const results=await Promise.allSettled(config.accounts.map(async a=>{const inst=instances.get(a.id);if(!inst||!inst.cdp||!inst.cdp.connected)return;const r=await sendAccountCommand(a.id,'island_mode',{enabled:config.islandOnly});if(!r||!r.ok)throw new Error(r&&r.reason||'请重注最新脚本');const snap=await sendAccountCommand(a.id,'island_snapshot');if(snap&&snap.ok)islandCache.set(a.id,snap);}));
-    sendJson({ok:true,enabled:config.islandOnly,failed:results.filter(r=>r.status==='rejected').length});return true;
+    const enabled=config.islandOnly;
+    var upgradeBundle;
+    const results=await Promise.allSettled(config.accounts.map(async a=>{
+      const inst=instances.get(a.id);if(!inst||!inst.cdp||!inst.cdp.connected)return;
+      const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
+      if(Number(version)<2&&enabled){
+        if(!upgradeBundle)upgradeBundle=getBundle(config.loaderUrl,true);await upgradeBundle;
+        await inst.cdp.evalJson('window.YDStarter && window.YDStarter.dispose && window.YDStarter.dispose()');
+        await attachAndInject(inst,false);
+      }
+      const r=await sendAccountCommand(a.id,'island_mode',{enabled});if(!r||!r.ok)throw new Error(r&&r.reason||'模式同步失败');
+      const snap=await sendAccountCommand(a.id,'island_snapshot');if(snap&&snap.ok)islandCache.set(a.id,snap);
+    }));
+    const failed=results.filter(r=>r.status==='rejected').length;
+    sendJson({ok:true,enabled,failed});return true;
   }
   if(req.method==='POST'&&req.url==='/api/island/groups'){
     const b=await readJsonBody(req),ids=islandAccountIds(b.ids);
@@ -1684,7 +1698,7 @@ async function handleIslandRoute(req,res,sendJson) {
 function getIslandDashboardHtml(){return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>海岛指挥台</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#09131f;color:#d9e8f4;font:14px/1.6 "Microsoft YaHei",sans-serif}main{max-width:1560px;margin:auto;padding:24px}h1{font-size:26px;margin:0;color:#a5eadd}h2{font-size:17px;color:#b5d8f5;margin:0 0 12px}.muted{color:#829bb2}a{color:#8de1d3}button,input,select{font:inherit;border:1px solid #35526e;border-radius:8px;padding:7px 12px;background:#132b40;color:#e1edf7}button{cursor:pointer}button:hover{background:#24465c}button:disabled{opacity:.5;cursor:wait}.primary{background:#176251}.danger{background:#682e34}.card{background:#101f2e;border:1px solid #294050;border-radius:14px;padding:18px;margin:16px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(330px,1fr);gap:16px}.scroll{max-height:430px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #24394b;white-space:nowrap}th{color:#91b5d3;position:sticky;top:0;background:#132536}.pill{color:#9ae0c2}.map{width:100%;height:440px;background:#0a1a27;border-radius:10px}.pack{display:flex;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #294050}.pack small{color:#87a3bc}.pack input[type=number]{width:72px}.queue{max-height:240px;overflow:auto;font-size:13px}.error{color:#ffb3a8}#notice{color:#ffe0a0;min-height:24px}@media(max-width:1000px){.split{grid-template-columns:1fr}}input[type=checkbox]{accent-color:#57c6aa}svg text{fill:#cde3ee;font-size:9px}svg circle{cursor:pointer}</style>
 <main><div class="row" style="justify-content:space-between"><div><h1>海岛指挥台</h1><div class="muted">同一批账号 · 阵营与矿点 · 分组协同 · 串行执行</div></div><a href="/">← 返回起号总控台</a></div>
-<div id="notice" role="status"></div><section class="card row"><label><input id="onlyMode" type="checkbox"> 纯海岛模式</label><button id="applyMode" class="primary">应用模式</button><span id="modeStatus" class="muted">开启后停止起号、日常、专项及自动重启；关闭后不自动恢复。</span></section>
+<div id="notice" role="status"></div><section class="card row"><button id="enableOnlyMode" class="primary">开启纯海岛模式（停止全部起号任务）</button><button id="disableOnlyMode">恢复普通模式</button><span id="modeStatus" class="muted">开启后停止起号、日常、专项及自动重启；关闭后不自动恢复。</span></section>
 <section class="card"><div class="row"><button id="all">全选在线</button><button id="none">清空选择</button><select id="groupFilter"><option value="">全部分组</option></select><button id="selectGroup">选中本组</button><span id="selectedCount"></span><button id="refresh" class="primary">读取所选账号地图 / 阵营</button></div><div class="scroll" style="margin-top:14px"><table><thead><tr><th></th><th>账号 / 昵称</th><th>分组</th><th>阵营 / 轮次</th><th>兵力 / 位置</th><th>状态</th><th>操作</th></tr></thead><tbody id="accounts"></tbody></table></div><div class="row" style="margin-top:14px"><input id="groupName" placeholder="分组名称"><button id="saveGroup">将所选账号加入分组</button><button id="auto3">所选每3号分组</button><button id="auto4">所选每4号分组</button></div></section>
 <div class="split"><section class="card"><div class="row"><h2>战场地图</h2><select id="viewAccount"></select><select id="mapKey"></select></div><div class="muted" id="mapInfo">读取账号后显示地图。灰点为配置建筑，彩点为当前战场归属。</div><svg id="map" class="map" viewBox="0 0 600 440"></svg><div class="row"><select id="mine" style="flex:1;min-width:180px"><option value="">请选择矿点</option></select></div><div id="targetInfo" class="muted"></div><div class="row" style="margin-top:12px"><label>请求间隔 <select id="delay"><option value="5000">5秒</option><option value="10000">10秒</option><option value="15000">15秒</option></select></label><button id="occupy" class="primary">所选账号占领矿</button><button id="defend">所选账号防守矿</button><button id="refill">一键补满兵</button><button id="speedMax">一键加速拉满（20钻/次）</button><button id="stopTrack">停止所选自动支援</button></div><p class="muted">占领仅适用于敌方 / 中立矿，防守仅适用于同阵营矿。补兵须在己方兵营，预备兵不足时补至可用上限。加速每次20钻、移动时间减半，逐次确认后继续，不能继续或钻石不足即停。</p></section>
 <section class="card"><h2>海岛礼包</h2><div class="muted">勾选礼包后，默认买完各账号实际剩余可购份数；执行时逐账号读取，已购满自动跳过。</div><div id="packs" class="scroll"></div><div id="purchaseTotal" class="muted"></div><button id="buy" class="primary" style="margin-top:12px">一键购买：所选账号 × 所选礼包</button></section></div>
@@ -1698,7 +1712,7 @@ function islandDashboardClient(){
   function ids(){if(!selected.size)throw new Error('请先选择账号');return [...selected];}
   const account=id=>state.accounts.find(a=>a.id===id);
   function render(){
-    if(document.activeElement!==$('onlyMode'))$('onlyMode').checked=!!state.islandOnly;
+    $('enableOnlyMode').disabled=!!state.islandOnly&&state.accounts.filter(a=>a.online).every(a=>a.data&&a.data.islandOnly);$('disableOnlyMode').disabled=!state.islandOnly&&!state.accounts.some(a=>a.data&&a.data.islandOnly);
     $('modeStatus').textContent=state.islandOnly?'纯海岛模式：自动重启已暂停；请确认各在线账号均已同步模式':'普通模式：关闭纯海岛不会自动恢复任务';
     const logs=state.accounts.flatMap(a=>((a.data&&a.data.logs)||[]).map(line=>({id:a.id,line})));$('islandLogs').innerHTML=logs.slice(-300).map(x=>'<div><b>'+esc((account(x.id)||{}).label||(account(x.id)||{}).account)+'</b> '+esc(x.line)+'</div>').join('')||'尚无海岛操作日志';
     const filter=$('groupFilter').value,groups=[...new Set(state.accounts.map(a=>a.group).filter(Boolean))];$('groupFilter').innerHTML='<option value="">全部分组</option>'+groups.map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join('');$('groupFilter').value=filter;
@@ -1729,7 +1743,8 @@ function islandDashboardClient(){
   $('viewAccount').onchange=()=>{current=$('viewAccount').value;renderMap();};$('mapKey').onchange=()=>{mapKey=$('mapKey').value;renderMap();};$('mine').onchange=targetInfo;
   $('map').onclick=e=>{const id=e.target.dataset.mine;if([...$('mine').options].some(o=>o.value===id)){$('mine').value=id;targetInfo();}};
   ['occupy','defend'].forEach(action=>$(action).onclick=()=>run(()=>{if(!$('mine').value)throw new Error('请先选择当前战场矿点');return queue('island_'+action,{buildingId:Number($('mine').value)});}));
-  $('applyMode').onclick=()=>run(async()=>{const r=await api('/api/island/mode',{enabled:$('onlyMode').checked});notice((r.enabled?'纯海岛模式已开启':'已关闭纯海岛模式')+(r.failed?'；'+r.failed+'个账号未同步，请重注后再次应用':'，在线账号已同步'));});
+  async function applyMode(enabled){return run(async()=>{notice(enabled?'正在停止起号与日常，并同步所有在线账号…':'正在恢复普通模式…');const r=await api('/api/island/mode',{enabled});notice((r.enabled?'纯海岛模式已开启，起号相关面板已收起':'已恢复普通模式，可手动启动起号或日常')+(r.failed?'；'+r.failed+'个账号同步失败，详见日志':'，在线账号已同步'));});}
+  $('enableOnlyMode').onclick=()=>applyMode(true);$('disableOnlyMode').onclick=()=>applyMode(false);
   $('refill').onclick=()=>run(()=>queue('island_refill'));$('speedMax').onclick=()=>run(()=>queue('island_speed_max'));
   $('stopTrack').onclick=()=>run(()=>queue('island_stop'));$('cancel').onclick=()=>run(()=>api('/api/island/cancel',{}));
   $('packs').onchange=e=>{const id=Number(e.target.dataset.pack||e.target.dataset.quantity);if(!id)return;const v=packValues.get(id)||{checked:false,count:1};if(e.target.dataset.pack)v.checked=e.target.checked;else v.count=Math.max(1,Math.min(999,Number(e.target.value)||1));packValues.set(id,v);total();};
