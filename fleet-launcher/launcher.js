@@ -944,7 +944,7 @@ async function sendAccountCommand(accId, action, payload = {}) {
     };
   }
   const res = await inst.cdp.evalJson(
-    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?210000:realAction==='island_refill'?30000:15000
+    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:realAction==='island_refill'?30000:15000
   );
   if(realAction==='specialist_start' && res && res.ok && inst.acc){
     inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
@@ -1129,7 +1129,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v21）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <h1>跃动多开起号总控台（便携版 v22）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
@@ -1666,7 +1666,7 @@ async function islandOnlineAccount(id){
   }
   current();if(!inst||!inst.cdp||!inst.cdp.connected||inst.state!=='online')throw new Error('窗口或脚本初始化超时，请检查浏览器');
   const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
-  if(Number(version)<3){await getBundle(config.loaderUrl,true);await inst.cdp.evalJson('window.YDStarter && window.YDStarter.dispose && window.YDStarter.dispose()');await attachAndInject(inst,false);}
+  if(Number(version)<4){await getBundle(config.loaderUrl,true);await inst.cdp.evalJson('window.YDStarter && window.YDStarter.dispose && window.YDStarter.dispose()');await attachAndInject(inst,false);}
   current();
   const r=await sendAccountCommand(id,'island_login',{account:acc.account,password:acc.password,server:acc.server});
   current();return r;

@@ -20217,6 +20217,9 @@
     var token="island-login:"+(++islandLoginState.token);
     islandLoginState.running=true;islandLoginState.phase="准备登录";islandLoginState.error="";islandLoginState.startedAt=Date.now();
     try{
+      for(var attempt=0;attempt<=20;attempt++){
+      ensureRunning(token);
+      try{
       if(islandCharacterOnline()){islandLoginState.phase="角色已登录";return {ok:true,message:"角色已登录，未启动起号或日常任务"};}
       var account=String(payload.account||"").trim(),password=String(payload.password||""),zone=parseServerZone(payload.server);
       if(!account||!password)throw new Error("账号或密码为空，请先在总控台填写");
@@ -20235,6 +20238,12 @@
       if(!roleReady)throw new Error("游戏角色数据尚未确认，请稍后刷新");
       islandLoginState.phase="角色已登录";islandLog("海岛上线完成：角色已进入游戏；未启动主线、日常、开箱或礼包购买");
       return {ok:true,message:"角色上线成功，仅登录，未启动起号或日常任务"};
+      }catch(retryError){
+        if((retryError&&retryError.code==="STARTER_STOPPED")||!/loginTheme/i.test(errorText(retryError))||attempt>=20)throw retryError;
+        islandLog("海岛上线：登录主题尚未就绪，10秒后重试（"+(attempt+1)+"/20）");
+        for(var remaining=10;remaining>0;remaining--){ensureRunning(token);islandLoginState.phase="等待登录主题（重试"+(attempt+1)+"/20，"+remaining+"秒）";await sleep(1000);}
+      }
+      }
     }catch(e){if(token!=="island-login:"+islandLoginState.token)throw e;islandLoginState.phase="上线失败";islandLoginState.error=errorText(e);islandLog("海岛上线停止："+errorText(e));throw e;}
     finally{if(token==="island-login:"+islandLoginState.token)islandLoginState.running=false;}
   }
@@ -20676,7 +20685,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:3,
+    islandModeVersion:4,
     version: starterVersionText
   };
   if(islandOnlyMode)setIslandOnlyMode(true);
