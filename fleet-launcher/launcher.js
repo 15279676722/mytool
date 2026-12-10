@@ -59,6 +59,7 @@ function loadConfig() {
     loaderUrl: DEFAULT_LOADER_URLS[0],
     browserPath: detectBrowserPath(),
     autoStartOnLaunch: true,
+    islandOnly: false,
     launchIntervalMs: 2500,
     autoRestartEnabled: true,
     autoRestartMinutes: 60,
@@ -106,7 +107,7 @@ function normalizePortableConfig(data) {
     if (!a || typeof a.account !== 'string' || !a.account.trim()) throw new Error('第' + (i + 1) + '个账号无效');
     return {id:'acc_import_' + Date.now().toString(36) + '_' + i,account:a.account.trim(),password:String(a.password || ''),server:String(a.server || ''),invite:String(a.invite || ''),label:String(a.label||'').slice(0,40),islandGroup:String(a.islandGroup||'').slice(0,40),starterStorage:portableStorage(a.starterStorage),specialistPlans:a.specialistPlans&&typeof a.specialistPlans==='object'?a.specialistPlans:{},restoreStarterStorage:true};
   });
-  return {gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(5,Math.min(1440,Number(raw.autoRestartMinutes)||60)),perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,recruitCaps:normalizeRecruitCaps(raw.recruitCaps),accounts};
+  return {islandOnly:raw.islandOnly===true,gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(5,Math.min(1440,Number(raw.autoRestartMinutes)||60)),perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,recruitCaps:normalizeRecruitCaps(raw.recruitCaps),accounts};
 }
 async function exportPortableConfig() {
   const missing = [];
@@ -342,12 +343,12 @@ class CdpClient {
 
 let config = loadConfig();
 const instances = new Map(); // id -> { id, acc, port, proc, cdp, state, lastMsg, snapshot, logs }
-let nextAutoRestartAt = config.autoRestartEnabled ? Date.now() + Math.max(5, Number(config.autoRestartMinutes) || 60) * 60000 : 0;
+let nextAutoRestartAt = !config.islandOnly && config.autoRestartEnabled ? Date.now() + Math.max(5, Number(config.autoRestartMinutes) || 60) * 60000 : 0;
 let restartAllInProgress = false;
 let lastAutoRestartAt = 0;
 
 function rescheduleAutoRestart() {
-  if (config.autoRestartEnabled) {
+  if (!config.islandOnly && config.autoRestartEnabled) {
     const mins = Math.max(5, Math.min(1440, Number(config.autoRestartMinutes) || 60));
     config.autoRestartMinutes = mins;
     nextAutoRestartAt = Date.now() + mins * 60000;
@@ -368,6 +369,7 @@ async function closeAllWindows() {
 }
 
 async function restartAllAccounts(reason) {
+  if(config.islandOnly)return;
   if (restartAllInProgress) return;
   restartAllInProgress = true;
   try {
@@ -555,7 +557,8 @@ async function attachAndInject(inst, autoStart) {
     addInstLog(inst, '已启用性能模式降帧：' + inst.targetFps + ' FPS');
   }
 
-  if (autoStart) {
+  await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("island_mode",'+JSON.stringify({enabled:!!config.islandOnly})+')',true);
+  if (autoStart && !config.islandOnly) {
     // 等待游戏登录页脚本或 Egret 画布初始化完成；若期间页面发生跳转导致 YDStarter 丢失则自动补注一次
     addInstLog(inst, '等待游戏登录界面初始化完成...');
     await sleep(2000);
@@ -923,6 +926,7 @@ async function syncRecruitCaps(inst) {
 }
 
 async function sendAccountCommand(accId, action, payload = {}) {
+  if(config.islandOnly&&["start_starter","fill_and_start","start_daily","specialist_start"].includes(action))throw new Error("纯海岛模式中，不能启动其他任务");
   const inst = instances.get(accId);
   if (!inst || !inst.cdp || !inst.cdp.connected) {
     throw new Error('该账号未连接或尚未注入脚本');
@@ -940,12 +944,12 @@ async function sendAccountCommand(accId, action, payload = {}) {
     };
   }
   const res = await inst.cdp.evalJson(
-    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), realAction === 'island_purchase' ? 90000 : 15000
+    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_refill'?30000:15000
   );
   if(realAction==='specialist_start' && res && res.ok && inst.acc){
     inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
   }
-  addInstLog(inst, '执行指令：' + realAction);
+  if(realAction!=='island_snapshot')addInstLog(inst, '执行指令：' + realAction);
   return res || { ok: false, reason: '脚本未返回结果，请重注最新脚本' };
 }
 
@@ -981,6 +985,7 @@ async function tryReconnectAccount(acc) {
     inst.accMarker = shared ? '_yd_acc=' + encodeURIComponent(acc.account || acc.id) : '';
     inst.state = 'online';
     instances.set(acc.id, inst);
+    if(config.islandOnly)await sendAccountCommand(acc.id,'island_mode',{enabled:true});
     addInstLog(inst, '已自动重连运行中的浏览器窗口（CDP端口 ' + acc.lastPort + '）');
     try {
       const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
@@ -1070,6 +1075,8 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
         const snap = await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
+          if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
+          if(islandCache.has(inst.id)||config.islandOnly){const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok)islandCache.set(inst.id,sea);}
           if (inst.state !== 'online') inst.state = 'online';
         }
       } catch (e) {}
@@ -1080,7 +1087,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
 
 // Background poller: refresh live snapshots from all connected instances every 2.5s + check periodic auto-restart
 setInterval(async () => {
-  if (config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
+  if (!config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
     restartAllAccounts('定时自动重启（每 ' + config.autoRestartMinutes + ' 分钟）').catch(() => {});
   }
   await pollAllSnapshotsNow();
@@ -1122,7 +1129,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v18）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a></p>
+    <h1>跃动多开起号总控台（便携版 v19）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
@@ -1605,13 +1612,13 @@ function islandAccountIds(ids) {
 function islandEnqueue(ids, action, payload, intervalMs, packs) {
   if(islandJob.running&&islandJob.cancelled)throw new Error('队列正在停止，请稍候');
   ids=islandAccountIds(ids);
-  if(!['island_refresh','island_occupy','island_defend','island_stop','island_purchase','role_rename'].includes(action))throw new Error('无效操作');
+  if(!['island_refresh','island_occupy','island_defend','island_stop','island_purchase','island_refill','island_speed_max','role_rename'].includes(action))throw new Error('无效操作');
   const delay=Math.max(5000,Math.min(60000,Number(intervalMs)||5000));
   if(action==='island_purchase'&&(!Array.isArray(packs)||!packs.length||packs.length>30))throw new Error('请选择海岛礼包');
   const rows=[];
   for(const id of ids)for(const pack of (action==='island_purchase'?packs:[null])){
-    if(pack&&(!Number.isSafeInteger(Number(pack.id))||!Number.isSafeInteger(Number(pack.count))||Number(pack.count)<1||Number(pack.count)>999))throw new Error('礼包或数量无效');
-    rows.push({id,action,payload:pack?{packId:Number(pack.id),count:Number(pack.count)}:payload||{},status:'排队',message:'等待前序账号',startedAt:0,endedAt:0});
+    if(pack&&(!Number.isSafeInteger(Number(pack.id))||(pack.actualRemaining!==true&&(!Number.isSafeInteger(Number(pack.count))||Number(pack.count)<1||Number(pack.count)>999))))throw new Error('礼包或数量无效');
+    rows.push({id,action,payload:pack?{packId:Number(pack.id),count:Number(pack.count)||1,actualRemaining:pack.actualRemaining===true}:payload||{},status:'排队',message:'等待前序账号',startedAt:0,endedAt:0});
   }
   if(islandJob.running){
     const signature=r=>JSON.stringify([r.id,r.action,r.payload]);
@@ -1653,7 +1660,12 @@ async function handleIslandRoute(req,res,sendJson) {
     a.label=String(b.name||'').trim().slice(0,40);saveConfig(config);sendJson({ok:true});return true;
   }
   if(req.method==='GET'&&req.url==='/api/island/state'){
-    sendJson({accounts:config.accounts.map(a=>{const inst=instances.get(a.id);return {id:a.id,account:a.account,label:a.label||'',group:a.islandGroup||'',server:a.server,online:!!(inst&&inst.cdp&&inst.cdp.connected),roleName:inst&&inst.snapshot&&inst.snapshot.roleName,data:islandCache.get(a.id)||null};}),job:islandJob});return true;
+    sendJson({islandOnly:!!config.islandOnly,accounts:config.accounts.map(a=>{const inst=instances.get(a.id);return {id:a.id,account:a.account,label:a.label||'',group:a.islandGroup||'',server:a.server,online:!!(inst&&inst.cdp&&inst.cdp.connected),roleName:inst&&inst.snapshot&&inst.snapshot.roleName,data:islandCache.get(a.id)||null};}),job:islandJob});return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/mode'){
+    const b=await readJsonBody(req);config.islandOnly=b.enabled===true;saveConfig(config);rescheduleAutoRestart();
+    const results=await Promise.allSettled(config.accounts.map(async a=>{const inst=instances.get(a.id);if(!inst||!inst.cdp||!inst.cdp.connected)return;const r=await sendAccountCommand(a.id,'island_mode',{enabled:config.islandOnly});if(!r||!r.ok)throw new Error(r&&r.reason||'请重注最新脚本');const snap=await sendAccountCommand(a.id,'island_snapshot');if(snap&&snap.ok)islandCache.set(a.id,snap);}));
+    sendJson({ok:true,enabled:config.islandOnly,failed:results.filter(r=>r.status==='rejected').length});return true;
   }
   if(req.method==='POST'&&req.url==='/api/island/groups'){
     const b=await readJsonBody(req),ids=islandAccountIds(b.ids);
@@ -1672,11 +1684,11 @@ async function handleIslandRoute(req,res,sendJson) {
 function getIslandDashboardHtml(){return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>海岛指挥台</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#09131f;color:#d9e8f4;font:14px/1.6 "Microsoft YaHei",sans-serif}main{max-width:1560px;margin:auto;padding:24px}h1{font-size:26px;margin:0;color:#a5eadd}h2{font-size:17px;color:#b5d8f5;margin:0 0 12px}.muted{color:#829bb2}a{color:#8de1d3}button,input,select{font:inherit;border:1px solid #35526e;border-radius:8px;padding:7px 12px;background:#132b40;color:#e1edf7}button{cursor:pointer}button:hover{background:#24465c}button:disabled{opacity:.5;cursor:wait}.primary{background:#176251}.danger{background:#682e34}.card{background:#101f2e;border:1px solid #294050;border-radius:14px;padding:18px;margin:16px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(330px,1fr);gap:16px}.scroll{max-height:430px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #24394b;white-space:nowrap}th{color:#91b5d3;position:sticky;top:0;background:#132536}.pill{color:#9ae0c2}.map{width:100%;height:440px;background:#0a1a27;border-radius:10px}.pack{display:flex;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #294050}.pack small{color:#87a3bc}.pack input[type=number]{width:72px}.queue{max-height:240px;overflow:auto;font-size:13px}.error{color:#ffb3a8}#notice{color:#ffe0a0;min-height:24px}@media(max-width:1000px){.split{grid-template-columns:1fr}}input[type=checkbox]{accent-color:#57c6aa}svg text{fill:#cde3ee;font-size:9px}svg circle{cursor:pointer}</style>
 <main><div class="row" style="justify-content:space-between"><div><h1>海岛指挥台</h1><div class="muted">同一批账号 · 阵营与矿点 · 分组协同 · 串行执行</div></div><a href="/">← 返回起号总控台</a></div>
-<div id="notice" role="status"></div>
+<div id="notice" role="status"></div><section class="card row"><label><input id="onlyMode" type="checkbox"> 纯海岛模式</label><button id="applyMode" class="primary">应用模式</button><span id="modeStatus" class="muted">开启后停止起号、日常、专项及自动重启；关闭后不自动恢复。</span></section>
 <section class="card"><div class="row"><button id="all">全选在线</button><button id="none">清空选择</button><select id="groupFilter"><option value="">全部分组</option></select><button id="selectGroup">选中本组</button><span id="selectedCount"></span><button id="refresh" class="primary">读取所选账号地图 / 阵营</button></div><div class="scroll" style="margin-top:14px"><table><thead><tr><th></th><th>账号 / 昵称</th><th>分组</th><th>阵营 / 轮次</th><th>兵力 / 位置</th><th>状态</th><th>操作</th></tr></thead><tbody id="accounts"></tbody></table></div><div class="row" style="margin-top:14px"><input id="groupName" placeholder="分组名称"><button id="saveGroup">将所选账号加入分组</button><button id="auto3">所选每3号分组</button><button id="auto4">所选每4号分组</button></div></section>
-<div class="split"><section class="card"><div class="row"><h2>战场地图</h2><select id="viewAccount"></select><select id="mapKey"></select></div><div class="muted" id="mapInfo">读取账号后显示地图。灰点为配置建筑，彩点为当前战场归属。</div><svg id="map" class="map" viewBox="0 0 600 440"></svg><div class="row"><select id="mine" style="flex:1;min-width:180px"><option value="">请选择矿点</option></select></div><div id="targetInfo" class="muted"></div><div class="row" style="margin-top:12px"><label>请求间隔 <select id="delay"><option value="5000">5秒</option><option value="10000">10秒</option><option value="15000">15秒</option></select></label><button id="occupy" class="primary">所选账号占领矿</button><button id="defend">所选账号防守矿</button><button id="stopTrack">停止所选自动支援</button></div><p class="muted">占领仅适用于敌方 / 中立矿，防守仅适用于同阵营矿。实际行军、排队及战斗以游戏状态为准，支持不同小组分别下达不同目标。</p></section>
-<section class="card"><h2>海岛礼包</h2><div class="muted">以地图查看账号展示礼包和限购；执行时逐账号重新校验。默认均不勾选，数量为每个账号购买份数。</div><div id="packs" class="scroll"></div><div id="purchaseTotal" class="muted"></div><button id="buy" class="primary" style="margin-top:12px">一键购买：所选账号 × 所选礼包</button></section></div>
-<section class="card"><div class="row"><h2>行动队列</h2><span id="jobInfo"></span><button id="cancel" class="danger">取消未执行项</button></div><div class="queue" id="queue"></div><div class="muted">取消队列不会撤回已确认的购买或行军。需停止已下达的原生追踪时，使用“停止所选自动支援”。结果待核对会暂停余下队列。</div></section></main><script>(${islandDashboardClient.toString()})();</script></html>`;}
+<div class="split"><section class="card"><div class="row"><h2>战场地图</h2><select id="viewAccount"></select><select id="mapKey"></select></div><div class="muted" id="mapInfo">读取账号后显示地图。灰点为配置建筑，彩点为当前战场归属。</div><svg id="map" class="map" viewBox="0 0 600 440"></svg><div class="row"><select id="mine" style="flex:1;min-width:180px"><option value="">请选择矿点</option></select></div><div id="targetInfo" class="muted"></div><div class="row" style="margin-top:12px"><label>请求间隔 <select id="delay"><option value="5000">5秒</option><option value="10000">10秒</option><option value="15000">15秒</option></select></label><button id="occupy" class="primary">所选账号占领矿</button><button id="defend">所选账号防守矿</button><button id="refill">一键补满兵</button><button id="speedMax">一键加速拉满（20钻/次）</button><button id="stopTrack">停止所选自动支援</button></div><p class="muted">占领仅适用于敌方 / 中立矿，防守仅适用于同阵营矿。补兵须在己方兵营，预备兵不足时补至可用上限。加速每次20钻、移动时间减半，逐次确认后继续，不能继续或钻石不足即停。</p></section>
+<section class="card"><h2>海岛礼包</h2><div class="muted">勾选礼包后，默认买完各账号实际剩余可购份数；执行时逐账号读取，已购满自动跳过。</div><div id="packs" class="scroll"></div><div id="purchaseTotal" class="muted"></div><button id="buy" class="primary" style="margin-top:12px">一键购买：所选账号 × 所选礼包</button></section></div>
+<section class="card"><h2>海岛详细日志</h2><div id="islandLogs" class="queue"></div></section><section class="card"><div class="row"><h2>行动队列</h2><span id="jobInfo"></span><button id="cancel" class="danger">取消未执行项</button></div><div class="queue" id="queue"></div><div class="muted">取消队列不会撤回已确认的购买或行军。需停止已下达的原生追踪时，使用“停止所选自动支援”。结果待核对会暂停余下队列。</div></section></main><script>(${islandDashboardClient.toString()})();</script></html>`;}
 function islandDashboardClient(){
   const $=id=>document.getElementById(id),selected=new Set(),packValues=new Map();let state={accounts:[],job:{}},current='',mapKey='',busy=false;
   const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1686,8 +1698,11 @@ function islandDashboardClient(){
   function ids(){if(!selected.size)throw new Error('请先选择账号');return [...selected];}
   const account=id=>state.accounts.find(a=>a.id===id);
   function render(){
+    if(document.activeElement!==$('onlyMode'))$('onlyMode').checked=!!state.islandOnly;
+    $('modeStatus').textContent=state.islandOnly?'纯海岛模式：自动重启已暂停；请确认各在线账号均已同步模式':'普通模式：关闭纯海岛不会自动恢复任务';
+    const logs=state.accounts.flatMap(a=>((a.data&&a.data.logs)||[]).map(line=>({id:a.id,line})));$('islandLogs').innerHTML=logs.slice(-300).map(x=>'<div><b>'+esc((account(x.id)||{}).label||(account(x.id)||{}).account)+'</b> '+esc(x.line)+'</div>').join('')||'尚无海岛操作日志';
     const filter=$('groupFilter').value,groups=[...new Set(state.accounts.map(a=>a.group).filter(Boolean))];$('groupFilter').innerHTML='<option value="">全部分组</option>'+groups.map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join('');$('groupFilter').value=filter;
-    $('accounts').innerHTML=state.accounts.filter(a=>!filter||a.group===filter).map(a=>{const d=a.data;return '<tr><td><input type="checkbox" data-select="'+esc(a.id)+'" '+(selected.has(a.id)?'checked':'')+'></td><td><b>'+esc(a.label||a.account)+'</b><br><small>'+esc(a.roleName||a.account)+'</small></td><td>'+esc(a.group||'未分组')+'</td><td>'+esc(d?d.campName:'未读取')+'<br><small>'+esc(d?'第'+d.round+'轮 · '+d.floor+'层':'')+'</small></td><td>'+esc(d?d.troops+'/'+d.maxTroops:'—')+'<br><small>'+esc(d?(d.moveInfo?'行军至 '+d.moveInfo.toBuilding:'驻守 '+(((d.buildings||[]).find(b=>Number(b.id)===Number(d.building))||{}).name||d.building)):'')+'</small></td><td>'+esc(!a.online?'离线':!d?'待刷新':d.stage===2?'战斗期':'休战 / 未开放')+'</td><td><button data-view="'+esc(a.id)+'">查看</button> <button data-label="'+esc(a.id)+'">改备注</button> <button data-role="'+esc(a.id)+'">游戏改名</button></td></tr>';}).join('');
+    $('accounts').innerHTML=state.accounts.filter(a=>!filter||a.group===filter).map(a=>{const d=a.data;return '<tr><td><input type="checkbox" data-select="'+esc(a.id)+'" '+(selected.has(a.id)?'checked':'')+'></td><td><b>'+esc(a.label||a.account)+'</b><br><small>'+esc(a.roleName||a.account)+'</small></td><td>'+esc(a.group||'未分组')+'</td><td>'+esc(d?d.campName:'未读取')+'<br><small>'+esc(d?'第'+d.round+'轮 · '+d.floor+'层':'')+'</small></td><td>'+esc(d?d.troops+'/'+d.maxTroops:'—')+'<br><small>'+esc(d?(d.moveInfo?'行军至 '+d.moveInfo.toBuilding:'驻守 '+(((d.buildings||[]).find(b=>Number(b.id)===Number(d.building))||{}).name||d.building)):'')+'</small></td><td>'+esc(!a.online?'离线':!d?'待刷新':d.stage===2?'战斗期':'休战 / 未开放')+(state.islandOnly?'<br>'+esc(d&&d.islandOnly?'纯海岛已同步':'模式待同步'):'')+'</td><td><button data-view="'+esc(a.id)+'">查看</button> <button data-label="'+esc(a.id)+'">改备注</button> <button data-role="'+esc(a.id)+'">游戏改名</button></td></tr>';}).join('');
     $('selectedCount').textContent='已选 '+selected.size+' 号';
     $('viewAccount').innerHTML=state.accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label||a.account)+'</option>').join('');if(!account(current))current=state.accounts[0]&&state.accounts[0].id||'';$('viewAccount').value=current;renderMap();renderJob();
   }
@@ -1701,8 +1716,8 @@ function islandDashboardClient(){
     renderPacks(d);targetInfo();
   }
   function targetInfo(){const a=account(current),d=a&&a.data,b=d&&d.buildings.find(b=>String(b.id)===$('mine').value);$('targetInfo').textContent=b?'矿点 '+b.name+' · 归属阵营 '+b.camp+' · 指令会逐账号校验归属':'选择一个矿点后，可分别向不同小组下达指令';}
-  function renderPacks(d){$('packs').innerHTML=(d&&d.packs||[]).map(p=>{const v=packValues.get(p.id)||{checked:false,count:1};return '<label class="pack"><input type="checkbox" data-pack="'+p.id+'" '+(v.checked?'checked':'')+'><span style="flex:1">'+esc(p.name)+'<br><small>'+ (p.price?'代金券 '+p.price:(p.costs||[]).map(c=>(c.id===10300000?'钻石':'道具'+c.id)+' '+c.count).join(' + ')||'免费')+' / 份 · 剩余 '+(p.remaining===null?'以游戏为准':p.remaining)+(p.available?'':' · 未开放')+'</small></span><input aria-label="'+esc(p.name)+'数量" type="number" min="1" max="999" data-quantity="'+p.id+'" value="'+v.count+'"></label>';}).join('');total();}
-  function total(){const d=account(current)&&account(current).data;let per=0,diamond=0;for(const p of d&&d.packs||[]){const v=packValues.get(p.id);if(v&&v.checked){per+=p.price*v.count;diamond+=(p.costs||[]).filter(c=>c.id===10300000).reduce((n,c)=>n+c.count,0)*v.count;}}$('purchaseTotal').textContent='每账号预计 '+per+' 代金券 / '+diamond+' 钻石 · '+selected.size+' 号合计 '+per*selected.size+' 代金券 / '+diamond*selected.size+' 钻石（实际逐账号校验）';}
+  function renderPacks(d){$('packs').innerHTML=(d&&d.packs||[]).map(p=>{const v=packValues.get(p.id)||{checked:false};return '<label class="pack"><input type="checkbox" data-pack="'+p.id+'" '+(v.checked?'checked':'')+'><span style="flex:1">'+esc(p.name)+'<br><small>'+ (p.price?'代金券 '+p.price:(p.costs||[]).map(c=>(c.id===10300000?'钻石':'道具'+c.id)+' '+c.count).join(' + ')||'免费')+' / 份 · 本号剩余 '+(p.remaining===null?'未读取':p.remaining)+(p.available?'':' · 未开放')+'</small></span><span>按实际剩余份数</span></label>';}).join('');total();}
+  function total(){let voucher=0,diamond=0,unknown=0,shares=0;for(const id of selected){const a=account(id);if(!a||!a.data){unknown++;continue;}for(const p of a.data.packs||[]){const v=packValues.get(p.id);if(!v||!v.checked)continue;if(p.remaining===null){unknown++;continue;}const n=p.available?p.remaining:0;shares+=n;voucher+=p.price*n;diamond+=(p.costs||[]).filter(c=>c.id===10300000).reduce((n,c)=>n+c.count,0)*n;}}$('purchaseTotal').textContent='所选账号共剩 '+shares+' 份 · 预计 '+voucher+' 代金券 / '+diamond+' 钻石'+(unknown?' · '+unknown+'项数据待读取':'')+'（下单前再次校验）';}
   function renderJob(){const j=state.job,rows=j.rows||[];$('jobInfo').textContent=(j.running?'执行中':'空闲 / 已结束')+' · '+rows.filter(r=>r.endedAt).length+'/'+rows.length+(j.nextAt?' · 下一项 '+Math.max(0,Math.ceil((j.nextAt-Date.now())/1000))+'秒后':'');$('queue').innerHTML=rows.slice(-300).map(r=>'<div><b>'+esc((account(r.id)||{}).label||(account(r.id)||{}).account)+'</b> · '+esc(r.action.replace('island_',''))+' · <span class="'+(/失败|待核对/.test(r.status)?'error':'pill')+'">'+esc(r.status)+'</span> · '+esc(r.message)+'</div>').join('');}
   async function refresh(){state=await api('/api/island/state');for(const id of selected)if(!account(id))selected.delete(id);render();}
   async function queue(action,payload,packs,onlyIds){const r=await api('/api/island/queue',{ids:onlyIds||ids(),action,payload,packs,intervalMs:Number($('delay').value)});notice('已排队 '+r.count+' 项');}
@@ -1714,9 +1729,11 @@ function islandDashboardClient(){
   $('viewAccount').onchange=()=>{current=$('viewAccount').value;renderMap();};$('mapKey').onchange=()=>{mapKey=$('mapKey').value;renderMap();};$('mine').onchange=targetInfo;
   $('map').onclick=e=>{const id=e.target.dataset.mine;if([...$('mine').options].some(o=>o.value===id)){$('mine').value=id;targetInfo();}};
   ['occupy','defend'].forEach(action=>$(action).onclick=()=>run(()=>{if(!$('mine').value)throw new Error('请先选择当前战场矿点');return queue('island_'+action,{buildingId:Number($('mine').value)});}));
+  $('applyMode').onclick=()=>run(async()=>{const r=await api('/api/island/mode',{enabled:$('onlyMode').checked});notice((r.enabled?'纯海岛模式已开启':'已关闭纯海岛模式')+(r.failed?'；'+r.failed+'个账号未同步，请重注后再次应用':'，在线账号已同步'));});
+  $('refill').onclick=()=>run(()=>queue('island_refill'));$('speedMax').onclick=()=>run(()=>queue('island_speed_max'));
   $('stopTrack').onclick=()=>run(()=>queue('island_stop'));$('cancel').onclick=()=>run(()=>api('/api/island/cancel',{}));
   $('packs').onchange=e=>{const id=Number(e.target.dataset.pack||e.target.dataset.quantity);if(!id)return;const v=packValues.get(id)||{checked:false,count:1};if(e.target.dataset.pack)v.checked=e.target.checked;else v.count=Math.max(1,Math.min(999,Number(e.target.value)||1));packValues.set(id,v);total();};
-  $('buy').onclick=()=>run(async()=>{const packs=[...packValues].filter(([id,v])=>v.checked).map(([id,v])=>({id,count:v.count}));if(!packs.length)throw new Error('请勾选礼包');await queue('island_purchase',{},packs);});
+  $('buy').onclick=()=>run(async()=>{const packs=[...packValues].filter(([id,v])=>v.checked).map(([id,v])=>({id,actualRemaining:true}));if(!packs.length)throw new Error('请勾选礼包');await queue('island_purchase',{},packs);});
   refresh().catch(e=>notice(e.message));setInterval(()=>{if(!busy&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))refresh().catch(e=>notice(e.message));},3000);
 }
 
@@ -1763,8 +1780,8 @@ async function startServer() {
             invite: a.invite,
             state: inst ? inst.state : 'stopped',
             lastMsg: inst ? inst.lastMsg : '',
-            snapshot: inst ? inst.snapshot : null,
-            logs: inst ? inst.logs.slice(-20) : []
+            snapshot: inst ? (config.islandOnly?Object.assign({},inst.snapshot,{recentLogs:(islandCache.get(a.id)||{}).logs||[],taskText:'纯海岛模式：其他任务已请求停止',statusText:'纯海岛模式'}):inst.snapshot) : null,
+            logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
           };
         });
         return sendJson({ config, items, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt });
