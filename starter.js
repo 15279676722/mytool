@@ -1124,6 +1124,7 @@
   }
 
   function ensureRunning(token) {
+    if(typeof token==="string"&&token.indexOf("island-login:")===0){if(islandLoginState.running&&token==="island-login:"+islandLoginState.token&&window.__YD_STARTER_GENERATION__===starterGeneration)return;var cancelled=new Error("海岛上线已取消");cancelled.code="STARTER_STOPPED";throw cancelled;}
     if (!running && parallelChest.independent &&
       token === parallelChest.runToken && parallelChestEnabled()) {
       return;
@@ -20044,6 +20045,7 @@
       }
     } catch (e) {}
     return {
+      loggedIn:islandCharacterOnline(),islandLogin:{running:islandLoginState.running,phase:islandLoginState.phase,error:islandLoginState.error},
       islandOnly:islandOnlyMode,
       tabId: FLEET_TAB_ID,
       voucherBalance: fleetVoucherCache.balance,
@@ -20175,6 +20177,7 @@
 
 
   var islandOnlyMode=false,islandDetailLogs=[];
+  var islandLoginState={running:false,token:0,phase:"未开始",error:"",startedAt:0};
   try{islandOnlyMode=window.localStorage.getItem("yd_island_only")==="1";}catch(e){}
   function islandLog(text){islandDetailLogs.push("["+new Date().toLocaleTimeString()+"] "+text);if(islandDetailLogs.length>300)islandDetailLogs.shift();}
   function syncIslandOnlyPanels(){
@@ -20204,6 +20207,38 @@
     return {ok:true,message:enabled?"已开启纯海岛模式":"已关闭纯海岛模式",only:islandOnlyMode};
   }
 
+  function islandCharacterOnline(){
+    if(!alreadyInGame())return false;
+    try{var Socket=window.GameSocket||(window.egret&&window.egret.getDefinitionByName("GameSocket"));if(Socket&&Socket.ins)return Socket.ins().connected!==false;}catch(e){}
+    return true;
+  }
+  async function loginIslandAccount(payload){
+    if(islandLoginState.running)throw new Error("该账号正在上线，请等待或点击下线取消");
+    var token="island-login:"+(++islandLoginState.token);
+    islandLoginState.running=true;islandLoginState.phase="准备登录";islandLoginState.error="";islandLoginState.startedAt=Date.now();
+    try{
+      if(islandCharacterOnline()){islandLoginState.phase="角色已登录";return {ok:true,message:"角色已登录，未启动起号或日常任务"};}
+      var account=String(payload.account||"").trim(),password=String(payload.password||""),zone=parseServerZone(payload.server);
+      if(!account||!password)throw new Error("账号或密码为空，请先在总控台填写");
+      islandLoginState.phase="等待登录引擎";islandLog("海岛上线：等待登录引擎，仅登录，不注册、不启动起号");
+      var auth=await waitFor(function(){try{return authClient();}catch(e){return null;}},20000,function(){ensureRunning(token);});
+      ensureRunning(token);if(!auth||typeof auth.AccountUserLogin!=="function")throw new Error("登录引擎未就绪，请稍后重试");
+      islandLoginState.phase="账号登录中";
+      var login=await auth.AccountUserLogin(account,password);ensureRunning(token);
+      if(!login||Number(login.iResult)!==0)throw new Error(responseMessage(login,"账号登录失败"));
+      var controller=gameLoginController();if(!controller)throw new Error("登录控制器未就绪");
+      try{controller.insertOrUpdateAccountInfo(account,password);}catch(e){}
+      await Promise.resolve(controller.onLoginOK());ensureRunning(token);
+      islandLoginState.phase="选服并进入角色";islandLog("海岛上线：登录成功，正在选服进入游戏");
+      await waitMainScene(token,zone);ensureRunning(token);
+      var roleReady=await waitFor(function(){return islandCharacterOnline();},10000,function(){ensureRunning(token);});
+      if(!roleReady)throw new Error("游戏角色数据尚未确认，请稍后刷新");
+      islandLoginState.phase="角色已登录";islandLog("海岛上线完成：角色已进入游戏；未启动主线、日常、开箱或礼包购买");
+      return {ok:true,message:"角色上线成功，仅登录，未启动起号或日常任务"};
+    }catch(e){if(token!=="island-login:"+islandLoginState.token)throw e;islandLoginState.phase="上线失败";islandLoginState.error=errorText(e);islandLog("海岛上线停止："+errorText(e));throw e;}
+    finally{if(token==="island-login:"+islandLoginState.token)islandLoginState.running=false;}
+  }
+
   // 海岛指挥台：读取模型，所有变更等待服务端确认；不自动报名、不自动购买。
   function islandFleetSnapshot() {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel,cfg=g&&g.Config;
@@ -20220,7 +20255,7 @@
       var limit=Number(good.limit)||0,bought=Number(g.OpenBoxModel.getBuyItemCount(good.id||pkg.ShopGoodsId))||0;
       return {id:Number(id),goodsId:Number(good.id||pkg.ShopGoodsId)||0,payId:Number(good.payId||id),name:pay.nameCN||(Number(id)===830000?"钻石补给礼包":("海岛礼包"+id)),price:Number(pay.cash)||0,costs:(good.costId||[]).map(function(id,i){return {id:Number(id),count:Number((good.costCount||[])[i])||0};}),limit:limit,bought:bought,remaining:limit>0?Math.max(0,limit-bought):null,available:!!good.id&&(!g.OpenBoxModel.isOpenGoods||g.OpenBoxModel.isOpenGoods(good.id)),rewards:(pkg.item||[]).map(function(id,i){return {id:id,count:(pkg.count||[])[i]||0};})};
     });
-    return {ok:true,islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene,buildings:buildings,maps:maps,packs:packs};
+    return {ok:true,loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene,buildings:buildings,maps:maps,packs:packs};
   }
   function islandFleetRpc(model,tag,data) {
     return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error("请求结果待确认，不会自动重发；请刷新数据核对"));},12000);
@@ -20230,6 +20265,8 @@
   }
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
+    if(action==="island_login")return loginIslandAccount(payload);
+    if(action==="island_login_cancel"){islandLoginState.token++;islandLoginState.running=false;islandLoginState.phase="已取消上线";return {ok:true};}
     if(!m||!scene)throw new Error("请先登录游戏并重注最新脚本");
     if(action==="island_snapshot")return islandFleetSnapshot();
     if(action==="island_mode")return setIslandOnlyMode(payload.enabled);
@@ -20617,6 +20654,7 @@
 
   window.YDStarter = {
     dispose:function(){
+      islandLoginState.token++;islandLoginState.running=false;
       running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;
       specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
       stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();
@@ -20638,7 +20676,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:2,
+    islandModeVersion:3,
     version: starterVersionText
   };
   if(islandOnlyMode)setIslandOnlyMode(true);
