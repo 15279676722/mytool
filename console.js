@@ -10056,36 +10056,103 @@
     }
     return null;
   }
+  async function buyBulwarkFirePack(g, wantQty){
+    var m=g&&g.BulwarkModel,act=m&&typeof m.getActivityData==="function"&&m.getActivityData();
+    var giftCfg=act&&typeof act.getGiftCfg==="function"&&act.getGiftCfg();
+    var pkgCfg=g&&g.Config&&g.Config.KnightsPackageConfig||{};
+    var goodsCfg=g&&g.Config&&g.Config.KnightsShopGoodsConfig||{};
+    if(!giftCfg)return {ok:false,msg:"未读取到降魔礼包配置"};
+    var candidates=[];
+    for(var k in giftCfg){
+      var row=giftCfg[k];if(!row)continue;
+      var shopId=Number(row.shopId)||0,pkg=pkgCfg[shopId];
+      if(!pkg||!Array.isArray(pkg.item))continue;
+      var idx=pkg.item.indexOf(15460006);
+      if(idx<0)continue;
+      var goods=goodsCfg[pkg.ShopGoodsId];if(!goods)continue;
+      var limit=Number(row.limit)||0;
+      var bought=typeof act.getGiftBuyCount==="function"?Number(act.getGiftBuyCount(shopId))||0:0;
+      var rem=limit>0?Math.max(0,limit-bought):9999;
+      if(limit>0&&rem<=0)continue;
+      var rewardNum=Array.isArray(pkg.count)?Number(pkg.count[idx])||1:1;
+      candidates.push({shopId:shopId,goodsId:Number(goods.id)||0,payId:Number(goods.payId)||0,rem:rem,rewardNum:rewardNum});
+    }
+    if(!candidates.length)return {ok:false,msg:"降魔补气礼包已售罄或未找到含15460006礼包"};
+    candidates.sort(function(a,b){return (b.rewardNum-a.rewardNum)||(b.payId-a.payId);});
+    var pick=candidates[0];
+    var qty=Math.max(1,Math.min(Number(wantQty)||99,pick.rem));
+    var before=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+    if(pick.payId>0&&g.RechargeModel&&typeof g.RechargeModel.sendRecharge==="function"){
+      g.RechargeModel.sendRecharge(pick.payId,qty);
+    }else if(g.OpenBoxModel&&typeof g.OpenBoxModel.sendBuyGoods==="function"){
+      g.OpenBoxModel.sendBuyGoods(pick.goodsId,qty);
+    }else{
+      return {ok:false,msg:"未找到可用的礼包购买接口"};
+    }
+    var after=before;
+    for(var w=0;w<25;w++){
+      await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
+      after=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+      if(after>before)break;
+    }
+    if(after>before)return {ok:true,qty:qty,gained:after-before,now:after};
+    return {ok:false,msg:"购买礼包×"+qty+"后库存未增加（可能代金券/货币不足）"};
+  }
   async function runBulwarkAutoFire(){
-    uiLog("已开启降魔自动用气（手打专用）：进入战斗后有气自动持续释放万法无竭","info");
-    var lastUiAt=0;
+    uiLog("已开启降魔自动用气（手打专用）：有气自动放 · 不足100%自动补气 · 没道具自动买礼包×99","info");
+    var lastUiAt=0,lastChargeAt=0,buyCooldownUntil=0;
     try{
       while(!STOP.bulwarkFire&&__consoleAllowed()&&featureAllowed("bulwarkFire")&&document.getElementById("yd_console_box")===box){
         var view=findBulwarkBattleView();
         var game=view&&view.game;
         var fire=game&&game.fire;
+        var g0=window.GameGlobalYDXZ;
         var inOpeningLose=false;
         try{
           var bs=window.YDBulwark&&window.YDBulwark.getStatus&&window.YDBulwark.getStatus();
-          var g0=window.GameGlobalYDXZ;
           var rd=Number(g0&&g0.BulwarkModel&&g0.BulwarkModel.info&&g0.BulwarkModel.info.round)||0;
           if(bs&&bs.running&&bs.mode==="opening"&&rd>=2)inOpeningLose=true;
         }catch(_){}
         if(fire&&game.result===0&&!game._isPause&&!inOpeningLose){
+          var now=Date.now();
+          var cap=Number(fire.capacity)||0;
+          var ene=Number(fire.energy)||0;
+          var itemCnt=Number(g0&&g0.OpenBoxModel&&g0.OpenBoxModel.getItemCountById(15460006))||0;
+          // 1. 气不足100%时自动补气；补气道具(15460006)用完时自动买礼包×99
+          if(cap>0&&ene<cap&&!fire.waiting&&now-lastChargeAt>=600){
+            if(itemCnt<=0&&now>=buyCooldownUntil){
+              uiLog("补气道具不足，自动购买降魔补气礼包 ×99…","info");
+              var buyRes=await buyBulwarkFirePack(g0,99);
+              if(buyRes.ok){
+                itemCnt=buyRes.now;
+                uiLog("已自动购买补气礼包 ×"+buyRes.qty+"（获得 +"+buyRes.gained+"，当前库存 "+buyRes.now+"）","info");
+              }else{
+                buyCooldownUntil=Date.now()+10000;
+                uiLog("自动买补气礼包未成功："+buyRes.msg+"（10秒后重试）","warn");
+              }
+            }
+            if(itemCnt>0&&!STOP.bulwarkFire&&game.result===0&&!fire.waiting){
+              lastChargeAt=Date.now();
+              try{
+                await fire.charge();
+                itemCnt=Number(g0&&g0.OpenBoxModel&&g0.OpenBoxModel.getItemCountById(15460006))||0;
+              }catch(_){}
+            }
+          }
+          // 2. 持续按住释放万法无竭
           var cost=fire.levelConfig?Number(fire.levelConfig.frameCost)||1:1;
-          if(fire.energy>=cost&&!fire.active){
+          if(game.result===0&&!game._isPause&&fire.energy>=cost&&!fire.active){
             try{fire.hold(true);if(typeof view.updateFireUI==="function")view.updateFireUI();}catch(_){}
           }
-          var now=Date.now();
           if(now-lastUiAt>=600){
             lastUiAt=now;
-            st.textContent="降魔自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+(fire.capacity||0)+(fire.active?"（释放中）":"（蓄能中）");
+            st.textContent="降魔自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+cap+" · 补气道具 "+itemCnt;
           }
         }else{
           var now2=Date.now();
           if(now2-lastUiAt>=1000){
             lastUiAt=now2;
-            st.textContent=inOpeningLose?"降魔自动用气：刷开局速败阶段自动避让":"降魔自动用气已待命：进入降魔战斗后自动释放万法无竭";
+            st.textContent=inOpeningLose?"降魔自动用气：刷开局速败阶段自动避让":"降魔自动用气已待命：进入降魔战斗后自动释放+补气";
           }
         }
         await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
@@ -10130,7 +10197,7 @@
     await bulwarkLoading;
   }
   var FEATURES = [
-    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"开局自动持续按住释放万法无竭 · 有气就放 · 随时开关"},{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
+    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"持续放气 · 不足100%自动补气 · 没道具自动买礼包×99"},{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
