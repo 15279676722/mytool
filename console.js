@@ -10050,15 +10050,21 @@
       onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v4-opening"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v5-opening-nezha"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
       st.textContent="正在加载降魔阵容与技能配置…";
       bulwarkLoading=(async function(){
-        var response=await fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/393b7d17509dbc5aa41d7f7ec7d6389648ca66ad/bulwark.protected.js",{cache:"no-store"});
-        if(!response.ok)throw new Error("HTTP "+response.status);
-        var code=await response.text();
+        var urls=[
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@91bae225e91282fc35c463cf82ed0bde892b3632/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/91bae225e91282fc35c463cf82ed0bde892b3632/bulwark.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("降魔脚本拉取失败");
         if(document.getElementById("yd_console_box")!==box)return;
-        (0,window.eval)(code);uiLog("已打开降魔：开局目标技能可多选，命中即停；支持原有149关自动玩法","info");
+        (0,window.eval)(code);uiLog("已打开降魔：开局默认优先哪吒 + 修复开战接口；开局目标技能命中即停","info");
       })().catch(function(e){st.textContent="降魔加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
     }
     await bulwarkLoading;
