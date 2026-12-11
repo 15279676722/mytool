@@ -217,7 +217,7 @@ function fetchText(url, timeoutMs = 12000) {
   });
 }
 
-const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612111857","commit":"1667325c14fa8bc03fed7cb7564d0baad2a5553e"};
+const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612111912","commit":"d1ba442a2074a375baa87b613e32ca3f634034fd"};
 let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt }
 
 async function getBundle(primaryUrl, forceRefresh = false) {
