@@ -22,7 +22,12 @@
     var lastBuyAt=0;
     async function buy(d){
       if(!alive())throw new Error('已停止');
-      if(!w.VOUCHER_API||!w.UserInfo||!w.UserInfo.openId||!g.RechargeModel||typeof g.RechargeModel.applyVoucherPayResult!=='function')return {ok:false,reason:'代金券购买接口未就绪'};
+      var recharge=w.YDPetGrowth.rechargeModel(g),missing=[];
+      if(!w.VOUCHER_API||typeof w.fetch!=='function')missing.push('支付地址');
+      if(!w.UserInfo||!w.UserInfo.openId)missing.push('登录账号');
+      if(!Number(server)||!Number(actor))missing.push('角色/区服');
+      if(!recharge)missing.push('购买回执处理函数');
+      if(missing.length)return {ok:false,unavailable:true,reason:'购买条件缺失：'+missing.join('、')+'，请进入游戏后重新打开控制台'};
       var wait=Math.max(0,1350-(Date.now()-lastBuyAt));
       if(wait)await new Promise(function(resolve){setTimeout(resolve,wait);});
       if(!alive())throw new Error('已停止');
@@ -37,7 +42,7 @@
         var paid=reply.data||{};
         if(Number(paid.payId)!==d.id||Number(paid.count)!==1||Number(paid.cost)!==d.cash||String(paid.playerId)!==actor)throw new Error('支付回执不匹配，结果待核对');
         if(w.GameGlobalYDXZ!==g||String(g.actorModel.actorID)!==actor)throw new Error('支付后角色切换，结果待核对');
-        g.RechargeModel.applyVoucherPayResult(paid,d.id,1);
+        recharge.applyVoucherPayResult(paid,d.id,1);
         for(var i=0;i<20;i++){
           if(Number(g.OpenBoxModel.getItemCountById(304000000))>ore||Number(g.OpenBoxModel.getItemCountById(304000002))>superOre){pending(null);return {ok:true};}
           await new Promise(function(resolve){setTimeout(resolve,250);});

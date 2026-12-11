@@ -65,10 +65,11 @@
           var limit=Math.max(0,Math.floor(Number((plan.packs||{})[d.id])||0));
           if((used[d.id]||0)>=limit||failedPacks[d.id]||spent+d.cash>Number(plan.budget||0)||(superShort&&d.id>500000))continue;
           check();spent+=d.cash;used[d.id]=(used[d.id]||0)+1;
-          log('缺材料，购买 '+d.name+' ×1；本次预算占用 '+spent+'/'+Number(plan.budget||0));
+          log('缺材料，尝试购买 '+d.name+' ×1；暂预留 '+d.cash+'（本次上限 '+Number(plan.budget||0)+'）');
           var result;
           try{result=await host.buy(d);}catch(e){uncertain=true;throw e;}check();
-          if(!result||!result.ok){failedPacks[d.id]=true;log(d.name+' 未购买：'+(result&&result.reason||'失败'));continue;}
+          if(!result||!result.ok){spent-=d.cash;used[d.id]--;failedPacks[d.id]=true;log(d.name+' 未购买：'+(result&&result.reason||'失败')+'；不计入支出/已购份数');if(result&&result.unavailable)throw new Error(result.reason);continue;}
+          log(d.name+' 购买成功；本次已确认购买支出 '+spent+'/'+Number(plan.budget||0));
           await (host.wait||function(ms){return new Promise(function(r){setTimeout(r,ms);});})(500);
           return true;
         }return false;
@@ -118,10 +119,16 @@
           log('目标完成：'+label(pet(uid)));results.push({uid:uid,ok:true});
         }catch(e){log('#'+uid+' 暂停：'+e.message);results.push({uid:uid,ok:false,reason:e.message});if(uncertain||!host.alive()||String(g.actorModel.actorID)!==actor)throw e;}
       }
-      log('本轮结束：完成 '+results.filter(function(r){return r.ok;}).length+'/'+results.length+'；礼包预算占用 '+spent);
+      log('本轮结束：完成 '+results.filter(function(r){return r.ok;}).length+'/'+results.length+'；礼包已确认购买支出 '+spent);
       return results;
     }
     return {run:run,list:list,label:label,protectedPet:protectedPet,rank:rank,maxEnhance:maxEnhance};
   }
-  return {create:create,packs:PACKS};
+  function rechargeModel(game){
+    var model=game&&game.RechargeModel;
+    if(model&&typeof model.applyVoucherPayResult==='function')return model;
+    var type=model&&model.constructor;
+    return type&&typeof type.applyVoucherPayResult==='function'?type:null;
+  }
+  return {create:create,packs:PACKS,rechargeModel:rechargeModel};
 });

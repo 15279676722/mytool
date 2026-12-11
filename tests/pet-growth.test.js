@@ -24,6 +24,10 @@ function setup(options={}){
 }
 const plan=(extra={})=>({targets:[1],materials:[2,3,4,5,6,7,8,9],terminal:90,buy:false,budget:0,packs:{},...extra});
 (async()=>{
+  class Recharge {static applyVoucherPayResult(){return this;}}
+  assert.equal(Growth.rechargeModel({RechargeModel:new Recharge()}),Recharge);
+  const legacy={applyVoucherPayResult(){}};assert.equal(Growth.rechargeModel({RechargeModel:legacy}),legacy);
+  assert.equal(Growth.rechargeModel({}),null);
   let h=setup();let result=await h.engine.run(plan());assert(result[0].ok);assert.equal(h.pets[0].id,900);assert.equal(h.pets[0].enhanceLv,25);assert.equal(h.pets[0].swallowLv,10);assert.equal(h.calls.filter(x=>x.tag===11419).length,4);assert(!h.calls.some(x=>x.data.costs&&Array.isArray(x.data.costs)&&x.data.costs.includes(9)));assert(h.calls.filter(x=>x.tag===11411).every(x=>Object.keys(x.data.costs).join()==='14500000'));
   const n=h.calls.length;await h.engine.run(plan());assert.equal(h.calls.length,n,'completed target must not spend');
   h=setup();result=await h.engine.run(plan({terminal:82}));assert(result[0].ok);assert.equal(h.pets[0].id,802);assert.equal(h.pets[0].enhanceLv,20);assert.equal(h.pets[0].swallowLv,10);assert.equal(h.calls.filter(x=>x.tag===11419).length,2);
@@ -34,6 +38,9 @@ const plan=(extra={})=>({targets:[1],materials:[2,3,4,5,6,7,8,9],terminal:90,buy
   h=setup();h.pets[0].id=900;await assert.rejects(h.engine.run(plan({terminal:83})),/更高品阶/);assert.equal(h.calls.length,0);
   let buys=0;h=setup({ore:0,superOre:0,buy:async()=>{buys++;h.items[304000000]+=100;h.items[304000002]+=100;return {ok:true};}});h.pets[0].id=900;result=await h.engine.run(plan({buy:true,packs:{400043:1},budget:327}));assert(!result[0].ok);assert.equal(buys,0);
   result=await h.engine.run(plan({buy:true,packs:{400043:1},budget:328}));assert(result[0].ok);assert.equal(buys,1);
+  let attempted=[];h=setup({ore:0,superOre:0,buy:async d=>{attempted.push(d.id);if(d.id===400043)return {ok:false,reason:'未触发'};h.items[304000000]+=100;h.items[304000002]+=100;return {ok:true};}});h.pets[0].id=900;
+  result=await h.engine.run(plan({buy:true,packs:{400043:1,400044:1},budget:648}));assert(result[0].ok);assert.deepEqual(attempted,[400043,400044]);assert(h.logs.at(-1).endsWith('礼包已确认购买支出 648'));
+  h=setup({ore:0,buy:async()=>({ok:false,reason:'购买条件缺失',unavailable:true})});h.pets[0].id=900;result=await h.engine.run(plan({buy:true,packs:{400043:1,400044:1},budget:99999}));assert(!result[0].ok);assert(h.logs.at(-1).endsWith('礼包已确认购买支出 0'));assert.equal(h.logs.filter(x=>x.includes('尝试购买')).length,1);
   h=setup({ore:0,buy:async()=>{buys++;return {ok:true};}});h.pets[0].id=900;result=await h.engine.run(plan({buy:true,packs:{400043:1},budget:10000}));assert(!result[0].ok);assert.equal(buys,2,'one purchase even if delivery fails to replenish');
   h=setup({ore:0,buy:async()=>{throw Error('支付待核对');}});h.pets[0].id=900;await assert.rejects(h.engine.run(plan({targets:[1,2],buy:true,packs:{400043:10},budget:10000})),/支付待核对/);
   h=setup({timeout:true});await assert.rejects(h.engine.run(plan()),/结果待确认/);assert.equal(h.calls.length,1);assert(h.receipts.at(-1));

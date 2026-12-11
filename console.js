@@ -4878,9 +4878,7 @@
       window.UserInfo.ServerID &&
       window.GameGlobalYDXZ.actorModel &&
       window.GameGlobalYDXZ.actorModel.actorID &&
-      window.GameGlobalYDXZ.RechargeModel &&
-      typeof window.GameGlobalYDXZ.RechargeModel.applyVoucherPayResult ===
-        "function"
+      window.YDPetGrowth.rechargeModel(window.GameGlobalYDXZ)
     );
     var receiptKey =
       "yd_secret_648_receipt:" +
@@ -5015,7 +5013,7 @@
       });
       if (!row) return;
       var G = window.GameGlobalYDXZ;
-      var recharge = G && G.RechargeModel;
+      var recharge = window.YDPetGrowth.rechargeModel(G);
       if (!useVoucher && (!recharge || typeof recharge.sendRecharge !== "function")) {
         uiLog("支付接口未就绪，未发起购买", "error");
         return;

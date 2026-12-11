@@ -14,7 +14,24 @@ const fs=require('fs'),http=require('http'),os=require('os'),path=require('path'
   await run('p.querySelector("[data-target][value=\\"1\\"]").click();p.querySelector("[data-target][value=\\"3\\"]").click();p.querySelector("[data-start]").click()');
   await new Promise(r=>setTimeout(r,100));assert((await run('p.querySelector("[data-status]").textContent')).includes('本轮结束：完成 1/1'));
   await run('p.querySelector("[data-material][value=\\"2\\"]").click();p.querySelector("[data-refresh]").click()');assert(await run('p.querySelector("[data-material][value=\\"2\\"]").checked'));
+  await run(`(()=>{
+    const g=GameGlobalYDXZ;window.payCalls=[];window.applied=0;window.ore=0;
+    class Recharge {static applyVoucherPayResult(paid,id,count){if(this!==Recharge)throw Error('wrong static receiver');window.applied++;window.ore+=100;}}
+    g.RechargeModel=new Recharge();UserInfo.openId='mock-user';window.VOUCHER_API='/mock-only';
+    window.fetch=async(url,options)=>{const b=JSON.parse(options.body);payCalls.push(b);return {json:async()=>({ok:true,data:{payId:b.payId,count:1,cost:328,playerId:'123'}})};};
+    g.OpenBoxModel.getItemCountById=id=>id===304000000?window.ore:0;
+    g.PetModel.getKnightsWarcraftEnhanceConfig=(pet,lv)=>lv<25?{cost:[{id:304000000,count:1}],material:{}}:null;
+    g.PetModel.Rpc=(tag,data,done)=>done({result:0,warcraft:{...g.PetModel.getPetByUid(data.uid),enhanceLv:25}});
+    g.PetModel.sendUpgrade=function(uid,cost){this.Rpc(11420,{uid,cost},reply=>{Object.assign(this.getPetByUid(uid),reply.warcraft);window.ore--;});};
+    g.PetModel.petList[2].enhanceLv=24;
+    p.querySelector('[data-buy]').checked=true;p.querySelector('[data-budget]').value=328;
+    p.querySelector('[data-pack-id="400043"] input[type=checkbox]').checked=true;
+    p.querySelector('[data-start]').click();
+  })()`);
+  await new Promise(r=>setTimeout(r,850));
+  s=await run('({count:payCalls.length,applied,level:GameGlobalYDXZ.PetModel.petList[2].enhanceLv,status:p.querySelector("[data-status]").textContent,pending:JSON.parse(localStorage.getItem("yd_pet_growth_v1_9_123_pending"))})');
+  assert.equal(s.count,1);assert.equal(s.applied,1);assert.equal(s.level,25);assert.equal(s.pending,null);assert(s.status.endsWith('礼包已确认购买支出 328'));
   const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});fs.mkdirSync(path.join(root,'build'),{recursive:true});fs.writeFileSync(path.join(root,'build/pet-growth-preview.png'),Buffer.from(shot.result.data,'base64'));
-  await call('Browser.close');console.log('PASS pet panel: defaults, inventory, locked/target protections, completed no-op, refresh preserves selection; screenshot build/pet-growth-preview.png');
+  await call('Browser.close');console.log('PASS pet panel: defaults, inventory, protections, no-op, selection refresh; native static recharge handler buys once, applies receipt, upgrades and reports confirmed spend');
  }finally{if(ws)ws.close();srv.close();if(chrome.exitCode===null)chrome.kill();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
