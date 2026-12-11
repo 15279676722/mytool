@@ -4,7 +4,7 @@
   const KEY = 'yd_bulwark_strategy_v1';
   const DEFAULT_ORDER = [11,10,4,22,23,12,29,28,1,2,3,6,7,5,13,16,17,24,25];
   const state = {busy:false,running:false,unconfirmed:false,mode:'normal',opening:null,owner:null,actor:'',token:0, timer:null, panel:null, logs:[], action:'未启动', refreshed:0, lastRound:0, rejected:new Set()};
-  const defaults = () => ({stopRound:149, order:DEFAULT_ORDER.slice(), disabled:[], speed:3, autoFire:true, refreshPerRound:5,openingTargets:[],openingDiamondLimit:0,openingHeroId:1003});
+  const defaults = () => ({stopRound:149, order:DEFAULT_ORDER.slice(), disabled:[], speed:3, autoFire:true, refreshPerRound:5,openingTargets:[],openingDiamondLimit:0,openingHeroes:'1101,1003'});
   let cfg = defaults();
   try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
   function normalize(raw, ids) {
@@ -14,7 +14,8 @@
     c.disabled=[...new Set((Array.isArray(c.disabled)?c.disabled:[]).map(Number).filter(id=>valid.has(id)))];
     c.openingTargets=[...new Set((Array.isArray(c.openingTargets)?c.openingTargets:[]).map(Number).filter(id=>valid.has(id)))];
     const openingLimit=Number(c.openingDiamondLimit);c.openingDiamondLimit=Number.isFinite(openingLimit)?Math.max(0,Math.floor(openingLimit)):0;
-    const oh=Number(c.openingHeroId);c.openingHeroId=[0,1001,1002,1003,1004,1005,1006,1101].includes(oh)?oh:1003;
+    const validOH=['1101,1003','1003','1101','1001','1002','1005','1004','1006','0'];
+    c.openingHeroes=validOH.includes(String(c.openingHeroes))?String(c.openingHeroes):'1101,1003';
     c.stopRound=Math.max(1,Math.min(9999,Math.floor(Number(c.stopRound)||149)));
     c.refreshPerRound=Math.max(0,Math.min(30,Math.floor(Number(c.refreshPerRound)||0)));
     c.speed=[1,2,3].includes(Number(c.speed))?Number(c.speed):3;
@@ -92,31 +93,66 @@
     }}
     return null;
   }
-  function planOpeningReady(g,m,c){
-    const b=board(g,m),bench=b.heroes.filter(h=>h.pos<0),pref=Number(c.openingHeroId)||0;
-    const prio=[pref,1003,1001,1002,1005].filter((v,i,a)=>v>0&&a.indexOf(v)===i);
+  function parseOpeningCoreIds(c){
+    return String(c&&c.openingHeroes||'').split(',').map(Number).filter(n=>n>0);
+  }
+  function getFreeStagingSlots(m,view){
+    const used=(m.getStagingHeroInfoList?m.getStagingHeroInfoList():[]).length;
+    const list=view&&view.stagingLayer&&view.stagingLayer.stagingItemList;
+    const unlocked=Array.isArray(list)&&list.length?list.filter(n=>n&&n.data&&!n.data.isLock).length:0;
+    return Math.max(0,unlocked-used);
+  }
+  function planOpeningReady(g,m,c,view){
+    const b=board(g,m),bench=b.heroes.filter(h=>h.pos<0),refreshBench=b.heroes.filter(h=>h.pos===-1);
+    const coreIds=parseOpeningCoreIds(c);
+    const prio=[...coreIds,1101,1003,1001,1002,1005].filter((v,i,a)=>v>0&&a.indexOf(v)===i);
     const rank=h=>{const i=prio.indexOf(Number(h.id));return i<0?99:i;};
     const combatBench=bench.filter(h=>Number(h.id)>0).sort((a,b)=>rank(a)-rank(b)||Number(b.level)-Number(a.level));
-    // 1. 优先把备战区同名同级神灵合成到场上（哪吒最优先，有什么合什么）
+    const freeStaging=getFreeStagingSlots(m,view);
+    // 1. 优先把备战区/暂存区同名同级神灵合成到场上（巨灵神/哪吒最优先）
     for(const h of combatBench){
       const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[h.id]||{1:1}).map(Number));
       const target=b.deployed.find(t=>Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(t.level)<maxLv);
       if(target)return {kind:'开局合成',method:'sendHeroCompRequest',args:[target.uid,h.uid],tag:14705,key:'om_merge:'+h.uid};
     }
-    // 2. 有什么上什么，尽量优先上阵哪吒（不额外刷新浪费铜钱）
-    for(const h of combatBench){
+    // 2. 优先把核心神灵（巨灵神/哪吒）直接上阵；若棋盘满了且暂存区有空位，先把非核心卡挪到暂存区腾位
+    if(coreIds.length){
+      const coreBench=combatBench.filter(h=>coreIds.includes(Number(h.id)));
+      for(const h of coreBench){
+        const p=placements(g,h,b,false)[0];
+        if(p)return {kind:'核心开局上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'om_core:'+h.uid+':'+p.pos,hero:h,target:p};
+      }
+      if(coreBench.length&&freeStaging>0){
+        const nonCore=b.deployed.filter(h=>!coreIds.includes(Number(h.id))&&!state.rejected.has('stage:'+h.uid)).sort((a,b)=>Number(a.level)-Number(b.level)).find(cand=>{
+          const occ=new Set();
+          b.deployed.filter(h=>h.uid!==cand.uid).forEach(h=>{const dp=decode(h.pos);footprint(g,h,dp.row,dp.col).forEach(pt=>occ.add(uidPos(pt.row,pt.col)));});
+          const sim={base:b.base,unlocked:b.unlocked,occupied:occ};
+          return coreBench.some(ch=>placements(g,ch,sim,false).length>0);
+        });
+        if(nonCore){
+          return {kind:'挪入暂存区腾位',method:'sendHeroChangePosRequest',args:[[nonCore.uid],[-2]],tag:14704,key:'stage:'+nonCore.uid,hero:nonCore};
+        }
+      }
+    }
+    // 3. 刷新区其余卡有什么上什么，尽量填满棋盘（不把已放暂存区的卡反复拉回）
+    for(const h of refreshBench.filter(h=>Number(h.id)>0).sort((a,b)=>rank(a)-rank(b)||Number(b.level)-Number(a.level))){
       const p=placements(g,h,b,false)[0];
       if(p)return {kind:'开局上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'om_place:'+h.uid+':'+p.pos,hero:h,target:p};
     }
-    // 3. 若备战区有扩格地块则顺手扩格
-    for(const h of bench.filter(h=>Number(h.id)===0)){
+    // 4. 若刷新区有扩格地块则顺手扩格（腾出更多格子）
+    for(const h of refreshBench.filter(h=>Number(h.id)===0)){
       for(const p of placements(g,h,b,true)){const key='expand:'+h.uid+':'+p.pos;if(!state.rejected.has(key))return {kind:'扩格',method:'sendHeroUnlockGirdRequest',args:[h.uid,p.row,p.col],tag:14708,key,hero:h,target:p};}
     }
-    // 4. 备战区有可合成神灵则顺手合成
+    // 5. 备战区有可合成神灵则顺手合成
     for(const h of combatBench){
       const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[h.id]||{1:1}).map(Number));
       const other=combatBench.find(t=>t.uid!==h.uid&&Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(h.level)<maxLv);
       if(other)return {kind:'开局合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'om_bmerge:'+other.uid};
+    }
+    // 6. 刷新区放不下的卡，如果暂存区还有空位，顺手放进暂存区保留（避免后续刷新刷掉）
+    if(freeStaging>0){
+      const stagePick=refreshBench.filter(h=>Number(h.id)>0&&!state.rejected.has('stage:'+h.uid)).sort((a,b)=>rank(a)-rank(b)||Number(b.level)-Number(a.level))[0];
+      if(stagePick)return {kind:'放入暂存区',method:'sendHeroChangePosRequest',args:[[stagePick.uid],[-2]],tag:14704,key:'stage:'+stagePick.uid,hero:stagePick};
     }
     return null;
   }
@@ -303,16 +339,21 @@
       await startOpeningBattle(m,view,false,token);
       log('第'+round+'关已单神灵开战（关闭技能），等待失败结算后自动重开');return;
     }
-    const b=board(g,m),plan=planOpeningReady(g,m,cfg);
+    const b=board(g,m),plan=planOpeningReady(g,m,cfg,view);
     if(plan){
-      try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply)state.rejected.add(plan.key);else throw e;}return;
+      try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if((plan.kind==='扩格'||plan.kind==='放入暂存区'||plan.kind==='挪入暂存区腾位')&&e.rejectedReply)state.rejected.add(plan.key);else throw e;}return;
     }
-    if(!b.deployed.length){
+    const coreIds=parseOpeningCoreIds(cfg);
+    const hasCore=!coreIds.length||b.deployed.some(h=>coreIds.includes(Number(h.id)));
+    if(!b.deployed.length||!hasCore){
       const coins=Number(g.OpenBoxModel.getItemCountById(b.base.coinItem));
       if(state.refreshed<cfg.refreshPerRound&&coins>=Number(b.base.refreshCoin)){
-        state.refreshed++;await native(m,{kind:'开局刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});synchronizeReadyView(m,view);return;
+        state.refreshed++;
+        log('第1关刷新找核心开局神灵（第'+state.refreshed+'次，剩余铜钱'+coins+'）');
+        await native(m,{kind:'开局刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});
+        synchronizeReadyView(m,view);return;
       }
-      throw Error('没有可上阵神灵，无法进入第1关');
+      if(!b.deployed.length)throw Error('没有可上阵神灵，无法进入第1关');
     }
     await startOpeningBattle(m,view,false,token);log('第'+o.attempt+'局第1关开战，等待1级技能');
   }
@@ -415,15 +456,15 @@
       '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>通关后停止 <input data-stop type="number" min="1" max="9999" style="width:65px"></label><label>每关最多刷新 <input data-refresh type="number" min="0" max="30" style="width:50px"></label><label>倍速 <select data-speed><option>1</option><option>2</option><option>3</option></select></label><label><input data-fire type="checkbox">自动释放万法无疆</label></div>'+ 
       '<p style="color:#a5c4c4">普通自动玩：其余全部后羿 + 1孙悟空 + 1雷震子，自动布阵并向四周扩格，只用现有材料和局内铜钱。下方开局刷技能单独控制重开钻石预算。</p>'+
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button data-start>开始自动玩</button><button data-stop-run>停止</button><button data-save>保存配置</button><button data-export>导出</button><button data-import>导入</button><input data-file type="file" accept="application/json" style="display:none"></div>'+ 
-      '<section style="margin-top:15px;padding:12px;border:1px solid #7d8861;border-radius:10px;background:#20302b"><b style="color:#ffe0a1">开局刷技能 · 命中任意一个即停</b><div style="font-size:12px;color:#b9c7b1;margin:6px 0">只检查第1关的1级候选，不自动选择命中的技能。未命中则任选一个打完第1关；赢了在下一关撤阵，失败后结算重开。免费次数用完后，每局按游戏费用扣钻；上限0只用免费次数。不复活、不买礼包。</div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:100px"></label><label>开局优先神灵 <select data-opening-hero><option value="1003">哪吒（默认）</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="1101">巨灵神</option><option value="0">任意神灵</option></select></label></div><div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div><div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:180px;overflow:auto"></div><p style="margin-bottom:0"><button data-opening-start>开始刷开局</button><button data-opening-stop>停止刷开局</button></p></section>'+
+      '<section style="margin-top:15px;padding:12px;border:1px solid #7d8861;border-radius:10px;background:#20302b"><b style="color:#ffe0a1">开局刷技能 · 命中任意一个即停</b><div style="font-size:12px;color:#b9c7b1;margin:6px 0">只检查第1关的1级候选，不自动选择命中的技能。未命中则任选一个打完第1关；赢了在下一关撤阵，失败后结算重开。免费次数用完后，每局按游戏费用扣钻；上限0只用免费次数。不复活、不买礼包。</div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:100px"></label><label>开局优先神灵 <select data-opening-hero><option value="1101,1003">巨灵神 / 哪吒（默认）</option><option value="1003">仅哪吒</option><option value="1101">仅巨灵神</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="0">任意神灵（不刷新）</option></select></label></div><div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div><div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:180px;overflow:auto"></div><p style="margin-bottom:0"><button data-opening-start>开始刷开局</button><button data-opening-stop>停止刷开局</button></p></section>'+
       '<div style="margin-top:15px;display:flex;justify-content:space-between"><b>全部技能优先级 · 数字越小越优先</b><select data-filter><option value="all">全部技能</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="0">通用</option><option value="other">其他神灵</option></select></div>'+ 
       '<div style="color:#9cb3bc;font-size:12px">只有当次真实候选中的技能会被选择；禁用的不会选，全部禁用时暂停。两个同名的神谕启运按效果分别配置。</div><div data-skills style="margin-top:8px;max-height:360px;overflow:auto"></div><pre data-logs style="white-space:pre-wrap;max-height:140px;overflow:auto;background:#0a1419;padding:10px;border-radius:8px;font:12px/1.6 monospace"></pre>';
     const style=w.document.createElement('style');style.textContent='#yd_bulwark_automation input:not([type=checkbox]),#yd_bulwark_automation select{background:#0e1b21;color:#dfedeb;border:1px solid #426261;border-radius:6px;padding:5px;box-sizing:border-box}#yd_bulwark_automation input[type=checkbox]{accent-color:#80c8ac}#yd_bulwark_automation button{background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:6px 10px;cursor:pointer}#yd_bulwark_automation button:disabled{opacity:.5;cursor:default}';panel.appendChild(style);
     w.document.body.appendChild(panel);
     panel.querySelectorAll('button').forEach(b=>b.style.cssText='background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:7px 12px;cursor:pointer');
     const field=s=>panel.querySelector(s);
-    field('[data-stop]').value=cfg.stopRound;field('[data-refresh]').value=cfg.refreshPerRound;field('[data-speed]').value=cfg.speed;field('[data-fire]').checked=cfg.autoFire;field('[data-opening-budget]').value=cfg.openingDiamondLimit;field('[data-opening-hero]').value=String(cfg.openingHeroId);
-    function read(){cfg.stopRound=Number(field('[data-stop]').value);cfg.refreshPerRound=Number(field('[data-refresh]').value);cfg.speed=Number(field('[data-speed]').value);cfg.autoFire=field('[data-fire]').checked;cfg.openingDiamondLimit=Number(field('[data-opening-budget]').value);cfg.openingHeroId=Number(field('[data-opening-hero]').value);cleanCfg(g);}
+    field('[data-stop]').value=cfg.stopRound;field('[data-refresh]').value=cfg.refreshPerRound;field('[data-speed]').value=cfg.speed;field('[data-fire]').checked=cfg.autoFire;field('[data-opening-budget]').value=cfg.openingDiamondLimit;field('[data-opening-hero]').value=String(cfg.openingHeroes);
+    function read(){cfg.stopRound=Number(field('[data-stop]').value);cfg.refreshPerRound=Number(field('[data-refresh]').value);cfg.speed=Number(field('[data-speed]').value);cfg.autoFire=field('[data-fire]').checked;cfg.openingDiamondLimit=Number(field('[data-opening-budget]').value);cfg.openingHeroes=String(field('[data-opening-hero]').value||'1101,1003');cleanCfg(g);}
     function openingRows(){
       const list=field('[data-opening-skills]'),scroll=list.scrollTop;
       list.innerHTML=catalog(g).map(a=>'<label title="'+esc(a.desc)+'" style="font-size:12px"><input type="checkbox" data-opening-skill="'+a.id+'" '+(cfg.openingTargets.includes(a.id)?'checked':'')+'> '+esc(a.name)+' <small style="color:#8ca29c">#'+a.id+'</small></label>').join('');list.scrollTop=scroll;
@@ -471,6 +512,6 @@
     rows();openingRows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v7-opening-fast",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  w.YDBulwark={version:"console-v8-opening-core-stage",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);
