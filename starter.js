@@ -20275,7 +20275,7 @@
     if(!m||!scene||!cfg)throw new Error("海岛模块尚未就绪，请先登录游戏");
     function text(id){try{var cc=resolveGameBinding("CC");return cc&&cc.ConvertLanguageToText?cc.ConvertLanguageToText(id):String(id||"");}catch(e){return String(id||"");}}
     var maps=Object.keys(cfg).filter(function(k){return /^Island.*MapConfig$/.test(k);}).map(function(key){
-      var tiles=[];Object.values(cfg[key]||{}).forEach(function(col){Object.values(col||{}).forEach(function(t){if(t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y))){var row=(cfg.IslandBuildingConfig||{})[t.buildingId]||{},uid=(Number(t.x)<<16)|Number(t.y),name="";try{name=scene.getBuildingUniqueNameByUid(uid);}catch(e){}tiles.push({x:Number(t.x),y:Number(t.y),type:t.tileResType,buildingId:t.buildingId||0,buildingType:row.type||0,name:name||text(t.name),buildingName:text(row.name)});}});});
+      var tiles=[];Object.values(cfg[key]||{}).forEach(function(col){Object.values(col||{}).forEach(function(t){if(t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y))){var row=(cfg.IslandBuildingConfig||{})[t.buildingId]||{},uid=(Number(t.x)<<16)|Number(t.y),name="";try{name=scene.getBuildingUniqueNameByUid(uid);}catch(e){}tiles.push({x:Number(t.x),y:Number(t.y),type:t.tileResType,buildingId:t.buildingId||0,buildingType:row.type||0,name:name||text(t.name),buildingName:text(row.name),camp:scene._mapTile&&scene._mapTile[t.x]&&scene._mapTile[t.x][t.y]&&scene._mapTile[t.x][t.y].camp});}});});
       return {key:key,name:key==="IslandMapConfig"?"当前海岛地图":key,tiles:tiles};
     });
     var buildings=Object.values(scene.buildings||{}).map(function(b){var row=scene.getBuildingConfigDataByUid(b.id)||{};
@@ -20285,7 +20285,7 @@
       var limit=Number(good.limit)||0,bought=Number(g.OpenBoxModel.getBuyItemCount(good.id||pkg.ShopGoodsId))||0;
       return {id:Number(id),goodsId:Number(good.id||pkg.ShopGoodsId)||0,payId:Number(good.payId||id),name:pay.nameCN||(Number(id)===830000?"钻石补给礼包":("海岛礼包"+id)),price:Number(pay.cash)||0,costs:(good.costId||[]).map(function(id,i){return {id:Number(id),count:Number((good.costCount||[])[i])||0};}),limit:limit,bought:bought,remaining:limit>0?Math.max(0,limit-bought):null,available:!!good.id&&(!g.OpenBoxModel.isOpenGoods||g.OpenBoxModel.isOpenGoods(good.id)),rewards:(pkg.item||[]).map(function(id,i){return {id:id,count:(pkg.count||[])[i]||0};})};
     });
-    return {ok:true,loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),campNames:Object.keys(m._campServerNames||{}).map(function(id){return {id:Number(id),name:m.getServerName(Number(id)),colorIndex:m.getColorCamp(Number(id))};}),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene&&Object.keys(scene.buildings||{}).length>0,buildings:buildings,maps:maps,packs:packs};
+    return {ok:true,autoSpeedEnabled:!!(islandAutoSpeed&&islandAutoSpeed.timer),autoSpeedBusy:!!(islandAutoSpeed&&islandAutoSpeed.busy),loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),campNames:Object.keys(m._campServerNames||{}).map(function(id){return {id:Number(id),name:m.getServerName(Number(id)),colorIndex:m.getColorCamp(Number(id))};}),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene&&Object.keys(scene.buildings||{}).length>0,buildings:buildings,maps:maps,packs:packs};
   }
   function islandFleetRpc(model,tag,data) {
     return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error("请求结果待确认，不会自动重发；请刷新数据核对"));},12000);
@@ -20306,7 +20306,7 @@
     islandLog("海岛兑换码 "+code+" 已确认领取（奖励按游戏规则到账）");
     return {ok:true,message:"兑换码 "+code+" 已确认领取"};
   }
-  async function buildIslandWithWood(g){
+  async function buildIslandWithWood(g,constructionOnly){
     var m=g.IslandModel,ob=g.OpenBoxModel,deadline=Date.now()+60000,used=0,batches=0,camp=m.camp;
     function current(){if(window.__YD_STARTER_GENERATION__!==starterGeneration||m.stage!==2||m.camp!==camp)throw new Error("海岛状态已变化，结果待确认，停止追加木材和建设");}
     current();
@@ -20314,7 +20314,7 @@
     if(!initial.info||Number(initial.info.camp)!==Number(m.camp))throw new Error("本阵营建设信息未确认");
     m._campInfo=initial.info;
     if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])return {ok:true,message:"船舰已满级，无需发木材或建设"};
-    var types=Object.keys(g.Config.IslandBaseConfig.woodAddExp||{}).map(Number);
+    var types=constructionOnly?[]:Object.keys(g.Config.IslandBaseConfig.woodAddExp||{}).map(Number);
     woodTypes:for(var id of types){
       while(Number(ob.getItemCountById(id))>0){
         if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])break woodTypes;
@@ -20344,15 +20344,35 @@
       var oldLv=m.campInfo.lv;m._campInfo=Object.assign({},m.campInfo,{lv:built.lv,exp:built.exp,record:[]});
       if(built.lv>oldLv)m._campInfo.rewardCount=built.lv-oldLv;
     }else throw new Error("建设回包未确认，不重复建设；请刷新核对");
-    var message="发木材"+used+"个，建设已确认：船舰 Lv."+m.campInfo.lv+"，经验 "+m.campInfo.exp;
+    var message=(constructionOnly?"定时建设已确认：船舰 Lv.":"发木材"+used+"个，建设已确认：船舰 Lv.")+m.campInfo.lv+"，经验 "+m.campInfo.exp;
     islandLog(message);return {ok:true,message:message};
   }
+  var islandConstructionPending=null;
+  var islandAutoSpeed={timer:0,busy:false,lastTrip:""};
+  async function runIslandConstruction(g,only){
+    while(islandConstructionPending){try{await islandConstructionPending;}catch(e){throw new Error("前次建设结果待核对，本次不重复发送："+errorText(e));}}
+    var task=buildIslandWithWood(g,only);islandConstructionPending=task;
+    try{return await task;}finally{if(islandConstructionPending===task)islandConstructionPending=null;}
+  }
+  async function tickIslandAutoSpeed(){
+    if(window.__YD_STARTER_GENERATION__!==starterGeneration){clearInterval(islandAutoSpeed.timer);islandAutoSpeed.timer=0;return;}
+    var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,move=m&&m.moveInfo;
+    if(islandAutoSpeed.busy||!m||m.stage!==2||!move||!islandCharacterOnline()||m._pendingSpeedUp)return;
+    var key=String(g.actorModel&&g.actorModel.actorID)+"/"+move.departureTime+"/"+move.toBuilding;
+    if(key===islandAutoSpeed.lastTrip)return;
+    islandAutoSpeed.lastTrip=key;islandAutoSpeed.busy=true;
+    try{islandLog("检测到新行军，自动加速拉满：目标"+move.toBuilding);await executeIslandFleetCommand("island_speed_max",{});}
+    catch(e){islandLog("本次行军自动加速停止："+errorText(e)+"；不会自动重复扣钻");}
+    finally{islandAutoSpeed.busy=false;}
+  }
+  function startIslandAutoSpeed(){if(!islandAutoSpeed.timer)islandAutoSpeed.timer=setInterval(tickIslandAutoSpeed,250);}
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
     if(action==="island_login")return loginIslandAccount(payload);
     if(action==="island_login_cancel"){islandLoginState.token++;islandLoginState.running=false;islandLoginState.phase="已取消上线";return {ok:true};}
     if(!m||!scene)throw new Error("请先登录游戏并重注最新脚本");
     if(action==="island_snapshot")return islandFleetSnapshot();
+    if(action==="island_automation"){startIslandAutoSpeed();return {ok:true,message:"每次行军自动加速已开启"};}
     if(action==="island_redeem")return redeemIslandGift(g);
     if(action==="island_mode")return setIslandOnlyMode(payload.enabled);
     if(action==="role_rename"){
@@ -20383,7 +20403,7 @@
     }
     if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
     await ensureIslandSceneLoaded(g);
-    if(action==="island_build")return buildIslandWithWood(g);
+    if(action==="island_build"||action==="island_construct")return runIslandConstruction(g,action==="island_construct");
     if(action==="island_refill"){
       if(!m.checkInCampBuild())throw new Error("当前不在己方兵营或正在行军/战斗，请先回营再补兵");
       if(m._pendingReplenish)throw new Error("游戏正在处理补兵，请稍后核对");
@@ -20429,6 +20449,7 @@
     }
     if(action==="island_stop"){await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);return {ok:true,message:"已停止自动支援；在途行军仍按游戏规则继续"};}
     var target=Number(payload.buildingId),b=scene.getBuildingInfo(target),row=b&&scene.getBuildingConfigDataByUid(target);
+    if(action==="island_action")action=b&&Number(b.camp)===Number(m.camp)?"island_defend":"island_occupy";
     if(!b||!row||Number(row.type)!==2)throw new Error("请选择当前地图中有效的矿点");
     if(action!=="island_occupy"&&action!=="island_defend")throw new Error("不支持的海岛指令");
     if(action==="island_defend"&&Number(b.camp)!==Number(m.camp))throw new Error("防守目标不属于本账号阵营，已跳过");
@@ -20741,6 +20762,7 @@
   window.YDStarter = {
     dispose:function(){
       islandLoginState.token++;islandLoginState.running=false;
+      if(islandAutoSpeed.timer)clearInterval(islandAutoSpeed.timer);islandAutoSpeed.timer=0;
       running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;
       specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
       stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();
@@ -20762,8 +20784,9 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:7,
+    islandModeVersion:8,
     version: starterVersionText
   };
+  startIslandAutoSpeed();
   if(islandOnlyMode)setIslandOnlyMode(true);
 })(window);
