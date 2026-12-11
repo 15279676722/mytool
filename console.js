@@ -10050,21 +10050,21 @@
       onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v3"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v4-opening"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
       st.textContent="正在加载降魔阵容与技能配置…";
       bulwarkLoading=(async function(){
-        var response=await fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/8043126aca1779f300bf81025c92d09c3f6cfb07/bulwark.protected.js",{cache:"no-store"});
+        var response=await fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/393b7d17509dbc5aa41d7f7ec7d6389648ca66ad/bulwark.protected.js",{cache:"no-store"});
         if(!response.ok)throw new Error("HTTP "+response.status);
         var code=await response.text();
         if(document.getElementById("yd_console_box")!==box)return;
-        (0,window.eval)(code);uiLog("已打开降魔：35个技能可排序，目标通关149关","info");
+        (0,window.eval)(code);uiLog("已打开降魔：开局目标技能可多选，命中即停；支持原有149关自动玩法","info");
       })().catch(function(e){st.textContent="降魔加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
     }
     await bulwarkLoading;
   }
   var FEATURES = [
-    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"后羿阵容 · 35个技能排序 · 四周扩格 · 通关149关停止",buttons:[{key:"bulwark",text:"阵容与技能策略",note:"配置优先级、自动布阵与战斗 · 独立开始/停止"}]},
+    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }

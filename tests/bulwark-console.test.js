@@ -8,7 +8,7 @@ assert(source.includes('window.YDBulwark.stop("跃动控制台：全部停止")'
 assert(source.includes('if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__'));
 const start=source.indexOf('  async function openBulwarkConsole(){'),end=source.indexOf('  var FEATURES = [',start);
 let allowed=true,opened=0,renders=0;
-const box={},st={},ACTIVE={},STOP={},context={box,st,ACTIVE,STOP,bulwarkLoading:null,document:{getElementById:id=>id==='yd_console_box'?box:null},window:{YDBulwark:{version:'console-v3',openPanel(){opened++;}}},__consoleAllowed:()=>allowed,featureAllowed:key=>allowed&&key==='bulwark',refreshStatus(){},renderConsole(){renders++;},uiLog(){}};
+const box={},st={},ACTIVE={},STOP={},context={box,st,ACTIVE,STOP,bulwarkLoading:null,document:{getElementById:id=>id==='yd_console_box'?box:null},window:{YDBulwark:{version:'console-v4-opening',openPanel(){opened++;}}},__consoleAllowed:()=>allowed,featureAllowed:key=>allowed&&key==='bulwark',refreshStatus(){},renderConsole(){renders++;},uiLog(){}};
 vm.createContext(context);vm.runInContext(source.slice(start,end),context);
 (async()=>{
  await context.openBulwarkConsole();assert.equal(opened,1);

@@ -7,6 +7,7 @@ document.getElementById('yd_bulwark_launcher').remove();
 const p=document.getElementById('yd_bulwark_automation');
 p.style.cssText='position:relative;margin:28px auto;width:min(960px,96vw);padding:24px;background:#111e24;color:#d9e8eb;border:1px solid #506d6a;border-radius:16px;font:14px/1.55 system-ui;box-sizing:border-box';
 p.querySelector('[data-start]').remove();p.querySelector('[data-stop-run]').remove();p.querySelector('[data-hide]').remove();
+p.querySelector('[data-opening-start]').remove();p.querySelector('[data-opening-stop]').remove();
 p.querySelector('[data-status]').textContent='全部35个技能 · 修改后可导出，在游戏内控制台导入使用';
 p.querySelector('[data-logs]').style.display='none';p.querySelector('[data-skills]').style.maxHeight='none';
 </script></body></html>`;
