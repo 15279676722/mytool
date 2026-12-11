@@ -345,11 +345,13 @@
     }
     const coreIds=parseOpeningCoreIds(cfg);
     const hasCore=!coreIds.length||b.deployed.some(h=>coreIds.includes(Number(h.id)));
-    if(!b.deployed.length||!hasCore){
+    const boardHasRoom=b.occupied.size<b.unlocked.size;
+    const tooWeak=b.deployed.length<2&&b.deployed.every(h=>Number(h.level)<=1);
+    if(!b.deployed.length||!hasCore||boardHasRoom||tooWeak){
       const coins=Number(g.OpenBoxModel.getItemCountById(b.base.coinItem));
       if(state.refreshed<cfg.refreshPerRound&&coins>=Number(b.base.refreshCoin)){
         state.refreshed++;
-        log('第1关刷新找核心开局神灵（第'+state.refreshed+'次，剩余铜钱'+coins+'）');
+        log('第1关刷新补强阵容（第'+state.refreshed+'次，剩余铜钱'+coins+'）');
         await native(m,{kind:'开局刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});
         synchronizeReadyView(m,view);return;
       }
@@ -512,6 +514,6 @@
     rows();openingRows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v8-opening-core-stage",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  w.YDBulwark={version:"console-v9-opening-fullcoins",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);
