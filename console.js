@@ -28,6 +28,7 @@
     equipRefine: "equipRefine",
     equipRefineLimit: "equipRefineLimit",
     artifact: "artifactForge",
+    artifactRetainConfig: "artifactForge",
     artifactCompose: "artifactCompose",
     giftPanel: "giftPanel",
     redeemCodes: "redeemCodes",
@@ -2768,6 +2769,152 @@
       "个，失败/已领取" + failed + "个";
   }
 
+  var ARTIFACT_RETAIN_KEY = "yd_console_artifact_retain_v1";
+  var ARTIFACT_QUALITY_LABELS = {
+    3: "品质3（蓝/优秀）",
+    4: "品质4（紫/精良）",
+    5: "品质5（橙/史诗）",
+    6: "品质6（红/传说）",
+    7: "品质7（彩/神话）",
+    8: "品质8（至尊/不朽）"
+  };
+  var ARTIFACT_SKILL_QUALITY_LABELS = {
+    "-1": "不限技能品质",
+    3: "技能品质≥3（蓝）",
+    4: "技能品质≥4（紫）",
+    5: "技能品质≥5（橙）",
+    6: "技能品质≥6（红）"
+  };
+  function loadArtifactRetainConfig() {
+    var def = { enabled: true, followGame: true, equipQuality: 7, skillQuality: -1, operator: "&&", upgradeArtifact: false };
+    try {
+      var raw = JSON.parse(localStorage.getItem(ARTIFACT_RETAIN_KEY) || "null");
+      if (raw && typeof raw === "object") {
+        def.enabled = raw.enabled !== false;
+        def.followGame = raw.followGame !== false;
+        var eq = Number(raw.equipQuality);
+        if ([3, 4, 5, 6, 7, 8].indexOf(eq) >= 0) def.equipQuality = eq;
+        var sk = Number(raw.skillQuality);
+        if ([-1, 3, 4, 5, 6].indexOf(sk) >= 0) def.skillQuality = sk;
+        if (raw.operator === "||" || raw.operator === "&&") def.operator = raw.operator;
+        def.upgradeArtifact = !!raw.upgradeArtifact;
+      }
+    } catch (_) {}
+    return def;
+  }
+  function saveArtifactRetainConfig(cfg) {
+    try { localStorage.setItem(ARTIFACT_RETAIN_KEY, JSON.stringify(cfg)); } catch (_) {}
+  }
+  function getEffectiveArtifactRetain(G) {
+    var cfg = loadArtifactRetainConfig();
+    var eqQ = cfg.equipQuality, skQ = cfg.skillQuality, op = cfg.operator, fromGame = false;
+    if (cfg.followGame) {
+      try {
+        var ds = window.ArtifactDelegateSetting && typeof window.ArtifactDelegateSetting.ins === "function"
+          ? window.ArtifactDelegateSetting.ins()
+          : null;
+        if (ds && typeof ds.getQuality === "function") {
+          var gEq = Number(ds.getQuality(0));
+          var gSk = Number(ds.getQuality(1));
+          if (Number.isFinite(gEq) && gEq > 0) eqQ = gEq;
+          if (Number.isFinite(gSk)) skQ = gSk;
+          if (ds.operator === "||" || ds.operator === "&&") op = ds.operator;
+          fromGame = true;
+        }
+      } catch (_) {}
+    }
+    return { enabled: cfg.enabled, followGame: cfg.followGame, fromGame: fromGame, equipQuality: eqQ, skillQuality: skQ, operator: op, upgradeArtifact: cfg.upgradeArtifact };
+  }
+  // 完全对齐游戏内 ArtifactMakingPanel.isCanDecomposeEquip 判定逻辑
+  function shouldKeepArtifact(artifact, G) {
+    var eff = getEffectiveArtifactRetain(G);
+    var artCfg = G && G.Config && G.Config.KnightsArtifactConfig && G.Config.KnightsArtifactConfig[artifact && artifact.id];
+    var artQ = artCfg ? Number(artCfg.quality) || 0 : 0;
+    var skMap = (G && G.Config && G.Config.KnightsArtifactSkill) || {};
+    var skills = Array.isArray(artifact && artifact.skills) ? artifact.skills : [];
+    var maxSkQ = 0;
+    for (var i = 0; i < skills.length; i++) {
+      var sc = skMap[skills[i] && skills[i].id];
+      var q = sc ? Number(sc.quality) || 0 : 0;
+      if (q > maxSkQ) maxSkQ = q;
+    }
+    if (!eff.enabled) return { keep: false, artQ: artQ, maxSkQ: maxSkQ, eff: eff };
+    var cond0 = !artCfg || artQ >= eff.equipQuality;
+    var cond1 = eff.skillQuality === -1;
+    if (!cond1) {
+      for (var j = 0; j < skills.length; j++) {
+        var sc2 = skMap[skills[j] && skills[j].id];
+        if (!sc2 || Number(sc2.quality) >= eff.skillQuality) { cond1 = true; break; }
+      }
+    }
+    var keep = eff.operator === "||" ? (cond0 || cond1) : (cond0 && cond1);
+    return { keep: keep, artQ: artQ, maxSkQ: maxSkQ, eff: eff };
+  }
+  function artifactRetainSummaryText() {
+    var eff = getEffectiveArtifactRetain(window.GameGlobalYDXZ);
+    if (!eff.enabled) return "锻造保留：关（全部自动分解）";
+    var skTxt = eff.skillQuality === -1 ? "技能不限" : ("技能≥" + eff.skillQuality);
+    var opTxt = eff.operator === "||" ? "或" : "且";
+    return "锻造保留：品质≥" + eff.equipQuality + " " + opTxt + " " + skTxt + (eff.fromGame ? "（同步游戏）" : "");
+  }
+  function openArtifactRetainPanel() {
+    var old = document.getElementById("yd_artifact_retain_panel");
+    if (old) old.remove();
+    var cfg = loadArtifactRetainConfig();
+    var eff = getEffectiveArtifactRetain(window.GameGlobalYDXZ);
+    var panel = document.createElement("div");
+    panel.id = "yd_artifact_retain_panel";
+    panel.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:350px;z-index:2147483600;background:#141f18;color:#efe7d4;border:1px solid #8a9b75;border-radius:12px;padding:14px;box-shadow:0 12px 40px #000b;font:12px/1.6 sans-serif";
+    panel.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<b style='font-size:15px;color:#ffd48f'>神器锻造保留设置（同步游戏逻辑）</b>" +
+        "<button id='yd_ar_close' type='button' style='padding:3px 9px;border:1px solid #6f7668;border-radius:6px;background:#283127;color:#ddd'>关闭</button>" +
+      "</div>" +
+      "<label style='display:block;margin:6px 0'><input id='yd_ar_en' type='checkbox'> 开启按条件保留（关闭则全部自动分解）</label>" +
+      "<label style='display:block;margin:6px 0'><input id='yd_ar_game' type='checkbox'> 自动同步游戏内「自动锻造」委托筛选设置</label>" +
+      "<div style='font-size:11px;color:#9fc4a2;margin:0 0 8px 18px'>" + (eff.fromGame ? ("当前游戏内设置：品质≥" + eff.equipQuality + " " + (eff.operator === "||" ? "或" : "且") + " " + (eff.skillQuality === -1 ? "技能不限" : "技能≥" + eff.skillQuality)) : "未检测到游戏内委托设置，将使用下方手动配置") + "</div>" +
+      "<div id='yd_ar_manual' style='padding:8px;border:1px solid #354738;border-radius:8px;background:#0e1712;margin-bottom:8px'>" +
+        "<div style='margin-bottom:6px'>神器最低品质：<select id='yd_ar_eq' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          [3,4,5,6,7,8].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_QUALITY_LABELS[q]+"</option>"; }).join("") +
+        "</select></div>" +
+        "<div style='margin-bottom:6px'>技能最低品质：<select id='yd_ar_sk' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          [-1,3,4,5,6].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_SKILL_QUALITY_LABELS[q]+"</option>"; }).join("") +
+        "</select></div>" +
+        "<div>条件关系：<select id='yd_ar_op' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          "<option value='&&'>同时满足（&&，与游戏默认一致）</option>" +
+          "<option value='||'>满足其一（||）</option>" +
+        "</select></div>" +
+      "</div>" +
+      "<label style='display:block;margin:6px 0 10px'><input id='yd_ar_upg' type='checkbox'> 锻造时启用「强化/升级锻造」（消耗神铁 12800000）</label>" +
+      "<button id='yd_ar_save' type='button' style='width:100%;padding:8px;border:1px solid #78b37f;border-radius:7px;background:#245230;color:#fff;font-weight:bold;cursor:pointer'>保存保留配置</button>";
+    document.body.appendChild(panel);
+    var elEn = panel.querySelector("#yd_ar_en"), elGame = panel.querySelector("#yd_ar_game"), elEq = panel.querySelector("#yd_ar_eq"), elSk = panel.querySelector("#yd_ar_sk"), elOp = panel.querySelector("#yd_ar_op"), elUpg = panel.querySelector("#yd_ar_upg"), elMan = panel.querySelector("#yd_ar_manual");
+    elEn.checked = cfg.enabled; elGame.checked = cfg.followGame; elEq.value = String(cfg.equipQuality); elSk.value = String(cfg.skillQuality); elOp.value = cfg.operator; elUpg.checked = !!cfg.upgradeArtifact;
+    function syncDim() { elMan.style.opacity = elGame.checked ? "0.55" : "1"; }
+    syncDim();
+    elGame.onchange = syncDim;
+    panel.querySelector("#yd_ar_close").onclick = function () { panel.remove(); };
+    panel.querySelector("#yd_ar_save").onclick = function () {
+      saveArtifactRetainConfig({
+        enabled: elEn.checked,
+        followGame: elGame.checked,
+        equipQuality: Number(elEq.value) || 7,
+        skillQuality: Number(elSk.value),
+        operator: elOp.value === "||" ? "||" : "&&",
+        upgradeArtifact: elUpg.checked
+      });
+      var artFeat = FEATURES.find(function(f){ return f.name === "神器"; });
+      if (artFeat) {
+        var btn = artFeat.buttons.find(function(b){ return b.key === "artifactRetainConfig"; });
+        if (btn) btn.text = artifactRetainSummaryText();
+      }
+      uiLog("已保存神器锻造保留配置：" + artifactRetainSummaryText(), "info");
+      st.textContent = artifactRetainSummaryText();
+      renderConsole();
+      panel.remove();
+    };
+  }
+
   async function runArtifact() {
 
   // ============================================================
@@ -3196,6 +3343,11 @@
     间隔: `${CONFIG.gapMs}ms`
   });
 
+  var retainStartCfg = getEffectiveArtifactRetain(G);
+  CONFIG.upgradeArtifact = !!retainStartCfg.upgradeArtifact;
+  let keptRuns = 0;
+  let decomposedRuns = 0;
+
   while (!STOP.artifact) {
     beginLoggedOperation();
 
@@ -3221,7 +3373,7 @@
       );
 
       const artifact = await forgeOnce();
-      await decomposeArtifact(artifact);
+      const decision = shouldKeepArtifact(artifact, G);
 
       completedRuns++;
       addUiMetric(
@@ -3230,12 +3382,27 @@
         `神器锻造成功，累计 ${completedRuns} 次`,
         "success"
       );
-      addUiMetric(
-        "artifactDecompose",
-        1,
-        `神器分解完成，累计 ${completedRuns} 件`,
-        "success"
-      );
+
+      if (decision.keep) {
+        keptRuns++;
+        try { artifactModel.haveNewArtifact = true; } catch (_) {}
+        const keepMsg = `✨ 保留神器 uid=${artifact.uid}（品质${decision.artQ} / 最高技能品质${decision.maxSkQ}，已保留 ${keptRuns} 件）`;
+        console.log(keepMsg);
+        uiLog(keepMsg, "info");
+        if (artifactModel.checkArtifactIsFull()) {
+          uiLog(`神器背包已满（本次保留 ${keptRuns} 件，分解 ${decomposedRuns} 件），自动停止`, "warn");
+          break;
+        }
+      } else {
+        await decomposeArtifact(artifact);
+        decomposedRuns++;
+        addUiMetric(
+          "artifactDecompose",
+          1,
+          `神器分解完成，累计 ${decomposedRuns} 件（保留 ${keptRuns} 件）`,
+          "success"
+        );
+      }
 
       if (
         completedRuns === 1 ||
@@ -10227,8 +10394,9 @@
       { key: "equipRefine", text: "一键精炼", note: "最低精炼星级优先 · 神石全部用完" },
       { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
     ] },
-    { name: "神器", icon: "器", color: "#ffb879", note: "锻造装备 · 自动分解", buttons: [
-      { key: "artifact", text: "神器锻造并分解", note: "锻造升级 · 自动分解" },
+    { name: "神器", icon: "器", color: "#ffb879", note: "锻造保留/分解 · 自动合成", buttons: [
+      { key: "artifact", text: "神器锻造（按规则保留/分解）", note: "命中保留规则不分解 · 其余自动分解" },
+      { key: "artifactRetainConfig", text: artifactRetainSummaryText(), note: "同步游戏内委托筛选逻辑（神器品质 &&/|| 技能品质）" },
       { key: "artifactCompose", text: "自动合成神器", note: "传说→完美→超凡 · 按主属性择优保留" }
     ] },
     { name: "战宠", icon: "宠", color: "#7ce6b8", note: "指定技能 · 自动喂养 · 进阶 · 战宠反吞", buttons: [
@@ -10370,6 +10538,10 @@
           openSecretPurchasePanel();
         } else if (item.key === "secret648Gift") {
           openSecret648GiftPanel();
+        } else if (item.key === "artifactRetainConfig") {
+          try { openArtifactRetainPanel(); } catch(e) {
+            st.textContent = "神器保留设置面板出错：" + (e && e.message || e);
+          }
         } else if (item.key === "artifactCompose") {
           try { openArtifactComposePanel(); } catch(e) {
             st.textContent = "神器合成面板出错：" + (e && e.message || e);
