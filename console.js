@@ -10177,13 +10177,13 @@
       onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v10-semi-auto"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v11-default-order"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
       st.textContent="正在加载降魔阵容与技能配置…";
       bulwarkLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@c17dac9a042dfa41fbd912ba918fbd20ac0e08f3/bulwark.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/c17dac9a042dfa41fbd912ba918fbd20ac0e08f3/bulwark.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@b42f26c86b39ce8575c505258f99a0b729657e2a/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/b42f26c86b39ce8575c505258f99a0b729657e2a/bulwark.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
