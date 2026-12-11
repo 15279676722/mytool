@@ -10088,7 +10088,7 @@
             st.textContent=inOpeningLose?"降魔自动用气：刷开局速败阶段自动避让":"降魔自动用气已待命：进入降魔战斗后自动释放万法无竭";
           }
         }
-        await sleep(150);
+        await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
       }
     }finally{
       try{
