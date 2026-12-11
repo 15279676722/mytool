@@ -20484,8 +20484,9 @@
     }
     if(action==="island_stop"){islandReturnState.target=0;await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);return {ok:true,message:"已停止自动支援；在途行军仍按游戏规则继续"};}
     var target=Number(payload.buildingId),b=scene.getBuildingInfo(target),row=b&&scene.getBuildingConfigDataByUid(target);
+    if(action==="island_action"&&b&&row&&Number(row.type)===1&&Number(b.camp)===Number(m.camp))return requestIslandReturn(g,{buildingId:target});
     if(action==="island_action")action=b&&Number(b.camp)===Number(m.camp)?"island_defend":"island_occupy";
-    if(!b||!row||Number(row.type)!==2)throw new Error("请选择当前地图中有效的矿点");
+    if(!b||!row||[1,2].indexOf(Number(row.type))<0)throw new Error("请选择当前地图中有效的矿点或舰船");
     if(action!=="island_occupy"&&action!=="island_defend")throw new Error("不支持的海岛指令");
     if(action==="island_defend"&&Number(b.camp)!==Number(m.camp))throw new Error("防守目标不属于本账号阵营，已跳过");
     if(action==="island_occupy"&&Number(b.camp)===Number(m.camp))throw new Error("矿点已属于本账号阵营，请使用防守");
@@ -20819,7 +20820,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:9,
+    islandModeVersion:10,
     version: starterVersionText
   };
   startIslandAutoSpeed();

@@ -990,8 +990,8 @@ async function sendAccountCommand(accId, action, payload = {}) {
   }
   if(['island_redeem','island_build','island_construct','island_action','island_automation','island_return_refill'].includes(action)){
     const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
-    if(Number(version)<9){addInstLog(inst,'更新海岛自动化流程');if(!inst.islandUpgradePromise)inst.islandUpgradePromise=attachAndInject(inst,false).finally(()=>inst.islandUpgradePromise=null);await inst.islandUpgradePromise;}
-    const ready=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion >= 9');
+    if(Number(version)<10){addInstLog(inst,'更新海岛自动化流程');if(!inst.islandUpgradePromise)inst.islandUpgradePromise=attachAndInject(inst,false).finally(()=>inst.islandUpgradePromise=null);await inst.islandUpgradePromise;}
+    const ready=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion >= 10');
     if(!ready)throw new Error('海岛兑换码脚本更新未完成，请重注后重试');
   }
   // 手动点「起号」时也自动补填该账号的账号/密码/邀请码/区服，避免报错后密码被清空
@@ -1193,7 +1193,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v30）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <h1>跃动多开起号总控台（便携版 v31）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
@@ -1721,9 +1721,9 @@ function islandEnqueue(ids, action, payload, intervalMs, packs) {
   if(action==='island_speed_max')return enqueueIslandSpeed(ids);
   if(action==='island_build'||action==='island_construct')return enqueueIslandBuild(ids,action==='island_construct');
   let immediateCount=0;
-  if(action==='island_return_refill'){
+  if(action==='island_return_refill'||action==='island_action'&&payload&&Number(payload.buildingId)>0){
     const all=islandAccountIds(ids),atHome=all.filter(id=>{const d=islandCache.get(id),b=d&&(d.buildings||[]).find(b=>Number(b.id)===Number(d.building));return d&&d.sceneReady&&!d.moveInfo&&b&&Number(b.type)===1&&Number(b.camp)===Number(d.camp)&&(!payload||!payload.buildingId||Number(payload.buildingId)===Number(d.building));});
-    if(atHome.length){const quick=enqueueIslandImmediate(atHome,action,Object.assign({},payload,{onlyIfAtHome:true}));immediateCount=quick.count;ids=all.filter(id=>!atHome.includes(id));if(!ids.length)return quick;}
+    if(atHome.length){const quick=enqueueIslandImmediate(atHome,'island_return_refill',Object.assign({},payload,{onlyIfAtHome:true}));immediateCount=quick.count;ids=all.filter(id=>!atHome.includes(id));if(!ids.length)return quick;}
   }
   if(!['island_action','island_occupy','island_defend','island_return_refill'].includes(action))return enqueueIslandImmediate(ids,action,payload||{},packs);
   if(islandJob.running&&islandJob.cancelled)throw new Error('队列正在停止，请稍候');
@@ -2069,7 +2069,7 @@ function islandDashboardClient(){
   }
   function targetInfo(){const p=mapPointIndex.get(Number(selectedPoint)),a=account(current),d=a&&a.data,b=d&&(d.buildings||[]).find(b=>String(b.id)===$('mine').value),isShip=!!(p&&p.kind===1),target=!!(p&&[1,2].includes(p.kind)&&p.live&&d&&d.sceneReady&&(isShip||b));
     $('mapTargetActions').style.display=p&&[1,2].includes(p.kind)?'flex':'none';$('mapTargetName').textContent=p?p.name+' · 坐标 ('+p.x+','+p.y+')':'';$('mapAct').disabled=!target||!selected.size;
-    $('mapAct').textContent=(isShip?'回营并补满兵':'进驻此矿')+'（已选'+selected.size+'个账号）';$('mapActionHint').textContent=!selected.size?'请先在上方勾选参与账号':target?(isShip?'仅允许回本方船舰，到营后自动补兵':'自动判断：本方防守，其他阵营进攻'):'实时战场加载后才能下达指令';
+    $('mapAct').textContent=(isShip?(p.live&&Number(p.live.camp)===Number(d.camp)?'回营并补满兵':'进攻此船'):'进驻此矿')+'（已选'+selected.size+'个账号）';$('mapActionHint').textContent=!selected.size?'请先在上方勾选参与账号':target?(isShip?'按账号阵营判断：己方船回营补兵，敌方船进攻':'自动判断：本方防守，其他阵营进攻'):'实时战场加载后才能下达指令';
     if(p){$('targetInfo').textContent=p.name+' · 坐标 ('+p.x+','+p.y+') · '+(p.live?'当前归属 '+(Number(p.live.camp)===0?'中立':((d.campNames||[]).find(c=>Number(c.id)===Number(p.live.camp))?.name||'阵营'+p.live.camp)+(Number(p.live.camp)===Number(d.camp)?'（本方）':'')):d&&d.entryOpen?'正在等待实时归属，加载后可进攻':'战场未开放，暂不能进攻');return;}
     $('targetInfo').textContent=b?'矿点 '+b.name+' · 归属阵营 '+b.camp:'点击地图上的金矿，再点击“进驻此矿”';
   }
@@ -2093,7 +2093,7 @@ function islandDashboardClient(){
   $('viewAccount').onchange=()=>{current=$('viewAccount').value;renderMap();};$('mapKey').onchange=()=>{mapKey=$('mapKey').value;renderMap();};$('mine').onchange=()=>{selectedPoint=Number($('mine').value)||0;renderMap();};
   $('map').onclick=e=>{if(mapDragged)return;const item=e.target.closest('[data-map-point]');if(!item)return;selectedPoint=Number(item.dataset.mapPoint);$('mine').value=[...$('mine').options].some(o=>o.value&&Number(o.value)===selectedPoint)?String(selectedPoint):'';renderMap();};
   $('map').onkeydown=e=>{if(e.key!=='Enter'&&e.key!==' ')return;const item=e.target.closest('[data-map-point]');if(item){e.preventDefault();item.dispatchEvent(new MouseEvent('click',{bubbles:true}));}};
-  $('mapReadLive').onclick=()=>readLiveMap(current,true);$('mapAct').onclick=()=>run(()=>{const p=mapPointIndex.get(Number(selectedPoint));if(!p||![1,2].includes(p.kind))throw new Error('请先点击金矿或本方船舰');return queue(p.kind===1?'island_return_refill':'island_action',{buildingId:p.id});});
+  $('mapReadLive').onclick=()=>readLiveMap(current,true);$('mapAct').onclick=()=>run(()=>{const p=mapPointIndex.get(Number(selectedPoint));if(!p||![1,2].includes(p.kind))throw new Error('请先点击金矿或舰船');return queue('island_action',{buildingId:p.id});});
   $('mapOverview').onclick=e=>{const r=$('mapOverview').getBoundingClientRect();mapOffset={x:(e.clientX-r.left)/r.width*1000-500,y:(e.clientY-r.top)/r.height*850-425};mapViewBox();};
   $('mapZoomIn').onclick=()=>{mapZoom=Math.min(6,mapZoom*1.3);mapViewBox();};$('mapZoomOut').onclick=()=>{mapZoom=Math.max(1,mapZoom/1.3);if(mapZoom===1)mapOffset={x:0,y:0};mapViewBox();};$('mapReset').onclick=()=>{mapZoom=1;mapOffset={x:0,y:0};mapViewBox();};$('mapFullscreen').onclick=()=>$('map').closest('section').requestFullscreen?.().catch(e=>notice(e.message));$('mapNames').onchange=renderMap;
   let drag=null;$('map').onpointerdown=e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,ox:mapOffset.x,oy:mapOffset.y};mapDragged=false;};$('map').onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5)mapDragged=true;if(mapDragged){const rect=$('map').getBoundingClientRect();mapOffset={x:drag.ox-dx*1000/mapZoom/rect.width,y:drag.oy-dy*850/mapZoom/rect.height};mapViewBox();}};$('map').onpointerup=()=>{drag=null;setTimeout(()=>mapDragged=false,0);};$('map').onpointerleave=()=>{drag=null;};
