@@ -20177,6 +20177,7 @@
 
 
   var islandOnlyMode=false,islandDetailLogs=[];
+  var islandSceneLoadState={scene:null,promise:null};
   var islandLoginState={running:false,token:0,phase:"未开始",error:"",startedAt:0};
   try{islandOnlyMode=window.localStorage.getItem("yd_island_only")==="1";}catch(e){}
   function islandLog(text){islandDetailLogs.push("["+new Date().toLocaleTimeString()+"] "+text);if(islandDetailLogs.length>300)islandDetailLogs.shift();}
@@ -20248,6 +20249,26 @@
     finally{if(token==="island-login:"+islandLoginState.token)islandLoginState.running=false;}
   }
 
+  function ensureIslandSceneLoaded(g){
+    var model=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
+    if(!model||!scene)return Promise.reject(new Error("海岛模块尚未就绪"));
+    if(scene._isEnterScene&&Object.keys(scene.buildings||{}).length)return Promise.resolve();
+    if(!islandCharacterOnline())return Promise.reject(new Error("角色尚未登录，请先上线"));
+    if(!model.isEntryOpen())return Promise.reject(new Error("海岛入口未开放："+model.getEntryOpenText()));
+    if(islandSceneLoadState.scene===scene&&islandSceneLoadState.promise)return islandSceneLoadState.promise;
+    var pending=new Promise(function(resolve,reject){var done=false,timer,poll;
+      function finish(error){if(done)return;done=true;clearTimeout(timer);clearInterval(poll);if(error)reject(error);else resolve();}
+      function check(){if(scene._isEnterScene&&Object.keys(scene.buildings||{}).length)finish();}
+      timer=setTimeout(function(){finish(new Error("实时战场读取超时，请重试；未发送进攻指令"));},12000);
+      poll=setInterval(check,150);
+      var previous=scene._enterSceneRequest&&scene._enterSceneRequest.ready;
+      try{scene.requestEnterScene(function(){if(previous){try{previous();}catch(e){}}check();});check();}catch(e){finish(e);}
+    });
+    islandSceneLoadState={scene:scene,promise:pending};
+    pending.then(function(){if(islandSceneLoadState.promise===pending)islandSceneLoadState={scene:null,promise:null};},function(){if(islandSceneLoadState.promise===pending)islandSceneLoadState={scene:null,promise:null};});
+    return pending;
+  }
+
   // 海岛指挥台：读取模型，所有变更等待服务端确认；不自动报名、不自动购买。
   function islandFleetSnapshot() {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel,cfg=g&&g.Config;
@@ -20264,7 +20285,7 @@
       var limit=Number(good.limit)||0,bought=Number(g.OpenBoxModel.getBuyItemCount(good.id||pkg.ShopGoodsId))||0;
       return {id:Number(id),goodsId:Number(good.id||pkg.ShopGoodsId)||0,payId:Number(good.payId||id),name:pay.nameCN||(Number(id)===830000?"钻石补给礼包":("海岛礼包"+id)),price:Number(pay.cash)||0,costs:(good.costId||[]).map(function(id,i){return {id:Number(id),count:Number((good.costCount||[])[i])||0};}),limit:limit,bought:bought,remaining:limit>0?Math.max(0,limit-bought):null,available:!!good.id&&(!g.OpenBoxModel.isOpenGoods||g.OpenBoxModel.isOpenGoods(good.id)),rewards:(pkg.item||[]).map(function(id,i){return {id:id,count:(pkg.count||[])[i]||0};})};
     });
-    return {ok:true,loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),campNames:Object.keys(m._campServerNames||{}).map(function(id){return {id:Number(id),name:m.getServerName(Number(id)),colorIndex:m.getColorCamp(Number(id))};}),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene,buildings:buildings,maps:maps,packs:packs};
+    return {ok:true,loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),campNames:Object.keys(m._campServerNames||{}).map(function(id){return {id:Number(id),name:m.getServerName(Number(id)),colorIndex:m.getColorCamp(Number(id))};}),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene&&Object.keys(scene.buildings||{}).length>0,buildings:buildings,maps:maps,packs:packs};
   }
   function islandFleetRpc(model,tag,data) {
     return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error("请求结果待确认，不会自动重发；请刷新数据核对"));},12000);
@@ -20287,7 +20308,7 @@
     }
     if(action==="island_refresh"){
       if(!m.isEntryOpen())return islandFleetSnapshot();
-      await new Promise(function(resolve,reject){var timer=setTimeout(function(){reject(new Error("地图读取超时，请稍后刷新"));},12000);scene.requestEnterScene(function(){clearTimeout(timer);resolve();});});
+      await ensureIslandSceneLoaded(g);
       return islandFleetSnapshot();
     }
     if(action==="island_purchase"){
@@ -20306,7 +20327,7 @@
       return {ok:true,message:pack.name+" ×"+count+" 已购买"};
     }
     if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
-    if(!scene._isEnterScene)throw new Error("请先点击读取地图，等待地图加载完成");
+    await ensureIslandSceneLoaded(g);
     if(action==="island_refill"){
       if(!m.checkInCampBuild())throw new Error("当前不在己方兵营或正在行军/战斗，请先回营再补兵");
       if(m._pendingReplenish)throw new Error("游戏正在处理补兵，请稍后核对");
@@ -20685,7 +20706,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:4,
+    islandModeVersion:5,
     version: starterVersionText
   };
   if(islandOnlyMode)setIslandOnlyMode(true);
