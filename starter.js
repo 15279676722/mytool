@@ -20306,6 +20306,47 @@
     islandLog("海岛兑换码 "+code+" 已确认领取（奖励按游戏规则到账）");
     return {ok:true,message:"兑换码 "+code+" 已确认领取"};
   }
+  async function buildIslandWithWood(g){
+    var m=g.IslandModel,ob=g.OpenBoxModel,deadline=Date.now()+60000,used=0,batches=0,camp=m.camp;
+    function current(){if(window.__YD_STARTER_GENERATION__!==starterGeneration||m.stage!==2||m.camp!==camp)throw new Error("海岛状态已变化，结果待确认，停止追加木材和建设");}
+    current();
+    var initial=await islandFleetRpc(m,13108,{});current();
+    if(!initial.info||Number(initial.info.camp)!==Number(m.camp))throw new Error("本阵营建设信息未确认");
+    m._campInfo=initial.info;
+    if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])return {ok:true,message:"船舰已满级，无需发木材或建设"};
+    var types=Object.keys(g.Config.IslandBaseConfig.woodAddExp||{}).map(Number);
+    woodTypes:for(var id of types){
+      while(Number(ob.getItemCountById(id))>0){
+        if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])break woodTypes;
+        if(window.__YD_STARTER_GENERATION__!==starterGeneration)throw new Error("脚本已更新，木材建设已停止");
+        if(Date.now()>=deadline||batches>=40)throw new Error("木材建设达到本轮保护上限，已停止；请核对剩余木材");
+        var before=Number(ob.getItemCountById(id)),count=Math.min(9999,Math.floor(before));
+        if(count<1)break;
+        current();var reply=await islandFleetRpc(m,13109,{item:{id:id,count:count}});current();
+        if(reply.info)m._campInfo=reply.info;
+        else if(reply.record&&m.campInfo){if(!Array.isArray(m.campInfo.record))m.campInfo.record=[];m.campInfo.record.push(reply.record);}
+        else throw new Error("发木材回包缺少建设记录，结果待确认，不重复发送");
+        used+=count;batches++;
+        islandLog("发木材已确认：道具"+id+" ×"+count+"，累计"+used);
+        try{m.sendUseWood();}catch(e){islandLog("木材已发放，阵营通知失败："+errorText(e));}
+        for(var wait=0;wait<20&&Number(ob.getItemCountById(id))>=before;wait++)await sleep(100);
+        if(Number(ob.getItemCountById(id))>=before)throw new Error("木材消耗未确认，不重复发送；请刷新核对");
+      }
+    }
+    current();var info=await islandFleetRpc(m,13108,{});current();
+    if(!info.info||Number(info.info.camp)!==Number(m.camp))throw new Error("发木材后阵营记录未确认");
+    m._campInfo=info.info;
+    if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])return {ok:true,message:"船舰已满级，停止追加；本轮已发木材"+used+"个"};
+    if(!(m.campInfo.record||[]).length)return {ok:true,message:"木材已处理"+used+"个，无待建设记录"};
+    current();var built=await islandFleetRpc(m,13112,{});current();
+    if(built.info)m._campInfo=built.info;
+    else if(Number.isFinite(built.lv)&&Number.isFinite(built.exp)){
+      var oldLv=m.campInfo.lv;m._campInfo=Object.assign({},m.campInfo,{lv:built.lv,exp:built.exp,record:[]});
+      if(built.lv>oldLv)m._campInfo.rewardCount=built.lv-oldLv;
+    }else throw new Error("建设回包未确认，不重复建设；请刷新核对");
+    var message="发木材"+used+"个，建设已确认：船舰 Lv."+m.campInfo.lv+"，经验 "+m.campInfo.exp;
+    islandLog(message);return {ok:true,message:message};
+  }
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
     if(action==="island_login")return loginIslandAccount(payload);
@@ -20342,6 +20383,7 @@
     }
     if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
     await ensureIslandSceneLoaded(g);
+    if(action==="island_build")return buildIslandWithWood(g);
     if(action==="island_refill"){
       if(!m.checkInCampBuild())throw new Error("当前不在己方兵营或正在行军/战斗，请先回营再补兵");
       if(m._pendingReplenish)throw new Error("游戏正在处理补兵，请稍后核对");
@@ -20720,7 +20762,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:6,
+    islandModeVersion:7,
     version: starterVersionText
   };
   if(islandOnlyMode)setIslandOnlyMode(true);
