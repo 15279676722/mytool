@@ -20293,12 +20293,26 @@
       try{var actionName={13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";islandLog(actionName+" 请求："+JSON.stringify(data));model.Rpc(tag,data,function(r){islandLog("回包 "+tag+"："+(r&&r.result||0)+(r&&r.errInfo?" / "+r.errInfo:""));if(!r||Number(r.result||0)!==0||r.pending)finish(new Error(responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
     });
   }
+  async function redeemIslandGift(g){
+    var code="HDBUJBC",role=g.actorModel&&g.actorModel.actorID;
+    if(!islandCharacterOnline()||!role)throw new Error("角色尚未登录，不能领取海岛兑换码");
+    if(!g.FuliModel||typeof g.FuliModel.Rpc!=="function")throw new Error("兑换码接口尚未就绪");
+    var key="yd_island_redeemed_"+String(role)+"_"+code,cached;
+    try{cached=window.localStorage.getItem(key);}catch(e){}
+    if(cached){islandLog("海岛兑换码 "+code+" 本账号已领取，跳过");return {ok:true,message:"兑换码 "+code+" 已领取，跳过"};}
+    try{await islandFleetRpc(g.FuliModel,10080,{redeemcode:code});}
+    catch(e){if(!/已领取|已经领取|已兑换|已经兑换|already.*(?:redeem|claim|used)/i.test(errorText(e)))throw e;}
+    try{window.localStorage.setItem(key,String(Date.now()));}catch(e){}
+    islandLog("海岛兑换码 "+code+" 已确认领取（奖励按游戏规则到账）");
+    return {ok:true,message:"兑换码 "+code+" 已确认领取"};
+  }
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
     if(action==="island_login")return loginIslandAccount(payload);
     if(action==="island_login_cancel"){islandLoginState.token++;islandLoginState.running=false;islandLoginState.phase="已取消上线";return {ok:true};}
     if(!m||!scene)throw new Error("请先登录游戏并重注最新脚本");
     if(action==="island_snapshot")return islandFleetSnapshot();
+    if(action==="island_redeem")return redeemIslandGift(g);
     if(action==="island_mode")return setIslandOnlyMode(payload.enabled);
     if(action==="role_rename"){
       var name=String(payload.name||"").trim();if(!name||name.length>24)throw new Error("昵称须为1至24个字符，实际限制以游戏返回为准");
@@ -20706,7 +20720,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:5,
+    islandModeVersion:6,
     version: starterVersionText
   };
   if(islandOnlyMode)setIslandOnlyMode(true);
