@@ -217,7 +217,7 @@ function fetchText(url, timeoutMs = 12000) {
   });
 }
 
-const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612111642","commit":"8c994f790f787613e88df770de95e8d81bb60612"};
+const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612111857","commit":"1667325c14fa8bc03fed7cb7564d0baad2a5553e"};
 let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt }
 
 async function getBundle(primaryUrl, forceRefresh = false) {
@@ -1139,7 +1139,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
-          if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok)islandCache.set(inst.id,sea);}
+          if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady&&!snap.running&&!snap.dailyRunning&&!(snap.specialist&&snap.specialist.running)){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok)islandCache.set(inst.id,sea);}
           if (inst.state !== 'online') inst.state = 'online';
         }
       } catch (e) {}
