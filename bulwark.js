@@ -3,7 +3,7 @@
   if (w.YDBulwark) w.YDBulwark.dispose();
   const KEY = 'yd_bulwark_strategy_v1';
   const DEFAULT_ORDER = [11,10,4,22,23,12,29,28,1,2,3,6,7,5,13,16,17,24,25];
-  const state = {busy:false,running:false,unconfirmed:false,mode:'normal',opening:null,owner:null,actor:'',token:0, timer:null, panel:null, logs:[], action:'未启动', refreshed:0, lastRound:0, rejected:new Set()};
+  const state = {busy:false,running:false,unconfirmed:false,mode:'normal',opening:null,owner:null,actor:'',token:0, timer:null, panel:null, logs:[], action:'未启动', refreshed:0, lastRound:0, rejected:new Set(), semiLastChargeAt:0, semiBuyCooldownUntil:0};
   const defaults = () => ({stopRound:149, order:DEFAULT_ORDER.slice(), disabled:[], speed:3, autoFire:true, refreshPerRound:5,openingTargets:[],openingDiamondLimit:0,openingHeroes:'1101,1003'});
   let cfg = defaults();
   try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
@@ -359,6 +359,89 @@
     }
     await startOpeningBattle(m,view,false,token);log('第'+o.attempt+'局第1关开战，等待1级技能');
   }
+  async function buyFirePack(g,wantQty){
+    const m=g&&g.BulwarkModel,act=m&&typeof m.getActivityData==='function'&&m.getActivityData();
+    const giftCfg=act&&typeof act.getGiftCfg==='function'&&act.getGiftCfg();
+    const pkgCfg=g&&g.Config&&g.Config.KnightsPackageConfig||{};
+    const goodsCfg=g&&g.Config&&g.Config.KnightsShopGoodsConfig||{};
+    if(!giftCfg)return {ok:false,msg:'未读取到降魔礼包配置'};
+    const cands=[];
+    for(const k in giftCfg){
+      const row=giftCfg[k];if(!row)continue;
+      const shopId=Number(row.shopId)||0,pkg=pkgCfg[shopId];
+      if(!pkg||!Array.isArray(pkg.item))continue;
+      const idx=pkg.item.indexOf(15460006);if(idx<0)continue;
+      const goods=goodsCfg[pkg.ShopGoodsId];if(!goods)continue;
+      const limit=Number(row.limit)||0;
+      const bought=typeof act.getGiftBuyCount==='function'?Number(act.getGiftBuyCount(shopId))||0:0;
+      const rem=limit>0?Math.max(0,limit-bought):9999;
+      if(limit>0&&rem<=0)continue;
+      const rewardNum=Array.isArray(pkg.count)?Number(pkg.count[idx])||1:1;
+      cands.push({shopId,goodsId:Number(goods.id)||0,payId:Number(goods.payId)||0,rem,rewardNum});
+    }
+    if(!cands.length)return {ok:false,msg:'降魔补气礼包已售罄或未找到含15460006礼包'};
+    cands.sort((a,b)=>(b.rewardNum-a.rewardNum)||(b.payId-a.payId));
+    const pick=cands[0],qty=Math.max(1,Math.min(Number(wantQty)||99,pick.rem));
+    const before=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+    if(pick.payId>0&&g.RechargeModel&&typeof g.RechargeModel.sendRecharge==='function')g.RechargeModel.sendRecharge(pick.payId,qty);
+    else if(g.OpenBoxModel&&typeof g.OpenBoxModel.sendBuyGoods==='function')g.OpenBoxModel.sendBuyGoods(pick.goodsId,qty);
+    else return {ok:false,msg:'未找到可用的礼包购买接口'};
+    let after=before;
+    for(let i=0;i<25;i++){await sleep(150);after=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;if(after>before)break;}
+    if(after>before)return {ok:true,qty,gained:after-before,now:after};
+    return {ok:false,msg:'购买礼包×'+qty+'后库存未增加（可能代金券/货币不足）'};
+  }
+  async function tickSemi(g,m,view,token){
+    // 1. 优先按配置的技能优先级自动选技能（不影响手动布阵）
+    const selection=findView('BulwarkAbilitySelectPanel');
+    if(selection&&selection._game&&selection.abilityList){
+      const provider=selection.abilityList.dataProvider,items=provider&&(provider.source||Array.from({length:provider.length||0},(_,i)=>provider.getItemAt(i)));
+      if(items&&items.length){
+        const picked=chooseAbility(items,cfg,selection._game.getCurAbilityMap(),g.Config.BulwarkAbilityConfig);
+        if(!picked){stop('半自动暂停：本次候选技能全部被禁用，请调整配置后继续');return;}
+        const level=selection._level,currentGame=selection._game;
+        if(currentGame.chooseAbilitiyMap[level]==null){
+          log('半自动选技：'+items.map(x=>text(g,g.Config.BulwarkAbilityConfig[x.id].name)).join(' / ')+' → '+text(g,g.Config.BulwarkAbilityConfig[picked].name));
+          currentGame.chooseAbility(level,picked);selection.CloseSelf();
+        }
+      }
+      return;
+    }
+    const round=Number(m.info&&m.info.round)||0;
+    // 2. 战斗中全程锁定 3 倍速 + 自动用气 + 不足 100% 自动补气 + 没道具自动买礼包 ×99
+    if(view&&view.game&&view.game.result===0){
+      try{
+        if(view._battleSpeed!==3){view._battleSpeed=3;if(view.bulwarkSpeedBtn)view.bulwarkSpeedBtn.source='ui_battle_bm_beisu03';}
+        view.game.setSpeed(3);
+      }catch(_){}
+      const fire=view.game.fire;
+      if(fire&&!view.game._isPause){
+        const now=Date.now(),cap=Number(fire.capacity)||0,ene=Number(fire.energy)||0;
+        let itemCnt=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+        if(cap>0&&ene<cap&&!fire.waiting&&now-state.semiLastChargeAt>=600){
+          if(itemCnt<=0&&now>=state.semiBuyCooldownUntil){
+            log('半自动：补气道具不足，自动购买礼包 ×99…');
+            const res=await buyFirePack(g,99);
+            if(res.ok){itemCnt=res.now;log('半自动：已买补气礼包 ×'+res.qty+'（+'+res.gained+'，库存 '+res.now+'）');}
+            else{state.semiBuyCooldownUntil=Date.now()+10000;log('半自动：买补气礼包未成功（'+res.msg+'），10秒后重试');}
+          }
+          if(itemCnt>0&&alive(token)&&view.game&&view.game.result===0&&!fire.waiting){
+            state.semiLastChargeAt=Date.now();
+            try{await fire.charge();itemCnt=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;}catch(_){}
+          }
+        }
+        const cost=fire.levelConfig?Number(fire.levelConfig.frameCost)||1:1;
+        if(view.game&&view.game.result===0&&!view.game._isPause&&fire.energy>=cost&&!fire.active){
+          try{fire.hold(true);if(typeof view.updateFireUI==='function')view.updateFireUI();}catch(_){}
+        }
+        state.action='半自动第'+round+'关 · 3倍速 · Lv.'+(fire.level||1)+' · 能量 '+Math.floor(fire.energy||0)+'/'+cap+' · 补气道具 '+itemCnt;
+        renderStatus();
+        return;
+      }
+    }
+    state.action='半自动待命'+(round?'（第'+round+'关）':'')+'：请手动布阵/开战 · 战斗中自动选技+3倍速+全程用气';
+    renderStatus();
+  }
   function stop(reason){
     state.running=false;state.token++;clearTimeout(state.timer);state.timer=null;
     const view=findView('BulwarkBattlePanel');if(view&&view.game&&view.game.fire)view.game.fire.hold(false);
@@ -369,7 +452,7 @@
     if(!state.panel)return;const status=state.panel.querySelector('[data-status]'),logs=state.panel.querySelector('[data-logs]');
     if(status)status.textContent=(state.running?'运行中 · ':'已停止 · ')+state.action;
     if(logs){const follow=logs.scrollHeight-logs.scrollTop-logs.clientHeight<25;logs.textContent=state.logs.slice(-35).join('\n');if(follow)logs.scrollTop=logs.scrollHeight;}
-    for(const selector of ['[data-start]','[data-opening-start]']){const btn=state.panel.querySelector(selector);if(btn)btn.disabled=state.running||state.busy;}
+    for(const selector of ['[data-start]','[data-semi-start]','[data-opening-start]']){const btn=state.panel.querySelector(selector);if(btn)btn.disabled=state.running||state.busy;}
   }
   async function tick(token){
     if(!alive(token))return;
@@ -380,6 +463,8 @@
       if(state.owner&&(g!==state.owner||String(g.actorModel&&g.actorModel.actorID||'')!==state.actor))throw Error('角色已切换，停止降魔脚本');
       if(state.mode==='opening'){
         await tickOpening(g,m,view,token);
+      }else if(state.mode==='semi'){
+        await tickSemi(g,m,view,token);
       }else{
       if(!view||!m.info)throw Error('请打开降魔备战/战斗页面，再启动脚本');
       const round=Number(m.info.round)||0;
@@ -446,7 +531,7 @@
       }
       }
     }catch(e){stop(e.message||String(e));return;}finally{state.busy=false;renderStatus();}
-    if(alive(token))state.timer=setTimeout(()=>tick(token),450);
+    if(alive(token))state.timer=setTimeout(()=>tick(token),state.mode==='semi'?180:450);
   }
   function save(){cleanCfg(game());w.localStorage.setItem(KEY,JSON.stringify(cfg));log('策略已保存；运行中会在下一次操作时读取新配置');}
   function openPanel(){
@@ -456,8 +541,8 @@
     panel.style.cssText='position:fixed;right:18px;top:35px;width:min(690px,94vw);max-height:90vh;overflow:auto;z-index:2147483000;background:#111e24;color:#d9e8eb;border:1px solid #8da79a;border-radius:16px;padding:18px;box-shadow:0 15px 60px #0008;font:14px/1.55 system-ui;box-sizing:border-box';
     panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:22px;color:#ffe0a1">降魔 · 阵容与技能策略</b><button data-hide>收起</button></div><p data-status style="padding:10px;background:#233637;border-radius:8px"></p>'+ 
       '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>通关后停止 <input data-stop type="number" min="1" max="9999" style="width:65px"></label><label>每关最多刷新 <input data-refresh type="number" min="0" max="30" style="width:50px"></label><label>倍速 <select data-speed><option>1</option><option>2</option><option>3</option></select></label><label><input data-fire type="checkbox">自动释放万法无疆</label></div>'+ 
-      '<p style="color:#a5c4c4">普通自动玩：其余全部后羿 + 1孙悟空 + 1雷震子，自动布阵并向四周扩格，只用现有材料和局内铜钱。下方开局刷技能单独控制重开钻石预算。</p>'+
-      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button data-start>开始自动玩</button><button data-stop-run>停止</button><button data-save>保存配置</button><button data-export>导出</button><button data-import>导入</button><input data-file type="file" accept="application/json" style="display:none"></div>'+ 
+      '<p style="color:#a5c4c4">半自动：你手动布阵/开战，脚本按下方优先级自动选技能 + 全程3倍速 + 全程自动用气/补气(没了买99礼包)。普通自动玩：其余全部后羿 + 1孙悟空 + 1雷震子。</p>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button data-semi-start style="background:#3e5c2c;border-color:#9bd67a;color:#f5ffdf">开始半自动（选技+3倍速+用气）</button><button data-start>开始自动玩</button><button data-stop-run>停止</button><button data-save>保存配置</button><button data-export>导出</button><button data-import>导入</button><input data-file type="file" accept="application/json" style="display:none"></div>'+ 
       '<section style="margin-top:15px;padding:12px;border:1px solid #7d8861;border-radius:10px;background:#20302b"><b style="color:#ffe0a1">开局刷技能 · 命中任意一个即停</b><div style="font-size:12px;color:#b9c7b1;margin:6px 0">只检查第1关的1级候选，不自动选择命中的技能。未命中则任选一个打完第1关；赢了在下一关撤阵，失败后结算重开。免费次数用完后，每局按游戏费用扣钻；上限0只用免费次数。不复活、不买礼包。</div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:100px"></label><label>开局优先神灵 <select data-opening-hero><option value="1101,1003">巨灵神 / 哪吒（默认）</option><option value="1003">仅哪吒</option><option value="1101">仅巨灵神</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="0">任意神灵（不刷新）</option></select></label></div><div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div><div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:180px;overflow:auto"></div><p style="margin-bottom:0"><button data-opening-start>开始刷开局</button><button data-opening-stop>停止刷开局</button></p></section>'+
       '<div style="margin-top:15px;display:flex;justify-content:space-between"><b>全部技能优先级 · 数字越小越优先</b><select data-filter><option value="all">全部技能</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="0">通用</option><option value="other">其他神灵</option></select></div>'+ 
       '<div style="color:#9cb3bc;font-size:12px">只有当次真实候选中的技能会被选择；禁用的不会选，全部禁用时暂停。两个同名的神谕启运按效果分别配置。</div><div data-skills style="margin-top:8px;max-height:360px;overflow:auto"></div><pre data-logs style="white-space:pre-wrap;max-height:140px;overflow:auto;background:#0a1419;padding:10px;border-radius:8px;font:12px/1.6 monospace"></pre>';
@@ -503,9 +588,9 @@
         state.opening={attempt:Number(g.BulwarkModel.info&&g.BulwarkModel.info.round)>0?1:0,spent:0,missed:false,weakFallback:false,awaitViewUntil:0};
       }else state.opening=null;
       state.mode=mode;state.owner=g;state.actor=String(g.actorModel&&g.actorModel.actorID||'');state.running=true;const token=++state.token;state.lastRound=0;state.refreshed=0;state.rejected.clear();
-      log(mode==='opening'?'开始刷开局：1级候选命中任意目标即停；开局钻石上限 '+cfg.openingDiamondLimit:'开始，真实战斗运行至通关'+cfg.stopRound+'关');tick(token);
+      log(mode==='opening'?'开始刷开局：1级候选命中任意目标即停；开局钻石上限 '+cfg.openingDiamondLimit:mode==='semi'?'开始半自动：你手动布阵开战，脚本自动按优先级选技能 + 全程3倍速 + 全程用气补气':'开始，真实战斗运行至通关'+cfg.stopRound+'关');tick(token);
     }
-    field('[data-start]').onclick=()=>startRun('normal');field('[data-opening-start]').onclick=()=>startRun('opening');field('[data-opening-stop]').onclick=()=>stop();
+    field('[data-start]').onclick=()=>startRun('normal');field('[data-semi-start]').onclick=()=>startRun('semi');field('[data-opening-start]').onclick=()=>startRun('opening');field('[data-opening-stop]').onclick=()=>stop();
     field('[data-stop-run]').onclick=()=>stop();field('[data-hide]').onclick=()=>{panel.style.display='none';};
     field('[data-export]').onclick=()=>{read();const a=w.document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({version:1,config:cfg},null,2)],{type:'application/json'}));a.href=url;a.download='降魔策略.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
     field('[data-import]').onclick=()=>field('[data-file]').click();field('[data-file]').onchange=async e=>{
@@ -514,6 +599,6 @@
     rows();openingRows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v9-opening-fullcoins",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  w.YDBulwark={version:"console-v10-semi-auto",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,tickSemi,buyFirePack,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);

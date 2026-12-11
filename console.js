@@ -10177,13 +10177,13 @@
       onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v9-opening-fullcoins"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v10-semi-auto"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
       st.textContent="正在加载降魔阵容与技能配置…";
       bulwarkLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@10057b1024e353841465d0ccc6e79f866b8fac2a/bulwark.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/10057b1024e353841465d0ccc6e79f866b8fac2a/bulwark.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@c17dac9a042dfa41fbd912ba918fbd20ac0e08f3/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/c17dac9a042dfa41fbd912ba918fbd20ac0e08f3/bulwark.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
@@ -10197,7 +10197,7 @@
     await bulwarkLoading;
   }
   var FEATURES = [
-    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"持续放气 · 不足100%自动补气 · 没道具自动买礼包×99"},{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
+    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"持续放气 · 不足100%自动补气 · 没道具自动买礼包×99"},{key:"bulwark",text:"阵容与技能策略",note:"刷开局 · 半自动(选技+3倍速+用气) · 全自动"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
