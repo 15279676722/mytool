@@ -990,8 +990,8 @@ async function sendAccountCommand(accId, action, payload = {}) {
   }
   if(['island_redeem','island_build','island_construct','island_action','island_automation','island_return_refill'].includes(action)){
     const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
-    if(Number(version)<10){addInstLog(inst,'更新海岛自动化流程');if(!inst.islandUpgradePromise)inst.islandUpgradePromise=attachAndInject(inst,false).finally(()=>inst.islandUpgradePromise=null);await inst.islandUpgradePromise;}
-    const ready=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion >= 10');
+    if(Number(version)<11){addInstLog(inst,'更新海岛自动化流程');if(!inst.islandUpgradePromise)inst.islandUpgradePromise=attachAndInject(inst,false).finally(()=>inst.islandUpgradePromise=null);await inst.islandUpgradePromise;}
+    const ready=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion >= 11');
     if(!ready)throw new Error('海岛兑换码脚本更新未完成，请重注后重试');
   }
   // 手动点「起号」时也自动补填该账号的账号/密码/邀请码/区服，避免报错后密码被清空
@@ -1007,7 +1007,7 @@ async function sendAccountCommand(accId, action, payload = {}) {
     };
   }
   const res = await inst.cdp.evalJson(
-    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:realAction==='island_return_refill'?60000:['island_build','island_construct'].includes(realAction)?180000:realAction==='island_refill'?30000:15000
+    'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:['island_build','island_construct'].includes(realAction)?180000:['island_refill','island_action','island_return_refill'].includes(realAction)?300000:15000
   );
   if(realAction==='specialist_start' && res && res.ok && inst.acc){
     inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
@@ -1193,7 +1193,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v31）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <h1>跃动多开起号总控台（便携版 v32）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">

@@ -20290,7 +20290,7 @@
   function islandFleetRpc(model,tag,data) {
     return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error("请求结果待确认，不会自动重发；请刷新数据核对"));},12000);
       function finish(e,r){if(done)return;done=true;clearTimeout(timer);e?reject(e):resolve(r);}
-      try{var actionName={13103:"行军",13108:"读取阵营建设",13109:"发木材",13112:"建设",10080:"领取兑换码",13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";islandLog(actionName+" 请求："+JSON.stringify(data));model.Rpc(tag,data,function(r){islandLog("回包 "+tag+"："+(r&&r.result||0)+(r&&r.errInfo?" / "+r.errInfo:""));if(!r||Number(r.result||0)!==0||r.pending)finish(new Error(responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
+      try{var actionName={13103:"行军",13108:"读取阵营建设",13109:"发木材",13112:"建设",13116:"开启后备补给箱",10080:"领取兑换码",13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";islandLog(actionName+" 请求："+JSON.stringify(data));model.Rpc(tag,data,function(r){islandLog("回包 "+tag+"："+(r&&r.result||0)+(r&&r.errInfo?" / "+r.errInfo:""));if(!r||Number(r.result||0)!==0||r.pending)finish(new Error(responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
     });
   }
   async function redeemIslandGift(g){
@@ -20367,6 +20367,7 @@
   }
   function startIslandAutoSpeed(){if(!islandAutoSpeed.timer)islandAutoSpeed.timer=setInterval(function(){tickIslandAutoSpeed();tickIslandReturn();},250);}
   var islandReturnState={target:0,camp:0,busy:false,deadline:0,phase:""};
+  var islandIntentToken=0;
   async function requestIslandReturn(g,payload){
     var m=g.IslandModel,scene=g.IslandSceneModel,target=Number(payload.buildingId)||0,path=[];
     function ownShip(id){var b=scene.getBuildingInfo(id),c=scene.getBuildingConfigDataByUid(id);return b&&c&&Number(c.type)===1&&Number(b.camp)===Number(m.camp);}
@@ -20382,7 +20383,7 @@
     var atHome=Number(m.building)===target&&!m.moveInfo,alreadyMoving=m.moveInfo&&Number(m.moveInfo.toBuilding)===target;
     if(!atHome&&!alreadyMoving&&!path.length&&!m.isCanMoveToBuilding(target,false,path))throw new Error("当前无法回营：正在行军、战斗或没有可达路径");
     if(m.trackBuilding){await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);}
-    if(atHome&&m.checkInCampBuild()&&!m._pendingReplenish&&!m._autoReplenishing){islandReturnState.target=0;var filled=await executeIslandFleetCommand("island_refill",{});islandLog("已在营地："+filled.message);return filled;}
+    if(atHome&&m.checkInCampBuild()&&!m._pendingReplenish&&!m._autoReplenishing){islandReturnState.target=0;islandReturnState.resumeTarget=0;var filled=await executeIslandFleetCommand("island_refill",{});islandLog("已在营地："+filled.message);return filled;}
     if(!atHome&&!alreadyMoving){if(path.length<2)throw new Error("回营路径未确认，未发起移动");var reply=await islandFleetRpc(m,13103,{path:path.slice(1)});if(reply.moveInfo){if(Number(reply.moveInfo.toBuilding)!==target)throw new Error("回营目标未确认，请刷新核对");m.updateMove(reply.moveInfo);}}
     islandReturnState={target:target,camp:m.camp,busy:false,deadline:Date.now()+15*60*1000,phase:"回营途中，抵达后自动补满兵"};
     islandLog("回营已确认：目标"+target+"；到营后自动补满兵");
@@ -20395,9 +20396,65 @@
     if(m.moveInfo){if(Number(m.moveInfo.toBuilding)!==state.target){state.target=0;state.phase="行军目标已变化，取消回营补兵";islandLog(state.phase);}return;}
     if(Number(m.building)!==state.target||!m.checkInCampBuild()||m._pendingReplenish||m._autoReplenishing)return;
     state.busy=true;state.target=0;state.phase="到营，正在补兵";
-    try{var result=await executeIslandFleetCommand("island_refill",{});state.phase=result.message;islandLog("回营自动补兵："+result.message);}
+    try{var result=await executeIslandFleetCommand("island_refill",{});state.phase=result.message;islandLog("回营自动补兵："+result.message);
+      if(state.resumeTarget&&islandReturnState===state&&state.resumeToken===islandIntentToken){var next=state.resumeTarget;state.resumeTarget=0;if(m.troops>=m.maxTroops&&Date.now()<=state.deadline){islandLog("补满后继续原进驻目标"+next);var resumed=await executeIslandFleetCommand("island_action",{buildingId:next,afterAutoRefill:true});state.phase=resumed.message;}else islandLog("兵力未补满，停止自动继续进驻");}}
     catch(e){state.phase="回营补兵结果待核对："+errorText(e);islandLog(state.phase+"；不自动重复发送");}
     finally{state.busy=false;}
+  }
+  var islandRefillPending=null;
+  async function refillIslandToFull(g){
+    var m=g.IslandModel,ob=g.OpenBoxModel,building=m.building,camp=m.camp,deadline=Date.now()+240000,opened=0;
+    function current(){if(window.__YD_STARTER_GENERATION__!==starterGeneration||m.stage!==2||m.camp!==camp||m.building!==building||m.moveInfo||!m.checkInCampBuild())throw new Error("营地或账号状态已变化，停止补兵和开后备箱");}
+    if(!m.checkInCampBuild()||m.moveInfo)throw new Error("当前不在己方营地，请先回营再补兵");
+    current();
+    if(m._pendingReplenish||m._autoReplenishing)throw new Error("游戏正在补兵，请等待本次结果");
+    for(var step=0;step<1000;step++){
+      current();if(Date.now()>deadline)throw new Error("补兵达到本轮等待上限，已停止，请核对兵力");
+      var reserve=await islandFleetRpc(m,13122,{});current();
+      if(!m.updateBarracks(reserve.resumeStartTime,reserve.poolValue))throw new Error("预备兵数据未确认");
+      if(Number.isFinite(reserve.troops))m.setTroops(reserve.troops);
+      var need=Math.max(0,m.maxTroops-m.troops);
+      if(!need)return {ok:true,full:true,message:"兵力已补满："+m.troops+"/"+m.maxTroops+"，本轮开后备箱"+opened+"个"};
+      var amount=Math.floor(Math.min(need,Math.max(0,Number(reserve.poolValue)||0)));
+      if(amount>0){
+        current();if(m._pendingReplenish)throw new Error("已有补兵请求处理中，不重复发送");
+        var beforeTroops=m.troops,lock={};m._pendingReplenish=lock;
+        try{var filled=await islandFleetRpc(m,13115,{count:amount,building:building,targetTroops:Math.min(m.maxTroops,m.troops+amount)});current();if(!m.applyReplenishReply(filled)||m.troops<=beforeTroops)throw new Error("补兵进度未确认，不重复发送");}
+        finally{if(m._pendingReplenish===lock)m._pendingReplenish=null;}
+        islandLog("补兵已确认："+m.troops+"/"+m.maxTroops);
+        if(m.troops>=m.maxTroops)return {ok:true,full:true,message:"兵力已补满："+m.troops+"/"+m.maxTroops+"，本轮开后备箱"+opened+"个"};
+        continue;
+      }
+      var boxIds=[17000000,Number(g.Config.IslandBaseConfig.packBoxItem)||17000002],boxId=0,stock=0;
+      for(var id of boxIds){var n=Math.floor(Number(ob.getItemCountById(id))||0);if(n>0){boxId=id;stock=n;break;}}
+      if(!boxId){var exhausted="后备箱已耗尽，当前兵力"+m.troops+"/"+m.maxTroops+"，未补满，停止进驻";islandLog(exhausted);return {ok:true,full:false,message:exhausted};}
+      var count=Math.min(1000,stock);current();
+      var supply=await islandFleetRpc(m,13116,{count:count,boxId:boxId});current();
+      if(!Number.isFinite(supply.poolValue)||supply.poolValue<=0||!m.updateBarracks(supply.resumeStartTime,supply.poolValue))throw new Error("后备箱回包未确认兵池增加，不重复开箱");
+      opened+=count;islandLog("后备箱已确认开启：道具"+boxId+" ×"+count+"，累计"+opened+"，继续补满兵");
+      for(var wait=0;wait<20&&Number(ob.getItemCountById(boxId))>=stock;wait++)await sleep(100);
+      if(Number(ob.getItemCountById(boxId))>=stock)throw new Error("后备箱库存消耗未确认，不重复开箱");
+    }
+    throw new Error("补兵达到本轮操作上限，已停止，请核对兵力和后备箱");
+  }
+  async function runIslandRefill(g){
+    if(islandRefillPending)return islandRefillPending;
+    var task=refillIslandToFull(g);islandRefillPending=task;
+    try{return await task;}finally{if(islandRefillPending===task)islandRefillPending=null;}
+  }
+  async function recoverIslandTroops(g,target){
+    var m=g.IslandModel,intent=islandIntentToken;
+    function valid(){if(intent!==islandIntentToken||m.trackBuilding&&Number(m.trackBuilding)!==Number(target))throw new Error("进驻目标已变化，不恢复旧目标");}
+    if(m.checkInCampBuild()&&!m.moveInfo){
+      if(m.trackBuilding){await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);}
+      var fill=await runIslandRefill(g);valid();if(!fill.full)throw new Error(fill.message);
+      islandLog("自动补兵完成，继续原进驻目标"+target);
+      return executeIslandFleetCommand("island_action",{buildingId:target,afterAutoRefill:true});
+    }
+    var home=await requestIslandReturn(g,{});valid();
+    if(!islandReturnState.target){if(m.troops<m.maxTroops)throw new Error(home.message+"；兵力未补满，停止进驻");return executeIslandFleetCommand("island_action",{buildingId:target,afterAutoRefill:true});}
+    islandReturnState.resumeTarget=target;islandReturnState.resumeToken=intent;islandLog("兵力不足，先回营补满，再继续原目标"+target);
+    return {ok:true,message:"兵力不足，已安排回营补满后继续原目标",buildingId:target,deferred:true};
   }
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
@@ -20436,24 +20493,10 @@
     }
     if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
     await ensureIslandSceneLoaded(g);
+    if(["island_action","island_occupy","island_defend","island_return_refill","island_stop"].indexOf(action)>=0&&!payload.afterAutoRefill)islandIntentToken++;
     if(action==="island_return_refill")return requestIslandReturn(g,payload);
     if(action==="island_build"||action==="island_construct")return runIslandConstruction(g,action==="island_construct");
-    if(action==="island_refill"){
-      if(!m.checkInCampBuild())throw new Error("当前不在己方兵营或正在行军/战斗，请先回营再补兵");
-      if(m._pendingReplenish)throw new Error("游戏正在处理补兵，请稍后核对");
-      var reserve=await islandFleetRpc(m,13122,{});
-      if(!m.updateBarracks(reserve.resumeStartTime,reserve.poolValue))throw new Error("预备兵数据未确认");
-      if(Number.isFinite(reserve.troops))m.setTroops(reserve.troops);
-      var need=Math.max(0,m.maxTroops-m.troops),amount=Math.floor(Math.min(need,Math.max(0,reserve.poolValue)));
-      if(!need)return {ok:true,message:"兵力已满，无需补兵"};
-      if(!amount)return {ok:true,message:"预备兵不足，本次未补兵"};
-      if(!m.checkInCampBuild()||m.moveInfo||m._pendingReplenish)throw new Error("位置或补兵状态已变化，未发送新的补兵请求");
-      var building=m.building,lock={};m._pendingReplenish=lock;
-      try{var filled=await islandFleetRpc(m,13115,{count:amount,building:building,targetTroops:Math.min(m.maxTroops,m.troops+amount)});
-        if(!m.applyReplenishReply(filled))throw new Error("补兵回包未确认，请刷新核对兵力");
-        var fillText="补兵确认："+m.troops+"/"+m.maxTroops+(m.troops<m.maxTroops?"，预备兵不足，已补至当前可用上限":"，已补满");islandLog(fillText);return {ok:true,message:fillText};
-      }finally{if(m._pendingReplenish===lock)m._pendingReplenish=null;}
-    }
+    if(action==="island_refill")return runIslandRefill(g);
     if(action==="island_speed_max"){
       var times=0,spent=0,cost=g.Config.IslandBaseConfig.speedUpCost,trip=m.moveInfo;
       if(!trip)return {ok:true,message:"当前没有行军，无需加速"};
@@ -20482,15 +20525,17 @@
       }catch(e){throw new Error("已确认加速"+times+"次，消耗"+spent+"钻石；"+errorText(e));}
       var speedText="加速结束："+times+"次，消耗"+spent+"钻石；"+(speedStep>=32||Date.now()>=speedDeadline?"本轮保护上限已到，已停止追加加速":m.moveInfo?"已达当前可加速上限或钻石不足":"已结束行军");islandLog(speedText);return {ok:true,message:speedText};
     }
-    if(action==="island_stop"){islandReturnState.target=0;await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);return {ok:true,message:"已停止自动支援；在途行军仍按游戏规则继续"};}
+    if(action==="island_stop"){islandReturnState.target=0;islandReturnState.resumeTarget=0;await islandFleetRpc(m,13123,{id:0});m.setTrackBuilding(0);return {ok:true,message:"已停止自动支援；在途行军仍按游戏规则继续"};}
     var target=Number(payload.buildingId),b=scene.getBuildingInfo(target),row=b&&scene.getBuildingConfigDataByUid(target);
+    if(action==="island_action"&&!payload.afterAutoRefill)islandReturnState.resumeTarget=0;
     if(action==="island_action"&&b&&row&&Number(row.type)===1&&Number(b.camp)===Number(m.camp))return requestIslandReturn(g,{buildingId:target});
     if(action==="island_action")action=b&&Number(b.camp)===Number(m.camp)?"island_defend":"island_occupy";
     if(!b||!row||[1,2].indexOf(Number(row.type))<0)throw new Error("请选择当前地图中有效的矿点或舰船");
     if(action!=="island_occupy"&&action!=="island_defend")throw new Error("不支持的海岛指令");
     if(action==="island_defend"&&Number(b.camp)!==Number(m.camp))throw new Error("防守目标不属于本账号阵营，已跳过");
     if(action==="island_occupy"&&Number(b.camp)===Number(m.camp))throw new Error("矿点已属于本账号阵营，请使用防守");
-    if(Number(m.troops)<=0)throw new Error("当前兵力不足，请先在游戏中补兵");
+    if(!payload.afterAutoRefill&&((Number(m.troops)<=0)||(m.checkInCampBuild()&&!m.moveInfo&&m.troops<m.maxTroops)))return recoverIslandTroops(g,target);
+    if(Number(m.troops)<=0)throw new Error("自动补兵后兵力仍不足，停止进驻");
     if(Number(m.building)!==target&&!m.isCanMoveToBuilding(target,false,[]))throw new Error("当前无法前往：行军中、战斗中、保护期或无可达路径");
     // 使用原生追踪逻辑完成行军、到达排队和攻击；同阵营驻守由游戏自动防守。
     await islandFleetRpc(m,13123,{id:target});
@@ -20820,7 +20865,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:10,
+    islandModeVersion:11,
     version: starterVersionText
   };
   startIslandAutoSpeed();
