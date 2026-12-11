@@ -1193,7 +1193,7 @@ function getDashboardHtml() {
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v33）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <h1>跃动多开起号总控台（便携版 v34）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
@@ -2002,10 +2002,19 @@ function islandDashboardClient(){
   }
   function mapViewBox(){const w=1000/mapZoom,h=850/mapZoom;const x=(1000-w)/2+mapOffset.x,y=(850-h)/2+mapOffset.y;$('map').setAttribute('viewBox',[x,y,w,h].join(' '));const box=$('mapViewportRect');if(box)for(const [k,v] of Object.entries({x,y,width:w,height:h}))box.setAttribute(k,v);}
   function renderMap(){
-    const a=account(current),d=a&&a.data,maps=d&&d.maps||[];if(!maps.some(m=>m.key===mapKey))mapKey=maps[0]&&maps[0].key||'';
+    const a=account(current),d=a&&a.data,maps=Array.isArray(d&&d.maps)?d.maps.filter(m=>m&&typeof m.key==='string'):[];if(!maps.some(m=>m.key===mapKey))mapKey=maps[0]&&maps[0].key||'';
     $('mapKey').innerHTML=maps.map(m=>'<option value="'+esc(m.key)+'">'+esc(m.name)+'</option>').join('');$('mapKey').value=mapKey;
-    const map=maps.find(m=>m.key===mapKey),tiles=map&&map.tiles||[],live=d&&d.sceneReady&&mapKey==='IslandMapConfig'?d.buildings||[]:[],liveReady=!!(d&&d.sceneReady&&mapKey==='IslandMapConfig');
+    const map=maps.find(m=>m.key===mapKey),tiles=Array.isArray(map&&map.tiles)?map.tiles.filter(t=>t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y))):[],live=d&&d.sceneReady&&mapKey==='IslandMapConfig'?d.buildings||[]:[],liveReady=!!(d&&d.sceneReady&&mapKey==='IslandMapConfig');
     $('mapInfo').textContent=d?(liveReady?'实时战场 · '+d.campName:'静态地图布局 · 尚无实时阵营归属')+' · '+(d.entryOpen?'入口开放':d.entryText):'选择账号后读取地图；地形来自游戏地图配置';
+    if($('mapReadLive'))$('mapReadLive').disabled=!a||!a.loggedIn;
+    if(!map||!tiles.length){
+      mapPointIndex=new Map();selectedPoint=0;if(typeof mapFocusKey!=='undefined')mapFocusKey='';
+      const text=!a?'请先添加并选择账号':!a.online?'账号未上线，请先点击上线':!a.loggedIn?'账号登录中，地图就绪后自动显示':'角色已登录，等待海岛地图数据';
+      $('map').setAttribute('viewBox','0 0 1000 850');$('map').innerHTML='<rect width="1000" height="850" fill="#133b54"/><text x="500" y="420" text-anchor="middle" style="font-size:22px;fill:#cde8ed">'+esc(text)+'</text>';
+      if($('mapOverview'))$('mapOverview').innerHTML='';$('mapLegend').innerHTML='';$('mapInfo').textContent=text;
+      $('mine').disabled=true;$('mine').innerHTML='<option value="">地图尚未加载</option>';$('mine').value='';
+      renderPacks(d);targetInfo();return;
+    }
     const category=t=>Number(t.buildingType)||(!t.buildingId?0:t.buildingId===1?1:t.buildingId>=2&&t.buildingId<=5?2:t.buildingId>=6&&t.buildingId<=9?3:t.buildingId===14?5:4);
     const nativeArt=typeof window!=='undefined'&&window.__YD_ISLAND_MAP_ART__||{};
     const typeName={1:'船舰',2:'金矿',3:'祭坛',5:'深渊'},symbol={1:'ship',2:'mine',3:'altar',5:'abyss'};
