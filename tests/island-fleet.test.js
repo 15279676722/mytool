@@ -47,7 +47,7 @@ function starter(){let requests=[],payments=[];const b={id:65538,camp:2},m={stag
  assert.deepEqual(steps,[['a',1],['b',2]]);assert(now>=5001);assert.equal(vm.runInContext('islandJob.running',batchCtx),false);
  console.log('PASS grouped commands append in order, duplicate guard and request spacing');
 
- const htmlCtx={};vm.createContext(htmlCtx);vm.runInContext(fn(launcher,'islandDashboardClient')+'\n'+fn(launcher,'getIslandDashboardHtml'),htmlCtx);const html=htmlCtx.getIslandDashboardHtml();const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1];new vm.Script(script);assert(html.includes('/island'));assert(html.includes('5秒'));console.log('PASS dashboard generated script syntax');
+ const htmlCtx={};vm.createContext(htmlCtx);vm.runInContext(fn(launcher,'islandDashboardClient')+'\n'+fn(launcher,'getIslandDashboardHtml'),htmlCtx);const html=htmlCtx.getIslandDashboardHtml();const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1];new vm.Script(script);assert(html.includes('/island'));assert(html.includes('id="delayMax"'));assert(html.includes('最短间隔'));assert(html.includes('最长间隔'));console.log('PASS dashboard generated script syntax');
  const mainCtx={};vm.createContext(mainCtx);vm.runInContext(launcher.slice(launcher.indexOf('function getDashboardHtml()'),launcher.indexOf('\nfunction readJsonBody(')),mainCtx);new vm.Script(/<script>([\s\S]*?)<\/script>/.exec(mainCtx.getDashboardHtml())[1]);console.log('PASS main dashboard script syntax');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
