@@ -5,6 +5,7 @@
   var legacyBulwarkEntry=document.getElementById('yd_bulwark_launcher');if(legacyBulwarkEntry)legacyBulwarkEntry.remove();
   var FEATURE_KEYS = {
     bulwark: "bulwarkAutomation",
+    bulwarkFire: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
@@ -10030,9 +10031,10 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { bulwark: "降魔自动化", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { bulwark: "降魔自动化", bulwarkFire: "降魔自动用气", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
+    bulwarkFire: "停止自动用气",
     chest: "停止开箱",
     artifact: "停止神器锻造",
     artifactCompose: "停止神器合成",
@@ -10041,7 +10043,65 @@
     equipRefine: "停止一键精炼",
     redeemCodes: "停止领取兑换码"
   };
-  var FN = { chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
+  function findBulwarkBattleView(){
+    var root=window.egret&&window.egret.MainContext&&window.egret.MainContext.instance&&window.egret.MainContext.instance.stage;
+    if(!root)return null;
+    var stack=[root];
+    while(stack.length){
+      var n=stack.pop(),cls="";
+      try{cls=window.egret.getQualifiedClassName(n);}catch(_){}
+      if(!n._close&&(cls==="BulwarkBattlePanel"||String(n.skinName||"")==="BulwarkBattlePanelSkin"))return n;
+      var ch=n.$children||n.children;
+      if(ch)for(var i=0;i<ch.length;i++)stack.push(ch[i]);
+    }
+    return null;
+  }
+  async function runBulwarkAutoFire(){
+    uiLog("已开启降魔自动用气（手打专用）：进入战斗后有气自动持续释放万法无竭","info");
+    var lastUiAt=0;
+    try{
+      while(!STOP.bulwarkFire&&__consoleAllowed()&&featureAllowed("bulwarkFire")&&document.getElementById("yd_console_box")===box){
+        var view=findBulwarkBattleView();
+        var game=view&&view.game;
+        var fire=game&&game.fire;
+        var inOpeningLose=false;
+        try{
+          var bs=window.YDBulwark&&window.YDBulwark.getStatus&&window.YDBulwark.getStatus();
+          var g0=window.GameGlobalYDXZ;
+          var rd=Number(g0&&g0.BulwarkModel&&g0.BulwarkModel.info&&g0.BulwarkModel.info.round)||0;
+          if(bs&&bs.running&&bs.mode==="opening"&&rd>=2)inOpeningLose=true;
+        }catch(_){}
+        if(fire&&game.result===0&&!game._isPause&&!inOpeningLose){
+          var cost=fire.levelConfig?Number(fire.levelConfig.frameCost)||1:1;
+          if(fire.energy>=cost&&!fire.active){
+            try{fire.hold(true);if(typeof view.updateFireUI==="function")view.updateFireUI();}catch(_){}
+          }
+          var now=Date.now();
+          if(now-lastUiAt>=600){
+            lastUiAt=now;
+            st.textContent="降魔自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+(fire.capacity||0)+(fire.active?"（释放中）":"（蓄能中）");
+          }
+        }else{
+          var now2=Date.now();
+          if(now2-lastUiAt>=1000){
+            lastUiAt=now2;
+            st.textContent=inOpeningLose?"降魔自动用气：刷开局速败阶段自动避让":"降魔自动用气已待命：进入降魔战斗后自动释放万法无竭";
+          }
+        }
+        await sleep(150);
+      }
+    }finally{
+      try{
+        var vEnd=findBulwarkBattleView();
+        if(vEnd&&vEnd.game&&vEnd.game.fire){
+          vEnd.game.fire.hold(false);
+          if(typeof vEnd.updateFireUI==="function")vEnd.updateFireUI();
+        }
+      }catch(_){}
+      uiLog("已停止降魔自动用气","warn");
+    }
+  }
+  var FN = { bulwarkFire: runBulwarkAutoFire, chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var bulwarkLoading=null;
   async function openBulwarkConsole(){
     if(!__consoleAllowed()||!featureAllowed("bulwark"))return;
@@ -10070,7 +10130,7 @@
     await bulwarkLoading;
   }
   var FEATURES = [
-    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
+    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"开局自动持续按住释放万法无竭 · 有气就放 · 随时开关"},{key:"bulwark",text:"阵容与技能策略",note:"开局技能多选命中即停 · 自动布阵与战斗"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
