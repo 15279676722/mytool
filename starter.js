@@ -20289,7 +20289,7 @@
   }
   function islandFleetRpc(model,tag,data) {
     var readOnly=[13108,13122].indexOf(Number(tag))>=0,timeout=readOnly?45000:60000;
-    var actionName={13103:"行军",13108:"读取阵营建设",13109:"发木材",13112:"建设",13116:"开启后备补给箱",10080:"领取兑换码",13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";
+    var actionName={13103:"行军",13108:"读取阵营建设",13109:"发木材",13112:"建设",13124:"领取船升级奖励",13116:"开启后备补给箱",10080:"领取兑换码",13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";
     return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error(actionName+"等待"+(timeout/1000)+"秒未确认（"+tag+"）；"+(readOnly?"本次只读未消耗资源，下次检查继续读取":"不重复发送消耗请求，请核对最新状态")));},timeout);
       function finish(e,r){if(done)return;done=true;clearTimeout(timer);e?reject(e):resolve(r);}
       try{islandLog(actionName+" 请求："+JSON.stringify(data));model.Rpc(tag,data,function(r){islandLog((done?"迟到回包 ":"回包 ")+tag+"："+(r&&r.result||0)+(r&&r.errInfo?" / "+r.errInfo:"")+(done?"；原流程已暂停，按最新状态核对":""));if(!r||Number(r.result||0)!==0||r.pending)finish(new Error(responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
@@ -20352,6 +20352,7 @@
   var islandConstructionPending=null;
   var islandAutoSpeed={timer:0,busy:false,lastTrip:""};
   async function runIslandConstruction(g,only){
+    if(islandShipClaimPending)await islandShipClaimPending;
     while(islandConstructionPending){try{await islandConstructionPending;}catch(e){throw new Error("前次建设结果待核对，本次不重复发送："+errorText(e));}}
     var task=buildIslandWithWood(g,only);islandConstructionPending=task;
     try{return await task;}finally{if(islandConstructionPending===task)islandConstructionPending=null;}
@@ -20481,6 +20482,24 @@
     }catch(e){state.paused=true;state.pauseReason=/耗尽/.test(errorText(e))?"empty":"uncertain";state.phase="营地自动补兵暂停："+errorText(e);islandLog(state.phase);}
     finally{state.busy=false;}
   }
+  var islandShipClaimPending=null;
+  async function claimIslandShipRewards(g,afterBuild){
+    var m=g.IslandModel,camp=m.camp;
+    function current(){if(window.__YD_STARTER_GENERATION__!==starterGeneration||m.stage!==2||m.camp!==camp)throw new Error("海岛状态已变化，停止领取船升级奖励");}
+    current();
+    if(!afterBuild||!m.campInfo){var read=await islandFleetRpc(m,13108,{});current();if(!read.info||Number(read.info.camp)!==Number(camp))throw new Error("船升级奖励信息未确认");m._campInfo=read.info;}
+    if(!(Number(m.campInfo.rewardCount)>0))return {ok:true,message:"暂无可领取的船升级奖励"};
+    var reward=await islandFleetRpc(m,13124,{});current();
+    if(!Array.isArray(reward.rewards))throw new Error("船升级奖励回包未确认，不重复领取");
+    m._campInfo.rewardCount=0;
+    var text=reward.rewards.length?"船升级奖励已领取："+reward.rewards.length+"项":"暂无可领取的船升级奖励";
+    islandLog(text);return {ok:true,message:text,rewards:reward.rewards};
+  }
+  async function runIslandShipClaim(g,afterBuild){
+    if(islandShipClaimPending)return islandShipClaimPending;
+    var task=(async function(){if(islandConstructionPending)await islandConstructionPending;return claimIslandShipRewards(g,afterBuild);})();islandShipClaimPending=task;
+    try{return await task;}finally{if(islandShipClaimPending===task)islandShipClaimPending=null;}
+  }
   async function executeIslandFleetCommand(action,payload) {
     var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
     if(action==="island_login")return loginIslandAccount(payload);
@@ -20519,6 +20538,7 @@
     if(m.stage!==2||!m.isEntryOpen())throw new Error("海岛当前未开放战斗："+m.getEntryOpenText());
     await ensureIslandSceneLoaded(g);
     if(["island_action","island_occupy","island_defend","island_return_refill","island_stop"].indexOf(action)>=0&&!payload.afterAutoRefill){islandIntentToken++;islandMissionState.target=0;islandMissionState.paused=false;islandMissionState.allowAdopt=false;}
+    if(action==="island_claim_ship")return runIslandShipClaim(g,payload.afterBuild===true);
     if(action==="island_return_refill")return requestIslandReturn(g,payload);
     if(action==="island_build"||action==="island_construct")return runIslandConstruction(g,action==="island_construct");
     if(action==="island_refill"){var refill=await runIslandRefill(g);if(refill.full)islandMissionState.paused=false;return refill;}
@@ -20890,7 +20910,7 @@
     },
     redeemCodes: redeemCodes,
     redrawLauncher: createLauncher,
-    islandModeVersion:12,
+    islandModeVersion:13,
     version: starterVersionText
   };
   startIslandAutoSpeed();

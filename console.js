@@ -6,6 +6,7 @@
   var FEATURE_KEYS = {
     bulwark: "bulwarkAutomation",
     petSkill: "petSkillRefine",
+    petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
     norm: "normalDice",
     gold: "goldDice",
@@ -9830,6 +9831,18 @@
     log("已停止；未替换未达标的技能");
   }
   var petSkillInlinePanel = null;
+  var petGrowthInlinePanel = null;
+  function openPetGrowthInline(parent) {
+    if(petGrowthInlinePanel){parent.appendChild(petGrowthInlinePanel);return;}
+    if(!window.YDPetGrowthPanel){uiLog('请重新加载最新版跃动控制台','error');return;}
+    petGrowthInlinePanel=window.YDPetGrowthPanel(parent,{
+      alive:function(){return ACTIVE.petGrowth&&!STOP.petGrowth&&document.getElementById('yd_console_box')===box&&__consoleAllowed();},
+      running:function(){return !!ACTIVE.petGrowth;},
+      start:function(){if(ACTIVE.petGrowth||!featureAllowed('petGrowth'))return false;if(ACTIVE.petSkill){uiLog('请先停止魔兽技能洗练','warn');return false;}ACTIVE.petGrowth=true;STOP.petGrowth=false;return true;},
+      stop:function(){STOP.petGrowth=true;},finish:function(){ACTIVE.petGrowth=false;},
+      log:function(t){uiLog('魔兽定向成长：'+t,'info');}
+    });
+  }
   function openPetSkillInline(parent) {
     if(petSkillInlinePanel){parent.appendChild(petSkillInlinePanel);return;}
     var panel=document.createElement("div");petSkillInlinePanel=panel;
@@ -9837,7 +9850,7 @@
     panel.innerHTML="<b style='color:#ffe3a0'>出战魔兽 · 技能洗练</b><p>高级/中级攻击百分比、高级/中级血量百分比，命中任意两种即替换并停止。当前已达标则不洗练。</p><div style='color:#a6bc9f'>使用金币洗练；金币不足、切换出战魔兽或技能方案时停止。</div><p><button data-go style='padding:8px 14px;background:#315b39;color:#eaffed;border:1px solid #789771;border-radius:6px'>检查并开始</button> <button data-stop style='padding:8px 14px;background:#59392b;color:#ffe4c6;border:1px solid #977156;border-radius:6px'>停止洗练</button></p><div data-status style='color:#ffd987;overflow-wrap:anywhere'>待检查</div>";
     parent.appendChild(panel);
     panel.querySelector('[data-go]').onclick=async function(){
-      if(ACTIVE.petSkill || !featureAllowed('petSkill'))return;
+      if(ACTIVE.petSkill || ACTIVE.petGrowth || !featureAllowed('petSkill'))return;
       ACTIVE.petSkill=true;STOP.petSkill=false;this.disabled=true;
       function log(t){panel.querySelector('[data-status]').textContent=t;uiLog('魔兽技能：'+t,'info');}
       try{await runBattlePetRefine(window.GameGlobalYDXZ,function(){return !STOP.petSkill&&!!document.getElementById('yd_console_box');},log);}catch(e){log('已停止：'+(e.message||e));}finally{ACTIVE.petSkill=false;panel.querySelector('[data-go]').disabled=false;}
@@ -10020,6 +10033,7 @@
   }
 
   var NAME = { bulwark: "降魔自动化", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     chest: "停止开箱",
     artifact: "停止神器锻造",
@@ -10053,7 +10067,7 @@
   }
   var FEATURES = [
     {name:"降魔",icon:"魔",color:"#b6d8b4",note:"后羿阵容 · 35个技能排序 · 四周扩格 · 通关149关停止",buttons:[{key:"bulwark",text:"阵容与技能策略",note:"配置优先级、自动布阵与战斗 · 独立开始/停止"}]},
-    { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "出战技能洗练 · 攻击/血量百分比 · 两条达标停止", buttons: [{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
+    { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
     ] },
@@ -10146,7 +10160,13 @@
     };
 
     if (feature.name === "魔兽") {
-      if(featureAllowed("petSkill"))openPetSkillInline(content);
+      var tabs=document.createElement('div'),body=document.createElement('div');
+      tabs.style.cssText='display:flex;gap:7px;margin-top:10px';
+      tabs.innerHTML='<button data-growth style="padding:8px;border-radius:6px;background:#3d3151;color:#e9d6ff;border:1px solid #76618c">进阶强化</button><button data-skill style="padding:8px;border-radius:6px;background:#243d2b;color:#d9e9cf;border:1px solid #57745d">技能洗练</button>';
+      content.appendChild(tabs);content.appendChild(body);
+      tabs.querySelector('[data-growth]').onclick=function(){if(featureAllowed('petGrowth')){body.textContent='';openPetGrowthInline(body);}};
+      tabs.querySelector('[data-skill]').onclick=function(){if(featureAllowed('petSkill')){body.textContent='';openPetSkillInline(body);}};
+      tabs.querySelector('[data-growth]').click();
       return;
     }
     if (feature.name === "宝石") {
