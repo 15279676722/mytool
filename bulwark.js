@@ -94,29 +94,31 @@
   }
   function planOpeningReady(g,m,c){
     const b=board(g,m),bench=b.heroes.filter(h=>h.pos<0),pref=Number(c.openingHeroId)||0;
-    const hasPrefDeployed=pref>0&&b.deployed.some(h=>Number(h.id)===pref);
-    // 1. 优先处理开局指定神灵（默认哪吒 1003）：合成到场上 / 直接上阵 / 备战区合成
-    if(pref>0){
-      const prefBench=bench.filter(h=>Number(h.id)===pref).sort((a,b)=>Number(b.level)-Number(a.level));
-      for(const h of prefBench){
-        const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[pref]||{1:1}).map(Number));
-        const target=b.deployed.find(t=>Number(t.id)===pref&&Number(t.level)===Number(h.level)&&Number(t.level)<maxLv);
-        if(target)return {kind:'开局合成',method:'sendHeroCompRequest',args:[target.uid,h.uid],tag:14705,key:'om_merge:'+h.uid};
-      }
-      for(const h of prefBench){
-        const p=placements(g,h,b,false)[0];
-        if(p)return {kind:'开局上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'om_place:'+h.uid+':'+p.pos,hero:h,target:p};
-      }
-      for(const h of prefBench){
-        const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[pref]||{1:1}).map(Number));
-        const other=prefBench.find(t=>t.uid!==h.uid&&Number(t.level)===Number(h.level)&&Number(h.level)<maxLv);
-        if(other)return {kind:'开局合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'om_bmerge:'+other.uid};
-      }
-      // 还没刷出/上阵目标开局神灵前，先返回 null 让 tickOpening 尝试刷新寻找哪吒
-      if(!hasPrefDeployed)return null;
+    const prio=[pref,1003,1001,1002,1005].filter((v,i,a)=>v>0&&a.indexOf(v)===i);
+    const rank=h=>{const i=prio.indexOf(Number(h.id));return i<0?99:i;};
+    const combatBench=bench.filter(h=>Number(h.id)>0).sort((a,b)=>rank(a)-rank(b)||Number(b.level)-Number(a.level));
+    // 1. 优先把备战区同名同级神灵合成到场上（哪吒最优先，有什么合什么）
+    for(const h of combatBench){
+      const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[h.id]||{1:1}).map(Number));
+      const target=b.deployed.find(t=>Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(t.level)<maxLv);
+      if(target)return {kind:'开局合成',method:'sendHeroCompRequest',args:[target.uid,h.uid],tag:14705,key:'om_merge:'+h.uid};
     }
-    // 2. 已有目标神灵（或选择任意神灵）后，继续扩格或补上常规强力神灵加快第1关清怪
-    return planReady(g,m,c);
+    // 2. 有什么上什么，尽量优先上阵哪吒（不额外刷新浪费铜钱）
+    for(const h of combatBench){
+      const p=placements(g,h,b,false)[0];
+      if(p)return {kind:'开局上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'om_place:'+h.uid+':'+p.pos,hero:h,target:p};
+    }
+    // 3. 若备战区有扩格地块则顺手扩格
+    for(const h of bench.filter(h=>Number(h.id)===0)){
+      for(const p of placements(g,h,b,true)){const key='expand:'+h.uid+':'+p.pos;if(!state.rejected.has(key))return {kind:'扩格',method:'sendHeroUnlockGirdRequest',args:[h.uid,p.row,p.col],tag:14708,key,hero:h,target:p};}
+    }
+    // 4. 备战区有可合成神灵则顺手合成
+    for(const h of combatBench){
+      const maxLv=Math.max(...Object.keys((g.Config.BulwarkHeroConfig||{})[h.id]||{1:1}).map(Number));
+      const other=combatBench.find(t=>t.uid!==h.uid&&Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(h.level)<maxLv);
+      if(other)return {kind:'开局合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'om_bmerge:'+other.uid};
+    }
+    return null;
   }
   function fightStartPlan(m,kind){
     if(typeof m.sendFightStartRequest==='function')return {kind,method:'sendFightStartRequest',args:[],tag:14701};
@@ -305,23 +307,12 @@
     if(plan){
       try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply)state.rejected.add(plan.key);else throw e;}return;
     }
-    const pref=Number(cfg.openingHeroId)||0;
-    const hasPref=pref>0&&b.deployed.some(h=>Number(h.id)===pref);
-    if(!b.deployed.length||(pref>0&&!hasPref)){
+    if(!b.deployed.length){
       const coins=Number(g.OpenBoxModel.getItemCountById(b.base.coinItem));
       if(state.refreshed<cfg.refreshPerRound&&coins>=Number(b.base.refreshCoin)){
         state.refreshed++;await native(m,{kind:'开局刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});synchronizeReadyView(m,view);return;
       }
-      if(!b.deployed.length){
-        const prio=[pref,1003,1001,1002,1005].filter(x=>x>0);
-        const candidates=b.heroes.filter(h=>h.id>0&&h.pos<0).sort((a,b)=>{
-          const ia=prio.indexOf(Number(a.id)),ib=prio.indexOf(Number(b.id));
-          return (ia<0?99:ia)-(ib<0?99:ib)||Number(b.level)-Number(a.level);
-        });
-        const fallback=candidates.map(h=>({h,p:placements(g,h,b,false)[0]})).find(x=>x.p);
-        if(!fallback)throw Error('没有可上阵神灵，无法进入第1关');
-        await native(m,{kind:'开局神灵上阵',method:'sendHeroChangePosRequest',args:[[fallback.h.uid],[fallback.p.pos]],tag:14704});synchronizeReadyView(m,view);return;
-      }
+      throw Error('没有可上阵神灵，无法进入第1关');
     }
     await startOpeningBattle(m,view,false,token);log('第'+o.attempt+'局第1关开战，等待1级技能');
   }
@@ -480,6 +471,6 @@
     rows();openingRows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v6-opening-mincell",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  w.YDBulwark={version:"console-v7-opening-fast",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);
