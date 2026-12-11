@@ -176,7 +176,7 @@
       m.Rpc=function(tag,payload,ok,fail){if(Number(tag)!==plan.tag)return original.apply(this,arguments);captured=true;
         return original.call(this,tag,payload,r=>{
           if(settled)return;
-          if(!r||r.result!=null&&Number(r.result)!==0){finish(Object.assign(Error(plan.kind+'未成功：'+(r&&(r.error||r.message||r.desc||r.result)||'无回包')),{rejectedReply:r}));return;}
+          if(!r||r.result!=null&&Number(r.result)!==0){if(!applied){applied=true;if(ok)try{ok(r);}catch(_){}}finish(Object.assign(Error(plan.kind+'未成功：'+(r&&(r.error||r.message||r.desc||r.result)||'无回包')),{rejectedReply:r}));return;}
           try{if(!applied){applied=true;if(ok)ok(r);}
             Promise.resolve().then(()=>Promise.resolve()).then(()=>{
               if(settled)return;
@@ -281,22 +281,25 @@
     synchronizeReadyView(m,view);
     if(round>=2){
       if(!o.missed)throw Error('第1关结束但未确认开局技能，停止以免误结束本局');
-      const heroes=m.getBagHeroInfoList();
-      if(heroes.length&&!o.weakFallback){
-        log('第'+round+'关撤下神灵 #'+heroes[0].uid);
-        await native(m,{kind:'撤下神灵',method:'sendHeroChangePosRequest',args:[[heroes[0].uid],[-1]],tag:14704});
+      const b2=board(g,m),heroes=m.getBagHeroInfoList();
+      const cellCnt=h=>{const f=footprint(g,h,0,0);return f.length||99;};
+      const allCombat=b2.heroes.filter(h=>Number(h.id)>0).sort((a,b)=>cellCnt(a)-cellCnt(b)||Number(a.level)-Number(b.level)||Number(a.id)-Number(b.id));
+      const keep=allCombat[0]||null;
+      const toRemove=heroes.find(h=>!keep||h.uid!==keep.uid);
+      if(toRemove){
+        log('第'+round+'关撤下多余神灵 #'+toRemove.uid+'（仅留占格最小单神灵速败重开）');
+        await native(m,{kind:'撤下神灵',method:'sendHeroChangePosRequest',args:[[toRemove.uid],[-1]],tag:14704});
         synchronizeReadyView(m,view);return;
       }
-      if(o.weakFallback&&!heroes.length){
-        const b=board(g,m),weak=b.heroes.filter(h=>h.id>0&&h.pos<0).sort((a,b)=>Number(a.level)-Number(b.level)||a.id-b.id).map(h=>({h,p:placements(g,h,b,false)[0]})).find(x=>x.p);
-        if(!weak)throw Error('无法放置最低等级神灵');
-        await native(m,{kind:'最低等级单神灵上阵',method:'sendHeroChangePosRequest',args:[[weak.h.uid],[weak.p.pos]],tag:14704});return;
+      if(!heroes.length){
+        const pick=allCombat.map(h=>({h,p:placements(g,h,b2,false)[0],cells:cellCnt(h)})).find(x=>x.p);
+        if(!pick)throw Error('无法放置占格最小神灵');
+        log('第'+round+'关上阵占格最小神灵（占'+pick.cells+'格 Lv.'+pick.h.level+'），关闭技能等待失败重开');
+        await native(m,{kind:'占格最小单神灵上阵',method:'sendHeroChangePosRequest',args:[[pick.h.uid],[pick.p.pos]],tag:14704});
+        synchronizeReadyView(m,view);return;
       }
-      try{await startOpeningBattle(m,view,!o.weakFallback,token);}
-      catch(e){if(!o.weakFallback&&e.rejectedReply&&!m.isInFighting()){
-        o.weakFallback=true;log('游戏拒绝空阵容开战，改用最低等级单神灵且不放技能，等待失败');return;
-      }throw e;}
-      log('第'+round+'关已开战，关闭主动技能，等待游戏确认失败');return;
+      await startOpeningBattle(m,view,false,token);
+      log('第'+round+'关已单神灵开战（关闭技能），等待失败结算后自动重开');return;
     }
     const b=board(g,m),plan=planOpeningReady(g,m,cfg);
     if(plan){
@@ -477,6 +480,6 @@
     rows();openingRows();renderStatus();
   }
   const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v5-opening-nezha",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  w.YDBulwark={version:"console-v6-opening-mincell",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,planOpeningReady,fightStartPlan,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
   openPanel();
 })(window);
