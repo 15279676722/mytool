@@ -8446,6 +8446,7 @@
   function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
   function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
   function isTop(type, value, line){ try { return model.getIsTopAttrValue(type, value, line); } catch(e){ return false; } }
+  function isRedOrTop(type, value, line){ return attrTierIndex(type, value, line) >= 5 || isTop(type, value, line); }
   function attrValueText(value){
     return (Number(value || 0) / 100).toFixed(2) + "%";
   }
@@ -8571,41 +8572,40 @@
       }
     }
 
-    // 下面4条优先锁红色目标词条。
+    // 1. 下面4条优先锁红色及以上目标词条（含 0.80 红档 tier=5 与 0.90 顶档 tier=6）。
     for (var i = 0; i < awakeSource.length; i++) {
       var awakeAttr = awakeSource[i];
       if (
         awakeAttr &&
         awakeAttr.type === awakeTarget &&
-        isTop(awakeAttr.type, awakeAttr.value, 1)
+        isRedOrTop(awakeAttr.type, awakeAttr.value, 1)
       ) {
         addAwake(i);
       }
     }
 
-    // 再锁上面第一条红色目标词条，作为下面红锁之后的第5条。
+    var awakeAllRed = awakeSource.length > 0 && awakeLock.length >= awakeSource.length;
+
+    // 2. 上面（魂力）若出了红色及以上目标词条，顺手保留第1条红/顶（不抢占下面红位）。
     for (var bi = 0; bi < baseSource.length; bi++) {
       var baseAttr = baseSource[bi];
       if (
         remaining() > 0 &&
         baseAttr &&
         baseAttr.type === baseTarget &&
-        isTop(baseAttr.type, baseAttr.value, 0)
+        isRedOrTop(baseAttr.type, baseAttr.value, 0)
       ) {
         addBase(bi);
         break;
       }
     }
 
-    // 最后补上面非红目标词条；剩余名额不考虑颜色，只看属性类型。
-    for (var bf = 0; bf < baseSource.length; bf++) {
-      if (baseSource[bf] && baseSource[bf].type === baseTarget) {
-        addBase(bf);
-      }
-    }
-    for (var af = 0; af < awakeSource.length; af++) {
-      if (awakeSource[af] && awakeSource[af].type === awakeTarget) {
-        addAwake(af);
+    // 3. 下面未全红前绝不锁任何非红词条；只有下面全部锁满红/顶后，才用剩余名额补锁上面目标词条。
+    if (awakeAllRed) {
+      for (var bf = 0; bf < baseSource.length; bf++) {
+        if (baseSource[bf] && baseSource[bf].type === baseTarget) {
+          addBase(bf);
+        }
       }
     }
     return { base: baseLock, awake: awakeLock };
@@ -8936,14 +8936,14 @@
       c = model.getSoulCardByUid(cur.uid);
       var baseArr = c.baseAttr || [], awakeArr = c.awakeAttr || [];
       var baseRight = baseArr.filter(function(a){ return a.type === tb; }).length;
-      var awakeRight = awakeArr.filter(function(a){ return a.type === ta; }).length;
+      var awakeRedRight = awakeArr.filter(function(a){ return a.type === ta && isRedOrTop(a.type, a.value, 1); }).length;
       renderAttrs();
-      if (baseRight === baseArr.length && awakeRight === awakeArr.length) {
+      if (baseRight === baseArr.length && awakeRedRight === awakeArr.length) {
         refineLocks.base = [];
         refineLocks.awake = [];
         syncNativeSoulLocks([], []);
         renderAttrs();
-        st.innerHTML = cur.name + " 魂力+觉醒 完成！共 " + rounds + " 次";
+        st.innerHTML = cur.name + " 魂力+觉醒(下面全红) 完成！共 " + rounds + " 次";
         running = false; break;
       }
       var beforeMaterials = materialSnapshot(costs);
@@ -8978,7 +8978,7 @@
           : "",
         "info"
       );
-      st.textContent = cur.name + " 第" + rounds + "次 | 优先锁 觉" + awakeLock.length + "/" + awakeTotal + " 魂" + baseLock.length + " | 类型对 魂" + baseRight + "/" + baseArr.length;
+      st.textContent = cur.name + " 第" + rounds + "次 | 下面红 " + awakeRedRight + "/" + awakeTotal + " · 锁 觉" + awakeLock.length + " 魂" + baseLock.length + " | 上面类型对 " + baseRight + "/" + baseArr.length;
       renderAttrs();
       if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
     }
