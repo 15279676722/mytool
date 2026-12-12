@@ -16,6 +16,7 @@
     secretPurchase: "secretPurchase",
     secret648Gift: "secret648Gift",
     soul: "soulRefine",
+    soulOneClick: "soulRefine",
     soulEvolve: "soulEvolve",
     einherjarRefine: "einherjarRefine",
     einherjarColorRefine: "einherjarColorRefine",
@@ -8076,7 +8077,7 @@
     refresh();
   }
 
-  function openSoulEvolvePanel() {
+  function openSoulEvolvePanel(preferredUid) {
     if (!featureAllowed("soulEvolve")) return;
   var g = window.GameGlobalYDXZ;
   if (!g) { alert("游戏未加载"); return; }
@@ -8146,8 +8147,15 @@
   }
 
   var equipped = getEquippedCards();
+  if (preferredUid) {
+    var prefCard = model.getSoulCardByUid(Number(preferredUid));
+    if (prefCard && !equipped.some(function(x){ return Number(x.uid) === Number(preferredUid); })) {
+      var pc2 = cfg.SoulCardConfig[prefCard.id];
+      equipped.unshift({ page: 0, uid: prefCard.uid, id: prefCard.id, name: T(pc2 && pc2.nameDesc) + " [背包]", lv: prefCard.lv || 0, star: prefCard.starLv || 0 });
+    }
+  }
   if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
-  var initialUid = findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
+  var initialUid = preferredUid ? Number(preferredUid) : findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
   var autoLoadedCard = !!initialUid;
   if (!initialUid) initialUid = equipped[0].uid;
   var groups = { 1: [], 2: [], 3: [] };
@@ -8437,7 +8445,7 @@
   console.log("[魂卡淬炼] 镶嵌卡数量=" + equipped.length);
   }
 
-  function openSoulPanel() {
+  function openSoulPanel(preferredUid) {
     if (!featureAllowed("soulRefine")) return;
 
   var g = window.GameGlobalYDXZ;
@@ -8656,8 +8664,15 @@
     return result;
   }
   var equipped = getEquippedCards();
+  if (preferredUid) {
+    var prefCard = model.getSoulCardByUid(Number(preferredUid));
+    if (prefCard && !equipped.some(function(x){ return Number(x.uid) === Number(preferredUid); })) {
+      var pc2 = cfg.SoulCardConfig[prefCard.id];
+      equipped.unshift({ page: 0, uid: prefCard.uid, id: prefCard.id, name: T(pc2 && pc2.nameDesc) + " [背包]", lv: prefCard.lv || 0, star: prefCard.starLv || 0 });
+    }
+  }
   if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
-  var initialUid = findOpenSoulUid(["SoulCardQuenchingPanelSkin"]);
+  var initialUid = preferredUid ? Number(preferredUid) : findOpenSoulUid(["SoulCardQuenchingPanelSkin"]);
   var autoLoadedCard = !!initialUid;
   if (!initialUid) initialUid = equipped[0].uid;
 
@@ -10024,6 +10039,293 @@
     panel.querySelector('[data-stop]').onclick=function(){STOP.petSkill=true;};
   }
 
+  function openSoulOneClickPanel() {
+    if (!featureAllowed("soulOneClick")) return;
+    var old = document.getElementById("yd_soul_oneclick_panel");
+    if (old) old.remove();
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.SoulCardModel || !g.Config) { alert("魂卡数据未加载"); return; }
+    var model = g.SoulCardModel, cfg = g.Config, util = window.OpenBoxUtil;
+    function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return String(id || ""); } }
+    function cardCfg(card){ return (cfg.SoulCardConfig && card && cfg.SoulCardConfig[card.id]) || {}; }
+    function cardName(card){ return T(cardCfg(card).nameDesc) || ("魂卡#" + (card && card.id)); }
+    function cardQuality(card){ return Number(cardCfg(card).quality) || 0; }
+    function getEquippedUidSet(){
+      var set = {}, base = model._baseInfo;
+      if (base && base.pages) {
+        Object.keys(base.pages).forEach(function(pk){
+          var eq = base.pages[pk] && base.pages[pk].equips;
+          if (!eq) return;
+          Object.keys(eq).forEach(function(sk){ if (eq[sk]) set[Number(eq[sk])] = true; });
+        });
+      }
+      return set;
+    }
+    function getAllRealCards(){
+      return (model._baseInfo && Array.isArray(model._baseInfo.realSoulCards)) ? model._baseInfo.realSoulCards.slice() : [];
+    }
+    function cardLabel(card, eqSet){
+      var q = cardQuality(card);
+      var qTag = q >= 8 ? "[超凡]" : (q === 7 ? "[红卡]" : ("[品" + q + "]"));
+      var posTag = eqSet[Number(card.uid)] ? "已镶嵌" : "背包";
+      return qTag + " " + cardName(card) + " +" + (card.lv || 0) + " " + (card.starLv || 0) + "星 (" + posTag + " · " + card.uid + ")";
+    }
+
+    var p = document.createElement("div");
+    p.id = "yd_soul_oneclick_panel";
+    p.style.cssText = "position:fixed;top:40px;right:12px;z-index:999999;background:#16201a;color:#e8e2d0;padding:12px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.5 sans-serif;width:420px;max-height:90vh;overflow:auto;box-shadow:0 8px 32px #0009";
+    p.innerHTML =
+      "<div id='soc_drag' style='display:flex;justify-content:space-between;align-items:center;cursor:move;margin-bottom:8px'>" +
+        "<b style='font-size:15px;color:#ffe39e'>魂卡一键养成（突破/强化/觉醒）</b>" +
+        "<div style='display:flex;gap:6px'><button id='soc_refresh' type='button' style='padding:3px 8px;border:1px solid #6b7c6e;border-radius:5px;background:#233228;color:#dce8dd'>刷新</button><button id='soc_close' type='button' style='padding:3px 8px;border:1px solid #6f7668;border-radius:5px;background:#2d2525;color:#f0d0d0'>关闭</button></div>" +
+      "</div>" +
+      "<div style='margin:6px 0'><div style='color:#bcd0be;margin-bottom:3px'>1. 选择目标红卡（也支持已觉醒超凡卡直接联动洗练/淬炼）：</div>" +
+        "<select id='soc_target' style='width:100%;padding:6px;background:#101914;color:#f3ead2;border:1px solid #566e5e;border-radius:6px'></select>" +
+      "</div>" +
+      "<div style='margin:8px 0;padding:8px;border:1px solid #35493a;border-radius:8px;background:#0f1712'>" +
+        "<div style='color:#ffd68a;font-weight:bold;margin-bottom:4px'>觉醒材料配置（需 3 张红卡：1 张同名 + 2 张任意红卡）</div>" +
+        "<div style='font-size:11px;color:#98b09c;margin-bottom:6px'>不选则自动随便挑选未镶嵌、优先 0星+0 的空闲红卡；觉醒完成后立即停止</div>" +
+        "<div style='margin:4px 0'>材料1（同名红卡）：<select id='soc_m1' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+        "<div style='margin:4px 0'>材料2（任意红卡）：<select id='soc_m2' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+        "<div style='margin:4px 0'>材料3（任意红卡）：<select id='soc_m3' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin:8px 0'>" +
+        "<button id='soc_step1' type='button' style='flex:1;padding:8px;border:1px solid #7fc989;border-radius:7px;background:#21542f;color:#fff;font-weight:bold;cursor:pointer'>第一步：突破5星 → 强化+20 → 觉醒超凡</button>" +
+        "<button id='soc_stop' type='button' style='padding:8px 12px;border:1px solid #d47972;border-radius:7px;background:#682924;color:#ffeceb;font-weight:bold;cursor:pointer'>停止</button>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0'>" +
+        "<button id='soc_step2' type='button' style='padding:7px;border:1px solid #8c78d6;border-radius:7px;background:#2d264a;color:#e6dcff;font-weight:bold;cursor:pointer'>第二步：联动魂卡洗练</button>" +
+        "<button id='soc_step3' type='button' style='padding:7px;border:1px solid #6ab4c9;border-radius:7px;background:#1e3a46;color:#d9f4ff;font-weight:bold;cursor:pointer'>第三步：联动魂卡淬炼</button>" +
+      "</div>" +
+      "<div id='soc_st' style='padding:6px 8px;border-radius:6px;background:#101a14;color:#ffe6a8;margin-top:6px'>待命中：请选择红卡并点击第一步</div>" +
+      "<pre id='soc_log' style='margin:6px 0 0;padding:7px;height:130px;overflow:auto;background:#0a100d;border:1px solid #2b3c31;border-radius:6px;font:11px/1.5 monospace;color:#b8d4be;white-space:pre-wrap'></pre>";
+    document.body.appendChild(p);
+
+    var selTarget = p.querySelector("#soc_target");
+    var selM1 = p.querySelector("#soc_m1"), selM2 = p.querySelector("#soc_m2"), selM3 = p.querySelector("#soc_m3");
+    var stEl = p.querySelector("#soc_st"), logEl = p.querySelector("#soc_log");
+    var running = false, logs = [];
+    function slog(msg){
+      stEl.textContent = msg;
+      logs.push("[" + new Date().toLocaleTimeString() + "] " + msg);
+      if (logs.length > 80) logs.shift();
+      logEl.textContent = logs.join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+      uiLog("魂卡一键：" + msg, "info");
+    }
+    var slp = function(ms){ return typeof wait === "function" ? wait(ms) : new Promise(function(r){ setTimeout(r, ms); }); };
+
+    function getSameRedPool(targetCard){
+      var list = typeof model.getTopBreachMaterial === "function" ? (model.getTopBreachMaterial(targetCard.id) || []) : getAllRealCards();
+      var eqSet = getEquippedUidSet();
+      return list.filter(function(c){
+        return c && Number(c.uid) !== Number(targetCard.uid) && Number(c.id) === Number(targetCard.id) && cardQuality(c) === 7 && !eqSet[Number(c.uid)];
+      }).sort(function(a, b){ return (Number(a.starLv)||0) - (Number(b.starLv)||0) || (Number(a.lv)||0) - (Number(b.lv)||0); });
+    }
+    function getAnyRedPool(targetCard){
+      var eqSet = getEquippedUidSet();
+      var seen = {}, res = [];
+      var others = typeof model.getBreachOtherMaterial === "function" ? (model.getBreachOtherMaterial(targetCard.id) || []) : [];
+      var sames = getSameRedPool(targetCard);
+      others.concat(sames).concat(getAllRealCards()).forEach(function(c){
+        if (!c || seen[c.uid]) return;
+        if (Number(c.uid) === Number(targetCard.uid)) return;
+        if (cardQuality(c) !== 7 || eqSet[Number(c.uid)]) return;
+        seen[c.uid] = true;
+        res.push(c);
+      });
+      return res.sort(function(a, b){
+        var sameA = Number(a.id) === Number(targetCard.id) ? 1 : 0;
+        var sameB = Number(b.id) === Number(targetCard.id) ? 1 : 0;
+        return sameA - sameB || (Number(a.starLv)||0) - (Number(b.starLv)||0) || (Number(a.lv)||0) - (Number(b.lv)||0);
+      });
+    }
+
+    function fillMaterialSelects(){
+      var uid = Number(selTarget.value) || 0;
+      var card = model.getSoulCardByUid(uid);
+      var eqSet = getEquippedUidSet();
+      var prev1 = selM1.value, prev2 = selM2.value, prev3 = selM3.value;
+      var autoOpt = "<option value='0'>自动随便选（优先 0星+0 空闲红卡）</option>";
+      if (!card) { selM1.innerHTML = selM2.innerHTML = selM3.innerHTML = autoOpt; return; }
+      var samePool = getSameRedPool(card);
+      var anyPool = getAnyRedPool(card);
+      selM1.innerHTML = autoOpt + samePool.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("");
+      var anyHtml = autoOpt + anyPool.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("");
+      selM2.innerHTML = anyHtml;
+      selM3.innerHTML = anyHtml;
+      if (prev1 && selM1.querySelector("option[value='"+prev1+"']")) selM1.value = prev1;
+      if (prev2 && selM2.querySelector("option[value='"+prev2+"']")) selM2.value = prev2;
+      if (prev3 && selM3.querySelector("option[value='"+prev3+"']")) selM3.value = prev3;
+    }
+
+    function refreshCardList(keepUid){
+      var eqSet = getEquippedUidSet();
+      var all = getAllRealCards().filter(function(c){ var q = cardQuality(c); return q === 7 || q === 8; });
+      all.sort(function(a, b){
+        var qa = cardQuality(a), qb = cardQuality(b);
+        if (qa !== qb) return qa - qb;
+        var ea = eqSet[Number(a.uid)] ? 0 : 1, eb = eqSet[Number(b.uid)] ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+        return (Number(b.starLv)||0) - (Number(a.starLv)||0) || (Number(b.lv)||0) - (Number(a.lv)||0);
+      });
+      var prev = keepUid || Number(selTarget.value) || findOpenSoulUid(["SoulCardBreachPanelSkin", "SoulCardStrengthenPanelSkin", "SoulCardQuenchingPanelSkin", "SoulCardEvolvePanelSkin"]) || 0;
+      selTarget.innerHTML = all.length
+        ? all.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("")
+        : "<option value='0'>未找到红卡或超凡魂卡</option>";
+      if (prev && selTarget.querySelector("option[value='"+prev+"']")) selTarget.value = String(prev);
+      fillMaterialSelects();
+    }
+
+    async function runStep1(){
+      if (running) return;
+      var uid = Number(selTarget.value) || 0;
+      var card = model.getSoulCardByUid(uid);
+      if (!card) { slog("请先选择一张目标红卡"); return; }
+      running = true;
+      p.querySelector("#soc_step1").disabled = true;
+      try {
+        if (cardQuality(card) >= 8) {
+          slog("该魂卡已是超凡魂卡，无需觉醒！请直接点第二步洗练或第三步淬炼");
+          return;
+        }
+        if (cardQuality(card) !== 7) {
+          slog("当前选中不是红卡（品质" + cardQuality(card) + "），已停止");
+          return;
+        }
+        var reserved = {};
+        [Number(selM1.value), Number(selM2.value), Number(selM3.value)].forEach(function(u){ if (u > 0) reserved[u] = true; });
+
+        // 1. 突破满星 5 星
+        var targetStar = Number(cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.starLimited) || 5;
+        slog("开始第1步：" + cardName(card) + "（当前 " + (card.starLv || 0) + "星 +" + (card.lv || 0) + "）");
+        while (running) {
+          card = model.getSoulCardByUid(uid);
+          if (!card) throw new Error("未读取到目标魂卡");
+          if ((Number(card.starLv) || 0) >= targetStar) break;
+          var pool = getSameRedPool(card);
+          var nonReserved = pool.filter(function(c){ return !reserved[Number(c.uid)]; });
+          var mat = (nonReserved.length ? nonReserved : pool)[0];
+          if (!mat) throw new Error("同名红卡不足，无法继续突破（当前 " + card.starLv + "/" + targetStar + "星）");
+          var prevStar = Number(card.starLv) || 0;
+          slog("突破升星：" + prevStar + "星 → 消耗同名卡 uid=" + mat.uid);
+          model.onSoulCardStarUpGrade(uid, [mat.uid]);
+          var okStar = false;
+          for (var w1 = 0; w1 < 30; w1++) {
+            await slp(120);
+            var curC = model.getSoulCardByUid(uid);
+            if (curC && (Number(curC.starLv) || 0) > prevStar) { okStar = true; break; }
+          }
+          if (!okStar) throw new Error("突破升星超时未响应，已停止");
+          await slp(120);
+        }
+        if (!running) { slog("已手动停止"); return; }
+        card = model.getSoulCardByUid(uid);
+        slog("突破完成：当前 " + card.starLv + "星，开始强化到 +20");
+
+        // 2. 强化到 +20
+        var targetLv = 20;
+        while (running) {
+          card = model.getSoulCardByUid(uid);
+          if (!card) throw new Error("未读取到目标魂卡");
+          var curLv = Number(card.lv) || 0;
+          if (curLv >= targetLv) break;
+          var limitLv = typeof model.getCardLimitLv === "function" ? Number(model.getCardLimitLv(card.id, card.starLv)) : 20;
+          if (curLv >= limitLv) throw new Error("已达当前星级等级上限 +" + limitLv);
+          var costMap = typeof model.getStrengthenMaterial === "function" ? model.getStrengthenMaterial(card.id, curLv) : null;
+          if (!costMap) throw new Error("魂卡强化材料不足（当前 +" + curLv + "/" + targetLv + "）");
+          model.onSoulCardLevelUpGrade(uid, costMap);
+          var okLv = false;
+          for (var w2 = 0; w2 < 25; w2++) {
+            await slp(100);
+            var curC2 = model.getSoulCardByUid(uid);
+            if (curC2 && (Number(curC2.lv) || 0) > curLv) { okLv = true; break; }
+          }
+          if (!okLv) throw new Error("强化 +" + (curLv + 1) + " 未响应或材料不足，已停止");
+          if ((curLv + 1) % 5 === 0 || curLv + 1 >= targetLv) slog("强化进度：+" + (curLv + 1) + "/" + targetLv);
+          await slp(80);
+        }
+        if (!running) { slog("已手动停止"); return; }
+
+        // 3. 觉醒成超凡魂卡（消耗 1 同名红卡 + 2 任意红卡 + 觉醒石）
+        card = model.getSoulCardByUid(uid);
+        var pCardCost = (cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.promoteCardCost) || [1, 2];
+        var needSame = Number(pCardCost[0]) || 1, needOther = Number(pCardCost[1]) || 2;
+        var pItemCost = (cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.promoteItemCost) || [];
+        for (var ic = 0; ic < pItemCost.length; ic++) {
+          var it = pItemCost[ic];
+          if (g.OpenBoxModel && !g.OpenBoxModel.checkItemEnough(it.id, it.count, false)) {
+            throw new Error("觉醒道具不足（itemId=" + it.id + "，需 " + it.count + "）");
+          }
+        }
+        var usedUids = {}; usedUids[uid] = true;
+        var sameUids = [], otherUids = [];
+        var pickM1 = Number(selM1.value) || 0;
+        if (pickM1 > 0 && !usedUids[pickM1] && model.getSoulCardByUid(pickM1)) {
+          sameUids.push(pickM1); usedUids[pickM1] = true;
+        }
+        var sameAvail = getSameRedPool(card);
+        for (var si = 0; si < sameAvail.length && sameUids.length < needSame; si++) {
+          var su = Number(sameAvail[si].uid);
+          if (!usedUids[su]) { sameUids.push(su); usedUids[su] = true; }
+        }
+        if (sameUids.length < needSame) throw new Error("觉醒所需同名红卡不足（需 " + needSame + " 张）");
+
+        [Number(selM2.value) || 0, Number(selM3.value) || 0].forEach(function(mu){
+          if (mu > 0 && otherUids.length < needOther && !usedUids[mu] && model.getSoulCardByUid(mu)) {
+            otherUids.push(mu); usedUids[mu] = true;
+          }
+        });
+        var anyAvail = getAnyRedPool(card);
+        for (var ai = 0; ai < anyAvail.length && otherUids.length < needOther; ai++) {
+          var au = Number(anyAvail[ai].uid);
+          if (!usedUids[au]) { otherUids.push(au); usedUids[au] = true; }
+        }
+        if (otherUids.length < needOther) throw new Error("觉醒所需任意红卡不足（还缺 " + (needOther - otherUids.length) + " 张）");
+
+        slog("开始觉醒超凡：消耗同名卡[" + sameUids.join(",") + "] + 任意红卡[" + otherUids.join(",") + "]");
+        model.sendSoulCardPromote(uid, sameUids, otherUids);
+        var okPromote = false;
+        for (var w3 = 0; w3 < 35; w3++) {
+          await slp(150);
+          var curC3 = model.getSoulCardByUid(uid);
+          if (curC3 && cardQuality(curC3) >= 8) { okPromote = true; break; }
+        }
+        if (!okPromote) throw new Error("觉醒超凡超时未确认，请在游戏内核对");
+        refreshCardList(uid);
+        slog("✅ 觉醒超凡完成并已停止！现在可点击「第二步：联动魂卡洗练」或「第三步：联动魂卡淬炼」");
+      } catch (err) {
+        slog("❌ 停止：" + (err && err.message || err));
+      } finally {
+        running = false;
+        p.querySelector("#soc_step1").disabled = false;
+      }
+    }
+
+    selTarget.onchange = fillMaterialSelects;
+    p.querySelector("#soc_refresh").onclick = function(){ refreshCardList(Number(selTarget.value) || 0); slog("已刷新魂卡与材料列表"); };
+    p.querySelector("#soc_step1").onclick = runStep1;
+    p.querySelector("#soc_stop").onclick = function(){ running = false; slog("已请求停止"); };
+    p.querySelector("#soc_step2").onclick = function(){
+      var uid = Number(selTarget.value) || 0;
+      if (!uid) { alert("请先选择目标魂卡"); return; }
+      openSoulPanel(uid);
+    };
+    p.querySelector("#soc_step3").onclick = function(){
+      var uid = Number(selTarget.value) || 0;
+      if (!uid) { alert("请先选择目标魂卡"); return; }
+      openSoulEvolvePanel(uid);
+    };
+    p.querySelector("#soc_close").onclick = function(){ running = false; p.remove(); };
+
+    var dh = p.querySelector("#soc_drag"), drag = false, dx = 0, dy = 0;
+    dh.onmousedown = function(e){ if (e.target.tagName === "BUTTON") return; drag = true; var r = p.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top; p.style.right = "auto"; p.style.left = r.left + "px"; p.style.top = r.top + "px"; };
+    window.addEventListener("mousemove", function(e){ if (!drag) return; p.style.left = (e.clientX - dx) + "px"; p.style.top = (e.clientY - dy) + "px"; });
+    window.addEventListener("mouseup", function(){ drag = false; });
+
+    refreshCardList();
+  }
+
   var gemInlinePanel = null;
   function openGemPanel(parent) {
     if (gemInlinePanel) { parent.appendChild(gemInlinePanel); return; }
@@ -10376,8 +10678,9 @@
       { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
       { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
     ] },
-    { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "洗练属性 · 淬炼提升", buttons: [
-      { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 目标属性" },
+    { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "一键突破强化觉醒 · 洗练属性 · 淬炼提升", buttons: [
+      { key: "soulOneClick", text: "魂卡一键养成（突破/强化/觉醒）", note: "红卡5星→+20→觉醒超凡(可配3张材料) · 联动洗练与淬炼" },
+      { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 下面优先锁红" },
       { key: "soulEvolve", text: "魂卡淬炼", note: "自动带入当前魂卡 · 批量提升" }
     ] },
     { name: "战魂", icon: "魂", color: "#ff9fc8", note: "彩星洗练 · 主副词条筛选", buttons: [
@@ -10511,6 +10814,8 @@
         if (!featureAllowed(item.key)) return;
         if (item.key === "gemPanel") {
           try { openGemPanel(content); } catch(e) { st.textContent = "宝石面板出错：" + (e.message || e); }
+        } else if (item.key === "soulOneClick") {
+          try { openSoulOneClickPanel(); } catch(e) { st.textContent = "魂卡一键养成出错：" + (e && e.message || e); }
         } else if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
         } else if (item.key === "soulEvolve") {
