@@ -24,7 +24,7 @@ function setup(options={}){
  h=setup();select=h.selection([4]);await h.step();assert(h.state.running);assert(h.state.opening.missed);assert.equal(h.chosen[0].id,4);assert(select._close);assert.equal(h.calls.length,0);
  await h.step();assert.equal(h.calls.length,0,'never settle an active first battle');
  h.info.round=2;h.info.fightStartTime=0;h.view.game.result=1;
- await h.step();await h.step();assert.equal(h.m.getBagHeroInfoList().length,0);assert.equal(h.view.compBagLayer.heroItemList.length,0);assert.deepEqual(h.calls.map(c=>c.tag),[14704,14704]);
+ await h.step();assert.equal(h.m.getBagHeroInfoList().length,1);assert.equal(h.view.compBagLayer.heroItemList.length,1);assert.deepEqual(h.calls.map(c=>c.tag),[14704]);
  await h.step();assert.equal(h.calls.at(-1).tag,14701);assert.equal(h.info.fightStartTime,100);
  h.info.isDie=true;h.info.fightStartTime=0;h.view.clickMaskGr.visible=true;await h.step();assert.equal(h.calls.at(-1).tag,14701,'wait for native end reply/mask');
  h.view.clickMaskGr.visible=false;await h.step();assert.equal(h.calls.at(-1).tag,14703);assert.equal(h.info.round,0);
@@ -34,12 +34,12 @@ function setup(options={}){
  h=setup({paid:true,budget:300});h.info.round=0;await h.step();assert.equal(h.state.opening.spent,150);h.info.round=0;await h.step();assert.equal(h.state.opening.spent,300);h.info.round=0;await assert.rejects(h.step(),/钻石上限不足/);assert.equal(h.calls.length,2);
  h=setup({paid:true,budget:150,rejectStart:true});h.info.round=0;await assert.rejects(h.step(),/closed/);assert.equal(h.state.opening.spent,0);
  h=setup({rejectEmpty:true});h.state.opening.missed=true;h.info.round=2;h.info.fightStartTime=0;h.info.heroInfos.forEach(x=>x.pos=-1);h.view.compBagLayer.initRefreshList();
- await h.step();assert(h.state.opening.weakFallback);await h.step();assert.equal(h.m.getBagHeroInfoList().length,1);await h.step();await h.step();assert.equal(h.holds.at(-1),false,'no fire in losing round');
+ await h.step();assert.equal(h.m.getBagHeroInfoList().length,1);await h.step();await h.step();assert.equal(h.holds.at(-1),false,'no fire in losing round');assert(!h.calls.some(c=>c.tag===14701&&c.payload.empty),'keep the required single hero');
  h=setup();h.info.round=2;assert.throws(()=>h.w.YDBulwark.core.openingStartCheck(h.m,h.view),/只接管第1关/);h.info.round=1;h.view.game.chooseAbilitiyMap[1]=11;assert.throws(()=>h.w.YDBulwark.core.openingStartCheck(h.m,h.view),/已选择过技能/);
  h=setup();h.g.actorModel.actorID=456;await h.w.__test.tick(1);assert.equal(h.state.running,false);assert.equal(h.calls.length,0);assert(h.state.action.includes('角色已切换'));
  h=setup();h.state.running=false;await h.w.__test.tick(1);assert.equal(h.calls.length,0);
   h=setup();let callback,applied=0;const uncertain={info:{round:0,heroInfos:[],posList:[],fightStartTime:0},Rpc(tag,payload,ok){callback=ok;ok({result:0});},start(){this.Rpc(14700,{},()=>{applied++;});}};
   await assert.rejects(h.w.YDBulwark.core.native(uncertain,{kind:'重开',method:'start',args:[],tag:14700}),/未更新状态/);assert(h.state.unconfirmed);callback({result:0});assert.equal(applied,1,'late/duplicate replies cannot apply twice');
  const c=h.w.YDBulwark.core.normalize({openingTargets:[11,11,999,10],openingDiamondLimit:-1},[11,10,4]);assert.deepEqual(Array.from(c.openingTargets),[11,10]);assert.equal(c.openingDiamondLimit,0);
- console.log('PASS opening reroll: any candidate hit preserves paused selection; miss/first loss/second-round removal; confirmed defeat-settle-restart; empty fallback; free/paid budget; existing-run/stop/account protection; no fake defeat or revive');
+ console.log('PASS opening reroll: any candidate hit preserves paused selection; miss/first loss/second-round removal; confirmed defeat-settle-restart; minimum-footprint single-hero defeat; free/paid budget; existing-run/stop/account protection; no fake defeat or revive');
 })().catch(e=>{console.error(e);process.exitCode=1;});
