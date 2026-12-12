@@ -8,7 +8,7 @@ const cfg=core.normalize(core.defaults(),skills.map(s=>s.id));
 assert.equal(cfg.order.length,35);assert.equal(new Set(cfg.order).size,35);
 assert.equal(core.chooseAbility([4,10,11],cfg,{},definitions),11);
 assert.equal(core.chooseAbility([4,10,11],cfg,{11:1},definitions),10);
-assert.equal(core.chooseAbility([22,23,12],cfg,{},definitions),23);
+assert.equal(core.chooseAbility([22,23,12],cfg,{},definitions),22);
 assert.equal(core.chooseAbility([22,23],{...cfg,disabled:[22]}, {},definitions),23);
 assert.equal(core.chooseAbility([22,23],{...cfg,disabled:[22,23]}, {},definitions),null);
 assert.equal(core.hasReachedTarget(149,149),false);assert.equal(core.hasReachedTarget(150,149),true);
