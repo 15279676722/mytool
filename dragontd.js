@@ -17,7 +17,7 @@
   };
 
   const MODE_LABELS = { all: '普通 → 困难 → 地狱（全通）', '1': '仅普通模式（1-10关）', '2': '仅困难模式（11-20关）', '3': '仅地狱模式（21-30关）' };
-  const defaults = () => ({ mode: 'all', onlyCoreWeapons: true, speed: 3, freeRevive: true, maxRetries: 2, autoClaimEnergy: true });
+  const defaults = () => ({ mode: 'all', speed: 3, freeRevive: true, maxRetries: 2, autoClaimEnergy: true });
   let cfg = defaults();
   try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
 
@@ -101,6 +101,7 @@
     const { model, cfgData } = env;
     const strat = STAGE_STRATEGIES[stageIdx] || STAGE_STRATEGIES[1];
     const limit = Number(cfgData.DragonTDBaseConfig && cfgData.DragonTDBaseConfig.outboundLimit) || 6;
+    const fillerRank = { 8: 1, 7: 2, 6: 3, 5: 4, 4: 5, 10: 6, 9: 7, 11: 8, 3: 9, 2: 10, 1: 11 };
     const unlocked = [];
     const wCfg = cfgData.DragonTDWeaponConfig || {};
     for (const k in wCfg) {
@@ -108,27 +109,23 @@
       const lv = Number(model.getWeaponLv(wid)) || 0;
       if (lv > 0) {
         const q = Number((wCfg[k][lv] || wCfg[k][1] || {}).quality) || 0;
-        unlocked.push({ wid, lv, q });
+        unlocked.push({ wid, lv, q, rank: fillerRank[wid] || 99 });
       }
     }
-    unlocked.sort((a, b) => b.q - a.q || b.lv - a.lv);
+    unlocked.sort((a, b) => b.q - a.q || b.lv - a.lv || a.rank - b.rank);
     const unlockedSet = new Set(unlocked.map((x) => x.wid));
 
     const chosen = [];
+    // 1号位固定必带弓箭（wid=1），游戏要求满编才能开战且初始武器为弓箭
+    if (unlockedSet.has(1)) chosen.push(1);
+    // 紧接着上阵本关核心武器
     for (const wid of strat.main) {
       if (unlockedSet.has(wid) && !chosen.includes(wid)) chosen.push(wid);
     }
-    // 若核心武器尚未解锁，兜底补强力已解锁武器
-    if (!chosen.length) {
-      for (const fallback of [4, 5, 6, 8, 7, 10, 9, 1]) {
-        if (unlockedSet.has(fallback) && !chosen.includes(fallback)) { chosen.push(fallback); break; }
-      }
-    }
-    if (!cfg.onlyCoreWeapons) {
-      for (const u of unlocked) {
-        if (chosen.length >= limit) break;
-        if (!chosen.includes(u.wid)) chosen.push(u.wid);
-      }
+    // 其余空位必须用已解锁的最强武器补满至上限（6格）
+    for (const u of unlocked) {
+      if (chosen.length >= limit) break;
+      if (!chosen.includes(u.wid)) chosen.push(u.wid);
     }
     return chosen.slice(0, limit);
   }
@@ -152,32 +149,47 @@
     const stageIdx = stageIdxOf(levelId);
     const want = pickWeaponsForStage(env, stageIdx);
     const limit = Number(cfgData.DragonTDBaseConfig && cfgData.DragonTDBaseConfig.outboundLimit) || 6;
-    const out = (model.info && model.info.outbounds) || {};
     const targetSlots = [];
     for (let i = 0; i < limit; i++) targetSlots.push(want[i] || 0);
 
-    // 先卸下不在目标列表或位置不对的槽位，再装上目标武器
+    // 1. 先卸下 1..limit-1 槽位中位置不对的武器（0号槽游戏禁止卸空，直接覆盖替换）
     let changed = false;
-    for (let i = 0; i < limit; i++) {
+    for (let i = 1; i < limit; i++) {
       if (!alive(token)) return false;
-      const cur = Number(out[i]) || 0;
+      const cur = Number((model.info && model.info.outbounds && model.info.outbounds[i]) || 0);
       if (cur !== 0 && cur !== targetSlots[i]) {
         await rpcOutbound(model, 0, i);
         changed = true;
         await sleep(120);
       }
     }
+    // 2. 设置 0号槽（固定弓箭），再依次装满 1..limit-1 槽位
     for (let i = 0; i < limit; i++) {
       if (!alive(token)) return false;
-      const cur = Number((model.info.outbounds || {})[i]) || 0;
+      const cur = Number((model.info && model.info.outbounds && model.info.outbounds[i]) || 0);
       if (targetSlots[i] !== 0 && cur !== targetSlots[i]) {
         await rpcOutbound(model, targetSlots[i], i);
         changed = true;
         await sleep(120);
       }
     }
+    // 3. 校验是否已满足满编条件（isOutboundFull）
+    if (typeof model.isOutboundFull === 'function' && !model.isOutboundFull()) {
+      for (let i = 0; i < limit; i++) {
+        if (!alive(token)) return false;
+        const cur = Number((model.info && model.info.outbounds && model.info.outbounds[i]) || 0);
+        if (cur === 0 && targetSlots[i] !== 0) {
+          await rpcOutbound(model, targetSlots[i], i);
+          changed = true;
+          await sleep(150);
+        }
+      }
+    }
     if (changed) {
-      log('已为' + modeNameOf(levelId) + '第' + stageIdx + '关配装：' + want.map((id) => weaponName(cfgData, id)).join(' + '));
+      log('已为' + modeNameOf(levelId) + '第' + stageIdx + '关满编配装（' + want.length + '/' + limit + '）：' + want.map((id) => weaponName(cfgData, id)).join(' + '));
+    }
+    if (typeof model.isOutboundFull === 'function' && !model.isOutboundFull()) {
+      throw Error('上阵秘卷未满编（当前 ' + model.getOutboundWeaponCount() + '/' + limit + '），请先在游戏内检查秘卷槽位');
     }
     return true;
   }
@@ -498,7 +510,7 @@
           '<label>倍速：<select data-dt-speed style="background:#0d1714;color:#eaf6f0;border:1px solid #486e62;border-radius:6px;padding:4px 7px"><option value="1">1倍</option><option value="2">2倍</option><option value="3">3倍</option></select></label>' +
           '<label>单关失败重试：<input data-dt-retry type="number" min="0" max="10" style="width:52px;background:#0d1714;color:#eaf6f0;border:1px solid #486e62;border-radius:6px;padding:4px 6px"> 次</label>' +
         '</div>' +
-        '<label><input data-dt-core type="checkbox"> 仅携带本关核心武器（推荐：让局内词条100%集中出回旋镖/一阳指或旋转刀锋）</label>' +
+        '<div style="font-size:12px;color:#9fd8c4;background:#0e1916;border:1px solid #2e4a41;border-radius:6px;padding:6px 8px">配装规则：1号位必带弓箭 + 本关核心武器，自动用最强已解锁秘卷补满 6 格；局内词条仍优先强化本关主武器</div>' +
         '<label><input data-dt-revive type="checkbox"> 失败时自动使用免费复活（绝不消耗付费复活道具）</label>' +
       '</div>' +
       '<div style="display:flex;gap:8px;margin-bottom:10px">' +
@@ -513,14 +525,12 @@
     f('[data-dt-mode]').value = String(cfg.mode || 'all');
     f('[data-dt-speed]').value = String(cfg.speed || 3);
     f('[data-dt-retry]').value = String(cfg.maxRetries != null ? cfg.maxRetries : 2);
-    f('[data-dt-core]').checked = cfg.onlyCoreWeapons !== false;
     f('[data-dt-revive]').checked = cfg.freeRevive !== false;
 
     function readUi() {
       cfg.mode = f('[data-dt-mode]').value || 'all';
       cfg.speed = Math.max(1, Math.min(3, Number(f('[data-dt-speed]').value) || 3));
       cfg.maxRetries = Math.max(0, Math.min(10, Number(f('[data-dt-retry]').value) || 0));
-      cfg.onlyCoreWeapons = !!f('[data-dt-core]').checked;
       cfg.freeRevive = !!f('[data-dt-revive]').checked;
       saveCfg();
     }
@@ -549,7 +559,7 @@
   }
 
   w.YDDragonTD = {
-    version: 'dragontd-v1',
+    version: 'dragontd-v2',
     openPanel,
     stop,
     dispose() { stop('脚本已更新'); if (state.panel) state.panel.remove(); state.panel = null; },
