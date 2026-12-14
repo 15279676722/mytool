@@ -318,30 +318,33 @@
       }
     }
 
-    // 2. 孙悟空 (1002) 处理：1个升到6级并站蓝图位 (默认 D2/E2/E3)
+    // 2. 孙悟空 (1002) 处理：只需要 1 个 6 级并站蓝图位 (默认 D2/E2/E3)，已有 6 级后所有新猴子全部忽略不要
     const deployedWukong = b.deployed.filter(h => Number(h.id) === 1002);
     const benchWukong = bench.filter(h => Number(h.id) === 1002).sort((a, b) => Number(b.level) - Number(a.level));
+    const wkMax = maxHeroLevel(g, 1002);
+    const hasWukong6 = b.heroes.some(h => Number(h.id) === 1002 && h.pos !== -1 && Number(h.level) >= wkMax);
     if (wantedSet.has(1002)) {
-      // 2a. 悟空合成（场上+备战/暂存、场上+场上、暂存区+备战区/暂存区，优先把结果留在暂存区 -2）
-      const wkMax = maxHeroLevel(g, 1002);
-      for (const bw of benchWukong) {
-        const lv = Number(bw.level);
-        if (lv >= wkMax) continue;
-        const tw = deployedWukong.find(t => Number(t.level) === lv);
-        if (tw) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [tw.uid, bw.uid], tag: 14705, key: 'wk_merge:' + bw.uid };
-      }
-      if (deployedWukong.length > 1) {
-        for (const w1 of deployedWukong) {
-          const w2 = deployedWukong.find(t => t.uid !== w1.uid && Number(t.level) === Number(w1.level) && Number(w1.level) < wkMax);
-          if (w2) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_dmerge:' + w2.uid };
+      // 2a. 尚未拥有 6 级猴子前才合成（已有 6 级后，新刷出的猴子全部不要）
+      if (!hasWukong6) {
+        for (const bw of benchWukong) {
+          const lv = Number(bw.level);
+          if (lv >= wkMax) continue;
+          const tw = deployedWukong.find(t => Number(t.level) === lv);
+          if (tw) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [tw.uid, bw.uid], tag: 14705, key: 'wk_merge:' + bw.uid };
         }
-      }
-      const benchWkOrdered = benchWukong.slice().sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(b.level) - Number(a.level));
-      for (const w1 of benchWkOrdered) {
-        const lv = Number(w1.level);
-        if (lv >= wkMax) continue;
-        const w2 = benchWkOrdered.find(t => t.uid !== w1.uid && Number(t.level) === lv);
-        if (w2) return { kind: '暂存/备战悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_bmerge:' + w2.uid };
+        if (deployedWukong.length > 1) {
+          for (const w1 of deployedWukong) {
+            const w2 = deployedWukong.find(t => t.uid !== w1.uid && Number(t.level) === Number(w1.level) && Number(w1.level) < wkMax);
+            if (w2) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_dmerge:' + w2.uid };
+          }
+        }
+        const benchWkOrdered = benchWukong.slice().sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(b.level) - Number(a.level));
+        for (const w1 of benchWkOrdered) {
+          const lv = Number(w1.level);
+          if (lv >= wkMax) continue;
+          const w2 = benchWkOrdered.find(t => t.uid !== w1.uid && Number(t.level) === lv);
+          if (w2) return { kind: '暂存/备战悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_bmerge:' + w2.uid };
+        }
       }
       // 2b. 场上还没悟空且备战区有悟空 -> 优先放蓝图精确位
       if (!deployedWukong.length && benchWukong.length) {
@@ -433,7 +436,7 @@
         const opts = placements(g, nz, b, false);
         const pick = opts.find(p => !footprint(g, nz, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)))) || opts[0];
         if (pick) return { kind: '哪吒打工上阵', method: 'sendHeroChangePosRequest', args: [[nz.uid], [pick.pos]], tag: 14704, key: 'nz_place:' + nz.uid + ':' + pick.pos, hero: nz, target: pick };
-        // 若棋盘有2x2解锁区域但被单个非哪吒卡(如1格后羿或开局巨灵神)挡了一角，且该卡可挪到别处空位 -> 先挪走腾出2x2
+        // 若棋盘有2x2解锁区域但被单个非哪吒卡挡了一角，先挪走腾出2x2；若因后羿铺满放不下哪吒，优先把场上后羿 4->5 / 5->6 平均合成腾位
         const maxRow = Number(b.base.maxRow) || 7, maxCol = Number(b.base.maxCol) || 5;
         for (let r = 0; r < maxRow; r++) {
           for (let col = 0; col < maxCol; col++) {
@@ -455,11 +458,33 @@
             }
           }
         }
+        // 哪吒仍放不下 -> 优先把场上后羿按 4->5 再 5->6 平均合成腾出空格给哪吒上阵
+        const hyOnBoard = b.deployed.filter(d => Number(d.id) === 1001);
+        const hyMax = maxHeroLevel(g, 1001);
+        for (const lv of [4, 5]) {
+          if (lv >= hyMax) continue;
+          const pair = hyOnBoard.filter(d => Number(d.level) === lv);
+          if (pair.length >= 2) return { kind: '后羿合成腾位给哪吒', method: 'sendHeroCompRequest', args: [pair[0].uid, pair[1].uid], tag: 14705, key: 'nz_hy_merge:' + pair[1].uid };
+        }
       }
     }
 
     // 4. 后羿 (1001) 与其他蓝图神灵逻辑：
-    //    核心规则：后羿有空位就直接上阵不合成；场上没空位了才把 2个4级合5级 -> 2个5级合6级；还放不下就逐个撤下打工哪吒腾出4格！
+    //    30关前有空位直接铺4级后羿不合成；30关起慢慢把4级后羿全部平均合到5级（再平均合6级）
+    const curRound = Number(m.info && m.info.round) || 0;
+    if (curRound >= 30) {
+      const hyMax30 = maxHeroLevel(g, 1001);
+      const hyDep = b.deployed.filter(d => Number(d.id) === 1001);
+      const hyBench = bench.filter(h => Number(h.id) === 1001);
+      // 30关后优先把4级后羿合成5级（先备战+场上，再场上+场上）
+      if (4 < hyMax30) {
+        const b4 = hyBench.find(h => Number(h.level) === 4);
+        const d4 = hyDep.find(d => Number(d.level) === 4);
+        if (b4 && d4) return { kind: '30关后后羿升5级', method: 'sendHeroCompRequest', args: [d4.uid, b4.uid], tag: 14705, key: 'r30_hy4_bd:' + b4.uid };
+        const d4List = hyDep.filter(d => Number(d.level) === 4);
+        if (d4List.length >= 2) return { kind: '30关后后羿升5级', method: 'sendHeroCompRequest', args: [d4List[0].uid, d4List[1].uid], tag: 14705, key: 'r30_hy4_dd:' + d4List[1].uid };
+      }
+    }
     const targetBench = bench.filter(h => wantedSet.has(Number(h.id)) && Number(h.id) !== 1002)
       .sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
 
@@ -519,12 +544,16 @@
       }
     }
 
-    // 5. 后期收尾：即使备战区暂时没后羿，若棋盘已全解锁且场上已满、还有4/5级同级后羿可合出空位，或暂存区有空位保存有用卡
+    // 5. 后期收尾：暂存区有空位保存有用卡（已有6级猴子后绝不再把新猴子放进暂存区；不需要打工哪吒后也不再存哪吒）
     if (freeStaging > 0) {
-      // 暂存区不管哪吒(4格)还是后羿(1格)都只占1槽位：优先保留被换下的高星哪吒或有用神灵
       const keep = refreshBench
-        .filter(h => (wantedSet.has(Number(h.id)) || Number(h.id) === 1003) && !state.rejected.has('stage:' + h.uid))
-        .sort((a, b) => Number(b.id === 1003) - Number(a.id === 1003) || Number(b.level) - Number(a.level))[0];
+        .filter(h => {
+          const id = Number(h.id);
+          if (id === 1002 && hasWukong6) return false;
+          if (id === 1003 && !needNezha) return false;
+          return (wantedSet.has(id) || id === 1003) && !state.rejected.has('stage:' + h.uid);
+        })
+        .sort((a, b) => Number(b.id === 1001) - Number(a.id === 1001) || Number(b.level) - Number(a.level))[0];
       if (keep) return { kind: '放入暂存区', method: 'sendHeroChangePosRequest', args: [[keep.uid], [-2]], tag: 14704, key: 'stage:' + keep.uid, hero: keep };
     }
     return null;
@@ -1550,7 +1579,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v17-stage-merge',
+    version: 'console-v18-one-wukong',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
