@@ -16,6 +16,7 @@
     busy: false, running: false, unconfirmed: false, mode: 'normal', opening: null,
     owner: null, actor: '', token: 0, timer: null, panel: null, logs: [],
     action: '未启动', refreshed: 0, lastRound: 0, rejected: new Set(), parkedNezha: new Set(),
+    nezhaRetired: false, fullUnlockRelayoutDone: false, relayoutMoved: new Set(),
     lastChargeAt: 0, buyBusy: false, buyCooldownUntil: 0, elixirCooldownUntil: 0, reviveCooldownUntil: 0
   };
   const defaults = () => ({
@@ -241,15 +242,30 @@
   }
 
   function isNezhaWorkerNeeded(g, m, c) {
+    // 阶段二（后羿成型期）单向不可逆：一旦开始下哪吒或全盘满格后羿全6级，本局永久不再新上哪吒
+    if (state.nezhaRetired) return false;
     const b = board(g, m), bp = effectiveBlueprint(g, c);
+    const maxRow = Number(b.base.maxRow) || 7, maxCol = Number(b.base.maxCol) || 5;
     const deployedNezha = b.deployed.filter(h => Number(h.id) === 1003);
     const nezha6 = deployedNezha.filter(h => Number(h.level) >= 6).length;
-    if (nezha6 >= 4) return false;
-    // 如果场上已经全部是蓝图目标神灵且全员满格，不再需要哪吒打工
     const targetCount = bp.length;
     const wantedSet = new Set(blueprintHeroIds(c));
     const deployedWanted = b.deployed.filter(h => wantedSet.has(Number(h.id)));
-    if (deployedWanted.length >= targetCount) return false;
+    if (deployedWanted.length >= targetCount) {
+      state.nezhaRetired = true;
+      return false;
+    }
+    // 35格全解锁且满盘时，若场上已有 >=16 个6级后羿且无4/5级后羿可合，直接单向切入后羿成型期
+    if (b.unlocked.size >= maxRow * maxCol && b.occupied.size >= b.unlocked.size) {
+      const hy = b.deployed.filter(h => Number(h.id) === 1001);
+      const hy6 = hy.filter(h => Number(h.level) >= 6).length;
+      const hasLowHy = hy.some(h => Number(h.level) < 6);
+      if (hy6 >= 16 && !hasLowHy) {
+        state.nezhaRetired = true;
+        return false;
+      }
+    }
+    if (nezha6 >= 4) return false;
     return true;
   }
 
@@ -316,6 +332,64 @@
         const key = 'expand:' + h.uid + ':' + p.pos;
         if (!state.rejected.has(key)) return { kind: '扩格', method: 'sendHeroUnlockGirdRequest', args: [h.uid, p.row, p.col], tag: 14708, key, hero: h, target: p };
       }
+    }
+
+    // 1.5 全格解锁（35/35）触发一次定向重排：确保悟空精准归位蓝图格 + 哪吒紧凑靠边消碎格
+    const totalGridCells = (Number(b.base.maxRow) || 7) * (Number(b.base.maxCol) || 5);
+    if (b.unlocked.size >= totalGridCells && !state.fullUnlockRelayoutDone) {
+      const maxRow = Number(b.base.maxRow) || 7, maxCol = Number(b.base.maxCol) || 5;
+      // 1.5a 悟空归位到蓝图精确格（若挡路卡无空位可挪，借暂存区中转一次）
+      const depWk = b.deployed.filter(h => Number(h.id) === 1002);
+      if (depWk.length === 1 && wukongSlot) {
+        const wk = depWk[0], wkPos = uidPos(wukongSlot.row, wukongSlot.col);
+        if (Number(wk.pos) !== wkPos) {
+          const blockers = b.deployed.filter(h => {
+            if (h.uid === wk.uid) return false;
+            const dp = decode(h.pos);
+            return footprint(g, h, dp.row, dp.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)));
+          });
+          if (!blockers.length) {
+            const key = 'relayout_wk:' + wk.uid + ':' + wkPos;
+            if (!state.rejected.has(key)) return { kind: '全解锁重排·悟空归位', method: 'sendHeroChangePosRequest', args: [[wk.uid], [wkPos]], tag: 14704, key, hero: wk, target: { row: wukongSlot.row, col: wukongSlot.col, pos: wkPos } };
+          } else {
+            const rm = blockers[0];
+            const alt = placements(g, rm, b, false).find(p => !footprint(g, rm, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col))));
+            if (alt) {
+              const key = 'relayout_wk_shift:' + rm.uid + ':' + alt.pos;
+              if (!state.rejected.has(key)) return { kind: '全解锁重排·挪位给悟空', method: 'sendHeroChangePosRequest', args: [[rm.uid], [alt.pos]], tag: 14704, key, hero: rm, target: alt };
+            }
+            if (freeStaging > 0) {
+              const key = 'relayout_wk_stage:' + rm.uid;
+              if (!state.rejected.has(key)) return { kind: '全解锁重排·暂存腾悟空位', method: 'sendHeroChangePosRequest', args: [[rm.uid], [-2]], tag: 14704, key, hero: rm };
+            }
+          }
+        }
+      }
+      // 1.5b 哪吒紧凑靠边对齐（把散在棋盘中间的2×2哪吒挪到角落/边缘空2×2，消除碎格）
+      if (!state.nezhaRetired) {
+        const edgeScore = (r, col) => ((r === 0 || r === maxRow - 2) ? 2 : 0) + ((col === 0 || col === maxCol - 2) ? 2 : 0) + (r % 2 === 0 ? 1 : 0);
+        const depNz = b.deployed.filter(h => Number(h.id) === 1003 && !state.relayoutMoved.has(h.uid));
+        for (const nz of depNz) {
+          const curP = decode(nz.pos);
+          const curScore = edgeScore(curP.row, curP.col);
+          if (curScore >= 4) { state.relayoutMoved.add(nz.uid); continue; }
+          const cands = placements(g, nz, b, false)
+            .filter(p => !footprint(g, nz, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col))))
+            .map(p => ({ p, sc: edgeScore(p.row, p.col) }))
+            .sort((a, b) => b.sc - a.sc);
+          if (cands.length && cands[0].sc > curScore) {
+            const pick = cands[0].p;
+            const key = 'relayout_nz:' + nz.uid + ':' + pick.pos;
+            if (!state.rejected.has(key)) {
+              state.relayoutMoved.add(nz.uid);
+              return { kind: '全解锁重排·哪吒靠边对齐', method: 'sendHeroChangePosRequest', args: [[nz.uid], [pick.pos]], tag: 14704, key, hero: nz, target: pick };
+            }
+          }
+          state.relayoutMoved.add(nz.uid);
+        }
+      }
+      state.fullUnlockRelayoutDone = true;
+      log('35格全解锁定向重排完成（悟空精准归位 + 哪吒靠边对齐）');
     }
 
     // 2. 孙悟空 (1002) 处理：只需要 1 个 6 级并站蓝图位 (默认 D2/E2/E3)，已有 6 级后所有新猴子全部忽略不要
@@ -536,6 +610,10 @@
           if (Number(dropNz.level) >= 6 && waitingHouYi < 3 && freeStaging > 0 && Number(h.pos) === -1) {
             const skey = 'stage:' + h.uid;
             if (!state.rejected.has(skey)) return { kind: '暂存攒后羿', method: 'sendHeroChangePosRequest', args: [[h.uid], [-2]], tag: 14704, key: skey, hero: h };
+          }
+          if (!state.nezhaRetired) {
+            state.nezhaRetired = true;
+            log('进入阶段二（后羿成型期）：开始逐步撤下打工哪吒，本局不再新上哪吒');
           }
           state.parkedNezha.add(dropNz.uid);
           const dest = freeStaging > 0 ? -2 : -1;
@@ -1071,7 +1149,11 @@
           return;
         }
 
-        if (round !== state.lastRound) { state.lastRound = round; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear(); log('当前第 ' + round + ' 关，目标通关 ' + cfg.stopRound + ' 关'); }
+        if (round !== state.lastRound) {
+          if (round <= 1) { state.nezhaRetired = false; state.fullUnlockRelayoutDone = false; state.relayoutMoved.clear(); }
+          state.lastRound = round; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear();
+          log('当前第 ' + round + ' 关，目标通关 ' + cfg.stopRound + ' 关');
+        }
 
         // 2. 自动选技能（按开关）
         const selection = findView('BulwarkAbilitySelectPanel');
@@ -1544,7 +1626,7 @@
         state.opening = null;
       }
       state.mode = mode; state.owner = g; state.actor = String(g.actorModel && g.actorModel.actorID || ''); state.running = true;
-      const token = ++state.token; state.lastRound = 0; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear();
+      const token = ++state.token; state.lastRound = 0; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear(); state.nezhaRetired = false; state.fullUnlockRelayoutDone = false; state.relayoutMoved.clear();
       log(mode === 'opening'
         ? '开始刷开局：' + (cfg.openingContinue ? '命中后自动无缝转入推关' : '命中后暂停手选') + '；开局阶段不用气；钻石上限 ' + cfg.openingDiamondLimit
         : '开始上古战场推关（至通关' + cfg.stopRound + '关）：' + [cfg.autoLayout ? '自动布阵开战' : '手动布阵开战', cfg.autoSkill ? '自动选技' : '', cfg.autoFire ? '全程用气' : '', '自动丹药升4级', cfg.autoRevive ? '翻车复活' : ''].filter(Boolean).join(' + '));
@@ -1579,7 +1661,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v18-one-wukong',
+    version: 'console-v19-relayout-phase2',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },

@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-15 01:07:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-15 01:21:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10349,14 +10349,14 @@
       onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="上古："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v18-one-wukong"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v19-relayout-phase2"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
       st.textContent="正在加载上古阵容与技能配置…";
       bulwarkLoading=(async function(){
         var urls=[
-          "https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/e500dded2ac1c5daf4bcf8460ee47ec5299518d2/bulwark.protected.js",
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@e500dded2ac1c5daf4bcf8460ee47ec5299518d2/bulwark.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/e500dded2ac1c5daf4bcf8460ee47ec5299518d2/bulwark.protected.js"
+          "https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/0b6aa414970a2bb6d3f3d276d3528f691ee43e09/bulwark.protected.js",
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@0b6aa414970a2bb6d3f3d276d3528f691ee43e09/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/0b6aa414970a2bb6d3f3d276d3528f691ee43e09/bulwark.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
