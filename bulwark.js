@@ -31,7 +31,7 @@
     openingEnabled: false,
     openingTargets: [],
     openingDiamondLimit: 0,
-    openingHeroes: '1101,1003',
+    openingHeroes: '1003',
     openingContinue: true,
     blueprint: []
   });
@@ -62,8 +62,8 @@
     c.openingTargets = [...new Set((Array.isArray(c.openingTargets) ? c.openingTargets : []).map(Number).filter(id => valid.has(id)))];
     const openingLimit = Number(c.openingDiamondLimit);
     c.openingDiamondLimit = Number.isFinite(openingLimit) ? Math.max(0, Math.floor(openingLimit)) : 0;
-    const validOH = ['1101,1003', '1003', '1101', '1001', '1002', '1005', '1004', '1006', '0'];
-    c.openingHeroes = validOH.includes(String(c.openingHeroes)) ? String(c.openingHeroes) : '1101,1003';
+    const validOH = ['1003', '1101,1003', '1101', '1001', '1002', '1005', '1004', '1006', '0'];
+    c.openingHeroes = validOH.includes(String(c.openingHeroes)) ? String(c.openingHeroes) : '1003';
     c.stopRound = Math.max(1, Math.min(9999, Math.floor(Number(c.stopRound) || 149)));
     c.refreshPerRound = Math.max(0, Math.min(99, Math.floor(Number(c.refreshPerRound) || 0)));
     c.speed = [1, 2, 3].includes(Number(c.speed)) ? Number(c.speed) : 3;
@@ -500,45 +500,75 @@
   function planOpeningReady(g, m, c, view) {
     const b = board(g, m), bench = b.heroes.filter(h => h.pos < 0), refreshBench = b.heroes.filter(h => h.pos === -1);
     const coreIds = parseOpeningCoreIds(c);
-    const prio = [...coreIds, 1101, 1003, 1001, 1002, 1005].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
+    // 开局只拿：哪吒(1003)、后羿(1001)、孙悟空(1002)（若用户手动改选了其他开局核心则一并允许）
+    const allowedSet = new Set([1003, 1001, 1002, ...coreIds]);
+    const prio = [...coreIds, 1003, 1001, 1002].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
     const rank = h => { const i = prio.indexOf(Number(h.id)); return i < 0 ? 99 : i; };
-    const combatBench = bench.filter(h => Number(h.id) > 0).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level));
+    const ownedWukongs = b.heroes.filter(h => Number(h.id) === 1002 && (h.pos >= 0 || h.pos === -2));
+    const isAllowed = h => allowedSet.has(Number(h.id));
+    const combatBench = bench.filter(h => Number(h.id) > 0 && isAllowed(h)).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level));
     const freeStaging = getFreeStagingSlots(m, view);
+
+    // 1. 允许的卡（哪吒/后羿/猴子）优先与场上同级合成
     for (const h of combatBench) {
       const maxLv = Math.max(...Object.keys((g.Config.BulwarkHeroConfig || {})[h.id] || { 1: 1 }).map(Number));
       const target = b.deployed.find(t => Number(t.id) === Number(h.id) && Number(t.level) === Number(h.level) && Number(t.level) < maxLv);
       if (target) return { kind: '开局合成', method: 'sendHeroCompRequest', args: [target.uid, h.uid], tag: 14705, key: 'om_merge:' + h.uid };
     }
+    // 2. 备战区允许卡同级合成（哪吒/后羿/猴子）
+    for (const h of combatBench) {
+      const maxLv = Math.max(...Object.keys((g.Config.BulwarkHeroConfig || {})[h.id] || { 1: 1 }).map(Number));
+      const other = combatBench.find(t => t.uid !== h.uid && Number(t.id) === Number(h.id) && Number(t.level) === Number(h.level) && Number(h.level) < maxLv);
+      if (other) return { kind: '开局合成', method: 'sendHeroCompRequest', args: [h.uid, other.uid], tag: 14705, key: 'om_bmerge:' + other.uid };
+    }
+    // 3. 优先扩格（腾出更多格子放哪吒和后羿）
+    for (const h of refreshBench.filter(h => Number(h.id) === 0)) {
+      for (const p of placements(g, h, b, true)) { const key = 'expand:' + h.uid + ':' + p.pos; if (!state.rejected.has(key)) return { kind: '扩格', method: 'sendHeroUnlockGirdRequest', args: [h.uid, p.row, p.col], tag: 14708, key, hero: h, target: p }; }
+    }
+    // 4. 哪吒（开局核心）优先上阵；若放不下，优先挪/丢多余猴子或杂卡，绝不丢后羿（后羿最多挪入暂存区）
     if (coreIds.length) {
       const coreBench = combatBench.filter(h => coreIds.includes(Number(h.id)));
       for (const h of coreBench) {
         const p = placements(g, h, b, false)[0];
         if (p) return { kind: '核心开局上阵', method: 'sendHeroChangePosRequest', args: [[h.uid], [p.pos]], tag: 14704, key: 'om_core:' + h.uid + ':' + p.pos, hero: h, target: p };
       }
-      if (coreBench.length && freeStaging > 0) {
-        const nonCore = b.deployed.filter(h => !coreIds.includes(Number(h.id)) && !state.rejected.has('stage:' + h.uid)).sort((a, b) => Number(a.level) - Number(b.level)).find(cand => {
+      if (coreBench.length) {
+        const canFitWithout = (cand) => {
           const occ = new Set();
           b.deployed.filter(h => h.uid !== cand.uid).forEach(h => { const dp = decode(h.pos); footprint(g, h, dp.row, dp.col).forEach(pt => occ.add(uidPos(pt.row, pt.col))); });
           const sim = { base: b.base, unlocked: b.unlocked, occupied: occ };
           return coreBench.some(ch => placements(g, ch, sim, false).length > 0);
-        });
-        if (nonCore) return { kind: '挪入暂存区腾位', method: 'sendHeroChangePosRequest', args: [[nonCore.uid], [-2]], tag: 14704, key: 'stage:' + nonCore.uid, hero: nonCore };
+        };
+        // 4a. 先考虑撤下/暂存非后羿、非核心卡（猴子可看情况丢，其他杂卡直接丢）
+        const dropable = b.deployed
+          .filter(h => !coreIds.includes(Number(h.id)) && Number(h.id) !== 1001 && !state.rejected.has('drop_om:' + h.uid))
+          .sort((a, b) => Number(a.id === 1002) - Number(b.id === 1002) || Number(a.level) - Number(b.level))
+          .find(canFitWithout);
+        if (dropable) {
+          const dest = (Number(dropable.id) === 1002 && ownedWukongs.length <= 1 && freeStaging > 0) ? -2 : -1;
+          return { kind: dest === -2 ? '猴子暂存腾位给哪吒' : '撤下腾位给哪吒', method: 'sendHeroChangePosRequest', args: [[dropable.uid], [dest]], tag: 14704, key: 'drop_om:' + dropable.uid, hero: dropable };
+        }
+        // 4b. 若只有后羿挡住哪吒且暂存区有空位，把后羿安全挪进暂存区（绝不丢弃后羿）
+        if (freeStaging > 0) {
+          const houyiMove = b.deployed
+            .filter(h => Number(h.id) === 1001 && !state.rejected.has('stage:' + h.uid))
+            .sort((a, b) => Number(a.level) - Number(b.level))
+            .find(canFitWithout);
+          if (houyiMove) return { kind: '后羿暂存腾位给哪吒', method: 'sendHeroChangePosRequest', args: [[houyiMove.uid], [-2]], tag: 14704, key: 'stage:' + houyiMove.uid, hero: houyiMove };
+        }
       }
     }
-    for (const h of refreshBench.filter(h => Number(h.id) > 0).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level))) {
+    // 5. 其他允许卡上阵（后羿必拿；猴子仅在还没有猴子时上阵1个，最终只要1个猴子）
+    for (const h of refreshBench.filter(h => Number(h.id) > 0 && isAllowed(h)).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level))) {
+      if (Number(h.id) === 1002 && ownedWukongs.length >= 1) continue;
       const p = placements(g, h, b, false)[0];
       if (p) return { kind: '开局上阵', method: 'sendHeroChangePosRequest', args: [[h.uid], [p.pos]], tag: 14704, key: 'om_place:' + h.uid + ':' + p.pos, hero: h, target: p };
     }
-    for (const h of refreshBench.filter(h => Number(h.id) === 0)) {
-      for (const p of placements(g, h, b, true)) { const key = 'expand:' + h.uid + ':' + p.pos; if (!state.rejected.has(key)) return { kind: '扩格', method: 'sendHeroUnlockGirdRequest', args: [h.uid, p.row, p.col], tag: 14708, key, hero: h, target: p }; }
-    }
-    for (const h of combatBench) {
-      const maxLv = Math.max(...Object.keys((g.Config.BulwarkHeroConfig || {})[h.id] || { 1: 1 }).map(Number));
-      const other = combatBench.find(t => t.uid !== h.uid && Number(t.id) === Number(h.id) && Number(t.level) === Number(h.level) && Number(h.level) < maxLv);
-      if (other) return { kind: '开局合成', method: 'sendHeroCompRequest', args: [h.uid, other.uid], tag: 14705, key: 'om_bmerge:' + other.uid };
-    }
+    // 6. 暂存区只放后羿(优先) / 哪吒 / 第1个猴子，绝不把杨戬等杂卡放进暂存区！
     if (freeStaging > 0) {
-      const stagePick = refreshBench.filter(h => Number(h.id) > 0 && !state.rejected.has('stage:' + h.uid)).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level))[0];
+      const stagePick = refreshBench
+        .filter(h => Number(h.id) > 0 && isAllowed(h) && !(Number(h.id) === 1002 && ownedWukongs.length >= 1) && !state.rejected.has('stage:' + h.uid))
+        .sort((a, b) => Number(b.id === 1001) - Number(a.id === 1001) || rank(a) - rank(b) || Number(b.level) - Number(a.level))[0];
       if (stagePick) return { kind: '放入暂存区', method: 'sendHeroChangePosRequest', args: [[stagePick.uid], [-2]], tag: 14704, key: 'stage:' + stagePick.uid, hero: stagePick };
     }
     return null;
@@ -873,7 +903,7 @@
     const b = board(g, m), plan = planOpeningReady(g, m, cfg, view);
     if (plan) {
       try { await native(m, plan); synchronizeReadyView(m, view); }
-      catch (e) { if ((plan.kind === '扩格' || plan.kind === '放入暂存区' || plan.kind === '挪入暂存区腾位') && e.rejectedReply) state.rejected.add(plan.key); else throw e; }
+      catch (e) { if ((plan.kind === '扩格' || plan.kind === '放入暂存区' || plan.kind === '后羿暂存腾位给哪吒' || plan.kind === '猴子暂存腾位给哪吒' || plan.kind === '撤下腾位给哪吒') && e.rejectedReply) state.rejected.add(plan.key); else throw e; }
       return;
     }
     const coreIds = parseOpeningCoreIds(cfg);
@@ -887,6 +917,14 @@
         log('第1关刷新补强阵容（第' + state.refreshed + '次，剩余铜钱' + coins + '）');
         await native(m, { kind: '开局刷新', method: 'sendBattleRefreshRequest', args: [], tag: 14707 });
         synchronizeReadyView(m, view); return;
+      }
+      // 兜底：若已刷完所有铜钱仍无任何可上阵的哪吒/后羿/猴子，仅上阵1个备用神灵防止空阵开战报错
+      if (!b.deployed.length) {
+        const fb = b.heroes.filter(h => h.pos < 0 && Number(h.id) > 0).map(h => ({ h, p: placements(g, h, b, false)[0] })).find(x => x.p);
+        if (fb) {
+          await native(m, { kind: '兜底开局上阵', method: 'sendHeroChangePosRequest', args: [[fb.h.uid], [fb.p.pos]], tag: 14704, hero: fb.h, target: fb.p });
+          synchronizeReadyView(m, view); return;
+        }
       }
       if (!b.deployed.length) throw Error('没有可上阵神灵，无法进入第1关');
     }
@@ -1123,7 +1161,7 @@
         '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
           '<label style="color:#9ef2cc"><input data-opening-continue type="checkbox"> <b>命中目标后自动选最高优先级技能并无缝继续推关</b></label>' +
           '<label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:92px"></label>' +
-          '<label>开局优先神灵 <select data-opening-hero><option value="1101,1003">巨灵神 / 哪吒（默认）</option><option value="1003">仅哪吒</option><option value="1101">仅巨灵神</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="0">任意神灵（不刷新）</option></select></label>' +
+          '<label>开局优先神灵 <select data-opening-hero><option value="1003">仅哪吒（默认 · 只拿哪吒/后羿/猴子）</option><option value="1101,1003">巨灵神 / 哪吒</option><option value="1101">仅巨灵神</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="0">任意神灵（不刷新）</option></select></label>' +
         '</div>' +
         '<div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div>' +
         '<div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:150px;overflow:auto"></div>' +
@@ -1199,7 +1237,7 @@
       cfg.openingEnabled = field('[data-opening-enabled]').checked;
       cfg.openingContinue = field('[data-opening-continue]').checked;
       cfg.openingDiamondLimit = Number(field('[data-opening-budget]').value);
-      cfg.openingHeroes = String(field('[data-opening-hero]').value || '1101,1003');
+      cfg.openingHeroes = String(field('[data-opening-hero]').value || '1003');
       cleanCfg(g);
     }
 
@@ -1476,7 +1514,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v15-unified-start',
+    version: 'console-v16-nezha-only',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
