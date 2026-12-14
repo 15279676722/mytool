@@ -17,7 +17,7 @@
   };
 
   const MODE_LABELS = { all: '普通 → 困难 → 地狱（全通）', '1': '仅普通模式（1-10关）', '2': '仅困难模式（11-20关）', '3': '仅地狱模式（21-30关）' };
-  const defaults = () => ({ mode: 'all', speed: 3, freeRevive: true, maxRetries: 2, autoClaimEnergy: true });
+  const defaults = () => ({ mode: 'all', speed: 3, freeRevive: true, maxRetries: 2, autoClaimEnergy: true, autoRefresh: true, useRefreshItem: true, maxRefreshPerBox: 1, maxTicketsPerRun: 6 });
   let cfg = defaults();
   try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
 
@@ -31,6 +31,7 @@
     action: '未启动',
     curLevel: 0,
     boxSelectCount: 0,
+    ticketsUsedInRun: 0,
     retriesMap: {},
     aimFlip: 0,
     lastAimAt: 0,
@@ -439,12 +440,61 @@
           return;
         }
 
-        // 1d. 词条/武器选择弹窗
+        // 1d. 词条/武器选择弹窗（未出本关核心武器词条时可适当刷新）
         const wsView = vm && w.DragonTDWordSelectViewComponent ? vm.getComponent(w.DragonTDWordSelectViewComponent) : null;
         if (wsView && !wsView.isDestroy) {
           if (wsView.isInteractable() && Array.isArray(wsView._curWords) && wsView._curWords.length > 0 && Date.now() - state.lastWordActionAt > 450) {
             state.lastWordActionAt = Date.now();
             const wMap = cfgData.DragonTDWordConfig || {};
+            const strat = STAGE_STRATEGIES[stageIdx] || STAGE_STRATEGIES[1];
+            const wrc = wsView.wordRefreshComponent;
+
+            // 判断是否需要刷新：本轮 3 个选项均无本关核心武器词条
+            let shouldRefresh = false;
+            let refreshCost = null;
+            if (cfg.autoRefresh && wrc && typeof wsView.isShowRefreshGroup === 'function' && wsView.isShowRefreshGroup()) {
+              const isWeaponPop = typeof wsView.isWeaponWord === 'function' && wsView.isWeaponWord();
+              const hasCoreInChoices = wsView._curWords.some((wid) => {
+                const wc = wMap[wid];
+                return wc && strat.main.includes(Number(wc.weaponId));
+              });
+              const haveMap = wrc.haveWeaponMap;
+              const missingCoreWeapon = isWeaponPop && strat.main.some((mw) => !(haveMap && typeof haveMap.has === 'function' && haveMap.has(mw)));
+              const needCore = isWeaponPop ? (missingCoreWeapon && !hasCoreInChoices) : !hasCoreInChoices;
+              const perBoxLimit = isWeaponPop ? Math.max(Number(cfg.maxRefreshPerBox) || 0, 2) : (Number(cfg.maxRefreshPerBox) || 0);
+              const usedInBox = Number(wrc.refreshCount) || 0;
+              if (needCore && usedInBox < perBoxLimit) {
+                refreshCost = typeof wrc.getRefreshCost === 'function' ? wrc.getRefreshCost() : null;
+                if (!refreshCost) {
+                  shouldRefresh = true;
+                } else if (cfg.useRefreshItem) {
+                  const maxTickets = Math.max(0, Number(cfg.maxTicketsPerRun != null ? cfg.maxTicketsPerRun : 6));
+                  const ownedTickets = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(refreshCost.id)) || 0;
+                  if (ownedTickets >= refreshCost.count && state.ticketsUsedInRun + refreshCost.count <= maxTickets) {
+                    shouldRefresh = true;
+                  }
+                }
+              }
+            }
+
+            if (shouldRefresh) {
+              const isFree = !refreshCost;
+              if (!isFree) state.ticketsUsedInRun += Number(refreshCost.count) || 1;
+              log('自动刷新词条（' + (isFree ? '免费' : ('耗券×' + refreshCost.count + ' · 本局 ' + state.ticketsUsedInRun + '/' + cfg.maxTicketsPerRun)) + ' · 寻找本关核心武器技能）');
+              wsView.setRequesting(true);
+              wrc.requestRefresh(isFree, (newWords) => {
+                if (wsView.isDestroy) return;
+                wsView.setRequesting(false);
+                wsView.updateWordList(newWords);
+                wsView.updateCostUI();
+                wsView.wordList.selectedIndex = -1;
+                wsView.playRefreshAnim();
+              }, () => {
+                if (!wsView.isDestroy) wsView.setRequesting(false);
+              });
+              return;
+            }
+
             let bestIdx = 0, bestScore = -1e12;
             for (let i = 0; i < wsView._curWords.length; i++) {
               const wc = wMap[wsView._curWords[i]];
@@ -532,6 +582,7 @@
       const sIdx = stageIdxOf(nextLevel);
       state.curLevel = nextLevel;
       state.boxSelectCount = 0;
+      state.ticketsUsedInRun = 0;
       state.aimFlip = 0;
       log('开始闯关：' + modeNameOf(nextLevel) + '第' + sIdx + '关（' + STAGE_STRATEGIES[sIdx].label + '）');
 
@@ -602,6 +653,12 @@
           '<label>单关失败重试：<input data-dt-retry type="number" min="0" max="10" style="width:52px;background:#0d1714;color:#eaf6f0;border:1px solid #486e62;border-radius:6px;padding:4px 6px"> 次</label>' +
         '</div>' +
         '<div style="font-size:12px;color:#9fd8c4;background:#0e1916;border:1px solid #2e4a41;border-radius:6px;padding:6px 8px">配装规则：1号位必带弓箭 + 本关核心武器，自动用最强已解锁秘卷补满 6 格；局内词条仍优先强化本关主武器</div>' +
+        '<label><input data-dt-refresh type="checkbox"> 未出本关核心武器技能时自动刷新（优先用免费刷新）</label>' +
+        '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding-left:18px">' +
+          '<label><input data-dt-ticket type="checkbox"> 允许用刷新券</label>' +
+          '<label>单箱最多刷 <input data-dt-refbox type="number" min="0" max="5" style="width:44px;background:#0d1714;color:#eaf6f0;border:1px solid #486e62;border-radius:6px;padding:3px 5px"> 次</label>' +
+          '<label>单局上限 <input data-dt-refticket type="number" min="0" max="50" style="width:48px;background:#0d1714;color:#eaf6f0;border:1px solid #486e62;border-radius:6px;padding:3px 5px"> 张</label>' +
+        '</div>' +
         '<label><input data-dt-revive type="checkbox"> 失败时自动使用免费复活（绝不消耗付费复活道具）</label>' +
       '</div>' +
       '<div style="display:flex;gap:8px;margin-bottom:10px">' +
@@ -616,12 +673,20 @@
     f('[data-dt-mode]').value = String(cfg.mode || 'all');
     f('[data-dt-speed]').value = String(cfg.speed || 3);
     f('[data-dt-retry]').value = String(cfg.maxRetries != null ? cfg.maxRetries : 2);
+    f('[data-dt-refresh]').checked = cfg.autoRefresh !== false;
+    f('[data-dt-ticket]').checked = cfg.useRefreshItem !== false;
+    f('[data-dt-refbox]').value = String(cfg.maxRefreshPerBox != null ? cfg.maxRefreshPerBox : 1);
+    f('[data-dt-refticket]').value = String(cfg.maxTicketsPerRun != null ? cfg.maxTicketsPerRun : 6);
     f('[data-dt-revive]').checked = cfg.freeRevive !== false;
 
     function readUi() {
       cfg.mode = f('[data-dt-mode]').value || 'all';
       cfg.speed = Math.max(1, Math.min(3, Number(f('[data-dt-speed]').value) || 3));
       cfg.maxRetries = Math.max(0, Math.min(10, Number(f('[data-dt-retry]').value) || 0));
+      cfg.autoRefresh = !!f('[data-dt-refresh]').checked;
+      cfg.useRefreshItem = !!f('[data-dt-ticket]').checked;
+      cfg.maxRefreshPerBox = Math.max(0, Math.min(5, Number(f('[data-dt-refbox]').value) || 0));
+      cfg.maxTicketsPerRun = Math.max(0, Math.min(50, Number(f('[data-dt-refticket]').value) || 0));
       cfg.freeRevive = !!f('[data-dt-revive]').checked;
       saveCfg();
     }
@@ -633,6 +698,7 @@
       state.running = true;
       state.retriesMap = {};
       state.boxSelectCount = 0;
+      state.ticketsUsedInRun = 0;
       const tok = ++state.token;
       log('启动密卷伏龙全自动：' + (MODE_LABELS[cfg.mode] || cfg.mode));
       tick(tok);
@@ -650,7 +716,7 @@
   }
 
   w.YDDragonTD = {
-    version: 'dragontd-v4',
+    version: 'dragontd-v5',
     openPanel,
     stop,
     dispose() { stop('脚本已更新'); if (state.panel) state.panel.remove(); state.panel = null; },
