@@ -548,6 +548,37 @@
     return 0;
   }
 
+  function calcRabbitEconomyTarget(g, bdm) {
+    try {
+      const ph = bdm && typeof bdm.getPoolHeroByType === 'function' ? bdm.getPoolHeroByType(1, 2) : null;
+      if (!ph || !ph.skillId) return { target: 0, cap: 0, mult: 0, lv: 0, isEconomy: false };
+      const skId = Number(ph.skillId);
+      const skCfg = g && g.Config && g.Config.MinionUniqueSkillConfig && g.Config.MinionUniqueSkillConfig[skId];
+      const buffId = skCfg && Array.isArray(skCfg.buffList) ? Number(skCfg.buffList[0]) : skId;
+      const bfCfg = g && g.Config && g.Config.MinionSkillBuffConfig && g.Config.MinionSkillBuffConfig[buffId];
+      if (bfCfg && Number(bfCfg.effectType) === 34 && Array.isArray(bfCfg.param) && bfCfg.param.length >= 2) {
+        const rate = Number(bfCfg.param[0]) || 10000;
+        const cap = Number(bfCfg.param[1]) || 0;
+        if (rate > 0 && cap > 0) {
+          return {
+            target: Math.ceil((cap * 10000) / rate),
+            cap,
+            mult: rate / 10000,
+            lv: Number(skCfg && skCfg.lv) || 0,
+            isEconomy: true
+          };
+        }
+      }
+      // 兜底表（2101..2106）
+      const fallback = { 2101: [200, 200, 1, 1], 2102: [250, 300, 1.2, 2], 2103: [300, 420, 1.4, 3], 2104: [400, 640, 1.6, 4], 2105: [400, 800, 2, 5], 2106: [480, 1200, 2.5, 6] };
+      if (fallback[skId]) {
+        const f = fallback[skId];
+        return { target: f[0], cap: f[1], mult: f[2], lv: f[3], isEconomy: true };
+      }
+    } catch (_) {}
+    return { target: 0, cap: 0, mult: 0, lv: 0, isEconomy: false };
+  }
+
   function tryCastMinionSkill(g, bp, em, bdm, targetType, reasonLabel) {
     try {
       const life = em && typeof em.getLifeEntityByCamp === 'function' ? em.getLifeEntityByCamp(1) : null;
@@ -601,14 +632,18 @@
     // 3. 局内运营：严格执行用户 2.1 ~ 2.5 战术
     const bp = findView('MinionBattlePanel');
     if (bp) {
+      const em = w.MinionEntityMgr && typeof w.MinionEntityMgr.ins === 'function' ? w.MinionEntityMgr.ins() : null;
+      const bdm = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
+      const rabbitEco = calcRabbitEconomyTarget(g, bdm);
+
       if (state.mnSessionRef !== bp) {
         state.mnSessionRef = bp;
         state.mnRabbitOpened = false;
-        log('战宠塔防：进入对局，执行【开局' + cfg.mnOpenerSummons + '抽 → 攒' + cfg.mnOpenerRabbitCoin + '放兔 → 留猫狗合猪兔 → 猫技能优先】');
+        const ecoTip = rabbitEco.isEconomy
+          ? ('Lv.' + rabbitEco.lv + '兔技能 ' + rabbitEco.mult + '倍上限' + rabbitEco.cap + ' → 自动攒' + rabbitEco.target + '币爆金')
+          : '未携带经济兔技能，直接进入召唤合成循环';
+        log('战宠塔防：进入对局，开局4抽 · ' + ecoTip);
       }
-
-      const em = w.MinionEntityMgr && typeof w.MinionEntityMgr.ins === 'function' ? w.MinionEntityMgr.ins() : null;
-      const bdm = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
       // 关键修复：coin 是加密 DefData 对象，必须通过 bdm.getCoin(1) 读取真实金币数值！
       let coin = 0;
       try {
@@ -632,15 +667,15 @@
 
       if (Date.now() - state.lastActionAt > 280) {
         state.lastActionAt = Date.now();
-        const openerSummons = Math.max(0, Number(cfg.mnOpenerSummons) || 4);
-        const rabbitTargetCoin = Math.max(0, Number(cfg.mnOpenerRabbitCoin) || 480);
+        const openerSummons = 4;
+        const rabbitTargetCoin = rabbitEco.isEconomy ? rabbitEco.target : 0;
         const mergeTypes = Array.isArray(cfg.mnMergeTypes) ? cfg.mnMergeTypes.map(Number) : [1, 2];
         const keepTypes = Array.isArray(cfg.mnKeepTypes) ? cfg.mnKeepTypes.map(Number) : [3, 4];
 
         let phaseText = '';
         let holdingForRabbit = false;
 
-        // 2.1 开局阶段：先召唤 N 次花光金币，再攒到 480 币放兔子技能得 1200 金币
+        // 2.1 开局阶段：固定先召唤 4 次，再按兔子经济技能当前等级的精确上限阈值攒币爆金
         if (!state.mnRabbitOpened && hasRabbitInPool && rabbitTargetCoin > 0) {
           if (summonCount < openerSummons) {
             phaseText = '开局召唤中 (' + summonCount + '/' + openerSummons + ')';
@@ -649,13 +684,13 @@
             }
           } else if (coin < rabbitTargetCoin) {
             holdingForRabbit = true;
-            phaseText = '攒币等兔子技能 (' + coin + '/' + rabbitTargetCoin + ')';
+            phaseText = '攒币等Lv.' + rabbitEco.lv + '兔技能 (' + coin + '/' + rabbitTargetCoin + ' → 爆' + rabbitEco.cap + '金)';
           } else {
-            // 金币已 >= 480，释放兔子技能！
-            const ok = tryCastMinionSkill(g, bp, em, bdm, 2, '开局攒够' + coin + '币爆1200金');
+            // 金币已达标，释放兔子技能！
+            const ok = tryCastMinionSkill(g, bp, em, bdm, 2, '攒够' + coin + '币爆' + rabbitEco.cap + '金');
             if (ok) {
               state.mnRabbitOpened = true;
-              phaseText = '兔子技能已爆金，进入召唤合成循环';
+              phaseText = '兔子技能已爆' + rabbitEco.cap + '金，进入召唤合成循环';
             } else {
               holdingForRabbit = true;
               phaseText = '金币已够(' + coin + ')，等待兔子技能CD就绪';
@@ -687,10 +722,14 @@
             const mergePairs = [];
             const keepPairs = [];
             const buckets = {};
+            const maxMergeLv = Number(g.Config && g.Config.MinionSettingConfig && g.Config.MinionSettingConfig.maxMergeLevel) || 7;
             for (let i = 0; i < uids.length; i++) {
               const ent = em.getEntityByUid(uids[i]);
               if (!ent || !ent.data) continue;
-              const lv = Number(ent.data.lv || ent.lv || 1);
+              if (typeof ent.isActivate === 'function' && !ent.isActivate()) continue;
+              // 关键修复：游戏内合成星级字段是 compLv（不是 data.lv），且达到 maxMergeLevel 不可再合
+              const lv = Number(ent.compLv || ent.data.compLv || ent.data.lv || ent.lv || 1);
+              if (lv >= maxMergeLv) continue;
               const car = Number(ent.career || 0);
               const spType = getMinionEntityType(g, ent);
               const key = car + '_' + lv;
@@ -706,16 +745,17 @@
                 keepPairs.push(b);
               }
             }
-            // 先合猪/兔（低星优先）
+            // 先合猪/兔（低星优先），仅在 heroCompUp 返回 true 时才算合成成功，绝不阻塞召唤
             mergePairs.sort((a, b) => a.lv - b.lv);
-            if (mergePairs.length > 0) {
-              em.heroCompUp(mergePairs[0].uids[0], mergePairs[0].uids[1]);
-              merged = true;
-            } else if (emptySits <= Math.max(0, Number(cfg.mnEmergencyEmptySlots) || 2) && keepPairs.length > 0) {
+            for (let i = 0; i < mergePairs.length && !merged; i++) {
+              if (em.heroCompUp(mergePairs[i].uids[0], mergePairs[i].uids[1])) merged = true;
+            }
+            if (!merged && emptySits <= Math.max(0, Number(cfg.mnEmergencyEmptySlots) || 2) && keepPairs.length > 0) {
               // 棋盘快满时，才合最低星的猫/狗腾出格子继续抽
               keepPairs.sort((a, b) => a.lv - b.lv);
-              em.heroCompUp(keepPairs[0].uids[0], keepPairs[0].uids[1]);
-              merged = true;
+              for (let i = 0; i < keepPairs.length && !merged; i++) {
+                if (em.heroCompUp(keepPairs[i].uids[0], keepPairs[i].uids[1])) merged = true;
+              }
             }
           }
 
@@ -1262,11 +1302,7 @@
         const keepSet = new Set((cfg.mnKeepTypes || [3, 4]).map(Number));
         const mergeSet = new Set((cfg.mnMergeTypes || [1, 2]).map(Number));
         extraHtml =
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">' +
-            '<label>开局先召唤 <input data-f="mnOpenerSummons" type="number" min="0" max="15" style="width:46px"> 次</label>' +
-            '<label>攒到 <input data-f="mnOpenerRabbitCoin" type="number" min="0" max="2000" style="width:62px"> 币放兔子技能</label>' +
-          '</div>' +
-          '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+          '<div style="margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<span>尽量保留打伤害：</span>' +
             MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-keep="' + s.type + '"' + (keepSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
           '</div>' +
@@ -1278,7 +1314,7 @@
             '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级战宠）</label>' +
             '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放</label>' +
           '</div>' +
-          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">默认预设：开局4抽 → 攒480币放兔得1200金 → 留猫狗、猪兔直接合（剩≤' + (cfg.mnEmergencyEmptySlots || 2) + '空位才合低星猫狗）→ 猫技能CD好了立刻放。</div>';
+          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 留猫狗合猪兔。</div>';
       } else if (cur === 'cardWar') {
         extraHtml =
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
@@ -1384,7 +1420,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v8',
+    version: 'arena-pvp-v9',
     openPanel,
     startMode,
     stop,
