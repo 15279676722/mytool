@@ -1,4 +1,5 @@
 (function(){
+  window.__YD_RUNTIME_BUILD__="20261214-bulwark-v15-unified-start";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -115,16 +116,16 @@
     { id: 304, name: "抗反击" }, { id: 301, name: "抗闪避" }, { id: 312, name: "抗吸血" }
   ];
   function loadChestSupremeAttrCfg() {
-    var def = { enabled: false, attrIds: [7, 10], mode: "all", action: "stop" };
+    var def = { enabled: false, attrIds: [7, 10], mode: "all", requirePower:true };
     try {
       var raw = window.localStorage.getItem(CHEST_SUPREME_ATTR_KEY);
       if (raw) {
         var p = JSON.parse(raw);
         if (p && typeof p === "object") {
-          def.enabled = !!p.enabled;
+          def.enabled = !!p.enabled; def.requirePower = p.requirePower !== false;
           if (Array.isArray(p.attrIds)) def.attrIds = p.attrIds.map(Number).filter(Boolean);
           if (p.mode === "any" || p.mode === "all") def.mode = p.mode;
-          if (p.action === "wear" || p.action === "stop") def.action = p.action;
+
         }
       }
     } catch (e) {}
@@ -146,7 +147,7 @@
       return "至尊目标属性保留：关闭";
     }
     var names = formatChestSupremeAttrNames(chestSupremeAttrCfg.attrIds);
-    var act = chestSupremeAttrCfg.action === "wear" ? "穿戴" : "留箱停手";
+    var act = chestSupremeAttrCfg.requirePower ? "战力提升才换" : "只看属性";
     return "至尊保留：" + names + "(" + (chestSupremeAttrCfg.mode === "all" ? "全中" : "任一") + "/" + act + ")";
   }
 
@@ -157,7 +158,7 @@
     var g = window.GameGlobalYDXZ;
     var ic = (g && g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id]) || null;
     var q = Number((ic && ic.quality) || equip.quality || 0);
-    if (q < 10) return false; // 仅保留至尊及以上（EquipmentQuality.Supreme = 10）
+    if (q !== 10) return false;
     var have = {};
     var arr = (equip.attrs || equip.attr || equip.attrList || equip.extraAttr || []);
     if (Array.isArray(arr)) {
@@ -195,10 +196,7 @@
           "<option value='all'" + (chestSupremeAttrCfg.mode === "all" ? " selected" : "") + ">全部命中（如 连击+击晕 双属性）</option>" +
           "<option value='any'" + (chestSupremeAttrCfg.mode === "any" ? " selected" : "") + ">任一命中</option>" +
         "</select></label>" +
-        "<label>命中动作：<select id='ycs_act' style='padding:3px 6px;background:#0c140f;color:#ffe6a8;border:1px solid #587064;border-radius:4px'>" +
-          "<option value='stop'" + (chestSupremeAttrCfg.action === "stop" ? " selected" : "") + ">保留在开箱位并停止开箱</option>" +
-          "<option value='wear'" + (chestSupremeAttrCfg.action === "wear" ? " selected" : "") + ">自动穿戴并保护（继续开箱）</option>" +
-        "</select></label>" +
+        "<label style='display:block;cursor:pointer;padding:6px 0'><input type='checkbox' id='ycs_power' "+(chestSupremeAttrCfg.requirePower?"checked":"")+"> 要求战力提升</label><div style='color:#ffcf87'>取消勾选后，只要属性命中就换装，即使战力下降也会出售旧装备并继续开箱。</div>" +
       "</div>" +
       "<div style='margin-bottom:6px;color:#9fc0a8'>勾选目标属性（如同时勾选 连击 + 击晕）：</div>" +
       "<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px;border:1px solid #354c3e;border-radius:6px;background:#0c150f;margin-bottom:10px'>" +
@@ -215,11 +213,11 @@
       m.querySelectorAll("input[data-ycs-id]:checked").forEach(function (el) {
         ids.push(Number(el.getAttribute("data-ycs-id")));
       });
+      if(m.querySelector("#ycs_en").checked&&!ids.length){st.textContent="请至少选择一个目标属性";return;}
       chestSupremeAttrCfg = {
         enabled: !!m.querySelector("#ycs_en").checked,
-        attrIds: ids,
-        mode: m.querySelector("#ycs_mode").value === "any" ? "any" : "all",
-        action: m.querySelector("#ycs_act").value === "wear" ? "wear" : "stop"
+        attrIds: ids, requirePower:m.querySelector("#ycs_power").checked,
+        mode: m.querySelector("#ycs_mode").value === "any" ? "any" : "all"
       };
       saveChestSupremeAttrCfg(chestSupremeAttrCfg);
       if (itemObj) itemObj.text = chestSupremeAttrText();
@@ -320,8 +318,8 @@
     if (!serverAllowed()) return denyServerAccess();
     return true;
   }
-  var STOP = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, equipRefine: false, redeemCodes: false };
-  var ACTIVE = { chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
+  var STOP = { chess:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, giftPanel:false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chess:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 80;
   var UI_LOG_RECORD_LIMIT = 2500;
   var UI_RECORD_LIMIT = 20000;
@@ -1175,7 +1173,7 @@
       "<label style='display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px;" +
       "border:1px solid #415347;border-radius:7px;background:#1a281d'>" +
         "<input id='yd_sp_auto' type='checkbox' style='width:16px;height:16px'>" +
-        "<span>骰子不足时自动补购</span>" +
+        "<span>未启用礼包补购时，用钻石补普通骰子</span>" +
       "</label>" +
       "<div style='margin:9px 0 5px;color:#cfc7b2'>本次钻石消耗上限</div>" +
       "<select id='yd_sp_budget' style='width:100%;box-sizing:border-box;padding:8px;" +
@@ -1205,7 +1203,7 @@
       saveSecretSettings();
       box.remove();
       FEATURES.some(function(feature) {
-        return feature.buttons.some(function(item) {
+        return (feature.buttons||[]).some(function(item) {
           if (item.key !== "secretPurchase") return false;
           item.text = secretPurchaseText();
           return true;
@@ -1720,7 +1718,56 @@
     try { G.MessageCenter.ins().dispatch(16); } catch (e) {}
   }
 
+  let chestSwapPending=false;
+  async function wearTargetUpgrades(candidates){
+    chestSwapPending=true;
+    const best=new Map(),info=model.info,requirePower=chestSupremeAttrCfg.requirePower!==false;
+    if(!chestSupremeAttrCfg.attrIds.length)throw Error('请先选择至尊目标属性');
+    function rank(item){try{return diff(item);}catch(e){if(requirePower)throw e;return null;}}
+    function diff(item){
+      if(!window.AttrPowerUtil?.getNewEquipAttrDiffPower||!window.OpenBoxConst?.EquipInfo)throw Error('战力计算未就绪，暂停出售');
+      const change=window.AttrPowerUtil.getNewEquipAttrDiffPower(new window.OpenBoxConst.EquipInfo(item),true);
+      if(!Number.isFinite(change))throw Error('战力差未确认，暂停出售');
+      return change;
+    }
+    for(const item of candidates){
+      if(!matchesChestSupremeAttr(item))continue;
+      const part=Number(G.Config.KnightsItemConfig[item.id]?.subtype||item.type);
+      const gain=rank(item);
+      if(!part)throw Error('目标装备部位或战力差未读取，暂停出售');
+      if((!requirePower||gain>0)&&(!best.has(part)||(gain??-Infinity)>(best.get(part).gain??-Infinity)))best.set(part,{item,gain});
+    }
+    let replaced=0;
+    for(const [part,{item}] of best){
+      const gain=rank(item);
+      if(requirePower&&gain<=0)continue;
+      const uid=Number(item.uid);
+      if(model.info!==info||!uid||!getValidOpenList().some(e=>Number(e.uid)===uid))throw Error('目标装备已变化，暂停出售');
+      const current=model.getEquipByPart(part);
+      const previous=current?.getProtoData?.()||current;
+      const payload={uid,assistantAck:1,requestId:'console-wear-'+Date.now()+'-'+uid};
+      const slot=model.__equipmentCraftInheritanceSlots?.[part];
+      if(!model.__equipmentCraftInheritanceDirty?.[part]&&slot&&Number.isFinite(Number(slot.slotVersion)))payload.craftSlotVersion=Number(slot.slotVersion);
+      const reply=await sendRpc(10001,payload,'穿戴目标至尊装备P'+part);
+      if(model.info!==info||!reply||Number(reply.result??0)!==0||(!reply.equip&&(window.EquipmentCraft||reply.result==null)))throw Error('P'+part+' 换装未确认，暂停出售');
+      const worn=reply.equip||item,old=reply.previous||previous,inherit=reply.craftInheritance;
+      if(Number(worn.uid)!==uid||(worn.type!=null&&Number(worn.type)!==part)||(old&&Number(old.uid)===uid)||
+        (previous&&Number(old.uid)!==Number(previous.uid))||(inherit&&(Number(inherit.slot)!==part||Number(inherit.slotVersion)<Number(slot?.slotVersion))))throw Error('换装回执不匹配，暂停出售');
+      syncChestEquipmentSwap(part,worn,old);
+      if(Number(model.getEquipByPart(part)?.uid)!==uid)throw Error('穿戴状态未同步，暂停出售');
+      if(inherit){
+        (model.__equipmentCraftInheritanceSlots ||= {})[part]={...inherit,_equippedUid:uid};
+        if(model.__equipmentCraftInheritanceDirty)delete model.__equipmentCraftInheritanceDirty[part];
+      }
+      replaced++;
+      addUiMetric('equipUpgrade',1,'至尊属性命中 P'+part+(gain===null?'':' · 战力 '+(gain>0?'+':'')+gain)+' · 已穿戴','success');
+    }
+    chestSwapPending=false;
+    return replaced;
+  }
+
   async function equipBetterEquipment(candidates) {
+    if(chestSupremeAttrCfg.enabled)return wearTargetUpgrades(candidates);
     if (chestReplaceThreshold <= 0) return 0;
     var replaced = 0;
     for (var i = 0; i < candidates.length; i++) {
@@ -1732,11 +1779,6 @@
       if (!stillOpen) continue;
       var comparison = compareEquipmentToWorn(item);
       if (!comparison) continue;
-      // 若身上已穿戴符合「至尊目标属性保留」的装备，不用非目标属性装备覆盖
-      if (chestSupremeAttrCfg.enabled && comparison.current && matchesChestSupremeAttr(comparison.current) && !matchesChestSupremeAttr(item)) {
-        uiLog("装备保留：P" + comparison.part + " 身上已穿目标属性至尊装，不替换", "info");
-        continue;
-      }
       var compareText =
         "P" + comparison.part + " 前" + chestReplaceThreshold + "项 " +
         comparison.priorityWins + "/" +
@@ -1785,7 +1827,9 @@
 
   async function sellAllCurrentEquipment() {
     while (true) {
-      const list = getValidOpenList().filter(item => !(chestSupremeAttrCfg.enabled && chestSupremeAttrCfg.action === "stop" && matchesChestSupremeAttr(item)));
+      if(chestSwapPending)throw Error('穿戴结果未确认，未出售');
+      const list = getValidOpenList();
+      if(chestSupremeAttrCfg.enabled&&list.some(item=>item.craftProtected||item.__equipmentCraftProtected||window.EquipmentCraft?.protectedEquip?.(item)))throw Error('存在洗炼或强化保护装备，暂停出售');
       if (list.length === 0) return;
 
       const batch = list.slice(0, chestSellBatchSize(CONFIG.sellBatchSize));
@@ -1984,7 +2028,7 @@
   let startupEquipReplaced = 0;
 
   if (existingEquipment.length > 0) {
-    if (chestReplaceThreshold > 0) {
+    if (chestSupremeAttrCfg.enabled || chestReplaceThreshold > 0) {
       uiLog(
         "开始前比较 " + existingEquipment.length +
         " 件已有装备，达标时先替换",
@@ -2075,49 +2119,6 @@
       openedBoxes += result.count;
       completedBatches++;
 
-      // 优先检查是否开出符合「至尊目标属性保留」的至尊装备（如 连击+击晕）
-      var hitStopSupreme = null;
-      if (chestSupremeAttrCfg.enabled && chestSupremeAttrCfg.attrIds.length) {
-        for (var si = 0; si < equipment.length; si++) {
-          var sEq = equipment[si];
-          if (!matchesChestSupremeAttr(sEq)) continue;
-          var sCfg = (G.Config && G.Config.KnightsItemConfig && G.Config.KnightsItemConfig[sEq.id]) || {};
-          var sPart = Number(sCfg.subtype) || 0;
-          var sAttrs = formatChestSupremeAttrNames(chestSupremeAttrCfg.attrIds);
-          if (chestSupremeAttrCfg.action === "stop") {
-            hitStopSupreme = { eq: sEq, part: sPart, attrs: sAttrs };
-            break;
-          } else if (chestSupremeAttrCfg.action === "wear") {
-            var curWorn = (typeof model.getEquipByPart === "function" && sPart > 0) ? model.getEquipByPart(sPart) : null;
-            var curAlreadyMatch = !!(curWorn && matchesChestSupremeAttr(curWorn));
-            var newIsBetter = !curAlreadyMatch || (Number(sEq.lv || 0) > Number(curWorn.lv || 0)) ||
-              (Number(sEq.comparePower || 0) > 0);
-            if (!newIsBetter) {
-              uiLog("【目标属性至尊装】P" + sPart + " Lv." + (sEq.lv || 0) + "（" + sAttrs + "）弱于身上已穿戴的同属性至尊装 Lv." + (curWorn.lv || 0) + "，跳过替换", "info");
-              continue;
-            }
-            try {
-              var wRep = await sendRpc(10001, { uid: Number(sEq.uid) }, "穿戴目标属性至尊装P" + sPart);
-              if (!wRep || wRep.result === undefined || Number(wRep.result) === 0) {
-                syncChestEquipmentSwap(sPart, sEq, curWorn);
-                equippedUpgrades++;
-                addUiMetric("equipUpgrade", 1, "【命中目标属性至尊装】P" + sPart + " Lv." + (sEq.lv || 0) + "（" + sAttrs + "）已自动穿戴保留！", "success");
-              }
-            } catch (we) {
-              uiLog("穿戴目标属性至尊装失败：" + getErrorMessage(we), "warn");
-            }
-          }
-        }
-      }
-      if (hitStopSupreme) {
-        var hitMsg = "【命中目标属性至尊装备】P" + hitStopSupreme.part + " Lv." + (hitStopSupreme.eq.lv || 0) +
-          "（" + hitStopSupreme.attrs + "），已保留在开箱位并停止开箱！";
-        uiLog(hitMsg, "success");
-        st.textContent = hitMsg;
-        STOP.chest = true;
-        break;
-      }
-
       equippedUpgrades += await equipBetterEquipment(equipment);
 
       console.log(
@@ -2128,15 +2129,10 @@
 
       closeRewardPopups();
 
-      // 每批开完立即出售（符合至尊目标属性的装备已被过滤保护，不会出售）
+      // 穿戴已确认，再出售换下的旧装备及本批剩余装备
       await sellAllCurrentEquipment();
 
       var leftAfterSell = getValidOpenList();
-      if (leftAfterSell.some(item => matchesChestSupremeAttr(item))) {
-        uiLog("开箱位保留了目标属性至尊装备，停止继续开箱", "success");
-        STOP.chest = true;
-        break;
-      }
       if (leftAfterSell.length > 0) {
         throw new Error("出售后仍有装备残留，停止");
       }
@@ -2161,7 +2157,7 @@
   }
 
   try {
-    if (getValidOpenList().length > 0) {
+    if (!chestSwapPending && getValidOpenList().length > 0) {
       console.warn("检测到残留装备，最后再出售一次");
       await sellAllCurrentEquipment();
     }
@@ -4099,7 +4095,7 @@
         `骰子不足：需要${required}颗，当前${currentDice}颗`
       );
 
-      if (!(await buyDice(CONFIG.purchaseBatch))) {
+      if (!(await refillSecret648("norm",activity,costItem.id,required)) && !(await buyDice(CONFIG.purchaseBatch))) {
         console.error("无法补购骰子，停止");
         break;
       }
@@ -4654,7 +4650,7 @@
     const goldCount =
       Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
 
-    if (goldCount < consumePerUse) {
+    if (goldCount < consumePerUse && !await refillSecret648("gold",activity,goldItem.id,consumePerUse)) {
       console.warn(
         `黄金骰子不足：每次需要${consumePerUse}个，` +
         `当前${goldCount}个`
@@ -5023,416 +5019,120 @@
         rewards: rewards.join(" · "),
         remaining: remaining,
         limit: limit,
+        rewardIds: itemIds.map(Number),
         diceAmount: diceAmount
       });
     });
     return result;
   }
 
+  let secret648Busy=false;
+  function secretIdentity(){
+    const g=window.GameGlobalYDXZ,u=window.UserInfo;
+    let a;try{a=g?.OpenBoxActivityModel?.GetActivityDataByType(36)}catch{return null}
+    if(!u?.ServerID||!u.openId||!g?.actorModel?.actorID||!a?.id)return null;
+    const key=u.ServerID+":"+g.actorModel.actorID;
+    return {g,a,user:u.openId,sid:u.ServerID,actor:String(g.actorModel.actorID),
+      receipt:"yd_secret_648_receipt:"+key,settings:"yd_secret_648_units:"+key+":"+a.id};
+  }
+  function secretUnits(x=secretIdentity()){
+    if(!x)return 0;
+    const qty=Number(window.localStorage.getItem(x.settings));
+    return Number.isSafeInteger(qty)&&qty>0&&qty<=9999?qty:0;
+  }
+  function secret648Label(){
+    const n=secretUnits();
+    return "648 礼包补购："+(n?"剩余上限 "+n+" 份":"关");
+  }
+  async function refillSecret648(kind,activity,itemId,required){
+    const x=secretIdentity(),qty=secretUnits(x);
+    if(!qty)return false;
+    if(secret648Busy)throw Error("秘境礼包正在补购，未重复下单");
+    if(!x||x.a!==activity)throw Error("秘境活动已变化");
+    const recharge=window.YDPetGrowth?.rechargeModel(x.g);
+    if(!window.VOUCHER_API||!recharge?.applyVoucherPayResult)throw Error("代金券接口未就绪，未购买");
+    const stock=()=>Number(x.g.OpenBoxModel.getItemCountById(itemId))||0;
+    function verify(){
+      const current=secretIdentity();
+      if(current?.g!==x.g||current.settings!==x.settings||current.user!==x.user||current.a!==x.a||
+        STOP[kind]||!ACTIVE[kind]||!__consoleAllowed()||!featureAllowed("secret648Gift"))throw Error("补购已停止或角色、活动发生变化");
+    }
+    const storage=window.localStorage;
+    secret648Busy=true;
+    try{
+      verify();
+      if(storage.getItem(x.receipt))throw Error("上笔秘境订单待核对，请先检查到账记录");
+      if(stock()>=required)return true;
+      const match=()=>collectSecret648GiftRows().find(r=>r.cash===648&&r.diceAmount>0&&r.rewardIds.includes(+itemId));
+      const first=match();
+      if(!first)throw Error("未找到包含所需骰子的 648 礼包或已达限购");
+      const target=Math.min(qty,first.remaining);
+      let bought=0,expectedRemain=qty;
+      while(bought<target){
+        verify();
+        if(secretUnits(x)!==expectedRemain)throw Error("补购设置已更改，停止剩余订单");
+        const row=match();
+        if(!row||row.payId!==first.payId)throw Error("礼包已变化或限购已满");
+        const n=Math.min(99,target-bought,row.remaining);
+        if(!Number.isSafeInteger(n)||n<1)throw Error("礼包剩余份数异常");
+        if(storage.getItem(x.receipt))throw Error("有待核对订单，未重复下单");
+        const before=stock();
+        const order=JSON.stringify({payId:row.payId,count:n,cost:n*648,time:Date.now()});
+        storage.setItem(x.receipt,order);
+        uiLog("秘境补购 "+row.name+" ×"+n+" · "+(n*648)+" 券","info");
+        const response=await window.fetch(window.VOUCHER_API,{method:"POST",headers:{"Content-Type":"application/json"},
+          signal:AbortSignal.timeout(30000),body:JSON.stringify({action:"pay",key:window.VOUCHER_KEY||"",username:x.user,playerId:x.actor,payId:row.payId,count:n,serverId:x.sid})});
+        const reply=await response.json(),d=reply?.data;
+        if(reply?.ok===false&&/余额不足/.test(reply.msg)){storage.removeItem(x.receipt);throw Error("代金券余额不足")}
+        if(!response.ok||!reply?.ok||+d?.payId!==row.payId||+d.count!==n||![648,648*n].includes(+d.cost)||String(d.playerId)!==x.actor||
+          (d.serverId!=null&&+d.serverId!==+x.sid))throw Error("秘境购买回执未确认，请核对订单");
+        const current=secretIdentity();
+        if(current?.g!==x.g||current.settings!==x.settings)throw Error("角色或活动已变化，请核对订单");
+        recharge.applyVoucherPayResult(d,row.payId,n);
+        for(let i=0;i<60&&stock()<=before;i++)await new Promise(r=>setTimeout(r,200));
+        if(stock()<=before||secretIdentity()?.settings!==x.settings)throw Error("骰子到账未确认，暂停补购，请核对订单");
+        storage.removeItem(x.receipt);
+        bought+=n;
+        expectedRemain=Math.max(0,expectedRemain-n);
+        storage.setItem(x.settings,String(expectedRemain));
+        try{renderConsole();}catch{}
+        uiLog("秘境礼包已到账 · 本次 "+bought+"/"+target+" 份 · "+bought*648+" 券 · 剩余上限 "+expectedRemain+" 份","success");
+        if(bought<target)await new Promise(r=>setTimeout(r,1350));
+      }
+      verify();
+      if(stock()<required)throw Error("补购后骰子仍不足，已停止");
+      return true;
+    }finally{secret648Busy=false}
+  }
   function openSecret648GiftPanel() {
-    if (!featureAllowed("secret648Gift")) return;
-    var existing = document.getElementById("yd_secret_648_panel");
-    if (existing) existing.remove();
-    var rows = collectSecret648GiftRows();
-    if (!rows.length) {
-      uiLog("没有找到可购买的648档秘境礼包", "warn");
-      st.textContent = "没有找到可购买的648档礼包";
-      return;
-    }
-    var useVoucher = !!(
-      window.VOUCHER_API &&
-      window.fetch &&
-      window.UserInfo &&
-      window.UserInfo.openId &&
-      window.UserInfo.ServerID &&
-      window.GameGlobalYDXZ.actorModel &&
-      window.GameGlobalYDXZ.actorModel.actorID &&
-      window.YDPetGrowth.rechargeModel(window.GameGlobalYDXZ)
-    );
-    var receiptKey =
-      "yd_secret_648_receipt:" +
-      String(window.UserInfo && window.UserInfo.ServerID || "") + ":" +
-      String(
-        window.GameGlobalYDXZ.actorModel &&
-        window.GameGlobalYDXZ.actorModel.actorID || ""
-      );
-
-    var box = document.createElement("div");
-    box.id = "yd_secret_648_panel";
-    box.style.cssText =
-      "position:fixed;top:70px;right:16px;z-index:2147483600;width:390px;" +
-      "max-width:calc(100vw - 24px);max-height:80vh;overflow:auto;box-sizing:border-box;" +
-      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
-      "background:rgba(18,29,22,.99);color:#e6e0cf;font:13px sans-serif;" +
-      "box-shadow:0 10px 36px #000c";
-    box.innerHTML =
-      "<div id='yd_secret_648_drag' style='display:flex;justify-content:space-between;" +
-      "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
-        "<b style='color:#ffe6a8;font-size:18px'>秘境648档礼包</b>" +
-        "<button id='yd_secret_648_close' type='button' style='padding:5px 10px;" +
-        "border:1px solid #9b5c50;border-radius:6px;background:#4a251c;color:#ffd2c4'>关闭</button>" +
-      "</div>" +
-      "<div style='color:#9fb3bf;font-size:11px;margin-bottom:8px'>" +
-      "仅扫描当前秘境活动的 648 档礼包；支付方式：" +
-      (useVoucher ? "代金券直购，可连续自动购买" : "游戏支付窗口，每轮仍需平台确认") + "。</div>" +
-      "<div style='display:grid;gap:6px;margin-bottom:10px'>" +
-      rows.map(function(row) {
-        return (
-          "<label style='display:grid;grid-template-columns:18px 1fr 64px;gap:7px;" +
-          "align-items:center;padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
-          "<input type='radio' name='yd_secret_648' data-pay-id='" + row.payId +
-          "' data-row-id='" + row.id + "'>" +
-          "<span><b style='color:#ffd2df'>" + row.name + "</b><br>" +
-          "<small style='color:#93a39a'>" +
-          (row.diceAmount ? "骰子×" + row.diceAmount + " · " : "") +
-          row.rewards + "</small></span>" +
-          "<span style='text-align:right;color:#ffbd7c'>" +
-          (useVoucher ? "648券" : "游戏支付") + "<br>剩余" +
-          row.remaining + "</span></label>"
-        );
-      }).join("") +
-      "</div>" +
-      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px'>" +
-        "<div style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
-          "每轮数量<br><b style='color:#ffe6a8;font-size:16px'>99 份</b></div>" +
-        "<label style='padding:8px;border:1px solid #40584a;border-radius:7px;background:#1b2b21'>" +
-          "购买次数<br><input id='yd_secret_648_times' type='number' min='1' max='99' value='10' " +
-          "style='width:76px;margin-top:3px;padding:4px;border:1px solid #617967;" +
-          "border-radius:5px;background:#0f1711;color:#fff'></label>" +
-      "</div>" +
-      "<div id='yd_secret_648_total' style='margin-bottom:8px;color:#ffbd7c'>" +
-        "预计消耗 648 × 99 × 10 = 641520 代金券</div>" +
-      "<button id='yd_secret_648_buy' type='button' style='display:block;width:100%;" +
-      "padding:10px;border:1px solid #8ecf9b;border-radius:8px;" +
-      "background:#28653e;color:#eaffed;font-size:15px;font-weight:bold'>" +
-      (useVoucher ? "自动购买 10 次 × 99 份" : "连续打开 10 次游戏支付") + "</button>" +
-      "<button id='yd_secret_648_clear_receipt' type='button' style='display:none;" +
-      "width:100%;margin-top:7px;padding:8px;border:1px solid #9b5c50;" +
-      "border-radius:7px;background:#3d2922;color:#ffd2c4'>已核对，清除待确认记录</button>";
+    if(!featureAllowed("secret648Gift"))return;
+    const x=secretIdentity();
+    if(!x){st.textContent="请先打开秘境寻宝";return}
+    document.getElementById("yd_secret_648_panel")?.remove();
+    const box=document.createElement("div");
+    box.id="yd_secret_648_panel";
+    box.style.cssText="position:fixed;top:80px;right:16px;width:340px;max-width:90vw;box-sizing:border-box;z-index:2147483600;background:#14231a;color:#eff6df;padding:16px;border:2px solid #d7b46a;border-radius:14px;font:14px/1.65 sans-serif";
+    box.innerHTML='<button style="float:right" id="yd_secret_648_close">关闭</button><b style="font-size:17px;color:#ffe6a8">秘境 · 648 礼包补购</b><p data-pack></p><label>总补购上限 <input type="number" min="0" max="9999" step="1" style="width:78px;background:#20372b;color:white;padding:6px"> 份</label><div data-sum style="color:#ffd982;margin:8px 0"></div><div>0 关闭 · 每笔最多 99 份，按剩余限购拆单。普通和黄金骰子共用，启用后替代钻石补骰。</div><p style="color:#ffcb98">每笔到账后自动扣减剩余上限，买满即归零停止，不再重复扣券。仅对当前角色本期活动生效。</p><button data-reset hidden>已核对上笔订单，解除暂停</button><button data-save style="width:100%;padding:9px;background:#286140;color:white;border-radius:8px">保存设置</button>';
+    const input=box.querySelector('input'),sum=box.querySelector('[data-sum]'),reset=box.querySelector('[data-reset]');
+    const row=collectSecret648GiftRows().find(r=>r.diceAmount>0);
+    box.querySelector('[data-pack]').textContent=row?row.name+" · 剩 "+row.remaining+" 份 · "+row.rewards:"当前未找到可购的 648 礼包";
+    input.value=secretUnits(x);
+    input.oninput=()=>{
+      const n=input.valueAsNumber;
+      sum.textContent=!Number.isInteger(n)||n<0||n>9999?"请输入 0 到 9999 的整数":n?"总上限最多 "+n*648+" 券 · 预计 "+Math.ceil(n/99)+" 笔":"不自动购买礼包";
+    };
+    input.oninput();
+    reset.hidden=!window.localStorage.getItem(x.receipt);
+    reset.onclick=()=>{if(!secret648Busy&&secretIdentity()?.settings===x.settings){window.localStorage.removeItem(x.receipt);reset.hidden=true}};
+    box.querySelector('#yd_secret_648_close').onclick=()=>box.remove();
+    box.querySelector('[data-save]').onclick=()=>{
+      const n=input.valueAsNumber;
+      if(!Number.isInteger(n)||n<0||n>9999)return input.oninput();
+      if(secretIdentity()?.settings!==x.settings){sum.textContent="角色或活动已变化，请重新打开";return}
+      window.localStorage.setItem(x.settings,String(n));
+      box.remove();uiLog(secret648Label(),"info");renderConsole();
+    };
     document.body.appendChild(box);
-
-    var running = false;
-    var requestSent = false;
-    var buyButton = box.querySelector("#yd_secret_648_buy");
-    var timesInput = box.querySelector("#yd_secret_648_times");
-    var totalText = box.querySelector("#yd_secret_648_total");
-    var clearReceiptButton = box.querySelector("#yd_secret_648_clear_receipt");
-    function readTimes() {
-      return Math.max(1, Math.min(99, Math.floor(Number(timesInput.value) || 1)));
-    }
-    function idleButtonText() {
-      var times = readTimes();
-      return useVoucher
-        ? "自动购买 " + times + " 次 × 99 份"
-        : "连续打开 " + times + " 次游戏支付";
-    }
-    function updateTotal() {
-      var times = readTimes();
-      var unit = useVoucher ? "代金券" : "元游戏支付价格";
-      totalText.textContent =
-        "预计消耗 648 × 99 × " + times + " = " +
-        (648 * 99 * times).toLocaleString() + " " + unit;
-      if (!requestSent) buyButton.textContent = idleButtonText();
-    }
-    function readReceipt() {
-      try {
-        return JSON.parse(window.localStorage.getItem(receiptKey) || "null");
-      } catch (e) {
-        return null;
-      }
-    }
-    function clearReceipt() {
-      try { window.localStorage.removeItem(receiptKey); } catch (e) {}
-    }
-    function lockForReceipt() {
-      requestSent = true;
-      buyButton.disabled = true;
-      buyButton.style.opacity = ".6";
-      buyButton.textContent = "请核对，本次未重试";
-      clearReceiptButton.style.display = "block";
-    }
-    if (readReceipt()) lockForReceipt();
-    box.querySelector("#yd_secret_648_close").onclick = function() {
-      running = false;
-      if (box.parentNode) box.parentNode.removeChild(box);
-    };
-    clearReceiptButton.onclick = function() {
-      if (
-        typeof window.confirm !== "function" ||
-        !window.confirm("确认已经核对过上一笔648礼包的余额和到账情况？")
-      ) return;
-      clearReceipt();
-      requestSent = false;
-      clearReceiptButton.style.display = "none";
-      buyButton.disabled = false;
-      buyButton.style.opacity = "1";
-      buyButton.textContent = idleButtonText();
-    };
-    timesInput.addEventListener("input", updateTotal);
-    buyButton.onclick = async function() {
-      if (!featureAllowed("secret648Gift")) return;
-      if (running || requestSent) return;
-      var checked = box.querySelector("input[name='yd_secret_648']:checked");
-      if (!checked) {
-        uiLog("请先选择一个648档礼包", "warn");
-        return;
-      }
-      var row = rows.find(function(item) {
-        return Number(item.payId) === Number(checked.getAttribute("data-pay-id"));
-      });
-      if (!row) return;
-      var G = window.GameGlobalYDXZ;
-      var recharge = window.YDPetGrowth.rechargeModel(G);
-      if (!useVoucher && (!recharge || typeof recharge.sendRecharge !== "function")) {
-        uiLog("支付接口未就绪，未发起购买", "error");
-        return;
-      }
-      var times = readTimes();
-      var quantityPerPurchase = 99;
-      running = true;
-      requestSent = true;
-      buyButton.disabled = true;
-      buyButton.style.opacity = ".6";
-      buyButton.textContent = "等待支付结果...";
-      if (useVoucher) {
-        var playerId = String(G.actorModel.actorID);
-        var serverId = window.UserInfo.ServerID;
-        var completedTimes = 0;
-        try {
-          window.localStorage.setItem(receiptKey, JSON.stringify({
-            playerId: playerId,
-            serverId: serverId,
-            payId: row.payId,
-            countPerPurchase: quantityPerPurchase,
-            totalTimes: times,
-            completedTimes: completedTimes,
-            cost: 648,
-            time: Date.now()
-          }));
-        } catch (e) {
-          running = false;
-          requestSent = false;
-          buyButton.disabled = false;
-          buyButton.style.opacity = "1";
-          buyButton.textContent = idleButtonText();
-          uiLog("无法保存购买核对记录，本次未购买", "error");
-          return;
-        }
-        clearReceiptButton.style.display = "block";
-        uiLog(
-          "开始自动购买秘境648礼包：" + row.name +
-          "，每次" + quantityPerPurchase + "份，共" + times + "次",
-          "info"
-        );
-        for (var turn = 1; turn <= times; turn++) {
-          buyButton.textContent =
-            "自动购买中 " + turn + "/" + times + "（每次99份）";
-          var controller = window.AbortController
-            ? new window.AbortController()
-            : null;
-          var timeoutId = null;
-          try {
-            var response = await Promise.race([
-              window.fetch(window.VOUCHER_API, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  action: "pay",
-                  key: window.VOUCHER_KEY || "",
-                  username: window.UserInfo.openId,
-                  playerId: playerId,
-                  payId: row.payId,
-                  count: quantityPerPurchase,
-                  serverId: serverId
-                }),
-                signal: controller ? controller.signal : undefined
-              }),
-              new Promise(function(_, reject) {
-                timeoutId = setTimeout(function() {
-                  if (controller) controller.abort();
-                  reject(new Error("第" + turn + "次购买请求超时"));
-                }, 30000);
-              })
-            ]);
-            var reply = await response.json();
-            if (!reply || !reply.ok) {
-              var failure = reply && reply.data || {};
-              var need = Number(failure.need) || 0;
-              var balance = failure.balance;
-              var insufficient =
-                (need > 0 && balance !== null &&
-                  Number.isFinite(Number(balance)) &&
-                  Number(balance) < need) ||
-                /余额不足/.test(String(reply && reply.msg || ""));
-              if (completedTimes === 0 && insufficient) {
-                clearReceipt();
-                clearReceiptButton.style.display = "none";
-                requestSent = false;
-                buyButton.disabled = false;
-                buyButton.style.opacity = "1";
-                buyButton.textContent = idleButtonText();
-              } else {
-                lockForReceipt();
-              }
-              uiLog(
-                "秘境648礼包第" + turn + "/" + times + "次未完成：" +
-                String(reply && reply.msg || "接口未返回成功") +
-                "；已完成 " + completedTimes + " 次",
-                insufficient ? "warn" : "error"
-              );
-              running = false;
-              return;
-            }
-            var paid = reply.data || {};
-            if (
-              Number(paid.payId) !== Number(row.payId) ||
-              Number(paid.count) !== quantityPerPurchase ||
-              (
-                Number(paid.cost) !== 648 &&
-                Number(paid.cost) !== 648 * quantityPerPurchase
-              ) ||
-              String(paid.playerId) !== playerId
-            ) {
-              throw new Error("购买回执校验失败");
-            }
-            recharge.applyVoucherPayResult(
-              paid,
-              row.payId,
-              quantityPerPurchase
-            );
-            completedTimes++;
-            window.localStorage.setItem(receiptKey, JSON.stringify({
-              playerId: playerId,
-              serverId: serverId,
-              payId: row.payId,
-              countPerPurchase: quantityPerPurchase,
-              totalTimes: times,
-              completedTimes: completedTimes,
-              cost: 648,
-              time: Date.now()
-            }));
-            addUiMetric(
-              "giftBuy",
-              quantityPerPurchase,
-              "购买秘境648礼包：" + row.name +
-                "，第" + completedTimes + "/" + times + "次",
-              "success"
-            );
-          } catch (e) {
-            running = false;
-            lockForReceipt();
-            uiLog(
-              "秘境648礼包第" + turn + "/" + times + "次异常：" +
-              getErrorMessage(e) + "；已完成 " + completedTimes +
-              "次，已保留核对记录且不自动重试",
-              "error"
-            );
-            return;
-          } finally {
-            if (timeoutId) clearTimeout(timeoutId);
-          }
-          await new Promise(function(resolve) { setTimeout(resolve, 180); });
-        }
-        clearReceipt();
-        running = false;
-        if (box.parentNode) box.parentNode.removeChild(box);
-        uiLog(
-          "秘境648礼包自动购买完成：" + row.name +
-          "，共" + completedTimes + "次 ×99份",
-          "success"
-        );
-        return;
-      }
-      var model = G.OpenBoxModel;
-      for (var payTurn = 1; payTurn <= times; payTurn++) {
-        var before = 0;
-        try {
-          before = Number(model.getBuyItemCount(row.payId)) || 0;
-        } catch (e) {}
-        buyButton.textContent =
-          "游戏支付 " + payTurn + "/" + times + "（每次99份）";
-        uiLog(
-          "发起秘境648礼包游戏支付：" + row.name +
-          "，第" + payTurn + "/" + times + "次 ×99份",
-          "info"
-        );
-        recharge.sendRecharge(row.payId, quantityPerPurchase);
-        var end = Date.now() + 60000;
-        var current = before;
-        while (Date.now() < end && running) {
-          await new Promise(function(resolve) { setTimeout(resolve, 700); });
-          try {
-            current = Number(model.getBuyItemCount(row.payId)) || 0;
-          } catch (e) {}
-          if (current > before) break;
-        }
-        if (current <= before) {
-          addUiMetric(
-            "error",
-            1,
-            "秘境648礼包第" + payTurn + "次未检测到支付完成：" + row.name,
-            "error"
-          );
-          lockForReceipt();
-          running = false;
-          return;
-        }
-        addUiMetric(
-          "giftBuy",
-          Math.max(1, current - before),
-          "购买秘境648礼包：" + row.name +
-            "，第" + payTurn + "/" + times + "次",
-          "success"
-        );
-      }
-      clearReceipt();
-      running = false;
-      if (box.parentNode) box.parentNode.removeChild(box);
-    };
-
-    var drag = false, dragX = 0, dragY = 0;
-    var dragHandle = box.querySelector("#yd_secret_648_drag");
-    dragHandle.addEventListener("mousedown", function(event) {
-      var rect = box.getBoundingClientRect();
-      drag = true;
-      dragX = event.clientX - rect.left;
-      dragY = event.clientY - rect.top;
-    });
-    dragHandle.addEventListener("touchstart", function(event) {
-      var point = event.touches[0], rect = box.getBoundingClientRect();
-      drag = true;
-      dragX = point.clientX - rect.left;
-      dragY = point.clientY - rect.top;
-    }, { passive: true });
-    function move(event) {
-      if (!drag) return;
-      var point = event.touches ? event.touches[0] : event;
-      box.style.left = Math.max(
-        6,
-        Math.min(window.innerWidth - box.offsetWidth - 6, point.clientX - dragX)
-      ) + "px";
-      box.style.top = Math.max(
-        6,
-        Math.min(window.innerHeight - 60, point.clientY - dragY)
-      ) + "px";
-      box.style.right = "auto";
-      if (event.cancelable) event.preventDefault();
-    }
-    function end() {
-      drag = false;
-      document.removeEventListener("mousemove", move);
-      document.removeEventListener("mouseup", end);
-      document.removeEventListener("touchmove", move);
-      document.removeEventListener("touchend", end);
-    }
-    dragHandle.addEventListener("mousedown", function() {
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", end);
-    });
-    dragHandle.addEventListener("touchstart", function() {
-      document.addEventListener("touchmove", move, { passive: false });
-      document.addEventListener("touchend", end);
-    }, { passive: true });
   }
 
   function findOpenSoulNode(skinNames) {
@@ -6149,6 +5849,59 @@
     refreshAttrs();
   }
 
+  async function refillComposeMaterials(G,needs,enabled,active,log,wait){
+    const ob=G.OpenBoxModel, goods=G.Config.KnightsShopGoodsConfig||{};
+    function stock(id){
+      const value=Number(ob.getItemCountById(id));
+      if(!Number.isSafeInteger(value)||value<0)throw Error("库存未确认，暂停补购");
+      return value;
+    }
+    function check(){
+      if(!active())throw Error("已停止或角色、神器发生变化");
+    }
+    const orders=[];
+    for(const [name,mat,item,shop,price] of needs){
+      if(Number(mat?.id)!==item||!Number.isSafeInteger(+mat.count)||+mat.count<=0)throw Error(name+"配方未确认");
+      const missing=+mat.count-stock(item);
+      if(missing<=0)continue;
+      if(!enabled)throw Error(name+"不足，自动补购已关闭");
+      const g=goods[shop];
+      if(!g||+g.switch!==1||+g.showAwardType!==item||+g.payId!==0||+g.count!==1||
+         g.costId?.length!==1||+g.costId[0]!==10300000||g.costCount?.length!==1||+g.costCount[0]!==price)
+        throw Error(name+"商店未开放或价格变化，暂停补购");
+      orders.push({name,item,shop,price,need:+mat.count,missing});
+    }
+    if(!orders.length)return;
+    check();
+    const total=orders.reduce((sum,o)=>sum+o.missing*o.price,0);
+    if(stock(10300000)<total)throw Error("补购需 "+total+" 钻，当前 "+stock(10300000)+" 钻，不足以补齐本次材料");
+    for(const {name,item,shop,price,need,missing} of orders){
+      check();
+      const qty=need-stock(item);
+      if(qty<=0)continue;
+      if(qty>missing||stock(10300000)<qty*price)throw Error("库存或钻石发生变化，暂停补购");
+      log("补购 "+name+" ×"+qty+" · "+qty*price+" 钻","info");
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error(name+"购买超时，请核对库存，未重发")),15000);
+        function finish(result,failed){
+          clearTimeout(timer);
+          if(failed||!result||result.error||Number(result.result??0)!==0)
+            reject(Error(name+"购买未成功确认 · "+(result?.message||result?.error||result?.result||"请核对商店和库存")));
+          else resolve();
+        }
+        try{ob.Rpc(10020,{index:shop,count:qty},r=>finish(r,false),e=>finish(e,true))}
+        catch(e){clearTimeout(timer);reject(e)}
+      });
+      for(let i=0;i<40;i++){
+        check();
+        if(stock(item)>=need)break;
+        await wait(200);
+      }
+      check();
+      if(stock(item)<need)throw Error(name+"到账未确认，请核对库存，未重发");
+      log(name+" 已到账 · 当前 "+stock(item),"success");
+    }
+  }
   function openArtifactComposePanel() {
     if (!featureAllowed("artifactCompose")) return;
     var G = window.GameGlobalYDXZ;
@@ -6530,6 +6283,8 @@
         (defaultUseChaos ? "checked" : "") + "> 使用混沌火焰</label>" +
         "<label><input id='ac_use_stone' type='checkbox' " +
         (defaultUseStone ? "checked" : "") + "> 使用百炼石</label>" +
+        "<label><input id='ac_refill' type='checkbox' " + (saved.refill !== false ? "checked" : "") +
+        "> 缺料自动补购（火焰 500 钻/个，百炼石 300 钻/个，按次补齐）</label>" +
         "<button id='ac_forge_toggle' type='button' data-enabled='" +
         (defaultAutoForge ? "1" : "0") + "' style='padding:5px 9px;" +
         "border:1px solid #8ea27c;border-radius:6px;background:" +
@@ -6565,6 +6320,8 @@
     var superMainSelect = box.querySelector("#ac_supermain");
     var useChaosInput = box.querySelector("#ac_use_chaos");
     var useStoneInput = box.querySelector("#ac_use_stone");
+    var refillInput = box.querySelector("#ac_refill");
+    var composeActor,composeServer;
     var forgeToggle = box.querySelector("#ac_forge_toggle");
     var keepLegendInput = box.querySelector("#ac_keep_legend");
     var delaySelect = box.querySelector("#ac_delay");
@@ -6917,7 +6674,7 @@
       }
       return best;
     }
-    function composeOnce(main, sub, attrType, useChaos, useStone, preserveSkills) {
+    async function composeOnce(main, sub, attrType, useChaos, useStone, preserveSkills) {
       var requestedMainUid = Number(main.uid);
       var requestedSubUid = Number(sub.uid);
       var currentMain = findCurrentArtifact(main);
@@ -6953,14 +6710,21 @@
         G.Config.KnightsArtifactComposeConfig[mainConfig.quality];
       var advanced = composeConfig && composeConfig.advancedMaterial;
       var catalyst = composeConfig && composeConfig.catalyst;
-      if (useChaos && (!advanced ||
-        itemCount(advanced.id) < Number(advanced.count))) {
-        return Promise.resolve({ ok: false, reason: "混沌火焰不足" });
+      const token=runToken,needs=[];
+      if(useChaos)needs.push(["混沌火焰",advanced,14300000,1022,500]);
+      if(useStone)needs.push(["百炼石",catalyst,14400000,1023,300]);
+      function valid(){
+        if(token!==runToken||composeCancelled()||!box.isConnected||!composeActor||
+          G!==window.GameGlobalYDXZ||G.actorModel?.actorID!==composeActor||
+          window.UserInfo?.ServerID!==composeServer||!featureAllowed("artifactCompose"))return false;
+        const left=findCurrentArtifact(main),right=findCurrentArtifact(sub,main.uid);
+        return left&&right&&!left.lock&&!right.lock&&left.id===main.id&&right.id===sub.id;
       }
-      if (useStone && (!catalyst ||
-        itemCount(catalyst.id) < Number(catalyst.count))) {
-        return Promise.resolve({ ok: false, reason: "百炼石不足" });
-      }
+      try{
+        await refillComposeMaterials(G,needs,refillInput.checked,valid,uiLog,waitComposeDelay);
+        if(!valid())throw Error("已停止或角色、神器发生变化");
+        for(const [name,mat] of needs)if(itemCount(mat.id)<mat.count)throw Error(name+"库存变化，暂停合成");
+      }catch(e){return {ok:false,reason:e.message||String(e)}}
       uiLogRich(artifactLogParts(main, "合成前 1（左）", attrType), "info");
       uiLogRich(artifactLogParts(sub, "合成前 2（右）", attrType), "info");
       uiLog(
@@ -7151,6 +6915,7 @@
       if (!featureAllowed("artifactCompose")) return;
       if (running) return;
       var attrType = currentType();
+      composeActor=G.actorModel?.actorID;composeServer=window.UserInfo?.ServerID;
       var selectedSuperUid = Number(superMainSelect.value) || 0;
       var useChaos = !!useChaosInput.checked;
       var useStone = !!useStoneInput.checked;
@@ -7170,6 +6935,7 @@
           superUid: selectedSuperUid,
           useChaos: useChaos,
           useStone: useStone,
+          refill: refillInput.checked,
           delayMs: composeDelayMs(),
           autoForge: autoForge,
           keepLegend: keepLegend
@@ -7829,7 +7595,54 @@
     renderRows();
   }
 
-  function openGiftPanel() {
+  // Game runs on HTTP. Hash the fixed-length ASCII challenge in a single SHA256 block.
+  function giftDigest(path) {
+    const w=new Int32Array(64), h=[], k=[];
+    for(let p=2;k.length<64;p++){
+      let prime=true;
+      for(let d=2;d*d<=p;d++) if(p%d===0){prime=false;break;}
+      if(prime){if(h.length<8)h.push(Math.sqrt(p)*4294967296|0); k.push(Math.cbrt(p)*4294967296|0);}
+    }
+    for(let i=0;i<=path.length;i++)w[i>>2]|=(i===path.length?128:path.charCodeAt(i))<<(24-8*(i%4));
+    w[15]=path.length*8;
+    const r=(a,b)=>(a>>>b)|(a<<(32-b));
+    let [a,b,c,d,e,f,g,j]=h;
+    for(let i=0;i<64;i++){
+      if(i>=16){
+        const x=w[i-15],y=w[i-2];
+        w[i]=w[i-16]+(r(x,7)^r(x,18)^(x>>>3))+w[i-7]+(r(y,17)^r(y,19)^(y>>>10));
+      }
+      const u=j+(r(e,6)^r(e,11)^r(e,25))+((e&f)^(~e&g))+k[i]+w[i];
+      const v=(r(a,2)^r(a,13)^r(a,22))+((a&b)^(a&c)^(b&c));
+      j=g;g=f;f=e;e=d+u|0;d=c;c=b;b=a;a=u+v|0;
+    }
+    return [a,b,c,d,e,f,g,j].map((x,i)=>((x+h[i])>>>0).toString(16).padStart(8,"0")).join("");
+  }
+  async function giftAccess(){
+    try{
+      if(location.origin!=="http://yx.21-d.com:81"||!featureState("giftPanel").enabled||!serverAllowed())return false;
+      const path="/check/"+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+      const res=await fetch("http://127.0.0.1:28761"+path,{cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(2000)});
+      if(!res.ok)return false;
+      const sig=await res.text();
+      if(!/^[a-f0-9]{512}$/.test(sig))return false;
+      const n=BigInt("0xc629b0774d1e4472b74ea8a8f62810599ececd04a9abd3fcd24f041d8abb182a75ebd51fb2b3b5367c8600b2dfda99019e0cb5853a06b0ee1510a27a84fa1edcda8cdfae4a71a0552ee715805d3fa866d052e5cc82df44716f5d5baac7f18ee27c620cf5100c7e33cf8b6b903660b3e388b9cadbc40ece5f20a2dc79980a7bdee90cc6b604486cac20c174d89e3bc298fb472bde50dc9fd588bbdce6721659e4a42b5b746e3a24851f2e792b3b392bf2019ccb6041b962a22233b88a3e38193298b27f56b54d9bf532bd22be3c965715ce522dd2fed35f77e043f1cf875441b79446cf081b83380bbbeaa9f7cef7a1558f2654718d30c9ed2c9b84c92b9a6b63"),s=BigInt("0x"+sig);
+      let t=s;
+      for(let i=0;i<16;i++)t=t*t%n;
+      return (t*s%n).toString(16)==="1"+"ff".repeat(202)+"003031300d060960864801650304020105000420"+giftDigest(path);
+    }catch(_){return false;}
+  }
+  var giftReady=false,giftClosed=false,giftTimer;
+  async function checkGiftEntry(){
+    const ok=await giftAccess();
+    if(giftClosed)return;
+    if(!ok)document.querySelector("#yd_gift_panel #gp_close")?.click();
+    if(giftReady!==ok){giftReady=ok;if(activeFeature<0)renderConsole();}
+    if(ok)giftTimer=setTimeout(checkGiftEntry,30000);
+  }
+  async function openGiftPanel() {
+    if(giftClosed||document.getElementById("yd_gift_panel")||!await giftAccess()||giftClosed||document.getElementById("yd_gift_panel"))return;
+
     if (!featureAllowed("giftPanel")) return;
     var g = window.GameGlobalYDXZ;
     if (!g) { alert("游戏未加载"); return; }
@@ -7865,19 +7678,23 @@
     }
     function collectGifts() {
       var result = [];
-      for (var shopId = 41; shopId <= 49; shopId++) {
+      const seen=new Set();
+      for (var shopId = 41; shopId <= 50; shopId++) {
         var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        if(shopId===50)shop={goods:Object.keys(cfg.KnightsPackageConfig||{})};
         if (!shop || !Array.isArray(shop.goods)) continue;
         for (var i = 0; i < shop.goods.length; i++) {
           var id = Number(shop.goods[i]);
           var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
           var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[id];
-          if (!goods || !pack) continue;
-          if (Number(pack.OpenDay) > 0) continue;
+          if (!pack||seen.has(id))continue;
+          seen.add(id);
+          goods=goods||{};
+          const day=Number(pack.OpenDay)||0;
           var pay = cfg.PayItemsConfig && cfg.PayItemsConfig[goods.payId];
           var bought = boughtCount(id, goods.payId);
           var limit = Number(goods.limit);
-          if (!Number.isFinite(limit) || limit < 0) limit = 99;
+          if (!Number.isFinite(limit) || limit < 0) limit = 0;
           var remaining = Math.max(0, Math.min(99, limit - bought));
           var costId = goods.costId && goods.costId.length ? goods.costId[0] : 0;
           var costCount = goods.costCount && goods.costCount.length ? Number(goods.costCount[0]) || 0 : 0;
@@ -7886,19 +7703,31 @@
           try { superDay = Number(g.OpenBoxModel.getMonthCardSuperDay()) || 0; } catch (e) {}
           var canClaimFree = !isPaid && costCount <= 0 && superDay > 0;
           var name = pay && pay.nameCN ? String(pay.nameCN) : "";
-          if (!name && pack.itemDesc && pack.itemDesc.length) name = T(pack.itemDesc[0]);
+          const payName=name;
+          const titles=(pack.itemDesc||[]).map(T).filter(x=>typeof x==="string"&&x.trim()&&!/^\d+$/.test(x));
+          const fullTitle=titles.find(x=>x.length<=36&&/礼包|礼盒|补给|特惠/.test(x)&&!/[<>\n]/.test(x));
+          name=fullTitle||payName||titles[0];
           if (!name) name = "礼包 " + id;
           var rewards = [];
-          for (var ri = 0; ri < (pack.item || []).length && ri < 4; ri++) {
+          for (var ri = 0; ri < (pack.item || []).length ; ri++) {
             rewards.push(itemName(pack.item[ri]) + "×" + (pack.count[ri] || 0));
           }
           var priceText = "免费/条件领取";
-          if (isPaid) priceText = "¥" + (Number(pay && pay.cash || 0) / 10).toFixed(1);
+          if (isPaid) priceText = pay?.cash ? pay.cash+"券" : "价格未知";
           else if (costCount > 0) priceText = itemName(costId) + "×" + costCount;
+          const category=shopNames[shopId]||(["秘境寻宝","海岛","千里独行","上古","降魔","家园","幻铠","魂卡","魔兽","战宠","群雄","秘宝","战魂","宝石","限时","成长","回归","自选"].find(k=>name.includes(k))||"其他活动");
+          const cash=Number(pay?.cash)||0;
+          const locked=day>(Number(window.GameServer?.serverOpenDay)||0);
+          const view=shopId===50||locked||!limit||!g.OpenBoxModel?.info?.rechargeinfo||goods.switch===0||(isPaid?!cash:!costCount&&(!canClaimFree||!(g.OpenBoxModel?.getBoxOpenCount?.()>=100)));
+          const state=view?"view":remaining?"ready":"sold";
+          if(!goods.id)priceText="价格未知";
           result.push({
+            category,cash,state,kind:isPaid?String(cash):costCount?"coin":"free",
+            status:view?(locked?"开服第"+day+"天":"仅展示"):remaining?"剩余 "+remaining:"已售罄",
+            search:[id,category,name,payName,...titles,...rewards,...(pack.item||[]),priceText].join(" ").toLowerCase(),
             id: id,
             shopId: shopId,
-            category: shopNames[shopId] || T(shop.name),
+            
             name: name,
             rewards: rewards.join(" · "),
             priceText: priceText,
@@ -7918,70 +7747,80 @@
 
     var box = document.createElement("div");
     box.style.cssText = "position:fixed;top:34px;right:10px;z-index:1000001;background:#151d16;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.4 sans-serif;width:min(520px,calc(100vw - 20px));max-height:92vh;overflow:auto;box-shadow:0 8px 34px #000b";
-    box.innerHTML =
-      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
-        "<div><div style='font-size:17px;font-weight:bold;color:#ffe6a8'>礼包清单与批量购买</div>" +
-        "<div style='font-size:10px;color:#9b9f91'>勾选不同礼包后可一次提交；付费礼包仍需逐笔完成支付确认</div></div>" +
-        "<button id='gp_close' style='padding:5px 9px'>关闭</button>" +
-      "</div>" +
-      "<div id='gp_st' style='margin:7px 0;padding:6px 8px;background:#1e281d;border:1px solid #354231;border-radius:6px;color:#9fd8ff'>正在读取礼包...</div>" +
-      "<div style='display:flex;gap:5px;margin:6px 0'>" +
-        "<button id='gp_all' style='flex:1'>全选可购买</button>" +
-        "<button id='gp_none' style='flex:1'>全不选</button>" +
-        "<button id='gp_refresh' style='flex:1'>刷新列表</button>" +
-      "</div>" +
-      "<div id='gp_list' style='max-height:58vh;overflow:auto;padding:2px'></div>" +
-      "<button id='gp_buy' style='display:block;width:100%;margin-top:8px;padding:9px;border:1px solid #c8a35a;border-radius:7px;background:#60451f;color:#ffe3a0;font-weight:bold'>批量购买已勾选礼包</button>";
+    box.id="yd_gift_panel";
+    box.style.width="min(630px,96vw)";
+    box.style.boxSizing="border-box";
+    box.innerHTML=`<style>
+    #yd_gift_panel button,#yd_gift_panel select,#yd_gift_panel input{border:1px solid #485b4c;border-radius:7px;background:#202e25;color:#eee9d9;font:13px sans-serif;padding:7px;cursor:pointer}
+    #yd_gift_panel button:hover,#yd_gift_panel button.on{background:#285946;border-color:#78cfa4;color:white}
+    #yd_gift_panel input[type=checkbox]{width:18px;height:18px;accent-color:#49b78d}
+    #yd_gift_panel .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:7px 0}
+    #yd_gift_panel label:has(:checked){background:#244536}
+    #yd_gift_panel button:disabled{opacity:.5;cursor:default}
+    </style>
+    <div class="bar"><b style="font-size:18px;color:#ffe2a3;flex:1">礼包中心</b><button id="gp_refresh">刷新</button><button id="gp_close">关闭</button></div>
+    <div id="gp_cat" class="bar"></div>
+    <div class="bar"><input type="search" style="flex:1;min-width:135px;cursor:text" id="gp_search" placeholder="搜礼包、道具、编号，空格组合"><select id="gp_kind"><option value="">全部价格</option><option value="free">免费 / 条件</option><option value="coin">游戏货币</option></select><select id="gp_stock"><option value="">全部状态</option><option value="ready">可提交</option><option value="sold">已售罄</option><option value="view">仅展示</option></select></div>
+    <div class="bar"><button id="gp_all">全选筛选结果</button><button id="gp_none">清空选择</button><span id="gp_count" style="color:#9cdebd"></span></div>
+    <div style="color:#b5c3b8">更改筛选会清空选择。活动及特殊礼包仅供查询，开放情况以游戏为准。</div>
+    <div id="gp_list" style="max-height:48vh;overflow:auto;margin:7px 0"></div>
+    <div id="gp_st" style="color:#ffc782"></div>
+    <button id="gp_buy" style="width:100%;background:#256348;padding:10px;font-weight:bold">购买所选</button>`;
     document.body.appendChild(box);
-
-    var listBox = box.querySelector("#gp_list");
-    var st = box.querySelector("#gp_st");
-    function selectedRows() {
-      return rows.filter(function(row) {
-        var input = listBox.querySelector("input[data-gift='" + row.id + "']");
-        if (!input || !input.checked) return false;
-        var qtyInput = listBox.querySelector("input[data-qty='" + row.id + "']");
-        var qty = Number(qtyInput && qtyInput.value) || 1;
-        row.qty = Math.max(1, Math.min(row.remaining, Math.floor(qty)));
-        return true;
+    const el=id=>box.querySelector("#gp_"+id);
+    const listBox=el("list"),st=el("st");
+    let category="";
+    function selectedRows(){
+      return Array.from(listBox.querySelectorAll("[data-gift]:checked:not(:disabled)"),input=>{
+        const row=rows.find(x=>x.id===Number(input.dataset.gift));
+        const qty=Number(input.parentNode.querySelector("[data-qty]").value);
+        return {...row,qty};
       });
     }
-    function render() {
-      var html = "", lastCategory = "";
-      rows.forEach(function(row) {
-        if (row.category !== lastCategory) {
-          lastCategory = row.category;
-          html += "<div style='margin:8px 1px 4px;color:#ffd67d;font-weight:bold'>" + row.category + "</div>";
-        }
-        var disabled = row.remaining <= 0;
-        var status = disabled ? "已限购" : ("剩余 " + row.remaining);
-        html +=
-          "<label style='display:flex;align-items:center;gap:6px;padding:6px;margin:3px 0;border:1px solid #354231;border-radius:7px;background:" +
-          (disabled ? "#232720" : "#1b251a") + ";color:" + (disabled ? "#777f70" : "#e6e0cf") + "'>" +
-            "<input type='checkbox' data-gift='" + row.id + "' " + (disabled ? "disabled" : "") + ">" +
-            "<div style='flex:1;min-width:0'>" +
-              "<div style='font-weight:bold;color:" + (disabled ? "#777f70" : "#f0e8d3") + "'>" + row.name + "</div>" +
-              "<div style='font-size:10px;color:#8f9787;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + row.rewards + "</div>" +
-            "</div>" +
-            "<div style='width:90px;text-align:right;color:" + (row.isPaid ? "#ffbd7c" : "#a8d98d") + "'>" + row.priceText + "</div>" +
-            "<div style='width:62px;text-align:right;color:#8fb4ff'>" + status + "</div>" +
-            "<input data-qty='" + row.id + "' type='number' min='1' max='" + Math.max(1, row.remaining) + "' value='1' " +
-              (disabled ? "disabled" : "") + " style='width:42px;padding:2px;background:#111811;color:#e6e0cf;border:1px solid #465141;border-radius:4px'>" +
-          "</label>";
-      });
-      listBox.innerHTML = html || "<div style='padding:12px;color:#9b9f91'>没有读取到礼包</div>";
-      st.textContent = "共识别 " + rows.length + " 个礼包，其中可购买 " +
-        rows.filter(function(row){ return row.remaining > 0; }).length + " 个";
+    function summary(){
+      const picked=selectedRows();
+      el("count").textContent="显示 "+listBox.querySelectorAll("[data-gift]").length+" / "+rows.length+" · 已选 "+picked.length+" 种";
+      el("buy").disabled=running||!picked.length;
     }
-    function refresh() {
-      rows = collectGifts();
+    function render(){
+      const terms=el("search").value.trim().toLowerCase().split(/\s+/);
+      const view=rows.filter(r=>(!category||category===r.category)&&(!el("kind").value||r.kind===el("kind").value)&&(!el("stock").value||r.state===el("stock").value)&&terms.every(t=>r.search.includes(t)));
+      listBox.innerHTML=view.map(r=>{
+        const disabled=r.state==="ready"?"":"disabled";
+        return `<label style="display:flex;align-items:center;gap:7px;padding:9px 5px;border-bottom:1px solid #364538;cursor:pointer">
+        <input type="checkbox" data-gift="${r.id}" ${disabled}>
+        <span style="flex:1;min-width:0;overflow-wrap:anywhere"><b style="color:#ffe5ae;font-size:14px">${escapeHtml(r.name)}</b> <small>${escapeHtml(r.category)} · #${r.id}</small><br>
+        <span style="color:#b6cbbf">${escapeHtml(r.rewards)}</span></span>
+        <span style="text-align:right;color:#ffc680">${escapeHtml(r.priceText)}<br><span style="color:#9bc2d6">${escapeHtml(r.status)}</span></span>
+        <input type="number" data-qty min="1" max="${r.remaining||1}" value="1" style="width:45px" ${disabled}></label>`;
+      }).join("")||"<p>没有匹配的礼包</p>";
+      listBox.scrollTop=0;summary();
+    }
+    function refresh(){
+      rows=collectGifts();
+      el("cat").replaceChildren();
+      for(const c of ["",...new Set(rows.map(r=>r.category))]){
+        const btn=document.createElement("button");
+        btn.textContent=c||"全部";btn.className=c===category?"on":"";
+        btn.onclick=()=>{if(!running){category=c;refresh();}};
+        el("cat").appendChild(btn);
+      }
+      const prev=el("kind").value;
+      el("kind").options.length=3;
+      for(const n of [...new Set(rows.filter(r=>r.isPaid&&r.cash).map(r=>r.cash))].sort((a,b)=>a-b))el("kind").add(new Option(n+"券",String(n)));
+      el("kind").value=prev;
       render();
+    }
+    el("search").oninput=el("kind").onchange=el("stock").onchange=render;
+    listBox.onchange=summary;
+    async function requireAccess(){
+      if(!await giftAccess()||giftClosed||STOP.giftPanel||!box.isConnected||window.GameGlobalYDXZ!==g)throw Error("本机校验失效或操作已停止");
     }
     async function wait(ms) { return new Promise(function(resolve){ setTimeout(resolve, ms); }); }
     async function waitBought(row, before, timeoutMs) {
       var end = Date.now() + timeoutMs;
       while (Date.now() < end) {
-        if (STOP.gift) return false;
+        if (STOP.giftPanel||!box.isConnected) return false;
         await wait(500);
         if (boughtCount(row.id, row.payId) > before) return true;
       }
@@ -7993,25 +7832,29 @@
       var chosen = selectedRows();
       if (!chosen.length) { st.textContent = "请先勾选要购买的礼包"; return; }
 
+      if(chosen.some(r=>!Number.isInteger(r.qty)||r.qty<1||r.qty>r.remaining)){st.textContent="请检查购买份数，需为限购范围内的正整数";return;}
       var coinRows = chosen.filter(function(row){ return !row.isPaid && row.costCount > 0; });
       var paidRows = chosen.filter(function(row){ return row.isPaid; });
       var freeRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && row.canClaimFree; });
       var skippedRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && !row.canClaimFree; });
       var paidTotal = paidRows.reduce(function(sum, row) {
-        return sum + (Number(g.Config.PayItemsConfig[row.payId] && g.Config.PayItemsConfig[row.payId].cash) || 0) * row.qty / 10;
+        return sum + (Number(g.Config.PayItemsConfig[row.payId] && g.Config.PayItemsConfig[row.payId].cash) || 0) * row.qty;
       }, 0);
       var message = "将购买 " + chosen.length + " 种礼包：\n" +
         "游戏货币礼包 " + coinRows.length + " 种\n" +
-        "付费礼包 " + paidRows.length + " 种，合计约 ¥" + paidTotal.toFixed(2) + "\n" +
+        "付费礼包 " + paidRows.length + " 种，合计 " + paidTotal + " 券" + "\n" +
         "可一键领取礼包 " + freeRows.length + " 种\n" +
         "需广告/特殊条件礼包 " + skippedRows.length + " 种（跳过）\n\n" +
-        "付费礼包仍需逐笔完成游戏支付确认。确定开始吗？";
+        "可能直接扣除代金券。确定开始吗？";
       if (!window.confirm(message)) return;
 
-      running = true;
-      STOP.gift = false;
+      running = true;summary();
+      STOP.giftPanel = false;
       var purchased = 0;
       try {
+        await requireAccess();
+        const fresh=collectGifts();
+        if(chosen.some(r=>!fresh.some(x=>x.id===r.id&&x.state==="ready"&&x.remaining>=r.qty&&x.priceText===r.priceText&&x.payId===r.payId)))throw Error("库存或价格已变化，请刷新后重选");
         var batchRows = coinRows.concat(freeRows);
         if (batchRows.length) {
           st.textContent = "正在提交 " + batchRows.length + " 种礼包...";
@@ -8022,7 +7865,7 @@
             );
           } else {
             for (var ci = 0; ci < batchRows.length; ci++) {
-              g.OpenBoxModel.sendBuyItem(batchRows[ci].id, batchRows[ci].qty);
+              await requireAccess();g.OpenBoxModel.sendBuyItem(batchRows[ci].id, batchRows[ci].qty);
               await wait(700);
             }
           }
@@ -8030,423 +7873,58 @@
           purchased += batchRows.length;
         }
         for (var pi = 0; pi < paidRows.length; pi++) {
-          var row = paidRows[pi];
+          await requireAccess();var row = paidRows[pi];
           var recharge = g.RechargeModel;
           if (!recharge || typeof recharge.sendRecharge !== "function") {
-            st.textContent = "无法调用付费接口，第 " + (pi + 1) + " 个礼包未购买：" + row.name;
-            break;
+            throw Error("付费接口未就绪："+row.name);
           }
-          var before = boughtCount(row.id, row.payId);
+          var before = boughtCount(row.id, row.payId); if(before+row.qty>row.limit)throw Error(row.name+" 剩余份数变化，请刷新");
           st.textContent = "付费礼包 " + (pi + 1) + "/" + paidRows.length + "：" + row.name +
-            " ×" + row.qty + "，请在支付窗口确认";
+            " ×" + row.qty + "，等待购买记录更新";
           recharge.sendRecharge(row.payId, row.qty);
           var ok = await waitBought(row, before, 60000);
           if (!ok) {
-            st.textContent = STOP.gift
+            refresh();st.textContent = STOP.giftPanel
               ? "批量购买已停止"
               : "未检测到支付完成，已暂停：" + row.name + "。剩余付费礼包未发起";
-            refresh();
             return;
           }
           purchased++;
           refresh();
         }
         refresh();
-        st.textContent = "批量购买完成：已处理 " + purchased + " 种礼包" +
+        st.textContent = "已提交，请核对到账： " + purchased + " 种礼包" +
           (skippedRows.length ? "；跳过 " + skippedRows.length + " 个需广告/特殊条件礼包" : "");
       } catch (e) {
         st.textContent = "批量购买出错：" + (e && e.message || e);
       } finally {
-        running = false;
+        running = false;summary();
       }
     }
 
-    box.querySelector("#gp_close").onclick = function(){ STOP.gift = true; if (box.parentNode) box.parentNode.removeChild(box); };
+    box.querySelector("#gp_close").onclick = function(){ STOP.giftPanel = true; if (box.parentNode) box.parentNode.removeChild(box); };
     box.querySelector("#gp_refresh").onclick = function(){ if (!running) refresh(); };
     box.querySelector("#gp_all").onclick = function() {
       Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) {
         if (!input.disabled) input.checked = true;
       });
-      st.textContent = "已选择 " + selectedRows().length + " 种可购买礼包";
+      summary();st.textContent = "已选择 " + selectedRows().length + " 种可购买礼包";
     };
     box.querySelector("#gp_none").onclick = function() {
       Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) { input.checked = false; });
-      st.textContent = "已取消全部选择";
+      summary();st.textContent = "已取消全部选择";
     };
     box.querySelector("#gp_buy").onclick = function(){ if (__consoleAllowed()) buySelected(); };
     refresh();
   }
 
-  function openSoulEvolvePanel(preferredUid) {
-    if (!featureAllowed("soulEvolve")) return;
-  var g = window.GameGlobalYDXZ;
-  if (!g) { alert("游戏未加载"); return; }
-  var cfg = g.Config, model = g.SoulCardModel, util = window.OpenBoxUtil;
-  function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
-  function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
-  function valueText(type, value){
-    return (Number(value || 0) / 100).toFixed(2) + "%";
-  }
-  var evolveTierColors = [
-    "#9aa7b2", "#39d778", "#3aa6ff", "#b45cff",
-    "#ff9f1c", "#ff4f5e", "#ffd84d"
-  ];
-  function attrTierIndex(type, value, line){
-    try {
-      var image = model.getSoulCardAttrTierImage(
-        Number(type), Number(value), Number(line)
-      );
-      var matched = /dian([1-7])/.exec(String(image || ""));
-      if (matched) return Number(matched[1]) - 1;
-    } catch (e) {}
-    try {
-      var table = cfg.SoulCardEntryColorConfig &&
-        cfg.SoulCardEntryColorConfig[Number(type)];
-      if (!table) return 0;
-      var keys = Object.keys(table).map(Number).sort(function(a,b){ return a-b; });
-      if (!keys.length) return 0;
-      var first = table[keys[0]], last = table[keys[keys.length - 1]];
-      var min = Number(line === 0 ? first.min : line === 1 ? first.awakeMin : first.divineMin);
-      var max = Number(line === 0 ? last.max : line === 1 ? last.awakeMax : last.divineMax);
-      if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
-      var ratio = (Number(value) - min) / (max - min);
-      var thresholds = cfg.SoulCardBaseConfig &&
-        cfg.SoulCardBaseConfig.entryColor || [];
-      for (var i = thresholds.length - 1; i >= 0; i--) {
-        if (ratio >= Number(thresholds[i])) return i;
-      }
-    } catch (e) {}
-    return 0;
-  }
-  function attrColor(type, value, line){
-    return evolveTierColors[
-      Math.max(0, Math.min(
-        evolveTierColors.length - 1,
-        attrTierIndex(type, value, line)
-      ))
-    ];
-  }
-  function getEquippedCards(){
-    var base = model._baseInfo, result = [];
-    if (!base || !base.pages) return result;
-    var pageKeys = Object.keys(base.pages);
-    for (var ki = 0; ki < pageKeys.length; ki++) {
-      var pageKey = pageKeys[ki], page = base.pages[pageKey], equips = page && page.equips;
-      if (!equips) continue;
-      var slotKeys = Object.keys(equips);
-      for (var si = 0; si < slotKeys.length; si++) {
-        var uid = equips[slotKeys[si]];
-        if (!uid) continue;
-        var card = model.getSoulCardByUid(uid);
-        if (!card) continue;
-        var c2 = cfg.SoulCardConfig[card.id];
-        result.push({ page: Number(pageKey), uid: uid, id: card.id, name: T(c2 && c2.nameDesc), lv: card.lv || 0, star: card.starLv || 0 });
-      }
-    }
-    return result;
-  }
-
-  var equipped = getEquippedCards();
-  if (preferredUid) {
-    var prefCard = model.getSoulCardByUid(Number(preferredUid));
-    if (prefCard && !equipped.some(function(x){ return Number(x.uid) === Number(preferredUid); })) {
-      var pc2 = cfg.SoulCardConfig[prefCard.id];
-      equipped.unshift({ page: 0, uid: prefCard.uid, id: prefCard.id, name: T(pc2 && pc2.nameDesc) + " [背包]", lv: prefCard.lv || 0, star: prefCard.starLv || 0 });
-    }
-  }
-  if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
-  var initialUid = preferredUid ? Number(preferredUid) : findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
-  var autoLoadedCard = !!initialUid;
-  if (!initialUid) initialUid = equipped[0].uid;
-  var groups = { 1: [], 2: [], 3: [] };
-  equipped.forEach(function(c){
-    var cfg2 = cfg.SoulCardConfig[c.id];
-    var ct = cfg2 && cfg2.cardType;
-    if (groups[ct]) groups[ct].push(c);
-  });
-  var cardOpts = "";
-  [[1, "攻击"], [2, "防御"], [3, "特殊"]].forEach(function(gp){
-    if (!groups[gp[0]].length) return;
-    cardOpts += "<optgroup label='" + gp[1] + "（" + groups[gp[0]].length + "张）'>";
-    groups[gp[0]].forEach(function(c){
-      cardOpts += "<option value='" + c.uid + "'>" + c.name + " +" + c.lv + " " + ("★".repeat(Math.min(c.star,8))) + " (" + c.uid + ")</option>";
-    });
-    cardOpts += "</optgroup>";
-  });
-
-  var box = document.createElement("div");
-  box.id = "yd_soul_evolve_panel";
-  box.style.cssText = "position:fixed;top:35px;right:10px;z-index:999999;background:#142124;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.45 sans-serif;width:440px;max-height:92vh;overflow:auto;box-shadow:0 6px 30px #0008";
-  if (!document.getElementById("yd_soul_evolve_style")) {
-    var evolveStyle = document.createElement("style");
-    evolveStyle.id = "yd_soul_evolve_style";
-    evolveStyle.textContent =
-      "#yd_soul_evolve_panel .se-field{display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px;align-items:center;margin:6px 0;color:#d8d2c3}" +
-      "#yd_soul_evolve_panel select{width:100%;height:32px;box-sizing:border-box;padding:5px 30px 5px 10px;" +
-      "border:1px solid #587064;border-radius:7px;background-color:#1b2a25;" +
-      "background-image:linear-gradient(45deg,transparent 50%,#d9c77a 50%),linear-gradient(135deg,#d9c77a 50%,transparent 50%);" +
-      "background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px,5px 5px;" +
-      "background-repeat:no-repeat;color:#f3ead2;font:13px sans-serif;outline:none;color-scheme:dark;" +
-      "-webkit-appearance:none;appearance:none}" +
-      "#yd_soul_evolve_panel option{background:#1b2118;color:#f3ead2}" +
-      "#yd_soul_evolve_panel button{min-height:34px;padding:7px 15px;border:1px solid #7d6a43;" +
-      "border-radius:8px;cursor:pointer;background:linear-gradient(180deg,#4b3a1d,#2b2214);" +
-      "color:#ffe6a8;font:bold 13px sans-serif;text-shadow:0 1px 2px #000;" +
-      "box-shadow:inset 0 1px 0 #ffffff18,0 2px 5px #0008;transition:.12s}" +
-      "#yd_soul_evolve_panel button:hover{filter:brightness(1.15);transform:translateY(-1px)}" +
-      "#yd_soul_evolve_panel button:active{transform:translateY(1px)}" +
-      "#yd_soul_evolve_panel #se_go{min-width:158px;border-color:#7cf2a2;" +
-      "background:linear-gradient(180deg,#35d86f,#178743);color:#fff}" +
-      "#yd_soul_evolve_panel #se_stop{border-color:#e18e7c;" +
-      "background:linear-gradient(180deg,#7a3b30,#431f1a);color:#ffd6cb}" +
-      "#yd_soul_evolve_panel #se_close{border-color:#6c7467;" +
-      "background:linear-gradient(180deg,#343b32,#20251f);color:#ddd8ca}" +
-      "#yd_soul_evolve_panel .se-section{display:flex;align-items:center;gap:8px;margin:7px 2px 3px;" +
-      "color:#fff;font-weight:bold;text-shadow:0 1px 2px #000}" +
-      "#yd_soul_evolve_panel .se-section:before,#yd_soul_evolve_panel .se-section:after{content:'';" +
-      "height:1px;flex:1;background:#8ea6c9}" +
-      "#yd_soul_evolve_panel .se-row{display:grid;grid-template-columns:18px 14px 92px 68px 1fr 82px;" +
-      "gap:6px;align-items:center;margin:3px 0;padding:4px 6px;border:1px solid #405663;" +
-      "border-radius:6px;background:#1a2932;color:#e6e0cf;transition:.12s}" +
-      "#yd_soul_evolve_panel .se-row.selected{border-color:#698da1;background:#1d3541}" +
-      "#yd_soul_evolve_panel .se-row.is-max{border-color:#a99452;background:#293326}" +
-      "#yd_soul_evolve_panel .se-row input{width:14px;height:14px;margin:0;accent-color:#35d86f}" +
-      "#yd_soul_evolve_panel .se-dot{width:8px;height:8px;border-radius:50%;justify-self:center}" +
-      "#yd_soul_evolve_panel .se-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-      "#yd_soul_evolve_panel .se-value{color:#6cff62;font-weight:bold;text-align:right;white-space:nowrap}" +
-      "#yd_soul_evolve_panel .se-max{color:#9fb3bf;white-space:nowrap}" +
-      "#yd_soul_evolve_panel .se-progress{display:block;width:100%;min-width:60px;height:5px;" +
-      "border-radius:4px;overflow:hidden;background:#0f1c23}" +
-      "#yd_soul_evolve_panel .se-progress i{display:block;height:100%;border-radius:4px}";
-    document.head.appendChild(evolveStyle);
-  }
-  box.innerHTML =
-    "<div id='se_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin-bottom:6px'>魂卡淬炼</div>" +
-    "<div class='se-field'><span>选择魂卡</span><select id='se_card'>" + cardOpts + "</select></div>" +
-    "<div style='margin:4px 0;color:#aabac2'>默认全选；当前词条满值后自动淬炼下一条</div>" +
-    "<div id='se_list' style='max-height:390px;overflow:auto;background:#12232e;border:1px solid #527080;border-radius:7px;padding:5px'></div>" +
-    "<div style='display:flex;gap:8px;margin:8px 0'><button id='se_all'>全选</button><button id='se_none'>全不选</button><button id='se_go'>开始淬炼所选</button></div>" +
-    "<div id='se_st' style='margin:6px 0;color:#9fd8ff;min-height:34px'>就绪</div>" +
-    "<div style='display:flex;gap:8px'><button id='se_stop'>停止</button><button id='se_close'>关闭</button></div>";
-  document.body.appendChild(box);
-
-  var cardSel = box.querySelector("#se_card");
-  var listBox = box.querySelector("#se_list");
-  var st = box.querySelector("#se_st");
-  var running = false, cur = null, selected = {};
-
-  function slp(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
-  function cardRows(card){
-    var cardCfg = cfg.SoulCardConfig[card.id];
-    var groups2 = [
-      { line: 0, prefix: "魂", attrs: card.baseAttr || [] },
-      { line: 1, prefix: "觉", attrs: card.awakeAttr || [] },
-      { line: 2, prefix: "天", attrs: card.divineAttr || [] }
-    ];
-    var rows = [];
-    groups2.forEach(function(group){
-      group.attrs.forEach(function(attr, index){
-        var key = group.line + ":" + index;
-        var max = Number(model.getEvolveMax(attr.type, cardCfg.quality, group.line)) || 0;
-        var isMax = !!model.getEvolveAttrIsMax(attr.type, cardCfg.quality, attr.value, group.line);
-        if (selected[key] === undefined) selected[key] = true;
-        rows.push({
-          key: key, line: group.line, index: index, prefix: group.prefix,
-          attr: attr, name: attrName(attr.type), max: max, isMax: isMax, selected: selected[key] !== false
-        });
-      });
-    });
-    return rows;
-  }
-
-  function renderRows(){
-    if (!cur) return;
-    var card = model.getSoulCardByUid(cur.uid);
-    if (!card) { listBox.textContent = "读不到卡"; return; }
-    var rows = cardRows(card);
-    var sectionNames = { 0: "魂力", 1: "觉醒魂力", 2: "天赐" };
-    var lastLine = -1;
-    listBox.innerHTML = rows.map(function(row){
-      var color = attrColor(row.attr.type, row.attr.value, row.line);
-      var ratio = row.max > 0
-        ? Math.max(0, Math.min(100, Number(row.attr.value) / row.max * 100))
-        : 0;
-      var section = row.line !== lastLine
-        ? "<div class='se-section'>" + sectionNames[row.line] + "</div>"
-        : "";
-      lastLine = row.line;
-      return section +
-        "<label class='se-row" + (row.selected ? " selected" : "") +
-        (row.isMax ? " is-max" : "") + "'>" +
-          "<input type='checkbox' data-key='" + row.key + "' " +
-            (row.selected ? "checked" : "") + " " + (row.isMax ? "disabled" : "") + ">" +
-          "<span class='se-dot' style='background:" + color + "'></span>" +
-          "<span class='se-name' style='color:" + color + "'>" + row.name + "</span>" +
-          "<span class='se-value'>" + valueText(row.attr.type, row.attr.value) + "</span>" +
-          "<span class='se-progress'><i style='width:" + ratio + "%;background:" + color + "'></i></span>" +
-          "<span class='se-max'>/ " + valueText(row.attr.type, row.max) +
-            (row.isMax ? " 已满" : "") + "</span>" +
-        "</label>";
-    }).join("");
-    Array.prototype.forEach.call(listBox.querySelectorAll("input[data-key]"), function(input){
-      input.onchange = function(){ selected[input.getAttribute("data-key")] = input.checked; renderRows(); };
-    });
-    st.textContent = "已选 " + rows.filter(function(row){ return row.selected; }).length + "/" + rows.length +
-      " 条，满值 " + rows.filter(function(row){ return row.isMax; }).length + " 条" + (running ? "，淬炼中..." : "");
-  }
-
-  function loadCard(uid, autoLoaded){
-    var card = model.getSoulCardByUid(uid);
-    if (!card) { st.textContent = "读不到卡"; return; }
-    var cardCfg = cfg.SoulCardConfig[card.id];
-    var qualityCfg = cfg.SoulCardQualityConfig[cardCfg.quality] || {};
-    cur = { uid: uid, id: card.id, name: T(cardCfg.nameDesc), quality: cardCfg.quality, qualityCfg: qualityCfg };
-    selected = {};
-    cardSel.value = String(uid);
-    renderRows();
-    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) st.textContent = "品质不足，完美及以上才能淬炼";
-    else st.textContent = (autoLoaded ? "已自动带入当前打开的魂卡：" : "已选择魂卡：") + cur.name;
-  }
-
-  function costState(){
-    var costs = cur && cur.qualityCfg && cur.qualityCfg.evolveCost;
-    var missing = [];
-    if (!costs || !costs.length) return { ok: false, missing: missing };
-    for (var i = 0; i < costs.length; i++) {
-      var need = Number(costs[i].count || 0);
-      var have = Number(g.OpenBoxModel.getItemCountById(costs[i].id) || 0);
-      if (have < need) missing.push({ id: costs[i].id, need: need, have: have });
-    }
-    return { ok: missing.length === 0, missing: missing };
-  }
-
-  function missingCostText(missing){
-    if (!missing.length) return "材料配置缺失";
-    return missing.map(function(item){
-      return "道具" + item.id + " 需要" + item.need + "，现有" + item.have;
-    }).join("；");
-  }
-
-  async function runSelected(){
-    if (running || !cur || !__consoleAllowed()) return;
-    if (!featureAllowed("soulEvolve")) return;
-    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) { st.textContent = "品质不足"; return; }
-    var startCard = model.getSoulCardByUid(cur.uid);
-    if (!startCard) { st.textContent = "读不到卡"; return; }
-    if ((startCard.baseQuenchAttr || []).length || (startCard.awakeQuenchAttr || []).length || (startCard.divineQuenchAttr || []).length) {
-      st.textContent = "请先处理洗练的保留/替换"; return;
-    }
-    var allRows = cardRows(startCard);
-    var selectedRows = allRows.filter(function(row){ return row.selected; });
-    var chosen = selectedRows.filter(function(row){ return !row.isMax; });
-    if (!selectedRows.length) { st.textContent = "未选择任何词条"; return; }
-    if (!chosen.length) { st.textContent = "所选词条均已满值，无需淬炼"; return; }
-    var cost = costState();
-    if (!cost.ok) {
-      st.textContent = "淬炼材料不足，无法开始：" + missingCostText(cost.missing);
-      return;
-    }
-
-    running = true;
-    uiLog("魂卡淬炼开始", "info");
-    var stopMessage = "";
-    for (var ci = 0; ci < chosen.length && running; ci++) {
-      var row = chosen[ci], guard = 0;
-      while (running) {
-        var card = model.getSoulCardByUid(cur.uid);
-        if (!card) { st.textContent = "魂卡数据丢失"; running = false; break; }
-        var attrs = row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr);
-        var attr = attrs && attrs[row.index];
-        if (!attr) { running = false; break; }
-        if (model.getEvolveAttrIsMax(attr.type, cur.quality, attr.value, row.line)) break;
-        cost = costState();
-        if (!cost.ok) {
-          stopMessage = "淬炼材料不足，已停止：" + missingCostText(cost.missing);
-          running = false;
-          break;
-        }
-        var before = Number(attr.value) || 0;
-        st.textContent = "正在淬炼 " + row.prefix + (row.index + 1) + " " + row.name + "，当前 " +
-          valueText(attr.type, before) + " / " + valueText(attr.type, row.max);
-        model.sendSoulCardEvolve(cur.uid, row.index, row.line);
-        addUiMetric(
-          "soulEvolve",
-          1,
-          UI_STATS.soulEvolve % 10 === 0
-            ? "魂卡淬炼累计 " + UI_STATS.soulEvolve + " 次"
-            : "",
-          "info"
-        );
-        var updated = false;
-        for (var wait = 0; wait < 24; wait++) {
-          await slp(100);
-          card = model.getSoulCardByUid(cur.uid);
-          attrs = card && (row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr));
-          attr = attrs && attrs[row.index];
-          if (attr && Number(attr.value) !== before) { updated = true; break; }
-        }
-        renderRows();
-        if (!updated) { st.textContent = "淬炼没有响应，已停止"; running = false; break; }
-        guard++;
-        if (guard >= 1000) { st.textContent = "单条达到1000次上限，停止"; running = false; break; }
-        await slp(90);
-      }
-    }
-    running = false;
-    renderRows();
-    st.textContent = stopMessage || "所选词条已全部淬炼满值";
-    renderStopSummary("魂卡淬炼结束");
-  }
-
-  cardSel.onchange = function(){ if (running) { st.textContent = "运行中不能换卡"; return; } loadCard(Number(cardSel.value)); };
-  box.querySelector("#se_all").onclick = function(){
-    if (running || !__consoleAllowed()) return;
-    cardRows(model.getSoulCardByUid(cur.uid)).forEach(function(row){ if (!row.isMax) selected[row.key] = true; });
-    renderRows();
-  };
-  box.querySelector("#se_none").onclick = function(){
-    if (running || !__consoleAllowed()) return;
-    cardRows(model.getSoulCardByUid(cur.uid)).forEach(function(row){ selected[row.key] = false; });
-    renderRows();
-  };
-  box.querySelector("#se_go").onclick = function(){ if (!__consoleAllowed()) return; runSelected(); };
-  box.querySelector("#se_stop").onclick = function(){ if (!__consoleAllowed()) return; running = false; st.textContent = "已停止"; renderStopSummary("魂卡淬炼停止"); };
-  box.querySelector("#se_close").onclick = function(){ if (!__consoleAllowed()) return; running = false; if (box.parentNode) box.parentNode.removeChild(box); };
-
-  var dragHeader = box.querySelector("#se_drag");
-  var dragging = false, dragX = 0, dragY = 0;
-  function moveBox(e) {
-    if (!dragging) return;
-    var point = e.touches ? e.touches[0] : e;
-    box.style.left = Math.max(0, Math.min(window.innerWidth - box.offsetWidth, point.clientX - dragX)) + "px";
-    box.style.top = Math.max(0, Math.min(window.innerHeight - 60, point.clientY - dragY)) + "px";
-    box.style.right = "auto";
-    if (e.cancelable) e.preventDefault();
-  }
-  function endDrag() {
-    dragging = false;
-    document.removeEventListener("mousemove", moveBox);
-    document.removeEventListener("mouseup", endDrag);
-    document.removeEventListener("touchmove", moveBox);
-    document.removeEventListener("touchend", endDrag);
-  }
-  dragHeader.addEventListener("mousedown", function(e){
-    var point = e.touches ? e.touches[0] : e, rect = box.getBoundingClientRect();
-    dragging = true; dragX = point.clientX - rect.left; dragY = point.clientY - rect.top;
-    document.addEventListener("mousemove", moveBox); document.addEventListener("mouseup", endDrag);
-  });
-  dragHeader.addEventListener("touchstart", function(e){
-    var point = e.touches ? e.touches[0] : e, rect = box.getBoundingClientRect();
-    dragging = true; dragX = point.clientX - rect.left; dragY = point.clientY - rect.top;
-    document.addEventListener("touchmove", moveBox, { passive: false }); document.addEventListener("touchend", endDrag);
-  }, { passive: false });
-
-  loadCard(initialUid, autoLoadedCard);
-  console.log("[魂卡淬炼] 镶嵌卡数量=" + equipped.length);
-  }
-
   function openSoulPanel(preferredUid) {
     if (!featureAllowed("soulRefine")) return;
+    var existing = document.getElementById("yd_soul_panel");
+    if (existing) {
+      if (existing.dataset.busy) { alert("请先停止当前魂卡任务"); return; }
+      existing.remove();
+    }
 
   var g = window.GameGlobalYDXZ;
   if (!g) { alert("游戏未加载"); return; }
@@ -8454,7 +7932,7 @@
   function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
   function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
   function isTop(type, value, line){ try { return model.getIsTopAttrValue(type, value, line); } catch(e){ return false; } }
-  function isRedOrTop(type, value, line){ return attrTierIndex(type, value, line) >= 5 || isTop(type, value, line); }
+  function isRedOrTop(type, value, line){ return attrTierIndex(type, value, line) === 6; }
   function attrValueText(value){
     return (Number(value || 0) / 100).toFixed(2) + "%";
   }
@@ -8463,9 +7941,7 @@
     "#39d778",
     "#3aa6ff",
     "#b45cff",
-    "#ff9f1c",
-    "#ff4f5e",
-    "#ffd84d"
+    "#ffdf32", "#ff881c", "#ff5049"
   ];
 
   function attrTierIndex(type, value, line){
@@ -8523,7 +7999,7 @@
     return (
       "<span style='color:" + color + "'>●</span> " +
       "<span style='color:" + color + "'>" + attrName(attr.type) + "</span> " +
-      "<span style='color:#6cff62;font-weight:bold'>" +
+      "<span style='color:" + color + ";font-weight:bold'>" +
       attrValueText(attr.value) + "</span>"
     );
   }
@@ -8580,12 +8056,12 @@
       }
     }
 
-    // 1. 下面4条优先锁红色及以上目标词条（含 0.80 红档 tier=5 与 0.90 顶档 tier=6）。
+    // 仅原生 dian7 是红色。觉醒未全部达标时不锁基础魂力。
     for (var i = 0; i < awakeSource.length; i++) {
       var awakeAttr = awakeSource[i];
       if (
         awakeAttr &&
-        awakeAttr.type === awakeTarget &&
+        Number(awakeAttr.type) === awakeTarget &&
         isRedOrTop(awakeAttr.type, awakeAttr.value, 1)
       ) {
         addAwake(i);
@@ -8594,27 +8070,12 @@
 
     var awakeAllRed = awakeSource.length > 0 && awakeLock.length >= awakeSource.length;
 
-    // 2. 上面（魂力）若出了红色及以上目标词条，顺手保留第1条红/顶（不抢占下面红位）。
-    for (var bi = 0; bi < baseSource.length; bi++) {
-      var baseAttr = baseSource[bi];
-      if (
-        remaining() > 0 &&
-        baseAttr &&
-        baseAttr.type === baseTarget &&
-        isRedOrTop(baseAttr.type, baseAttr.value, 0)
-      ) {
-        addBase(bi);
-        break;
-      }
-    }
-
-    // 3. 下面未全红前绝不锁任何非红词条；只有下面全部锁满红/顶后，才用剩余名额补锁上面目标词条。
-    if (awakeAllRed) {
-      for (var bf = 0; bf < baseSource.length; bf++) {
-        if (baseSource[bf] && baseSource[bf].type === baseTarget) {
-          addBase(bf);
-        }
-      }
+    if (awakeAllRed || !awakeSource.length) {
+      // 名额有限时保留品质最高的基础目标词条。
+      baseSource.map(function(a,i){return {attr:a,index:i};})
+        .filter(function(x){return x.attr && Number(x.attr.type)===baseTarget;})
+        .sort(function(a,b){return Number(b.attr.value)-Number(a.attr.value);})
+        .forEach(function(x){addBase(x.index);});
     }
     return { base: baseLock, awake: awakeLock };
   }
@@ -8663,6 +8124,7 @@
     }
     return result;
   }
+  preferredUid = preferredUid || findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
   var equipped = getEquippedCards();
   if (preferredUid) {
     var prefCard = model.getSoulCardByUid(Number(preferredUid));
@@ -8732,9 +8194,12 @@
     cardOpts += "</optgroup>";
   });
   box.innerHTML =
-    "<div id='sk_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin:-2px 0 6px;padding:2px 0'>魂卡洗练</div>" +
+    "<div id='sk_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin:-2px 0 6px;padding:2px 0'>魂卡洗练与淬炼</div>" +
     "<div class='yd-soul-field'><span>选择魂卡</span><select id='sk_card' class='yd-soul-select'>" + cardOpts + "</select></div>" +
     "<div id='sk_attrs' style='margin:4px 0;padding:5px;background:linear-gradient(180deg,rgba(24,43,58,.82),rgba(19,34,46,.9));border:1px solid rgba(154,187,211,.25);border-radius:7px'></div>" +
+    "<div id='sk_evolve' style='margin:8px 0;display:flex;gap:6px;align-items:center'>" +
+    "<label style='cursor:pointer;padding:6px;flex:1'><input type='checkbox' id='sk_all' style='accent-color:#38d49a;vertical-align:middle'> 全选未满</label>" +
+    "<button id='sk_evolve_go' style='background:#20564b;border-color:#5cb89d'>淬炼所选</button></div>" +
     "<div id='sk_body'></div>" +
     "<div id='sk_st' style='margin:6px 0;color:#9fd8ff;min-height:32px'>就绪</div>" +
     "<button id='sk_stop'>停止</button> <button id='sk_close'>关闭</button>";
@@ -8760,12 +8225,166 @@
     return s + "</select></div>";
   }
 
+  var selected = {}, mode = "", canEvolve = featureState("soulEvolve").enabled;
+  var tools = box.querySelector("#sk_evolve"), all = box.querySelector("#sk_all"), go = box.querySelector("#sk_evolve_go");
+  function updateSelection(){
+    var inputs = attrBox.querySelectorAll("input[data-key]:not(:disabled)");
+    var n = attrBox.querySelectorAll("input[data-key]:checked:not(:disabled)").length;
+    all.checked = n > 0 && n === inputs.length;
+    all.indeterminate = n > 0 && n < inputs.length;
+    all.disabled = !inputs.length;
+    go.disabled = !n;
+    go.textContent = "淬炼所选（" + n + "）";
+  }
+  attrBox.onchange = function(e){
+    if (!mode && e.target.dataset.key) { selected[e.target.dataset.key] = e.target.checked; updateSelection(); }
+  };
+  all.onchange = function(){
+    attrBox.querySelectorAll("input[data-key]:not(:disabled)").forEach(function(input){
+      selected[input.dataset.key] = input.checked = all.checked;
+    });
+    updateSelection();
+  };
+  async function startTask(kind, task){
+    if (mode || !cur) return;
+    mode = box.dataset.busy = kind;
+    cardSel.disabled = true;
+    body.querySelectorAll("button,select").forEach(function(el){el.disabled=true});
+    try { renderAttrs(); await task(); }
+    catch(e){ st.textContent = "已停止 · " + e.message; }
+    finally {
+      running = false;
+      mode = "";
+      delete box.dataset.busy;
+      cardSel.disabled = false;
+      body.querySelectorAll("button,select").forEach(function(el){el.disabled=false});
+      renderAttrs();
+    }
+  }
+  go.onclick = function(){return startTask("evolve",runSelected)};
+  function cardRows(card){
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var groups2 = [
+      { line: 0, prefix: "魂", attrs: card.baseAttr || [] },
+      { line: 1, prefix: "觉", attrs: card.awakeAttr || [] },
+      { line: 2, prefix: "天", attrs: card.divineAttr || [] }
+    ];
+    var rows = [];
+    groups2.forEach(function(group){
+      group.attrs.forEach(function(attr, index){
+        var key = group.line + ":" + index;
+        var max = Number(model.getEvolveMax(attr.type, cardCfg.quality, group.line)) || 0;
+        var isMax = !!model.getEvolveAttrIsMax(attr.type, cardCfg.quality, attr.value, group.line);
+        if (selected[key] === undefined) selected[key] = !isMax;
+        rows.push({
+          key: key, line: group.line, index: index, prefix: group.prefix,
+          attr: attr, name: attrName(attr.type), max: max, isMax: isMax, selected: selected[key] !== false
+        });
+      });
+    });
+    return rows;
+  }
+  function costState(){
+    var costs = cur && cur.qualityCfg && cur.qualityCfg.evolveCost;
+    var missing = [];
+    if (!costs || !costs.length) return { ok: false, missing: missing };
+    for (var i = 0; i < costs.length; i++) {
+      var need = Number(costs[i].count || 0);
+      var have = Number(g.OpenBoxModel.getItemCountById(costs[i].id) || 0);
+      if (have < need) missing.push({ id: costs[i].id, need: need, have: have });
+    }
+    return { ok: missing.length === 0, missing: missing };
+  }
+
+  function missingCostText(missing){
+    if (!missing.length) return "材料配置缺失";
+    return missing.map(function(item){
+      return "道具" + item.id + " 需要" + item.need + "，现有" + item.have;
+    }).join("；");
+  }
+
+  async function runSelected(){
+    if (running || !cur || !__consoleAllowed()) return;
+    if (!featureAllowed("soulEvolve")) return;
+    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) { st.textContent = "品质不足"; return; }
+    var startCard = model.getSoulCardByUid(cur.uid);
+    if (!startCard) { st.textContent = "读不到卡"; return; }
+    if ((startCard.baseQuenchAttr || []).length || (startCard.awakeQuenchAttr || []).length || (startCard.divineQuenchAttr || []).length) {
+      st.textContent = "请先处理洗练的保留/替换"; return;
+    }
+    var allRows = cardRows(startCard);
+    var selectedRows = allRows.filter(function(row){ return row.selected; });
+    var chosen = selectedRows.filter(function(row){ return !row.isMax; });
+    if (!selectedRows.length) { st.textContent = "未选择任何词条"; return; }
+    if (!chosen.length) { st.textContent = "所选词条均已满值，无需淬炼"; return; }
+    var cost = costState();
+    if (!cost.ok) {
+      st.textContent = "淬炼材料不足，无法开始：" + missingCostText(cost.missing);
+      return;
+    }
+
+    running = true;
+    uiLog("魂卡淬炼开始", "info");
+    var stopMessage = "";
+    for (var ci = 0; ci < chosen.length && running; ci++) {
+      var row = chosen[ci], guard = 0;
+      while (running) {
+        var card = model.getSoulCardByUid(cur.uid);
+        if (!card) { st.textContent = "魂卡数据丢失"; running = false; break; }
+        var attrs = row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr);
+        var attr = attrs && attrs[row.index];
+        if (!attr || attr.type !== row.attr.type) { st.textContent="词条已变化，停止淬炼"; running = false; break; }
+        if (model.getEvolveAttrIsMax(attr.type, cur.quality, attr.value, row.line)) break;
+        cost = costState();
+        if (!cost.ok) {
+          stopMessage = "淬炼材料不足，已停止：" + missingCostText(cost.missing);
+          running = false;
+          break;
+        }
+        var before = Number(attr.value) || 0;
+        st.textContent = "正在淬炼 " + row.prefix + (row.index + 1) + " " + row.name + "，当前 " +
+          attrValueText(before) + " / " + attrValueText(row.max);
+        model.sendSoulCardEvolve(cur.uid, row.index, row.line);
+        addUiMetric(
+          "soulEvolve",
+          1,
+          UI_STATS.soulEvolve % 10 === 0
+            ? "魂卡淬炼累计 " + UI_STATS.soulEvolve + " 次"
+            : "",
+          "info"
+        );
+        var updated = false;
+        for (var wait = 0; running && wait < 24; wait++) {
+          await slp(100);
+          card = model.getSoulCardByUid(cur.uid);
+          attrs = card && (row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr));
+          attr = attrs && attrs[row.index];
+          if (attr && Number(attr.value) !== before) { updated = true; break; }
+        }
+        renderAttrs();
+        if (!running) return;
+        if (!updated) { st.textContent = "淬炼没有响应，已停止"; running = false; break; }
+        guard++;
+        if (guard >= 1000) { st.textContent = "单条达到1000次上限，停止"; running = false; break; }
+        await slp(90);
+      }
+    }
+    if (!running && !stopMessage) return;
+    running = false;
+    renderAttrs();
+    st.textContent = stopMessage || "所选词条已全部淬炼满值";
+    renderStopSummary("魂卡淬炼结束");
+  }
   var COL = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 3px;box-sizing:border-box";
   function cell(txt, color){ return "<div style='" + COL + ";width:168px;color:" + color + "'>" + txt + "</div>"; }
   function renderAttrs(){
     if (!cur) return;
     var c = model.getSoulCardByUid(cur.uid);
     if (!c) { attrBox.textContent = "读不到卡"; return; }
+    var showChecks = canEvolve && !mode;
+    tools.style.display = showChecks ? "flex" : "none";
+    var rows = {};
+    if (showChecks) cardRows(c).forEach(function(row){rows[row.key]=row});
     function block(name, curArr, newArr, li, lockIndexes){
       curArr = curArr || []; newArr = newArr || [];
       lockIndexes = lockIndexes || [];
@@ -8784,6 +8403,9 @@
         var lockMark = a && lockIndexes.indexOf(i) >= 0
           ? "<span style='color:#d7e3e9;text-shadow:0 0 2px #000'>🔒</span>"
           : "";
+        var row = rows[li+":"+i];
+        if (row) lockMark = row.isMax ? "<span title='已满值' style='color:#e9c573'>满</span>" :
+          "<input type='checkbox' aria-label='淬炼"+name+"第"+(i+1)+"条' data-key='"+row.key+"' style='width:16px;height:16px;margin:0;cursor:pointer;accent-color:#38d49a' "+(row.selected?"checked":"")+">";
         html +=
           "<div style='display:grid;grid-template-columns:20px 1fr 20px 1fr;gap:4px;align-items:center;min-height:21px;border-bottom:1px solid rgba(154,187,211,.12)'>" +
             "<div style='text-align:center'>" + lockMark + "</div>" +
@@ -8801,6 +8423,7 @@
       + block("觉醒魂力", c.awakeAttr, c.awakeQuenchAttr, 1, refineLocks.awake)
       + block("天赐", c.divineAttr, c.divineQuenchAttr, 2, []);
     attrBox.innerHTML = html || "（无属性）";
+    if (showChecks) updateSelection();
   }
 
   function loadCard(uid, autoLoaded){
@@ -8812,11 +8435,12 @@
     refineLocks.base = [];
     refineLocks.awake = [];
     syncNativeSoulLocks([], []);
-    cur = { uid: uid, id: card.id, name: T(cardCfg.nameDesc), maxLock: Number(qc.entryLockCountLimit) || 0,
+    selected = {};
+    cur = { quality: cardCfg.quality, qualityCfg: qc, uid: uid, id: card.id, name: T(cardCfg.nameDesc), maxLock: Number(qc.entryLockCountLimit) || 0,
       hasDivine: !!entry.divineEntryBase,
       baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
     cardSel.value = String(uid);
-    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（先锁下面红锁，再锁上面第一条红锁，补满只按属性）</div>" +
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（先锁觉醒红色目标，觉醒全部达标后才锁魂力目标）</div>" +
       "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
       selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
       "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
@@ -8835,8 +8459,8 @@
       emptyTarget.textContent = "空（任意相同属性）";
       divineTarget.insertBefore(emptyTarget, divineTarget.firstChild);
     }
-    body.querySelector("#sk_goBA").onclick = runBaseAwake;
-    if (cur.hasDivine) body.querySelector("#sk_goD").onclick = runDivine;
+    body.querySelector("#sk_goBA").onclick = function(){return startTask("wash",runBaseAwake)};
+    if (cur.hasDivine) body.querySelector("#sk_goD").onclick = function(){return startTask("wash",runDivine)};
     renderAttrs();
     st.textContent = (autoLoaded ? "已自动带入当前打开的魂卡：" : "已选择魂卡：") + cur.name + " (uid=" + uid + ")";
   }
@@ -8927,7 +8551,30 @@
       var c = model.getSoulCardByUid(cur.uid);
       var bq = c.baseQuenchAttr || [], aq = c.awakeQuenchAttr || [];
       var awakeTotal = (c.awakeAttr || []).length;
-      var locks = computeSoulRefineLocks(c, bq, aq, tb, ta, cur.maxLock);
+      if (bq.length || aq.length) {
+        if (!running) break;
+        model.sendSoulCardQuenchSelect(cur.uid, 0, false);
+        for (var sync=0;running && sync<60;sync++) {
+          await slp(100);
+          c=model.getSoulCardByUid(cur.uid);
+          if(c && !(c.baseQuenchAttr||[]).length && !(c.awakeQuenchAttr||[]).length) break;
+        }
+        if(!running) break;
+        if(sync===60){st.textContent="替换结果未同步，已暂停洗练";running=false;break;}
+      }
+      var baseArr = c.baseAttr || [], awakeArr = c.awakeAttr || [];
+      var baseRight = baseArr.filter(function(a){ return Number(a.type) === tb; }).length;
+      var awakeRedRight = awakeArr.filter(function(a){ return Number(a.type) === ta && isRedOrTop(a.type, a.value, 1); }).length;
+      renderAttrs();
+      if (baseRight === baseArr.length && awakeRedRight === awakeArr.length) {
+        refineLocks.base = [];
+        refineLocks.awake = [];
+        syncNativeSoulLocks([], []);
+        renderAttrs();
+        st.innerHTML = cur.name + " 魂力+觉醒(下面全红) 完成！共 " + rounds + " 次";
+        running = false; break;
+      }
+      var locks = computeSoulRefineLocks(c, [], [], tb, ta, cur.maxLock);
       baseLock = locks.base;
       awakeLock = locks.awake;
       refineLocks.base = baseLock.slice();
@@ -8945,21 +8592,6 @@
         );
         running = false;
         break;
-      }
-      model.sendSoulCardQuenchSelect(cur.uid, 0, false);
-      await slp(300);
-      c = model.getSoulCardByUid(cur.uid);
-      var baseArr = c.baseAttr || [], awakeArr = c.awakeAttr || [];
-      var baseRight = baseArr.filter(function(a){ return a.type === tb; }).length;
-      var awakeRedRight = awakeArr.filter(function(a){ return a.type === ta && isRedOrTop(a.type, a.value, 1); }).length;
-      renderAttrs();
-      if (baseRight === baseArr.length && awakeRedRight === awakeArr.length) {
-        refineLocks.base = [];
-        refineLocks.awake = [];
-        syncNativeSoulLocks([], []);
-        renderAttrs();
-        st.innerHTML = cur.name + " 魂力+觉醒(下面全红) 完成！共 " + rounds + " 次";
-        running = false; break;
       }
       var beforeMaterials = materialSnapshot(costs);
       model.sendSoulCardQuench(cur.uid, false, baseLock.slice(), awakeLock.slice(), false);
@@ -9085,7 +8717,7 @@
   }
 
   cardSel.onchange = function(){ if (running) { st.textContent = "运行中不能换卡"; return; } loadCard(Number(cardSel.value)); };
-  box.querySelector("#sk_stop").onclick = function(){ running = false; st.textContent = "已停止"; renderStopSummary("魂卡洗练停止"); };
+  box.querySelector("#sk_stop").onclick = function(){ running = false; st.textContent = "已停止"; renderStopSummary(mode==="evolve"?"魂卡淬炼停止":"魂卡洗练停止"); };
   box.querySelector("#sk_close").onclick = function(){ running = false; if (box.parentNode) box.parentNode.removeChild(box); };
 
   var skDragHeader = box.querySelector("#sk_drag");
@@ -9208,7 +8840,7 @@
   versionLine.setAttribute("data-runtime-build",
     String(window.__YD_RUNTIME_BUILD__ || ""));
   updateVersionLine();
-  setInterval(updateVersionLine, 1000);
+  var versionTimer=setInterval(updateVersionLine, 1000);
   function setSettingsVisible(visible) {
     settingsPanel.style.display = visible ? "block" : "none";
   }
@@ -9304,6 +8936,7 @@
       clearInterval(petGuardTimer);
     }
   }, 500);
+  var clickScope=new AbortController();
   document.addEventListener("click", function(event) {
     var button = event.target && event.target.closest
       ? event.target.closest("button")
@@ -9315,7 +8948,7 @@
     ) {
       recordUiClick(button);
     }
-  }, true);
+  }, {capture:true,signal:clickScope.signal});
   document.addEventListener("click", function (event) {
     if (
       settingsPanel.style.display === "block" &&
@@ -9324,7 +8957,7 @@
     ) {
       setSettingsVisible(false);
     }
-  });
+  }, {signal:clickScope.signal});
   function openPartnerTrainPanel() {
     var existing = document.getElementById("yd_partner_panel");
     if (existing) { existing.remove(); return; }
@@ -10093,10 +9726,7 @@
         "<button id='soc_step1' type='button' style='flex:1;padding:8px;border:1px solid #7fc989;border-radius:7px;background:#21542f;color:#fff;font-weight:bold;cursor:pointer'>第一步：突破5星 → 强化+20 → 觉醒超凡</button>" +
         "<button id='soc_stop' type='button' style='padding:8px 12px;border:1px solid #d47972;border-radius:7px;background:#682924;color:#ffeceb;font-weight:bold;cursor:pointer'>停止</button>" +
       "</div>" +
-      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0'>" +
-        "<button id='soc_step2' type='button' style='padding:7px;border:1px solid #8c78d6;border-radius:7px;background:#2d264a;color:#e6dcff;font-weight:bold;cursor:pointer'>第二步：联动魂卡洗练</button>" +
-        "<button id='soc_step3' type='button' style='padding:7px;border:1px solid #6ab4c9;border-radius:7px;background:#1e3a46;color:#d9f4ff;font-weight:bold;cursor:pointer'>第三步：联动魂卡淬炼</button>" +
-      "</div>" +
+        "<button id='soc_step2' type='button' style='width:100%;padding:7px;border:1px solid #8c78d6;border-radius:7px;background:#2d264a;color:#e6dcff;font-weight:bold;cursor:pointer'>第二步：魂卡洗练与淬炼</button>" +
       "<div id='soc_st' style='padding:6px 8px;border-radius:6px;background:#101a14;color:#ffe6a8;margin-top:6px'>待命中：请选择红卡并点击第一步</div>" +
       "<pre id='soc_log' style='margin:6px 0 0;padding:7px;height:130px;overflow:auto;background:#0a100d;border:1px solid #2b3c31;border-radius:6px;font:11px/1.5 monospace;color:#b8d4be;white-space:pre-wrap'></pre>";
     document.body.appendChild(p);
@@ -10186,7 +9816,7 @@
       p.querySelector("#soc_step1").disabled = true;
       try {
         if (cardQuality(card) >= 8) {
-          slog("该魂卡已是超凡魂卡，无需觉醒！请直接点第二步洗练或第三步淬炼");
+          slog("该魂卡已是超凡魂卡，无需觉醒！请直接点第二步进行洗练或淬炼");
           return;
         }
         if (cardQuality(card) !== 7) {
@@ -10223,8 +9853,36 @@
         card = model.getSoulCardByUid(uid);
         slog("突破完成：当前 " + card.starLv + "星，开始强化到 +20");
 
-        // 2. 强化到 +20
-        var targetLv = 20;
+        // 2. 强化到 +20（区分：材料不足直接停；强化概率失败属正常现象，自动继续重试）
+        var targetLv = 20, enhanceFails = 0, enhanceTries = 0;
+        function levelUpOnceRpc(cardUid, costMap) {
+          return new Promise(function(resolve) {
+            var origRpc = model.Rpc, settled = false, delivered = false;
+            var timer = setTimeout(function(){
+              if (settled) return; settled = true;
+              resolve({ timeout: true });
+            }, 15000);
+            model.Rpc = function(tag, payload, ok, fail) {
+              if (Number(tag) !== 11101) return origRpc.apply(this, arguments);
+              return origRpc.call(this, tag, payload, function(r) {
+                if (delivered) return; delivered = true;
+                if (ok) try { ok(r); } catch (_) {}
+                if (!settled) { settled = true; clearTimeout(timer); resolve({ ok: !!(r && Number(r.result) === 0), reply: r }); }
+              }, function(err) {
+                if (delivered) return; delivered = true;
+                if (fail) try { fail(err); } catch (_) {}
+                if (!settled) { settled = true; clearTimeout(timer); resolve({ netErr: true, err: err }); }
+              });
+            };
+            try {
+              model.onSoulCardLevelUpGrade(cardUid, costMap);
+            } catch (e) {
+              if (!settled) { settled = true; clearTimeout(timer); resolve({ netErr: true, err: e }); }
+            } finally {
+              model.Rpc = origRpc;
+            }
+          });
+        }
         while (running) {
           card = model.getSoulCardByUid(uid);
           if (!card) throw new Error("未读取到目标魂卡");
@@ -10232,18 +9890,35 @@
           if (curLv >= targetLv) break;
           var limitLv = typeof model.getCardLimitLv === "function" ? Number(model.getCardLimitLv(card.id, card.starLv)) : 20;
           if (curLv >= limitLv) throw new Error("已达当前星级等级上限 +" + limitLv);
-          var costMap = typeof model.getStrengthenMaterial === "function" ? model.getStrengthenMaterial(card.id, curLv) : null;
+          if (typeof model.getStrengthenMaterial !== "function" || !g.OpenBoxModel || typeof g.OpenBoxModel.getItemCountById !== "function") throw new Error("魂卡材料接口未就绪");
+          var costMap = model.getStrengthenMaterial(card.id, curLv);
           if (!costMap) throw new Error("魂卡强化材料不足（当前 +" + curLv + "/" + targetLv + "）");
-          model.onSoulCardLevelUpGrade(uid, costMap);
-          var okLv = false;
-          for (var w2 = 0; w2 < 25; w2++) {
+          var costs = Object.keys(costMap).map(function(id){return {id:id, before:Number(g.OpenBoxModel.getItemCountById(id)), need:Number(costMap[id])};});
+          if (!costs.length || costs.some(function(x){return !Number.isFinite(x.before)||!(x.need>0);})) throw new Error("魂卡材料数据不完整");
+          if (costs.some(function(x){return x.before<x.need;})) throw new Error("魂卡强化材料不足（当前 +" + curLv + "）");
+          enhanceTries++;
+          var resLv = await levelUpOnceRpc(uid, costMap);
+          if (!running) break;
+          if (resLv.timeout || resLv.netErr) throw new Error("强化 +" + (curLv + 1) + " 请求未确认，请核对等级和材料，避免重复消耗");
+          var reply=resLv.reply, code=reply && reply.result!=null ? Number(reply.result) : -1;
+          if (code!==0 && code!==1) throw new Error("强化请求异常（结果码 " + code + "）" + (reply && reply.errInfo || ""));
+          var synced=false, after;
+          for (var poll=0;running && poll<100;poll++) {
+            after=model.getSoulCardByUid(uid);
+            if (!after) throw new Error("目标魂卡未找到");
+            synced=code===0 ? Number(after.lv)>curLv : costs.some(function(x){return Number(g.OpenBoxModel.getItemCountById(x.id))<x.before;});
+            if (synced) break;
             await slp(100);
-            var curC2 = model.getSoulCardByUid(uid);
-            if (curC2 && (Number(curC2.lv) || 0) > curLv) { okLv = true; break; }
           }
-          if (!okLv) throw new Error("强化 +" + (curLv + 1) + " 未响应或材料不足，已停止");
-          if ((curLv + 1) % 5 === 0 || curLv + 1 >= targetLv) slog("强化进度：+" + (curLv + 1) + "/" + targetLv);
-          await slp(80);
+          if (!running) break;
+          if (!synced) throw new Error((code===0?"等级":"强化失败后的材料扣减")+"未同步，请核对后继续"+(reply.errInfo?"（"+reply.errInfo+"）":""));
+          if (code===1) {
+            enhanceFails++;
+            slog("冲击 +" + (curLv+1) + " 概率失败，已扣料，重新检查剩余材料（累计失败 " + enhanceFails + " 次）");
+          } else {
+            slog("强化成功：+" + after.lv + "/" + targetLv + "（累计尝试 " + enhanceTries + " 次，失败 " + enhanceFails + " 次）");
+          }
+          await slp(90);
         }
         if (!running) { slog("已手动停止"); return; }
 
@@ -10293,7 +9968,7 @@
         }
         if (!okPromote) throw new Error("觉醒超凡超时未确认，请在游戏内核对");
         refreshCardList(uid);
-        slog("✅ 觉醒超凡完成并已停止！现在可点击「第二步：联动魂卡洗练」或「第三步：联动魂卡淬炼」");
+        slog("✅ 觉醒超凡完成并已停止！现在可点击「第二步：魂卡洗练与淬炼」");
       } catch (err) {
         slog("❌ 停止：" + (err && err.message || err));
       } finally {
@@ -10310,11 +9985,6 @@
       var uid = Number(selTarget.value) || 0;
       if (!uid) { alert("请先选择目标魂卡"); return; }
       openSoulPanel(uid);
-    };
-    p.querySelector("#soc_step3").onclick = function(){
-      var uid = Number(selTarget.value) || 0;
-      if (!uid) { alert("请先选择目标魂卡"); return; }
-      openSoulEvolvePanel(uid);
     };
     p.querySelector("#soc_close").onclick = function(){ running = false; p.remove(); };
 
@@ -10500,7 +10170,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { bulwark: "降魔自动化", bulwarkFire: "降魔自动用气", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     bulwarkFire: "停止自动用气",
@@ -10530,7 +10200,7 @@
     var giftCfg=act&&typeof act.getGiftCfg==="function"&&act.getGiftCfg();
     var pkgCfg=g&&g.Config&&g.Config.KnightsPackageConfig||{};
     var goodsCfg=g&&g.Config&&g.Config.KnightsShopGoodsConfig||{};
-    if(!giftCfg)return {ok:false,msg:"未读取到降魔礼包配置"};
+    if(!giftCfg)return {ok:false,msg:"未读取到上古礼包配置"};
     var candidates=[];
     for(var k in giftCfg){
       var row=giftCfg[k];if(!row)continue;
@@ -10546,29 +10216,50 @@
       var rewardNum=Array.isArray(pkg.count)?Number(pkg.count[idx])||1:1;
       candidates.push({shopId:shopId,goodsId:Number(goods.id)||0,payId:Number(goods.payId)||0,rem:rem,rewardNum:rewardNum});
     }
-    if(!candidates.length)return {ok:false,msg:"降魔补气礼包已售罄或未找到含15460006礼包"};
+    if(!candidates.length)return {ok:false,msg:"上古补气礼包已售罄或未找到含15460006礼包"};
     candidates.sort(function(a,b){return (b.rewardNum-a.rewardNum)||(b.payId-a.payId);});
     var pick=candidates[0];
-    var qty=Math.max(1,Math.min(Number(wantQty)||99,pick.rem));
+    var qty=Math.max(1,Math.min(99,Number(wantQty)||99,pick.rem));
     var before=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
-    if(pick.payId>0&&g.RechargeModel&&typeof g.RechargeModel.sendRecharge==="function"){
-      g.RechargeModel.sendRecharge(pick.payId,qty);
+    if(pick.payId>0){
+      var rm=g.RechargeModel;
+      var recharge=(rm&&typeof rm.applyVoucherPayResult==="function")?rm:(rm&&rm.constructor&&typeof rm.constructor.applyVoucherPayResult==="function"?rm.constructor:null);
+      var user=window.UserInfo&&window.UserInfo.openId,sid=window.UserInfo&&window.UserInfo.ServerID,actor=String(g.actorModel&&g.actorModel.actorID||"");
+      if(!window.VOUCHER_API||typeof window.fetch!=="function"||!recharge||!user||!sid||!actor){
+        return {ok:false,msg:"代金券静默支付接口未就绪，未弹窗购买"};
+      }
+      try{
+        var resp=await window.fetch(window.VOUCHER_API,{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          signal:typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?AbortSignal.timeout(30000):undefined,
+          body:JSON.stringify({action:"pay",key:window.VOUCHER_KEY||"",username:user,playerId:actor,payId:pick.payId,count:qty,serverId:Number(sid)})
+        });
+        var reply=await resp.json(),d=reply&&reply.data;
+        if(reply&&reply.ok===false)return {ok:false,msg:String(reply.msg||"代金券支付失败")};
+        if(!resp.ok||!reply||!reply.ok||!d||Number(d.payId)!==pick.payId||Number(d.count)!==qty||String(d.playerId)!==actor){
+          return {ok:false,msg:"代金券购买回执未确认，请核对订单"};
+        }
+        recharge.applyVoucherPayResult(d,pick.payId,qty);
+      }catch(e){
+        return {ok:false,msg:e&&e.message?e.message:String(e)};
+      }
     }else if(g.OpenBoxModel&&typeof g.OpenBoxModel.sendBuyGoods==="function"){
       g.OpenBoxModel.sendBuyGoods(pick.goodsId,qty);
     }else{
       return {ok:false,msg:"未找到可用的礼包购买接口"};
     }
     var after=before;
-    for(var w=0;w<25;w++){
+    for(var w=0;w<40;w++){
       await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
       after=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
       if(after>before)break;
     }
     if(after>before)return {ok:true,qty:qty,gained:after-before,now:after};
-    return {ok:false,msg:"购买礼包×"+qty+"后库存未增加（可能代金券/货币不足）"};
+    return {ok:false,msg:"购买礼包×"+qty+"后库存未增加，请核对到账"};
   }
   async function runBulwarkAutoFire(){
-    uiLog("已开启降魔自动用气（手打专用）：有气自动放 · 不足100%自动补气 · 没道具自动买礼包×99","info");
+    uiLog("已开启上古自动用气（手打专用）：有气自动放 · 不足100%自动补气 · 没道具自动买礼包×99","info");
     var lastUiAt=0,lastChargeAt=0,buyCooldownUntil=0;
     try{
       while(!STOP.bulwarkFire&&__consoleAllowed()&&featureAllowed("bulwarkFire")&&document.getElementById("yd_console_box")===box){
@@ -10590,7 +10281,7 @@
           // 1. 气不足100%时自动补气；补气道具(15460006)用完时自动买礼包×99
           if(cap>0&&ene<cap&&!fire.waiting&&now-lastChargeAt>=600){
             if(itemCnt<=0&&now>=buyCooldownUntil){
-              uiLog("补气道具不足，自动购买降魔补气礼包 ×99…","info");
+              uiLog("补气道具不足，自动购买上古补气礼包 ×99…","info");
               var buyRes=await buyBulwarkFirePack(g0,99);
               if(buyRes.ok){
                 itemCnt=buyRes.now;
@@ -10615,13 +10306,13 @@
           }
           if(now-lastUiAt>=600){
             lastUiAt=now;
-            st.textContent="降魔自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+cap+" · 补气道具 "+itemCnt;
+            st.textContent="上古自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+cap+" · 补气道具 "+itemCnt;
           }
         }else{
           var now2=Date.now();
           if(now2-lastUiAt>=1000){
             lastUiAt=now2;
-            st.textContent=inOpeningLose?"降魔自动用气：刷开局速败阶段自动避让":"降魔自动用气已待命：进入降魔战斗后自动释放+补气";
+            st.textContent=inOpeningLose?"上古自动用气：刷开局速败阶段自动避让":"上古自动用气已待命：进入上古战斗后自动释放+补气";
           }
         }
         await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
@@ -10634,7 +10325,7 @@
           if(typeof vEnd.updateFireUI==="function")vEnd.updateFireUI();
         }
       }catch(_){}
-      uiLog("已停止降魔自动用气","warn");
+      uiLog("已停止上古自动用气","warn");
     }
   }
   var FN = { bulwarkFire: runBulwarkAutoFire, chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
@@ -10643,30 +10334,44 @@
     if(!__consoleAllowed()||!featureAllowed("bulwark"))return;
     window.__YD_BULWARK_CONSOLE_HOST__={
       canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("bulwark");},
-      onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="降魔："+info.action;}
+      onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="上古："+info.action;}
     };
     var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
-    if(window.YDBulwark&&window.YDBulwark.version==="console-v11-default-order"){window.YDBulwark.openPanel();return;}
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v15-unified-start"){window.YDBulwark.openPanel();return;}
     if(!bulwarkLoading){
-      st.textContent="正在加载降魔阵容与技能配置…";
+      st.textContent="正在加载上古阵容与技能配置…";
       bulwarkLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@b42f26c86b39ce8575c505258f99a0b729657e2a/bulwark.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/b42f26c86b39ce8575c505258f99a0b729657e2a/bulwark.protected.js"
+          "https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/2bbc531f344d29010d33570e40a18a9e6e622e68/bulwark.protected.js",
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@2bbc531f344d29010d33570e40a18a9e6e622e68/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/2bbc531f344d29010d33570e40a18a9e6e622e68/bulwark.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
           try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
         }
-        if(!code)throw lastErr||new Error("降魔脚本拉取失败");
+        if(!code)throw lastErr||new Error("上古脚本拉取失败");
         if(document.getElementById("yd_console_box")!==box)return;
-        (0,window.eval)(code);uiLog("已打开降魔：开局默认优先哪吒 + 修复开战接口；开局目标技能命中即停","info");
-      })().catch(function(e){st.textContent="降魔加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
+        (0,window.eval)(code);uiLog("已打开上古战场全自动策略面板","info");
+      })().catch(function(e){st.textContent="上古加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
     }
     await bulwarkLoading;
   }
+  var chessOwner=null;
+  var activityTab=-1,drawPanels={};
+  STOP.eggDraw=STOP.moonDraw=false;
+  ACTIVE.eggDraw=ACTIVE.moonDraw=false;
+  NAME.eggDraw="幸运扭蛋";NAME.moonDraw="月光宝盒";
+  let homePanel=null;
+  NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
-    {name:"降魔",icon:"魔",color:"#b6d8b4",note:"手打自动用气 · 开局刷目标技能 · 后羿阵容 · 通关149关停止",buttons:[{key:"bulwarkFire",text:"自动用气（手打专用）",note:"持续放气 · 不足100%自动补气 · 没道具自动买礼包×99"},{key:"bulwark",text:"阵容与技能策略",note:"刷开局 · 半自动(选技+3倍速+用气) · 全自动"}]},
+    {name:"活动",icon:"活",color:"#ffd67d",note:"千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
+    {name:"千里独行",icon:"车",color:"#f5cc7d",note:"安全吃子 · 道具连击 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
+    {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
+    {name:"幸运扭蛋",icon:"蛋",color:"#7ce6b8",note:"自动开扭蛋宝箱 · 最多三连 · 保底单抽",draw:52,buttons:[]},
+    {name:"月光宝盒",icon:"月",color:"#c6a8ff",note:"优先十连 · 候选领第1项 · 自动兑换",draw:57,buttons:[]}
+    ]},
+    { name:"家园",icon:"园",color:"#9fd886",note:"选种施肥 · 主线领奖 · 训练场均衡升级",buttons:[{key:"homeAuto"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
     { name: "宝石", icon: "石", color: "#91e5dd", note: "宝石券买光 · 合成6级 · 六种双色组合 · 7～10级", buttons: [
       { key: "gemPanel", text: "宝石购买与组合合成", note: "与安卓App一致 · 独立配置与停止" }
@@ -10676,12 +10381,11 @@
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
       { key: "secretClaim", text: secretClaimText(), note: "与普通/黄金骰子并行领取免费骰子和进度奖励" },
       { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
-      { key: "secret648Gift", text: "购买648档礼包", note: "筛选秘境付费礼包 · 支付前二次确认" }
+      { key: "secret648Gift", get text(){return secret648Label()}, note: "配置总补购上限 · 买完自动清零不再复购" }
     ] },
     { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "一键突破强化觉醒 · 洗练属性 · 淬炼提升", buttons: [
       { key: "soulOneClick", text: "魂卡一键养成（突破/强化/觉醒）", note: "红卡5星→+20→觉醒超凡(可配3张材料) · 联动洗练与淬炼" },
-      { key: "soul", text: "魂卡洗练", note: "当前/洗出对照 · 下面优先锁红" },
-      { key: "soulEvolve", text: "魂卡淬炼", note: "自动带入当前魂卡 · 批量提升" }
+      { key: "soul", text: "魂卡洗练与淬炼", note: "勾选词条淬炼 · 洗练时自动隐藏勾选框" }
     ] },
     { name: "战魂", icon: "魂", color: "#ff9fc8", note: "彩星洗练 · 主副词条筛选", buttons: [
       { key: "einherjarRefine", text: "战魂洗练", note: "从第1条补到10条 · 只保留彩星结果" },
@@ -10692,7 +10396,7 @@
       { key: "chestSpeed", text: chestSpeedText(), note: "1~5x稳定 · 8/10/15x极速" },
       { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
       { key: "chestPriorityConfig", text: chestPrioritySummaryText(), note: "打开后可上移/下移调整" },
-      { key: "chestSupremeAttr", text: chestSupremeAttrText(), note: "筛选连击+击晕等目标属性至尊装并保留/穿戴" },
+      { key: "chestSupremeAttr", text: chestSupremeAttrText(), note: "命中属性后换装，可选要求战力提升，出售旧装后继续开箱" },
       { key: "equipRefineRecycle", text: equipRefineRecycleText(), note: "自动分解额度用完后改为出售" },
       { key: "equipRefine", text: "一键精炼", note: "最低精炼星级优先 · 神石全部用完" },
       { key: "equipRefineLimit", text: equipRefineLimitText(), note: "防止误操作，可选择全部" }
@@ -10723,6 +10427,13 @@
   function renderConsole() {
     content.innerHTML = "";
     if (activeFeature < 0) {
+      if(giftReady){
+        const entry=document.createElement("button");
+        entry.id="yd_gift_entry";entry.type="button";
+        entry.style.cssText="width:100%;padding:11px;border:1px solid #967942;border-radius:9px;background:#302d1f;color:#ffdf9d;text-align:left;font:bold 14px sans-serif;cursor:pointer";
+        entry.textContent="礼包中心　·　分类查询与批量购买　›";
+        entry.onclick=openGiftPanel;content.appendChild(entry);
+      }
       FEATURES.forEach(function(feature, featureIndex) {
         var button = document.createElement("button");
         button.type = "button";
@@ -10739,6 +10450,7 @@
         button.onclick = function() {
           if (!__consoleAllowed()) return;
           activeFeature = featureIndex;
+          activityTab = -1;
           renderConsole();
         };
         content.appendChild(button);
@@ -10747,20 +10459,93 @@
     }
 
     var feature = FEATURES[activeFeature];
+    var subActivity = feature.activities && activityTab >= 0 ? feature.activities[activityTab] : null;
     var head = document.createElement("div");
     head.style.cssText = "display:flex;align-items:center;padding:5px 2px 7px;border-bottom:1px solid #354231";
     head.innerHTML =
       "<button id='yd_back' type='button' style='width:58px;padding:5px;border:1px solid #6f7668;border-radius:6px;background:#282d25;color:#d5d0c2'>‹ 返回</button>" +
       "<div style='flex:1;margin-left:9px'>" +
-        "<div style='font-size:14px;font-weight:bold;color:" + feature.color + "'>" + feature.name + "</div>" +
-        "<div style='font-size:10px;color:#8e9384'>" + feature.buttons.length + " 个子功能</div>" +
+        "<div style='font-size:14px;font-weight:bold;color:" + (subActivity ? (subActivity.color || feature.color) : feature.color) + "'>" + (subActivity ? (feature.name + " · " + subActivity.name) : feature.name) + "</div>" +
+        "<div style='font-size:10px;color:#8e9384'>" + (subActivity ? (subActivity.note || "活动详情") : (feature.activities ? (feature.activities.length + " 个活动 · 点击进入") : feature.buttons.length + " 个子功能")) + "</div>" +
       "</div>";
     content.appendChild(head);
     head.querySelector("#yd_back").onclick = function() {
-      activeFeature = -1;
+      if (feature.activities && activityTab >= 0) {
+        activityTab = -1;
+      } else {
+        activeFeature = -1;
+      }
       renderConsole();
     };
 
+    if(feature.activities){
+      if(activityTab<0){
+        feature.activities.forEach((item,i)=>{
+          const isRunning=!!(item.draw?ACTIVE[item.draw===52?"eggDraw":"moonDraw"]:item.name==="千里独行"?ACTIVE.chess:item.name==="上古战场"?(ACTIVE.bulwarkFire||ACTIVE.bulwark):false);
+          const color=item.color||"#ffd67d";
+          const icon=item.icon||item.name.slice(0,1);
+          const btn=document.createElement("button");
+          btn.type="button";
+          btn.style.cssText="display:flex;align-items:center;width:100%;margin:5px 0;padding:8px;border:1px solid "+(isRunning?"#70c5a7":"#465141")+";border-radius:9px;background:"+(isRunning?"#1c382e":"#1c261b")+";color:#f1ead8;text-align:left;font:12px sans-serif;box-sizing:border-box;cursor:pointer";
+          btn.innerHTML=
+            "<div style='width:36px;height:36px;line-height:36px;text-align:center;border:1px solid "+color+";border-radius:9px;background:#273024;color:"+color+";font-weight:bold;font-size:15px'>"+icon+"</div>"+
+            "<div style='flex:1;margin-left:9px'>"+
+              "<div style='font-weight:bold;color:"+color+";font-size:14px'>"+item.name+(isRunning?" <span style=\'font-size:11px;color:#7ef0be;font-weight:normal\'>· 运行中</span>":"")+"</div>"+
+              "<div style='font-size:10px;color:#939b8b;margin-top:1px'>"+(item.note||"点击进入活动")+"</div>"+
+            "</div>"+
+            "<div style='color:#8e9384;font-size:18px'>›</div>";
+          btn.onclick=()=>{activityTab=i;renderConsole();};
+          content.appendChild(btn);
+        });
+        return;
+      }
+      feature=feature.activities[activityTab];
+    }
+    if(feature.name==="家园"){
+      if(!featureAllowed("homeAuto"))return;
+      if(!homePanel){
+        homePanel=document.createElement("div");
+        window.YDHome.mount(homePanel,{
+          log:t=>uiLog("家园 · "+t),
+          start:()=>{if(ACTIVE.homeAuto||!featureAllowed("homeAuto"))return false;STOP.homeAuto=false;ACTIVE.homeAuto=true;refreshStatus();return true},
+          alive:()=>!STOP.homeAuto&&box.isConnected&&featureState("homeAuto").enabled&&__consoleAllowed(),
+          stop:()=>{STOP.homeAuto=true},
+          end:()=>{ACTIVE.homeAuto=false;refreshStatus()}
+        });
+      }
+      content.appendChild(homePanel);return;
+    }
+    if(feature.draw){
+      const type=feature.draw,key=type===52?'eggDraw':'moonDraw';
+      if(!featureAllowed(key))return;
+      if(!drawPanels[key]){
+        const panel=drawPanels[key]=document.createElement('div');
+        window.YDActivityDraw.mount(panel,type,{
+          start:()=>{if(ACTIVE[key]||!__consoleAllowed()||!featureAllowed(key))return false;STOP[key]=false;ACTIVE[key]=true;refreshStatus();return true},
+          alive:()=>!STOP[key]&&box.isConnected&&featureState(key).enabled&&__consoleAllowed(),
+          stop:()=>{STOP[key]=true},
+          end:()=>{ACTIVE[key]=false;refreshStatus()},
+          log:t=>uiLog(NAME[key]+' · '+t)
+        });
+      }
+      content.appendChild(drawPanels[key]);return;
+    }
+    if (feature.name === "千里独行") {
+      if(!featureAllowed("chess"))return;
+      if(chessOwner){content.appendChild(chessOwner.panel);return}
+      const owner={panel:document.createElement('div')};
+      content.appendChild(owner.panel);
+      try {
+        window.YDChessRunner.mount(owner.panel,{
+          log:(t,level)=>uiLog("千里独行 · "+t,level),
+          ready:()=>!chessOwner,
+          start:()=>{chessOwner=owner;STOP.chess=false;ACTIVE.chess=true;refreshStatus()},
+          alive:()=>chessOwner===owner&&!STOP.chess&&box.isConnected&&__consoleAllowed()&&featureState("chess").enabled,
+          stop:()=>{if(chessOwner===owner){chessOwner=null;ACTIVE.chess=false;refreshStatus()}}
+        });
+      } catch(e){st.textContent="千里独行加载失败 · "+e.message}
+      return;
+    }
     if (feature.name === "魔兽") {
       var tabs=document.createElement('div'),body=document.createElement('div');
       tabs.style.cssText='display:flex;gap:7px;margin-top:10px';
@@ -10782,7 +10567,7 @@
       var controlled = featureState(item.key);
       var taskRunning = !!ACTIVE[item.key];
       var taskStopping = !!STOP[item.key];
-      var actionText = item.key === "bulwark" && taskRunning ? "查看降魔策略（运行中）" : !controlled.enabled && !taskRunning
+      var actionText = item.key === "bulwark" && taskRunning ? "查看上古策略（运行中）" : !controlled.enabled && !taskRunning
         ? "【已失效】" + item.text
         : taskRunning
         ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
@@ -10818,8 +10603,6 @@
           try { openSoulOneClickPanel(); } catch(e) { st.textContent = "魂卡一键养成出错：" + (e && e.message || e); }
         } else if (item.key === "soul") {
           try { openSoulPanel(); } catch(e) { st.textContent = "魂卡面板出错：" + (e && e.message || e); }
-        } else if (item.key === "soulEvolve") {
-          try { openSoulEvolvePanel(); } catch(e) { st.textContent = "魂卡淬炼出错：" + (e && e.message || e); }
         } else if (item.key === "einherjarRefine") {
           try { openEinherjarRefinePanel(); } catch(e) { st.textContent = "战魂洗练出错：" + (e && e.message || e); }
         } else if (item.key === "einherjarColorRefine") {
@@ -11028,7 +10811,7 @@
   };
   box.querySelector("#yd_open_report").onclick = openSessionReport;
   box.querySelector("#yd_download_report").onclick = downloadSessionReport;
-  box.querySelector("#yd_close").onclick = function(){ if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
+  box.querySelector("#yd_close").onclick = function(){ giftClosed=true;clearTimeout(giftTimer);document.querySelector("#yd_gift_panel #gp_close")?.click();clearInterval(versionTimer);clearInterval(petGuardTimer);clickScope.abort();if(ydSubObs)ydSubObs.disconnect();if(ydBgWorker)ydBgWorker.terminate();if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
 
   var dragHeader = box.querySelector("#yd_drag");
   var dragging = false, dragX = 0, dragY = 0;
@@ -11165,5 +10948,6 @@
     ydSubObs.observe(document.body, { childList: true });
   }
 
+  checkGiftEntry();
   console.log("[跃动控制台] 已加载（并行版）");
 })();

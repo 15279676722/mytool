@@ -1,447 +1,1500 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>降魔技能优先级配置</title><body style="margin:0;background:#0b151b;color:#d9e8eb;font-family:system-ui"><script>window.GameGlobalYDXZ={Config:{"KnightsLangConfig":{},"BulwarkAbilityConfig":{"1":{"id":1,"name":"破军之力","desc":"全体神灵攻击+5%","limit":-1,"heroId":0,"param":{"id":0}},"2":{"id":2,"name":"霹雳连环","desc":"全体神灵攻击速度+5%","limit":-1,"heroId":0,"param":{"id":0}},"3":{"id":3,"name":"天罗地网","desc":"所有敌人移动速度-5%","limit":10,"heroId":0,"param":{"id":0}},"4":{"id":4,"name":"灵泉灌顶","desc":"获得经验增加10%","limit":10,"heroId":0,"param":{"id":0}},"5":{"id":5,"name":"金蟾纳财","desc":"立刻获得15枚鎏金铜钱","limit":-1,"heroId":0,"param":{"id":0}},"6":{"id":6,"name":"神谕启运","desc":"提升2级神灵刷新概率","limit":3,"heroId":0,"param":{"id":0}},"7":{"id":7,"name":"神谕启运","desc":"提升3级神灵刷新概率","limit":2,"heroId":0,"param":{"id":0}},"8":{"id":8,"name":"法天裂空","desc":"杨戬攻击提升10%","limit":-1,"heroId":1004,"param":{"id":1004}},"9":{"id":9,"name":"天罚余烬","desc":"杨戬攻击持续掉血效果增强50%","limit":-1,"heroId":1004,"param":{"id":1004}},"10":{"id":10,"name":"烬羽追魂","desc":"后羿对生命高于60%妖灵造成伤害提升50%","limit":1,"heroId":1001,"param":{"id":1001}},"11":{"id":11,"name":"落日破军","desc":"后羿对生命低于30%的妖灵有30%概率将其秒杀，对BOSS无效","limit":1,"heroId":1001,"param":{"id":1001}},"12":{"id":12,"name":"斗战增幅","desc":"孙悟空造成的增伤效果提升5%","limit":-1,"heroId":1002,"param":{"id":1002}},"13":{"id":13,"name":"金箍裂地","desc":"孙悟空攻击范围变大","limit":1,"heroId":1002,"param":{"id":1002}},"14":{"id":14,"name":"红莲焚天","desc":"哪吒红莲火阵持续伤害提升20%","limit":-1,"heroId":1003,"param":{"id":1003}},"15":{"id":15,"name":"业火无间","desc":"哪吒红莲火阵持续伤害持续时间延长1s，使敌方受到的持续伤害增加10%","limit":1,"heroId":1003,"param":{"id":1003}},"16":{"id":16,"name":"雷殛缚妖","desc":"雷震子减速效果提升，暴击提升20%","limit":1,"heroId":1005,"param":{"id":1005}},"17":{"id":17,"name":"雷域囚笼","desc":"雷震子定住敌人概率增加，暴击提升20%","limit":1,"heroId":1005,"param":{"id":1005}},"18":{"id":18,"name":"开天斧罡","desc":"盘古攻击提升10%","limit":-1,"heroId":1006,"param":{"id":1006}},"19":{"id":19,"name":"四极湮灭","desc":"盘古暴伤提高100%","limit":1,"heroId":1006,"param":{"id":1006}},"20":{"id":20,"name":"虚妄即烬","desc":"杨戬攻击时若目标身上拥有同级的持续伤害，则立即结算一次伤害","limit":1,"heroId":1004,"param":{"id":1004}},"21":{"id":21,"name":"虚妄穿透","desc":"杨戬戟刃有30%概率穿透妖灵，攻击后方妖灵","limit":1,"heroId":1004,"param":{"id":1004}},"22":{"id":22,"name":"金乌锐弓","desc":"后羿攻击提升10%","limit":-1,"heroId":1001,"param":{"id":1001}},"23":{"id":23,"name":"金乌烬羽","desc":"后羿暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1001,"param":{"id":1001}},"24":{"id":24,"name":"斗战天威","desc":"孙悟空攻击提升10%","limit":-1,"heroId":1002,"param":{"id":1002}},"25":{"id":25,"name":"斗战圣体","desc":"孙悟空攻击时50%概率提高20%暴击率，持续4秒","limit":1,"heroId":1002,"param":{"id":1002}},"26":{"id":26,"name":"燎原破军","desc":"哪吒攻击提升10%","limit":-1,"heroId":1003,"param":{"id":1003}},"27":{"id":27,"name":"燎原炽魂","desc":"哪吒对BOSS造成伤害提升40%","limit":1,"heroId":1003,"param":{"id":1003}},"28":{"id":28,"name":"雷殛万钧","desc":"雷震子攻击提升10%","limit":-1,"heroId":1005,"param":{"id":1005}},"29":{"id":29,"name":"雷殛追魂","desc":"雷震子对BOSS造成伤害提升15%","limit":-1,"heroId":1005,"param":{"id":1005}},"30":{"id":30,"name":"混沌破军","desc":"盘古暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1006,"param":{"id":1006}},"31":{"id":31,"name":"巨斧崩穹","desc":"盘古溅射伤害提高25%","limit":1,"heroId":1006,"param":{"id":1006}},"32":{"id":32,"name":"掌镇山河","desc":"巨灵神攻击提升10%","limit":-1,"heroId":1101,"param":{"id":1101}},"33":{"id":33,"name":"力破万法","desc":"巨灵神暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1101,"param":{"id":1101}},"34":{"id":34,"name":"天崩地裂","desc":"巨灵神攻速降低50%，攻击提升70%，暴击提升10%","limit":1,"heroId":1101,"param":{"id":1101}},"35":{"id":35,"name":"天地同力","desc":"巨灵神相邻的其他神灵攻击提升20%","limit":1,"heroId":1101,"param":{"id":1101}}}},BulwarkModel:{}};</script><script>(function (w) {
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>降魔技能优先级配置</title><body style="margin:0;background:#0b151b;color:#d9e8eb;font-family:system-ui"><script>window.GameGlobalYDXZ={Config:{"KnightsLangConfig":{},"BulwarkBaseConfig":{"maxRow":7,"maxCol":5},"BulwarkHeroConfig":{"1001":{"1":{"shapeId":1}},"1002":{"1":{"shapeId":8}},"1003":{"1":{"shapeId":9}},"1004":{"1":{"shapeId":2}},"1005":{"1":{"shapeId":6}},"1006":{"1":{"shapeId":9}},"1101":{"1":{"shapeId":2}}},"BulwarkShapeConfig":{"1":{"shape":[[0,0]]},"2":{"shape":[[0,0],[0,1]]},"6":{"shape":[[0,0],[1,0],[1,1]]},"8":{"shape":[[0,0],[0,1],[1,1]]},"9":{"shape":[[0,0],[0,1],[1,0],[1,1]]}},"BulwarkAbilityConfig":{"1":{"id":1,"name":"破军之力","desc":"全体神灵攻击+5%","limit":-1,"heroId":0,"param":{"id":0}},"2":{"id":2,"name":"霹雳连环","desc":"全体神灵攻击速度+5%","limit":-1,"heroId":0,"param":{"id":0}},"3":{"id":3,"name":"天罗地网","desc":"所有敌人移动速度-5%","limit":10,"heroId":0,"param":{"id":0}},"4":{"id":4,"name":"灵泉灌顶","desc":"获得经验增加10%","limit":10,"heroId":0,"param":{"id":0}},"5":{"id":5,"name":"金蟾纳财","desc":"立刻获得15枚鎏金铜钱","limit":-1,"heroId":0,"param":{"id":0}},"6":{"id":6,"name":"神谕启运","desc":"提升2级神灵刷新概率","limit":3,"heroId":0,"param":{"id":0}},"7":{"id":7,"name":"神谕启运","desc":"提升3级神灵刷新概率","limit":2,"heroId":0,"param":{"id":0}},"8":{"id":8,"name":"法天裂空","desc":"杨戬攻击提升10%","limit":-1,"heroId":1004,"param":{"id":1004}},"9":{"id":9,"name":"天罚余烬","desc":"杨戬攻击持续掉血效果增强50%","limit":-1,"heroId":1004,"param":{"id":1004}},"10":{"id":10,"name":"烬羽追魂","desc":"后羿对生命高于60%妖灵造成伤害提升50%","limit":1,"heroId":1001,"param":{"id":1001}},"11":{"id":11,"name":"落日破军","desc":"后羿对生命低于30%的妖灵有30%概率将其秒杀，对BOSS无效","limit":1,"heroId":1001,"param":{"id":1001}},"12":{"id":12,"name":"斗战增幅","desc":"孙悟空造成的增伤效果提升5%","limit":-1,"heroId":1002,"param":{"id":1002}},"13":{"id":13,"name":"金箍裂地","desc":"孙悟空攻击范围变大","limit":1,"heroId":1002,"param":{"id":1002}},"14":{"id":14,"name":"红莲焚天","desc":"哪吒红莲火阵持续伤害提升20%","limit":-1,"heroId":1003,"param":{"id":1003}},"15":{"id":15,"name":"业火无间","desc":"哪吒红莲火阵持续伤害持续时间延长1s，使敌方受到的持续伤害增加10%","limit":1,"heroId":1003,"param":{"id":1003}},"16":{"id":16,"name":"雷殛缚妖","desc":"雷震子减速效果提升，暴击提升20%","limit":1,"heroId":1005,"param":{"id":1005}},"17":{"id":17,"name":"雷域囚笼","desc":"雷震子定住敌人概率增加，暴击提升20%","limit":1,"heroId":1005,"param":{"id":1005}},"18":{"id":18,"name":"开天斧罡","desc":"盘古攻击提升10%","limit":-1,"heroId":1006,"param":{"id":1006}},"19":{"id":19,"name":"四极湮灭","desc":"盘古暴伤提高100%","limit":1,"heroId":1006,"param":{"id":1006}},"20":{"id":20,"name":"虚妄即烬","desc":"杨戬攻击时若目标身上拥有同级的持续伤害，则立即结算一次伤害","limit":1,"heroId":1004,"param":{"id":1004}},"21":{"id":21,"name":"虚妄穿透","desc":"杨戬戟刃有30%概率穿透妖灵，攻击后方妖灵","limit":1,"heroId":1004,"param":{"id":1004}},"22":{"id":22,"name":"金乌锐弓","desc":"后羿攻击提升10%","limit":-1,"heroId":1001,"param":{"id":1001}},"23":{"id":23,"name":"金乌烬羽","desc":"后羿暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1001,"param":{"id":1001}},"24":{"id":24,"name":"斗战天威","desc":"孙悟空攻击提升10%","limit":-1,"heroId":1002,"param":{"id":1002}},"25":{"id":25,"name":"斗战圣体","desc":"孙悟空攻击时50%概率提高20%暴击率，持续4秒","limit":1,"heroId":1002,"param":{"id":1002}},"26":{"id":26,"name":"燎原破军","desc":"哪吒攻击提升10%","limit":-1,"heroId":1003,"param":{"id":1003}},"27":{"id":27,"name":"燎原炽魂","desc":"哪吒对BOSS造成伤害提升40%","limit":1,"heroId":1003,"param":{"id":1003}},"28":{"id":28,"name":"雷殛万钧","desc":"雷震子攻击提升10%","limit":-1,"heroId":1005,"param":{"id":1005}},"29":{"id":29,"name":"雷殛追魂","desc":"雷震子对BOSS造成伤害提升15%","limit":-1,"heroId":1005,"param":{"id":1005}},"30":{"id":30,"name":"混沌破军","desc":"盘古暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1006,"param":{"id":1006}},"31":{"id":31,"name":"巨斧崩穹","desc":"盘古溅射伤害提高25%","limit":1,"heroId":1006,"param":{"id":1006}},"32":{"id":32,"name":"掌镇山河","desc":"巨灵神攻击提升10%","limit":-1,"heroId":1101,"param":{"id":1101}},"33":{"id":33,"name":"力破万法","desc":"巨灵神暴击率提升5%、暴伤提升10%","limit":-1,"heroId":1101,"param":{"id":1101}},"34":{"id":34,"name":"天崩地裂","desc":"巨灵神攻速降低50%，攻击提升70%，暴击提升10%","limit":1,"heroId":1101,"param":{"id":1101}},"35":{"id":35,"name":"天地同力","desc":"巨灵神相邻的其他神灵攻击提升20%","limit":1,"heroId":1101,"param":{"id":1101}}}},BulwarkModel:{}};</script><script>(function (w) {
   'use strict';
   if (w.YDBulwark) w.YDBulwark.dispose();
   const KEY = 'yd_bulwark_strategy_v1';
-  const DEFAULT_ORDER = [11,10,4,22,23,12,29,28,1,2,3,6,7,5,13,16,17,24,25];
-  const state = {busy:false,running:false,unconfirmed:false,mode:'normal',opening:null,owner:null,actor:'',token:0, timer:null, panel:null, logs:[], action:'未启动', refreshed:0, lastRound:0, rejected:new Set()};
-  const defaults = () => ({stopRound:149, order:DEFAULT_ORDER.slice(), disabled:[], speed:3, autoFire:true, refreshPerRound:5,openingTargets:[],openingDiamondLimit:0});
+  const DEFAULT_ORDER = [11,10,23,22,4,1,2,12,25,13,24,3,19,27,31,34,35,15,14,20,21,9,18,30,26,32,33,7,6,29,28,5,17,16,8];
+  const HERO_PALETTE = {
+    1001: { name: '后羿', short: '羿', bg: '#2e6b57', border: '#7be3be' },
+    1002: { name: '孙悟空', short: '猴', bg: '#735622', border: '#ffd27a' },
+    1003: { name: '哪吒', short: '吒', bg: '#753430', border: '#ff968a' },
+    1004: { name: '杨戬', short: '戬', bg: '#2c4c73', border: '#8ec4ff' },
+    1005: { name: '雷震子', short: '雷', bg: '#503978', border: '#caa6ff' },
+    1006: { name: '盘古', short: '古', bg: '#69442b', border: '#ffb784' },
+    1101: { name: '巨灵神', short: '巨', bg: '#4e5c2b', border: '#c7e37b' }
+  };
+  const state = {
+    busy: false, running: false, unconfirmed: false, mode: 'normal', opening: null,
+    owner: null, actor: '', token: 0, timer: null, panel: null, logs: [],
+    action: '未启动', refreshed: 0, lastRound: 0, rejected: new Set(), parkedNezha: new Set(),
+    lastChargeAt: 0, buyBusy: false, buyCooldownUntil: 0, elixirCooldownUntil: 0, reviveCooldownUntil: 0
+  };
+  const defaults = () => ({
+    stopRound: 149,
+    order: DEFAULT_ORDER.slice(),
+    disabled: [],
+    speed: 3,
+    autoSkill: true,
+    autoFire: true,
+    autoLayout: true,
+    autoRevive: true,
+    refreshPerRound: 30,
+    openingEnabled: false,
+    openingTargets: [],
+    openingDiamondLimit: 0,
+    openingHeroes: '1101,1003',
+    openingContinue: true,
+    blueprint: []
+  });
   let cfg = defaults();
   try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
+
+  function normalizeBlueprint(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set(), out = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const id = Number(item.id), row = Number(item.row), col = Number(item.col);
+      if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(row) || !Number.isInteger(col)) continue;
+      if (row < 0 || row >= 12 || col < 0 || col >= 12) continue;
+      const k = row + ':' + col + ':' + id;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ id, row, col });
+    }
+    return out;
+  }
+
   function normalize(raw, ids) {
-    const c=Object.assign(defaults(),raw),valid=new Set(ids.map(Number));
-    c.order=[...new Set((Array.isArray(c.order)?c.order:DEFAULT_ORDER).map(Number).filter(id=>valid.has(id)))];
-    ids.forEach(id=>{if(!c.order.includes(id))c.order.push(id);});
-    c.disabled=[...new Set((Array.isArray(c.disabled)?c.disabled:[]).map(Number).filter(id=>valid.has(id)))];
-    c.openingTargets=[...new Set((Array.isArray(c.openingTargets)?c.openingTargets:[]).map(Number).filter(id=>valid.has(id)))];
-    const openingLimit=Number(c.openingDiamondLimit);c.openingDiamondLimit=Number.isFinite(openingLimit)?Math.max(0,Math.floor(openingLimit)):0;
-    c.stopRound=Math.max(1,Math.min(9999,Math.floor(Number(c.stopRound)||149)));
-    c.refreshPerRound=Math.max(0,Math.min(30,Math.floor(Number(c.refreshPerRound)||0)));
-    c.speed=[1,2,3].includes(Number(c.speed))?Number(c.speed):3;
-    c.autoFire=!!c.autoFire;return c;
+    const c = Object.assign(defaults(), raw), valid = new Set(ids.map(Number));
+    c.order = [...new Set((Array.isArray(c.order) ? c.order : DEFAULT_ORDER).map(Number).filter(id => valid.has(id)))];
+    ids.forEach(id => { if (!c.order.includes(id)) c.order.push(id); });
+    c.disabled = [...new Set((Array.isArray(c.disabled) ? c.disabled : []).map(Number).filter(id => valid.has(id)))];
+    c.openingTargets = [...new Set((Array.isArray(c.openingTargets) ? c.openingTargets : []).map(Number).filter(id => valid.has(id)))];
+    const openingLimit = Number(c.openingDiamondLimit);
+    c.openingDiamondLimit = Number.isFinite(openingLimit) ? Math.max(0, Math.floor(openingLimit)) : 0;
+    const validOH = ['1101,1003', '1003', '1101', '1001', '1002', '1005', '1004', '1006', '0'];
+    c.openingHeroes = validOH.includes(String(c.openingHeroes)) ? String(c.openingHeroes) : '1101,1003';
+    c.stopRound = Math.max(1, Math.min(9999, Math.floor(Number(c.stopRound) || 149)));
+    c.refreshPerRound = Math.max(0, Math.min(99, Math.floor(Number(c.refreshPerRound) || 0)));
+    c.speed = [1, 2, 3].includes(Number(c.speed)) ? Number(c.speed) : 3;
+    c.autoSkill = c.autoSkill !== false;
+    c.autoFire = !!c.autoFire;
+    c.autoLayout = c.autoLayout !== false;
+    c.autoRevive = c.autoRevive !== false;
+    c.openingEnabled = !!c.openingEnabled;
+    c.openingContinue = c.openingContinue !== false;
+    c.blueprint = normalizeBlueprint(c.blueprint);
+    return c;
   }
-  function game() {const g=w.GameGlobalYDXZ;if(!g||!g.BulwarkModel)throw Error('请先进入降魔玩法');return g;}
-  function text(g,key){return String((g.Config.KnightsLangConfig||{})[key]||key||'');}
-  function catalog(g){return Object.values(g.Config.BulwarkAbilityConfig||{}).map(a=>({id:Number(a.id),name:text(g,a.name),desc:text(g,a.desc),limit:Number(a.limit),heroId:Number(a.param&&a.param.id)||0}));}
-  function cleanCfg(g){cfg=normalize(cfg,catalog(g).map(a=>a.id));return cfg;}
-  function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-  function log(t){state.action=t;state.logs.push('['+new Date().toLocaleTimeString()+'] '+t);if(state.logs.length>100)state.logs.shift();renderStatus();}
-  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-  function alive(token){return state.running&&token===state.token;}
-  function uidPos(row,col){return (row<<16)|col;}
-  function decode(pos){return {row:(pos>>16)&65535,col:pos&65535};}
-  function footprint(g,hero,row,col){
-    const hc=((g.Config.BulwarkHeroConfig||{})[hero.id]||{})[hero.level||1];
-    const shape=(g.Config.BulwarkShapeConfig||{})[hero.shapeId||(hc&&hc.shapeId)];
-    if(!shape||!Array.isArray(shape.shape))return [];
-    return shape.shape.map(p=>({row:row+Number(p[0]),col:col+Number(p[1])}));
+
+  function game() {
+    const g = w.GameGlobalYDXZ;
+    if (!g || !g.BulwarkModel) throw Error('请先进入上古战场玩法');
+    return g;
   }
-  function hasReachedTarget(round,target){return Number(round)>Number(target);}
-  function chooseAbility(offered,c,counts,definitions){
-    const disabled=new Set(c.disabled),rank=new Map(c.order.map((id,i)=>[id,i]));
-    return offered.map(x=>Number(x&&typeof x==='object'?x.id:x)).filter(id=>{
-      const a=definitions[id];return a&&!disabled.has(id)&&(Number(a.limit)<0||Number(counts[id]||0)<Number(a.limit));
-    }).sort((a,b)=>(rank.has(a)?rank.get(a):1e9)-(rank.has(b)?rank.get(b):1e9)||a-b)[0]||null;
+  function text(g, key) { return String((g.Config.KnightsLangConfig || {})[key] || key || ''); }
+  function heroName(g, heroId) {
+    const id = Number(heroId);
+    const hc = g && g.Config && g.Config.BulwarkHeroConfig && g.Config.BulwarkHeroConfig[id];
+    const row = hc && (hc[1] || Object.values(hc)[0]);
+    if (row && row.name) return text(g, row.name);
+    return (HERO_PALETTE[id] && HERO_PALETTE[id].name) || ('神灵#' + id);
   }
-  function openingChoice(offered,targets){
-    const ids=offered.map(x=>Number(x&&typeof x==='object'?x.id:x)).filter(id=>id>0);
-    return {ids,matched:ids.filter(id=>targets.includes(id)),fallback:ids[0]||null};
-  }
-  function board(g,m){
-    const base=g.Config.BulwarkBaseConfig,unlocked=new Set(m.getunlockGrids().map(Number)),heroes=(m.info.heroInfos||[]),deployed=heroes.filter(h=>Number(h.id)>0&&h.pos>=0),occupied=new Set();
-    deployed.forEach(h=>{const p=decode(h.pos);footprint(g,h,p.row,p.col).forEach(p=>occupied.add(uidPos(p.row,p.col)));});
-    return {base,unlocked,heroes,deployed,occupied};
-  }
-  function placements(g,h,b,expand){
-    const options=[],base=b.base,centerR=(base.maxRow-1)/2,centerC=(base.maxCol-1)/2;
-    for(let row=0;row<base.maxRow;row++)for(let col=0;col<base.maxCol;col++){
-      const cells=footprint(g,h,row,col);if(!cells.length||cells.some(p=>p.row<0||p.col<0||p.row>=base.maxRow||p.col>=base.maxCol))continue;
-      if(expand){
-        if(cells.some(p=>b.unlocked.has(uidPos(p.row,p.col))))continue;
-        if(!cells.some(p=>[[1,0],[-1,0],[0,1],[0,-1]].some(([r,c])=>b.unlocked.has(uidPos(p.row+r,p.col+c)))))continue;
-      }else if(cells.some(p=>!b.unlocked.has(uidPos(p.row,p.col))||b.occupied.has(uidPos(p.row,p.col))))continue;
-      const distance=cells.reduce((n,p)=>n+Math.abs(p.row-centerR)+Math.abs(p.col-centerC),0)/cells.length;
-      options.push({row,col,pos:uidPos(row,col),distance});
-    }
-    return options.sort((a,b)=>a.distance-b.distance||a.row-b.row||a.col-b.col);
-  }
-  function planReady(g,m,c){
-    const b=board(g,m),bench=b.heroes.filter(h=>h.pos<0),wanted=[1001,1002,1005];
-    // Prefer combining matching bench duplicates into an already deployed hero.
-    for(const h of bench.filter(h=>wanted.includes(Number(h.id)))){
-      const target=b.deployed.find(t=>Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level)&&Number(t.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[t.id]).map(Number)));
-      if(target)return {kind:'合成',method:'sendHeroCompRequest',args:[target.uid,h.uid],tag:14705,key:'merge:'+h.uid};
-    }
-    // Support heroes are limited to one of each; all other combat positions are Hou Yi.
-    const available=bench.filter(h=>wanted.includes(Number(h.id))&&(Number(h.id)===1001||!b.deployed.some(d=>Number(d.id)===Number(h.id))));
-    available.sort((a,b)=>Number(b.id!==1001)-Number(a.id!==1001)||Number(b.level)-Number(a.level));
-    for(const h of available){const p=placements(g,h,b,false)[0];if(p)return {kind:'上阵',method:'sendHeroChangePosRequest',args:[[h.uid],[p.pos]],tag:14704,key:'place:'+h.uid+':'+p.pos,hero:h,target:p};}
-    // Only dedicated tiles (id=0) are expansion material; never sacrifice a combat hero.
-    for(const h of bench.filter(h=>Number(h.id)===0)){
-      for(const p of placements(g,h,b,true)){const key='expand:'+h.uid+':'+p.pos;if(!state.rejected.has(key))return {kind:'扩格',method:'sendHeroUnlockGirdRequest',args:[h.uid,p.row,p.col],tag:14708,key,hero:h,target:p};}
-    }
-    for(const h of bench.filter(h=>wanted.includes(Number(h.id)))){
-      const other=bench.find(t=>t.uid!==h.uid&&Number(t.id)===Number(h.id)&&Number(t.level)===Number(h.level));
-      if(other&&Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[h.id]).map(Number)))
-        return {kind:'合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'merge:'+other.uid};
-    }
-    // When extra supports have already been placed manually, merge equal copies only.
-    for(const id of [1002,1005]){const list=b.deployed.filter(h=>Number(h.id)===id);if(list.length>1){
-      for(const h of list){const other=list.find(t=>t.uid!==h.uid&&Number(t.level)===Number(h.level));
-        if(other&&Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[id]).map(Number)))return {kind:'合成',method:'sendHeroCompRequest',args:[h.uid,other.uid],tag:14705,key:'merge:'+other.uid};}
-    }}
-    return null;
-  }
-  function findView(name){
-    const root=w.egret&&w.egret.MainContext&&w.egret.MainContext.instance.stage;if(!root)return null;
-    const stack=[root];while(stack.length){const n=stack.pop();let cls='';try{cls=w.egret.getQualifiedClassName(n);}catch(_){}
-      if(!n._close&&(cls===name||String(n.skinName||'')===name+'Skin'))return n;
-      const children=n.$children||n.children;if(children)for(const c of children)stack.push(c);
-    }return null;
-  }
-  function heroRecordsSignature(list){
-    return (list||[]).map(h=>[Number(h.uid),Number(h.id),Number(h.level),Number(h.pos),Number(h.shapeId||0)].join(':')).sort().join('|');
-  }
-  function synchronizeReadyView(m,view){
-    const layer=view.compBagLayer,operate=view.readyOperate;
-    if(!layer||!operate)throw Error('备战棋盘尚未初始化');
-    const deployed=m.getBagHeroInfoList(),nodes=layer.heroItemList||[];
-    if(heroRecordsSignature(deployed)!==heroRecordsSignature(nodes.map(n=>n.data))){
-      if(typeof layer.removeRefreshItem!=='function'||typeof layer.initRefreshList!=='function')throw Error('当前版本缺少棋盘同步接口，停止开战');
-      if(typeof operate.updateUnlockTileData==='function')operate.updateUnlockTileData();
-      nodes.slice().forEach(n=>layer.removeRefreshItem(n.data.uid));
-      layer.initRefreshList();
-      if(typeof layer.updateTileWithData==='function')layer.updateTileWithData();
-      if(typeof layer.updateTileList==='function')layer.updateTileList(false);
-      if(typeof layer.resetTipShow==='function')layer.resetTipShow();
-    }
-    const fall=view.fallLayer,refresh=m.getRefreshHeroInfoList();
-    if(fall&&heroRecordsSignature(refresh)!==heroRecordsSignature((fall.refreshList||[]).map(n=>n.data))){
-      fall.updateRefreshList();if(typeof fall.updateRefreshItemPos==='function')fall.updateRefreshItemPos();
-    }
-    const staging=view.stagingLayer,staged=m.getStagingHeroInfoList();
-    if(staging){
-      const current=(staging.stagingItemList||[]).map(n=>n.data&&n.data.heroInfo).filter(Boolean);
-      if(heroRecordsSignature(staged)!==heroRecordsSignature(current)){
-        (staging.stagingItemList||[]).forEach((n,i)=>n.updateData({heroInfo:staged[i]?staging.deepCopyHeroInfo(staged[i]):null,isLock:n.data.isLock}));
-      }
-    }
-  }
-  function verifyReadyView(m,view){
-    const expected=m.getBagHeroInfoList(),actual=view.compBagLayer&&view.compBagLayer.heroItemList||[];
-    if(!expected.length||expected.some(h=>Number(h.id)<=0))throw Error('没有已确认的出战神灵，停止开战');
-    if(heroRecordsSignature(expected)!==heroRecordsSignature(actual.map(n=>n.data)))
-      throw Error('上阵数据与画面不一致（数据'+expected.length+' / 画面'+actual.length+'），停止开战');
-    if(actual.some(n=>!n.hero||!n.hero.heroSpine||!n.hero.modelGr))throw Error('上阵神灵画面尚未就绪，停止开战');
-    return actual.length;
-  }
-  async function native(m,plan){
-    return new Promise((resolve,reject)=>{
-      const original=m.Rpc;let captured=false,settled=false,applied=false;
-      const signature=()=>JSON.stringify(m.info&&[m.info.heroInfos,m.info.posList,m.info.fightStartTime,m.info.round,m.info.isDie,m.info.exp]);
-      const before=signature();
-      const timer=setTimeout(()=>finish(Error(plan.kind+'等待服务器确认超时，已停止，避免重复消耗')),30000);
-      function finish(err,r){if(settled)return;settled=true;clearTimeout(timer);if(err&&captured&&!err.rejectedReply)state.unconfirmed=true;err?reject(err):resolve(r);}
-      m.Rpc=function(tag,payload,ok,fail){if(Number(tag)!==plan.tag)return original.apply(this,arguments);captured=true;
-        return original.call(this,tag,payload,r=>{
-          if(settled)return;
-          if(!r||r.result!=null&&Number(r.result)!==0){finish(Object.assign(Error(plan.kind+'未成功：'+(r&&(r.error||r.message||r.desc||r.result)||'无回包')),{rejectedReply:r}));return;}
-          try{if(!applied){applied=true;if(ok)ok(r);}
-            if(signature()===before){finish(Error(plan.kind+"回包未更新状态，已停止以避免重复操作"));return;}
-            finish(null,r);}catch(e){finish(e);}
-        },e=>{if(fail)try{fail(e);}catch(_){}finish(Error(plan.kind+'网络异常：'+String(e)));});
-      };
-      try{m[plan.method].apply(m,plan.args);if(!captured)finish(Error(plan.kind+'未发起请求'));}catch(e){finish(e);}finally{m.Rpc=original;}
+  function heroCatalog(g) {
+    const raw = (g && g.Config && g.Config.BulwarkHeroConfig) || {};
+    const ids = Object.keys(raw).map(Number).filter(id => id > 0).sort((a, b) => a - b);
+    const list = ids.length ? ids : [1001, 1002, 1005, 1003, 1101, 1004, 1006];
+    return list.map(id => {
+      const p = HERO_PALETTE[id] || { name: '神灵#' + id, short: String(id).slice(-1), bg: '#35505e', border: '#8ec4db' };
+      const name = heroName(g, id);
+      const cells = footprint(g, { id, level: 1 }, 0, 0);
+      return { id, name, short: name.slice(0, 1) || p.short, bg: p.bg, border: p.border, cells: cells.length || 1 };
     });
   }
-  function openingStartCheck(m,view){
-    if(!m||!m.info)throw Error('请先打开降魔主页或第1关');
-    const round=Number(m.info&&m.info.round)||0;
-    if(round>1)throw Error('开局刷技能只接管第1关或尚未开局的挑战，请先手动结束当前挑战');
-    if(round===1&&!m.info.isDie){
-      const chosen=view&&view.game&&view.game.chooseAbilitiyMap;
-      if(chosen&&chosen[1]!=null||Object.keys(m.info.abilityMap||{}).length)throw Error('本局已选择过技能，停止接管，避免结束已有阵容');
+  function catalog(g) {
+    return Object.values(g.Config.BulwarkAbilityConfig || {}).map(a => ({
+      id: Number(a.id), name: text(g, a.name), desc: text(g, a.desc),
+      limit: Number(a.limit), heroId: Number(a.param && a.param.id) || 0
+    }));
+  }
+  function cleanCfg(g) { cfg = normalize(cfg, catalog(g).map(a => a.id)); return cfg; }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function log(t) {
+    state.action = t;
+    state.logs.push('[' + new Date().toLocaleTimeString() + '] ' + t);
+    if (state.logs.length > 120) state.logs.shift();
+    renderStatus();
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function alive(token) { return state.running && token === state.token; }
+  function uidPos(row, col) { return (row << 16) | col; }
+  function decode(pos) { return { row: (pos >> 16) & 65535, col: pos & 65535 }; }
+
+  function footprint(g, hero, row, col) {
+    const hc = ((g && g.Config && g.Config.BulwarkHeroConfig || {})[hero.id] || {})[hero.level || 1]
+      || Object.values(((g && g.Config && g.Config.BulwarkHeroConfig || {})[hero.id] || {}))[0];
+    const shape = (g && g.Config && g.Config.BulwarkShapeConfig || {})[hero.shapeId || (hc && hc.shapeId)];
+    if (!shape || !Array.isArray(shape.shape)) return [{ row, col }];
+    return shape.shape.map(p => ({ row: row + Number(p[0]), col: col + Number(p[1]) }));
+  }
+  function hasReachedTarget(round, target) { return Number(round) > Number(target); }
+  function chooseAbility(offered, c, counts, definitions) {
+    const disabled = new Set(c.disabled), rank = new Map(c.order.map((id, i) => [id, i]));
+    return offered.map(x => Number(x && typeof x === 'object' ? x.id : x)).filter(id => {
+      const a = definitions[id];
+      return a && !disabled.has(id) && (Number(a.limit) < 0 || Number(counts[id] || 0) < Number(a.limit));
+    }).sort((a, b) => (rank.has(a) ? rank.get(a) : 1e9) - (rank.has(b) ? rank.get(b) : 1e9) || a - b)[0] || null;
+  }
+  function openingChoice(offered, targets) {
+    const ids = offered.map(x => Number(x && typeof x === 'object' ? x.id : x)).filter(id => id > 0);
+    return { ids, matched: ids.filter(id => targets.includes(id)), fallback: ids[0] || null };
+  }
+  function board(g, m) {
+    const base = g.Config.BulwarkBaseConfig, unlocked = new Set(m.getunlockGrids().map(Number)), heroes = (m.info.heroInfos || []), deployed = heroes.filter(h => Number(h.id) > 0 && h.pos >= 0), occupied = new Set();
+    deployed.forEach(h => { const p = decode(h.pos); footprint(g, h, p.row, p.col).forEach(pt => occupied.add(uidPos(pt.row, pt.col))); });
+    return { base, unlocked, heroes, deployed, occupied };
+  }
+
+  function blueprintCoveredCells(g, blueprint, ignoreIndex = -1) {
+    const map = new Map();
+    (blueprint || []).forEach((slot, idx) => {
+      if (idx === ignoreIndex) return;
+      footprint(g, { id: slot.id, level: 1 }, slot.row, slot.col).forEach(pt => {
+        map.set(uidPos(pt.row, pt.col), { slot, idx });
+      });
+    });
+    return map;
+  }
+  function canPlaceBlueprintItem(g, blueprint, id, row, col) {
+    const base = (g && g.Config && g.Config.BulwarkBaseConfig) || { maxRow: 7, maxCol: 5 };
+    const maxRow = Number(base.maxRow) || 7, maxCol = Number(base.maxCol) || 5;
+    const cells = footprint(g, { id, level: 1 }, row, col);
+    if (!cells.length || cells.some(p => p.row < 0 || p.col < 0 || p.row >= maxRow || p.col >= maxCol)) return false;
+    const covered = blueprintCoveredCells(g, blueprint);
+    return !cells.some(p => covered.has(uidPos(p.row, p.col)));
+  }
+  function buildDefaultBlueprint(g, withWukong = true) {
+    const base = (g && g.Config && g.Config.BulwarkBaseConfig) || { maxRow: 7, maxCol: 5 };
+    const maxRow = Number(base.maxRow) || 7, maxCol = Number(base.maxCol) || 5;
+    const bp = [];
+    if (withWukong) {
+      // 优先匹配截图站位：孙悟空占 D2(1,3), E2(1,4), E3(2,4)
+      const targetCells = new Set([uidPos(1, 3), uidPos(1, 4), uidPos(2, 4)]);
+      let best = null;
+      for (let r = 0; r < maxRow; r++) {
+        for (let c = 0; c < maxCol; c++) {
+          if (!canPlaceBlueprintItem(g, bp, 1002, r, c)) continue;
+          const cells = footprint(g, { id: 1002, level: 1 }, r, c);
+          const overlap = cells.filter(pt => targetCells.has(uidPos(pt.row, pt.col))).length;
+          const dist = Math.abs(r - 1) + Math.abs(c - 3);
+          if (!best || overlap > best.overlap || (overlap === best.overlap && dist < best.dist)) {
+            best = { id: 1002, row: r, col: c, overlap, dist };
+          }
+        }
+      }
+      if (best) bp.push({ id: 1002, row: best.row, col: best.col });
+    }
+    // 其余 32 格全铺后羿 (1001)
+    for (let r = 0; r < maxRow; r++) {
+      for (let c = 0; c < maxCol; c++) {
+        if (canPlaceBlueprintItem(g, bp, 1001, r, c)) bp.push({ id: 1001, row: r, col: c });
+      }
+    }
+    return bp;
+  }
+  function effectiveBlueprint(g, c) {
+    if (c && Array.isArray(c.blueprint) && c.blueprint.length) return c.blueprint;
+    return buildDefaultBlueprint(g, true);
+  }
+  function blueprintHeroIds(c) {
+    if (c && Array.isArray(c.blueprint) && c.blueprint.length) {
+      return [...new Set(c.blueprint.map(s => Number(s.id)).filter(n => n > 0))];
+    }
+    return [1001, 1002];
+  }
+  function maxHeroLevel(g, heroId) {
+    const levels = Object.keys((g && g.Config && g.Config.BulwarkHeroConfig || {})[heroId] || { 6: 1 }).map(Number).filter(n => n > 0);
+    return levels.length ? Math.max(...levels) : 6;
+  }
+  function count2x2Blocks(unlocked, maxRow, maxCol) {
+    let n = 0;
+    for (let r = 0; r < maxRow - 1; r++) {
+      for (let c = 0; c < maxCol - 1; c++) {
+        if (unlocked.has(uidPos(r, c)) && unlocked.has(uidPos(r + 1, c)) && unlocked.has(uidPos(r, c + 1)) && unlocked.has(uidPos(r + 1, c + 1))) n++;
+      }
+    }
+    return n;
+  }
+
+  function placements(g, h, b, expand, preferCells) {
+    const options = [], base = b.base, maxRow = Number(base.maxRow) || 7, maxCol = Number(base.maxCol) || 5;
+    const centerR = (maxRow - 1) / 2, centerC = (maxCol - 1) / 2;
+    const base2x2 = expand ? count2x2Blocks(b.unlocked, maxRow, maxCol) : 0;
+    for (let row = 0; row < maxRow; row++) for (let col = 0; col < maxCol; col++) {
+      const cells = footprint(g, h, row, col);
+      if (!cells.length || cells.some(p => p.row < 0 || p.col < 0 || p.row >= maxRow || p.col >= maxCol)) continue;
+      if (expand) {
+        if (cells.some(p => b.unlocked.has(uidPos(p.row, p.col)))) continue;
+        if (!cells.some(p => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([r, c]) => b.unlocked.has(uidPos(p.row + r, p.col + c))))) continue;
+      } else if (cells.some(p => !b.unlocked.has(uidPos(p.row, p.col)) || b.occupied.has(uidPos(p.row, p.col)))) continue;
+      let gain2x2 = 0;
+      if (expand) {
+        const nextSet = new Set(b.unlocked);
+        cells.forEach(p => nextSet.add(uidPos(p.row, p.col)));
+        gain2x2 = count2x2Blocks(nextSet, maxRow, maxCol) - base2x2;
+      }
+      const hitPref = preferCells ? cells.filter(p => preferCells.has(uidPos(p.row, p.col))).length : 0;
+      const distance = cells.reduce((n, p) => n + Math.abs(p.row - centerR) + Math.abs(p.col - centerC), 0) / cells.length;
+      options.push({ row, col, pos: uidPos(row, col), distance, hitPref, gain2x2 });
+    }
+    return options.sort((a, b) => (b.gain2x2 - a.gain2x2) || (b.hitPref - a.hitPref) || (a.distance - b.distance) || (a.row - b.row) || (a.col - b.col));
+  }
+
+  function isNezhaWorkerNeeded(g, m, c) {
+    const b = board(g, m), bp = effectiveBlueprint(g, c);
+    const deployedNezha = b.deployed.filter(h => Number(h.id) === 1003);
+    const nezha6 = deployedNezha.filter(h => Number(h.level) >= 6).length;
+    if (nezha6 >= 4) return false;
+    // 如果场上已经全部是蓝图目标神灵且全员满格，不再需要哪吒打工
+    const targetCount = bp.length;
+    const wantedSet = new Set(blueprintHeroIds(c));
+    const deployedWanted = b.deployed.filter(h => wantedSet.has(Number(h.id)));
+    if (deployedWanted.length >= targetCount) return false;
+    return true;
+  }
+
+  function findElixirCandidate(g, m, c) {
+    // 丹药始终自动升至4级（丹药仅对 <4 级有效）
+    const b = board(g, m), wanted = new Set(blueprintHeroIds(c));
+    const needNezha = isNezhaWorkerNeeded(g, m, c);
+    const wukong6 = b.deployed.some(h => Number(h.id) === 1002 && Number(h.level) >= 6);
+    const canUpgrade = h => {
+      const id = Number(h.id), lv = Number(h.level);
+      if (lv >= 4 || id <= 0) return false;
+      if (id === 1002 && wukong6) return false;
+      if (wanted.has(id)) return true;
+      if (id === 1003 && needNezha) return true;
+      return false;
+    };
+    const deployedLow = b.deployed.filter(canUpgrade)
+      .sort((a, b) => Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
+    if (deployedLow.length) return deployedLow[0];
+    const benchLow = b.heroes.filter(h => h.pos < 0 && canUpgrade(h))
+      .sort((a, b) => Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
+    if (benchLow.length) return benchLow[0];
+    return null;
+  }
+
+  function getFreeStagingSlots(m, view) {
+    const used = (m.getStagingHeroInfoList ? m.getStagingHeroInfoList() : []).length;
+    const list = view && view.stagingLayer && view.stagingLayer.stagingItemList;
+    const unlocked = Array.isArray(list) && list.length ? list.filter(n => n && n.data && !n.data.isLock).length : 0;
+    return Math.max(0, unlocked - used);
+  }
+
+  function planReady(g, m, c, view) {
+    const b = board(g, m), bench = b.heroes.filter(h => h.pos < 0), refreshBench = b.heroes.filter(h => h.pos === -1);
+    const bp = effectiveBlueprint(g, c);
+    const wanted = blueprintHeroIds(c), wantedSet = new Set(wanted);
+    const freeStaging = getFreeStagingSlots(m, view);
+    const bpCells = new Set(blueprintCoveredCells(g, bp).keys());
+    const wukongSlot = bp.find(s => s.id === 1002);
+    const wukongCells = wukongSlot ? new Set(footprint(g, { id: 1002, level: 1 }, wukongSlot.row, wukongSlot.col).map(pt => uidPos(pt.row, pt.col))) : new Set();
+
+    // 1. 优先用空地块扩格（优先凑 2x2 完整方块以方便前期放哪吒）
+    for (const h of bench.filter(h => Number(h.id) === 0)) {
+      for (const p of placements(g, h, b, true, bpCells)) {
+        const key = 'expand:' + h.uid + ':' + p.pos;
+        if (!state.rejected.has(key)) return { kind: '扩格', method: 'sendHeroUnlockGirdRequest', args: [h.uid, p.row, p.col], tag: 14708, key, hero: h, target: p };
+      }
+    }
+
+    // 2. 孙悟空 (1002) 处理：1个升到6级并站蓝图位 (默认 D2/E2/E3)
+    const deployedWukong = b.deployed.filter(h => Number(h.id) === 1002);
+    const benchWukong = bench.filter(h => Number(h.id) === 1002).sort((a, b) => Number(b.level) - Number(a.level));
+    if (wantedSet.has(1002)) {
+      // 2a. 悟空 4->5->6 合成
+      for (const bw of benchWukong) {
+        const lv = Number(bw.level);
+        if (lv < 4 || lv >= maxHeroLevel(g, 1002)) continue;
+        const tw = deployedWukong.find(t => Number(t.level) === lv);
+        if (tw) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [tw.uid, bw.uid], tag: 14705, key: 'wk_merge:' + bw.uid };
+      }
+      if (deployedWukong.length > 1) {
+        for (const w1 of deployedWukong) {
+          const w2 = deployedWukong.find(t => t.uid !== w1.uid && Number(t.level) === Number(w1.level) && Number(w1.level) < maxHeroLevel(g, 1002));
+          if (w2) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_dmerge:' + w2.uid };
+        }
+      }
+      // 2b. 场上还没悟空且备战区有悟空 -> 优先放蓝图精确位
+      if (!deployedWukong.length && benchWukong.length) {
+        const wk = benchWukong[0];
+        if (wukongSlot) {
+          const wkPos = uidPos(wukongSlot.row, wukongSlot.col);
+          const wkFoot = footprint(g, wk, wukongSlot.row, wukongSlot.col);
+          if (wkFoot.every(pt => b.unlocked.has(uidPos(pt.row, pt.col)))) {
+            const blockers = b.deployed.filter(h => {
+              const dp = decode(h.pos);
+              return footprint(g, h, dp.row, dp.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)));
+            });
+            if (!blockers.length) {
+              const key = 'wk_place:' + wk.uid + ':' + wkPos;
+              if (!state.rejected.has(key)) return { kind: '悟空上阵', method: 'sendHeroChangePosRequest', args: [[wk.uid], [wkPos]], tag: 14704, key, hero: wk, target: { row: wukongSlot.row, col: wukongSlot.col, pos: wkPos } };
+            } else {
+              const rm = blockers[0];
+              // 尽量把挡路的卡挪到其他空位或暂存/撤下
+              const alt = placements(g, rm, b, false).find(p => !footprint(g, rm, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col))));
+              if (alt) return { kind: '挪位给悟空', method: 'sendHeroChangePosRequest', args: [[rm.uid], [alt.pos]], tag: 14704, key: 'wk_move:' + rm.uid + ':' + alt.pos, hero: rm, target: alt };
+              const dest = freeStaging > 0 && Number(rm.id) === 1001 ? -2 : -1;
+              const key = 'wk_clear:' + rm.uid + ':' + dest;
+              if (!state.rejected.has(key)) return { kind: '撤位给悟空', method: 'sendHeroChangePosRequest', args: [[rm.uid], [dest]], tag: 14704, key, hero: rm };
+            }
+          }
+        }
+        const anyPos = placements(g, wk, b, false)[0];
+        if (anyPos) return { kind: '悟空临时上阵', method: 'sendHeroChangePosRequest', args: [[wk.uid], [anyPos.pos]], tag: 14704, key: 'wk_tmp:' + wk.uid + ':' + anyPos.pos, hero: wk, target: anyPos };
+      }
+      // 2c. 若悟空之前临时上阵在别处，且 D2/E2/E3 已全部解锁，则将其归位到蓝图精确位
+      if (deployedWukong.length === 1 && wukongSlot) {
+        const wk = deployedWukong[0], wkPos = uidPos(wukongSlot.row, wukongSlot.col);
+        if (Number(wk.pos) !== wkPos) {
+          const wkFoot = footprint(g, wk, wukongSlot.row, wukongSlot.col);
+          if (wkFoot.every(pt => b.unlocked.has(uidPos(pt.row, pt.col)))) {
+            const blockers = b.deployed.filter(h => {
+              if (h.uid === wk.uid) return false;
+              const dp = decode(h.pos);
+              return footprint(g, h, dp.row, dp.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)));
+            });
+            if (!blockers.length) {
+              const key = 'wk_home:' + wk.uid + ':' + wkPos;
+              if (!state.rejected.has(key)) return { kind: '悟空归位', method: 'sendHeroChangePosRequest', args: [[wk.uid], [wkPos]], tag: 14704, key, hero: wk, target: { row: wukongSlot.row, col: wukongSlot.col, pos: wkPos } };
+            } else {
+              const rm = blockers[0];
+              const alt = placements(g, rm, b, false).find(p => !footprint(g, rm, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col))));
+              if (alt) {
+                const key = 'wk_home_shift:' + rm.uid + ':' + alt.pos;
+                if (!state.rejected.has(key)) return { kind: '挪位给悟空归位', method: 'sendHeroChangePosRequest', args: [[rm.uid], [alt.pos]], tag: 14704, key, hero: rm, target: alt };
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. 前期哪吒 (1003, 2x2) 打工逻辑：积极合 4->5->6，最多上阵 4 个 6 级哪吒
+    const needNezha = isNezhaWorkerNeeded(g, m, c);
+    const deployedNezha = b.deployed.filter(h => Number(h.id) === 1003);
+    const benchNezha = bench.filter(h => Number(h.id) === 1003).sort((a, b) => Number(b.level) - Number(a.level));
+    if (needNezha) {
+      const nzMax = maxHeroLevel(g, 1003);
+      // 3a. 备战哪吒与场上同级哪吒合成 (4->5->6)
+      for (const bn of benchNezha) {
+        const lv = Number(bn.level);
+        if (lv < 4 || lv >= nzMax) continue;
+        const tn = deployedNezha.find(t => Number(t.level) === lv);
+        if (tn) return { kind: '哪吒合成', method: 'sendHeroCompRequest', args: [tn.uid, bn.uid], tag: 14705, key: 'nz_merge:' + bn.uid };
+      }
+      // 3b. 场上两个同级 <6 哪吒直接合成升级并腾出 2x2 空位
+      for (const n1 of deployedNezha) {
+        const lv = Number(n1.level);
+        if (lv < 4 || lv >= nzMax) continue;
+        const n2 = deployedNezha.find(t => t.uid !== n1.uid && Number(t.level) === lv);
+        if (n2) return { kind: '哪吒合成', method: 'sendHeroCompRequest', args: [n1.uid, n2.uid], tag: 14705, key: 'nz_dmerge:' + n2.uid };
+      }
+      // 3c. 备战区两个同级哪吒合成
+      for (const b1 of benchNezha) {
+        const lv = Number(b1.level);
+        if (lv < 4 || lv >= nzMax) continue;
+        const b2 = benchNezha.find(t => t.uid !== b1.uid && Number(t.level) === lv);
+        if (b2) return { kind: '哪吒合成', method: 'sendHeroCompRequest', args: [b1.uid, b2.uid], tag: 14705, key: 'nz_bmerge:' + b2.uid };
+      }
+      // 3d. 上阵打工哪吒（最多 4 个，优先避开悟空蓝图格；已被替换让位给后羿的哪吒本关不再拉回棋盘）
+      const deployableNezha = benchNezha.filter(nz => !state.parkedNezha.has(nz.uid));
+      if (deployedNezha.length < 4 && deployableNezha.length) {
+        const nz = deployableNezha[0];
+        const opts = placements(g, nz, b, false);
+        const pick = opts.find(p => !footprint(g, nz, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)))) || opts[0];
+        if (pick) return { kind: '哪吒打工上阵', method: 'sendHeroChangePosRequest', args: [[nz.uid], [pick.pos]], tag: 14704, key: 'nz_place:' + nz.uid + ':' + pick.pos, hero: nz, target: pick };
+        // 若棋盘有2x2解锁区域但被单个非哪吒卡(如1格后羿或开局巨灵神)挡了一角，且该卡可挪到别处空位 -> 先挪走腾出2x2
+        const maxRow = Number(b.base.maxRow) || 7, maxCol = Number(b.base.maxCol) || 5;
+        for (let r = 0; r < maxRow; r++) {
+          for (let col = 0; col < maxCol; col++) {
+            const foot = footprint(g, nz, r, col);
+            if (!foot.length || foot.some(pt => pt.row < 0 || pt.col < 0 || pt.row >= maxRow || pt.col >= maxCol || !b.unlocked.has(uidPos(pt.row, pt.col)))) continue;
+            if (foot.some(pt => wukongCells.has(uidPos(pt.row, pt.col)))) continue;
+            const footSet = new Set(foot.map(pt => uidPos(pt.row, pt.col)));
+            const blockers = b.deployed.filter(d => {
+              const dp = decode(d.pos);
+              return footprint(g, d, dp.row, dp.col).some(pt => footSet.has(uidPos(pt.row, pt.col)));
+            });
+            if (blockers.length === 1 && Number(blockers[0].id) !== 1003 && Number(blockers[0].id) !== 1002) {
+              const blk = blockers[0];
+              const alt = placements(g, blk, b, false).find(p => !footprint(g, blk, p.row, p.col).some(pt => footSet.has(uidPos(pt.row, pt.col)) || wukongCells.has(uidPos(pt.row, pt.col))));
+              if (alt) {
+                const key = 'nz_shift:' + blk.uid + ':' + alt.pos;
+                if (!state.rejected.has(key)) return { kind: '挪位腾2×2给哪吒', method: 'sendHeroChangePosRequest', args: [[blk.uid], [alt.pos]], tag: 14704, key, hero: blk, target: alt };
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. 后羿 (1001) 与其他蓝图神灵逻辑：
+    //    核心规则：后羿有空位就直接上阵不合成；场上没空位了才把 2个4级合5级 -> 2个5级合6级；还放不下就逐个撤下打工哪吒腾出4格！
+    const targetBench = bench.filter(h => wantedSet.has(Number(h.id)) && Number(h.id) !== 1002)
+      .sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
+
+    if (targetBench.length) {
+      const h = targetBench[0], hid = Number(h.id);
+      const slotList = bp.filter(s => s.id === hid);
+      const slotPosSet = new Set(slotList.map(s => uidPos(s.row, s.col)));
+      // 4a. 优先直接放到蓝图空位（有空位就不合成！）
+      const allPos = placements(g, h, b, false, slotPosSet);
+      const safePos = allPos.find(p => !footprint(g, h, p.row, p.col).some(pt => wukongCells.has(uidPos(pt.row, pt.col)))) || allPos[0];
+      if (safePos) {
+        return { kind: '上阵', method: 'sendHeroChangePosRequest', args: [[h.uid], [safePos.pos]], tag: 14704, key: 'place:' + h.uid + ':' + safePos.pos, hero: h, target: safePos };
+      }
+
+      // 4b. 场上放不下新后羿了 -> 先撤掉既非蓝图也非哪吒的开局杂卡（如巨灵神）
+      const junk = b.deployed.find(d => !wantedSet.has(Number(d.id)) && Number(d.id) !== 1003 && !state.rejected.has('trash:' + d.uid));
+      if (junk) return { kind: '撤下过渡卡', method: 'sendHeroChangePosRequest', args: [[junk.uid], [-1]], tag: 14704, key: 'trash:' + junk.uid, hero: junk };
+
+      // 4c. 场上没空位了 -> 触发合成（先 4+4->5，再 5+5->6）
+      const hMax = maxHeroLevel(g, hid);
+      const sameDeployed = b.deployed.filter(d => Number(d.id) === hid);
+      // 优先把备战区的新卡和场上同级合并（例如新4级 + 场上4级 -> 5级）
+      if (Number(h.level) >= 4 && Number(h.level) < hMax) {
+        const matchDep = sameDeployed.find(d => Number(d.level) === Number(h.level));
+        if (matchDep) return { kind: '满格合成', method: 'sendHeroCompRequest', args: [matchDep.uid, h.uid], tag: 14705, key: 'full_merge:' + h.uid };
+      }
+      // 否则把场上两张同级合并腾出空位（优先 4+4->5，再 5+5->6）
+      for (const lv of [4, 5]) {
+        if (lv >= hMax) continue;
+        const pair = sameDeployed.filter(d => Number(d.level) === lv);
+        if (pair.length >= 2) return { kind: '满格合成腾位', method: 'sendHeroCompRequest', args: [pair[0].uid, pair[1].uid], tag: 14705, key: 'board_merge:' + pair[1].uid };
+      }
+
+      // 4d. 场上已满且无法再合出空位 -> 替换打工哪吒腾出 4 格：
+      //     保护：若只剩 6 级满星哪吒且手头待上阵后羿 < 3 个、暂存区还有空位，先把后羿存进暂存区攒够再换，避免换掉 6 级哪吒留出 3 个空格掉战力
+      if (deployedNezha.length) {
+        const dropNz = deployedNezha.slice().sort((a, b) => Number(a.level) - Number(b.level))
+          .find(nz => !state.rejected.has('replace_nz:' + nz.uid));
+        if (dropNz) {
+          const waitingHouYi = targetBench.filter(x => Number(x.id) === 1001).length;
+          if (Number(dropNz.level) >= 6 && waitingHouYi < 3 && freeStaging > 0 && Number(h.pos) === -1) {
+            const skey = 'stage:' + h.uid;
+            if (!state.rejected.has(skey)) return { kind: '暂存攒后羿', method: 'sendHeroChangePosRequest', args: [[h.uid], [-2]], tag: 14704, key: skey, hero: h };
+          }
+          state.parkedNezha.add(dropNz.uid);
+          const dest = freeStaging > 0 ? -2 : -1;
+          return { kind: dest === -2 ? '哪吒换入暂存区' : '撤下哪吒腾4格', method: 'sendHeroChangePosRequest', args: [[dropNz.uid], [dest]], tag: 14704, key: 'replace_nz:' + dropNz.uid, hero: dropNz };
+        }
+      }
+    }
+
+    // 5. 后期收尾：即使备战区暂时没后羿，若棋盘已全解锁且场上已满、还有4/5级同级后羿可合出空位，或暂存区有空位保存有用卡
+    if (freeStaging > 0) {
+      // 暂存区不管哪吒(4格)还是后羿(1格)都只占1槽位：优先保留被换下的高星哪吒或有用神灵
+      const keep = refreshBench
+        .filter(h => (wantedSet.has(Number(h.id)) || Number(h.id) === 1003) && !state.rejected.has('stage:' + h.uid))
+        .sort((a, b) => Number(b.id === 1003) - Number(a.id === 1003) || Number(b.level) - Number(a.level))[0];
+      if (keep) return { kind: '放入暂存区', method: 'sendHeroChangePosRequest', args: [[keep.uid], [-2]], tag: 14704, key: 'stage:' + keep.uid, hero: keep };
+    }
+    return null;
+  }
+
+  function parseOpeningCoreIds(c) {
+    return String(c && c.openingHeroes || '').split(',').map(Number).filter(n => n > 0);
+  }
+  function planOpeningReady(g, m, c, view) {
+    const b = board(g, m), bench = b.heroes.filter(h => h.pos < 0), refreshBench = b.heroes.filter(h => h.pos === -1);
+    const coreIds = parseOpeningCoreIds(c);
+    const prio = [...coreIds, 1101, 1003, 1001, 1002, 1005].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
+    const rank = h => { const i = prio.indexOf(Number(h.id)); return i < 0 ? 99 : i; };
+    const combatBench = bench.filter(h => Number(h.id) > 0).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level));
+    const freeStaging = getFreeStagingSlots(m, view);
+    for (const h of combatBench) {
+      const maxLv = Math.max(...Object.keys((g.Config.BulwarkHeroConfig || {})[h.id] || { 1: 1 }).map(Number));
+      const target = b.deployed.find(t => Number(t.id) === Number(h.id) && Number(t.level) === Number(h.level) && Number(t.level) < maxLv);
+      if (target) return { kind: '开局合成', method: 'sendHeroCompRequest', args: [target.uid, h.uid], tag: 14705, key: 'om_merge:' + h.uid };
+    }
+    if (coreIds.length) {
+      const coreBench = combatBench.filter(h => coreIds.includes(Number(h.id)));
+      for (const h of coreBench) {
+        const p = placements(g, h, b, false)[0];
+        if (p) return { kind: '核心开局上阵', method: 'sendHeroChangePosRequest', args: [[h.uid], [p.pos]], tag: 14704, key: 'om_core:' + h.uid + ':' + p.pos, hero: h, target: p };
+      }
+      if (coreBench.length && freeStaging > 0) {
+        const nonCore = b.deployed.filter(h => !coreIds.includes(Number(h.id)) && !state.rejected.has('stage:' + h.uid)).sort((a, b) => Number(a.level) - Number(b.level)).find(cand => {
+          const occ = new Set();
+          b.deployed.filter(h => h.uid !== cand.uid).forEach(h => { const dp = decode(h.pos); footprint(g, h, dp.row, dp.col).forEach(pt => occ.add(uidPos(pt.row, pt.col))); });
+          const sim = { base: b.base, unlocked: b.unlocked, occupied: occ };
+          return coreBench.some(ch => placements(g, ch, sim, false).length > 0);
+        });
+        if (nonCore) return { kind: '挪入暂存区腾位', method: 'sendHeroChangePosRequest', args: [[nonCore.uid], [-2]], tag: 14704, key: 'stage:' + nonCore.uid, hero: nonCore };
+      }
+    }
+    for (const h of refreshBench.filter(h => Number(h.id) > 0).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level))) {
+      const p = placements(g, h, b, false)[0];
+      if (p) return { kind: '开局上阵', method: 'sendHeroChangePosRequest', args: [[h.uid], [p.pos]], tag: 14704, key: 'om_place:' + h.uid + ':' + p.pos, hero: h, target: p };
+    }
+    for (const h of refreshBench.filter(h => Number(h.id) === 0)) {
+      for (const p of placements(g, h, b, true)) { const key = 'expand:' + h.uid + ':' + p.pos; if (!state.rejected.has(key)) return { kind: '扩格', method: 'sendHeroUnlockGirdRequest', args: [h.uid, p.row, p.col], tag: 14708, key, hero: h, target: p }; }
+    }
+    for (const h of combatBench) {
+      const maxLv = Math.max(...Object.keys((g.Config.BulwarkHeroConfig || {})[h.id] || { 1: 1 }).map(Number));
+      const other = combatBench.find(t => t.uid !== h.uid && Number(t.id) === Number(h.id) && Number(t.level) === Number(h.level) && Number(h.level) < maxLv);
+      if (other) return { kind: '开局合成', method: 'sendHeroCompRequest', args: [h.uid, other.uid], tag: 14705, key: 'om_bmerge:' + other.uid };
+    }
+    if (freeStaging > 0) {
+      const stagePick = refreshBench.filter(h => Number(h.id) > 0 && !state.rejected.has('stage:' + h.uid)).sort((a, b) => rank(a) - rank(b) || Number(b.level) - Number(a.level))[0];
+      if (stagePick) return { kind: '放入暂存区', method: 'sendHeroChangePosRequest', args: [[stagePick.uid], [-2]], tag: 14704, key: 'stage:' + stagePick.uid, hero: stagePick };
+    }
+    return null;
+  }
+
+  function fightStartPlan(m, kind) {
+    if (typeof m.sendFightStartRequest === 'function') return { kind, method: 'sendFightStartRequest', args: [], tag: 14701 };
+    if (typeof m.startRound === 'function') return { kind, method: 'startRound', args: [false], tag: 14701 };
+    throw Error(kind + '缺少开战接口（sendFightStartRequest / startRound）');
+  }
+  function findView(name) {
+    const root = w.egret && w.egret.MainContext && w.egret.MainContext.instance.stage; if (!root) return null;
+    const stack = [root];
+    while (stack.length) {
+      const n = stack.pop(); let cls = ''; try { cls = w.egret.getQualifiedClassName(n); } catch (_) {}
+      if (!n._close && (cls === name || String(n.skinName || '') === name + 'Skin')) return n;
+      const children = n.$children || n.children; if (children) for (const c of children) stack.push(c);
+    }
+    return null;
+  }
+  function heroRecordsSignature(list) {
+    return (list || []).map(h => [Number(h.uid), Number(h.id), Number(h.level), Number(h.pos), Number(h.shapeId || 0)].join(':')).sort().join('|');
+  }
+  function synchronizeReadyView(m, view) {
+    const layer = view.compBagLayer, operate = view.readyOperate;
+    if (!layer || !operate) throw Error('备战棋盘尚未初始化');
+    const deployed = m.getBagHeroInfoList(), nodes = layer.heroItemList || [];
+    if (heroRecordsSignature(deployed) !== heroRecordsSignature(nodes.map(n => n.data))) {
+      if (typeof layer.removeRefreshItem !== 'function' || typeof layer.initRefreshList !== 'function') throw Error('当前版本缺少棋盘同步接口，停止开战');
+      if (typeof operate.updateUnlockTileData === 'function') operate.updateUnlockTileData();
+      nodes.slice().forEach(n => layer.removeRefreshItem(n.data.uid));
+      layer.initRefreshList();
+      if (typeof layer.updateTileWithData === 'function') layer.updateTileWithData();
+      if (typeof layer.updateTileList === 'function') layer.updateTileList(false);
+      if (typeof layer.resetTipShow === 'function') layer.resetTipShow();
+    }
+    const fall = view.fallLayer, refresh = m.getRefreshHeroInfoList();
+    if (fall && heroRecordsSignature(refresh) !== heroRecordsSignature((fall.refreshList || []).map(n => n.data))) {
+      fall.updateRefreshList(); if (typeof fall.updateRefreshItemPos === 'function') fall.updateRefreshItemPos();
+    }
+    const staging = view.stagingLayer, staged = m.getStagingHeroInfoList();
+    if (staging) {
+      const current = (staging.stagingItemList || []).map(n => n.data && n.data.heroInfo).filter(Boolean);
+      if (heroRecordsSignature(staged) !== heroRecordsSignature(current)) {
+        (staging.stagingItemList || []).forEach((n, i) => n.updateData({ heroInfo: staged[i] ? staging.deepCopyHeroInfo(staged[i]) : null, isLock: n.data.isLock }));
+      }
     }
   }
-  function battleViewsReady(view){return view&&!view._close&&!(view.clickMaskGr&&view.clickMaskGr.visible)&&!view._bulwarkUnlockPending;}
-  async function startOpeningBattle(m,view,empty,token){
-    synchronizeReadyView(m,view);
-    if(empty){if(m.getBagHeroInfoList().length||view.compBagLayer.heroItemList.length)throw Error('撤阵数据与画面尚未清空');}
-    else for(let i=0;i<15;i++){try{verifyReadyView(m,view);break;}catch(e){if(i===14)throw e;await sleep(100);if(!alive(token))return;}}
-    if(!alive(token))return;
-    view.clickMaskGr.visible=true;
-    try{
-      await native(m,{kind:empty?'空阵容开战':'开局开战',method:'sendFightStartRequest',args:[],tag:14701});
-      if(view._close)throw Error('战斗页面已关闭');
-      view.compBagLayer.touchChildren=false;view.compBagLayer.touchEnabled=false;
+  function verifyReadyView(m, view) {
+    const expected = m.getBagHeroInfoList(), actual = view.compBagLayer && view.compBagLayer.heroItemList || [];
+    if (!expected.length || expected.some(h => Number(h.id) <= 0)) throw Error('没有已确认的出战神灵，停止开战');
+    if (heroRecordsSignature(expected) !== heroRecordsSignature(actual.map(n => n.data)))
+      throw Error('上阵数据与画面不一致（数据' + expected.length + ' / 画面' + actual.length + '），停止开战');
+    if (actual.some(n => !n.hero || !n.hero.heroSpine || !n.hero.modelGr)) throw Error('上阵神灵画面尚未就绪，停止开战');
+    return actual.length;
+  }
+
+  async function native(m, plan) {
+    return new Promise((resolve, reject) => {
+      const original = m.Rpc; let captured = false, settled = false, applied = false;
+      const signature = () => JSON.stringify(m.info && [m.info.heroInfos, m.info.posList, m.info.fightStartTime, m.info.round, m.info.isDie, m.info.exp, m.info.reliveBit]);
+      const before = signature();
+      const timer = setTimeout(() => finish(Error(plan.kind + '等待服务器确认超时，已停止，避免重复消耗')), 30000);
+      function finish(err, r) { if (settled) return; settled = true; clearTimeout(timer); if (err && captured && !err.rejectedReply) state.unconfirmed = true; err ? reject(err) : resolve(r); }
+      m.Rpc = function (tag, payload, ok, fail) {
+        if (Number(tag) !== plan.tag) return original.apply(this, arguments);
+        captured = true;
+        return original.call(this, tag, payload, r => {
+          if (settled) return;
+          if (!r || r.result != null && Number(r.result) !== 0) {
+            if (!applied) { applied = true; if (ok) try { ok(r); } catch (_) {} }
+            finish(Object.assign(Error(plan.kind + '未成功：' + (r && (r.errInfo || r.error || r.message || r.desc || r.result) || '无回包')), { rejectedReply: r }));
+            return;
+          }
+          try {
+            if (!applied) { applied = true; if (ok) ok(r); }
+            Promise.resolve().then(() => Promise.resolve()).then(() => {
+              if (settled) return;
+              if (signature() === before) { finish(Error(plan.kind + '回包未更新状态，已停止以避免重复操作')); return; }
+              finish(null, r);
+            });
+          } catch (e) { finish(e); }
+        }, e => { if (fail) try { fail(e); } catch (_) {} finish(Error(plan.kind + '网络异常：' + String(e))); });
+      };
+      try {
+        if (typeof m[plan.method] !== 'function') { finish(Error(plan.kind + '接口不存在：' + plan.method)); return; }
+        m[plan.method].apply(m, plan.args);
+        if (!captured) finish(Error(plan.kind + '未发起请求'));
+      } catch (e) { finish(e); } finally { m.Rpc = original; }
+    });
+  }
+
+  function getRechargeModel(g) {
+    const model = g && g.RechargeModel;
+    if (model && typeof model.applyVoucherPayResult === 'function') return model;
+    const type = model && model.constructor;
+    return type && typeof type.applyVoucherPayResult === 'function' ? type : null;
+  }
+
+  async function buyItemPack(g, itemId, wantQty) {
+    if (state.buyBusy) return { ok: false, msg: '上一笔礼包购买进行中' };
+    state.buyBusy = true;
+    try {
+      const targetId = Number(itemId) || 0;
+      if (!targetId) return { ok: false, msg: '道具ID无效' };
+      const m = g && g.BulwarkModel, act = m && typeof m.getActivityData === 'function' && m.getActivityData();
+      const giftCfg = act && typeof act.getGiftCfg === 'function' && act.getGiftCfg();
+      const pkgCfg = g && g.Config && g.Config.KnightsPackageConfig || {};
+      const goodsCfg = g && g.Config && g.Config.KnightsShopGoodsConfig || {};
+      if (!giftCfg) return { ok: false, msg: '未读取到上古战场礼包配置' };
+      const cands = [];
+      for (const k in giftCfg) {
+        const row = giftCfg[k]; if (!row) continue;
+        const shopId = Number(row.shopId) || 0, pkg = pkgCfg[shopId];
+        if (!pkg || !Array.isArray(pkg.item)) continue;
+        const idx = pkg.item.indexOf(targetId); if (idx < 0) continue;
+        const goods = goodsCfg[pkg.ShopGoodsId]; if (!goods) continue;
+        const limit = Number(row.limit) || 0;
+        const bought = typeof act.getGiftBuyCount === 'function' ? Number(act.getGiftBuyCount(shopId)) || 0 : 0;
+        const rem = limit > 0 ? Math.max(0, limit - bought) : 9999;
+        if (limit > 0 && rem <= 0) continue;
+        const rewardNum = Array.isArray(pkg.count) ? Number(pkg.count[idx]) || 1 : 1;
+        cands.push({ shopId, goodsId: Number(goods.id) || 0, payId: Number(goods.payId) || 0, rem, rewardNum });
+      }
+      if (!cands.length) return { ok: false, msg: '未找到含道具 ' + targetId + ' 的可购礼包或已售罄' };
+      cands.sort((a, b) => (b.rewardNum - a.rewardNum) || (b.payId - a.payId));
+      const pick = cands[0], qty = Math.max(1, Math.min(99, Number(wantQty) || 99, pick.rem));
+      const before = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(targetId)) || 0;
+      if (pick.payId > 0) {
+        const recharge = getRechargeModel(g);
+        const user = w.UserInfo && w.UserInfo.openId;
+        const sid = w.UserInfo && w.UserInfo.ServerID;
+        const actor = String(g.actorModel && g.actorModel.actorID || '');
+        if (!w.VOUCHER_API || typeof w.fetch !== 'function' || !recharge || !user || !sid || !actor) {
+          return { ok: false, msg: '代金券静默支付接口未就绪，未弹窗购买' };
+        }
+        const resp = await w.fetch(w.VOUCHER_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(30000) : undefined,
+          body: JSON.stringify({
+            action: 'pay',
+            key: w.VOUCHER_KEY || '',
+            username: user,
+            playerId: actor,
+            payId: pick.payId,
+            count: qty,
+            serverId: Number(sid)
+          })
+        });
+        const reply = await resp.json(), d = reply && reply.data;
+        if (reply && reply.ok === false) {
+          const msg = String(reply.msg || '代金券支付失败');
+          return { ok: false, msg, insufficient: /余额不足/.test(msg) };
+        }
+        if (!resp.ok || !reply || !reply.ok || !d || Number(d.payId) !== pick.payId || Number(d.count) !== qty || String(d.playerId) !== actor) {
+          return { ok: false, msg: '代金券购买回执未确认，请核对订单' };
+        }
+        recharge.applyVoucherPayResult(d, pick.payId, qty);
+      } else if (g.OpenBoxModel && typeof g.OpenBoxModel.sendBuyGoods === 'function') {
+        g.OpenBoxModel.sendBuyGoods(pick.goodsId, qty);
+      } else {
+        return { ok: false, msg: '未找到可用的礼包购买接口' };
+      }
+      let after = before;
+      for (let i = 0; i < 40; i++) {
+        await sleep(150);
+        after = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(targetId)) || 0;
+        if (after > before) break;
+      }
+      if (after > before) return { ok: true, qty, gained: after - before, now: after };
+      return { ok: false, msg: '购买礼包×' + qty + '后库存未增加，请核对到账' };
+    } catch (e) {
+      return { ok: false, msg: e && e.message ? e.message : String(e) };
+    } finally {
+      state.buyBusy = false;
+    }
+  }
+  function buyFirePack(g, wantQty) { return buyItemPack(g, 15460006, wantQty); }
+
+  async function maintainAutoFire(g, view, token) {
+    if (!cfg.autoFire || !view || !view.game || view.game.result !== 0) return;
+    const fire = view.game.fire;
+    if (!fire || view.game._isPause) return;
+    const now = Date.now(), cap = Number(fire.capacity) || 0, ene = Number(fire.energy) || 0;
+    let itemCnt = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(15460006)) || 0;
+    if (cap > 0 && ene < cap && !fire.waiting && now - state.lastChargeAt >= 600) {
+      if (itemCnt <= 0 && now >= state.buyCooldownUntil) {
+        log('补气道具不足，自动购买礼包 ×99…');
+        const res = await buyItemPack(g, 15460006, 99);
+        if (res.ok) { itemCnt = res.now; log('已买补气礼包 ×' + res.qty + '（+' + res.gained + '，库存 ' + res.now + '）'); }
+        else { const cd = res.insufficient ? 60000 : 10000; state.buyCooldownUntil = Date.now() + cd; log('买补气礼包未成功（' + res.msg + '），' + (cd / 1000) + '秒后重试'); }
+      }
+      if (itemCnt > 0 && alive(token) && view.game && view.game.result === 0 && !fire.waiting) {
+        state.lastChargeAt = Date.now();
+        try { await fire.charge(); } catch (_) {}
+      }
+    }
+    const cost = fire.levelConfig ? Number(fire.levelConfig.frameCost) || 1 : 1;
+    if (view.game && view.game.result === 0 && !view.game._isPause && fire.energy >= cost && !fire.active) {
+      try { fire.hold(true); if (typeof view.updateFireUI === 'function') view.updateFireUI(); } catch (_) {}
+    }
+  }
+
+  function openingStartCheck(m, view) {
+    if (!m || !m.info) throw Error('请先打开上古战场主页或第1关');
+    const round = Number(m.info && m.info.round) || 0;
+    if (round > 1) throw Error('开局刷技能只接管第1关或尚未开局的挑战，请先手动结束当前挑战');
+    if (round === 1 && !m.info.isDie) {
+      const chosen = view && view.game && view.game.chooseAbilitiyMap;
+      if (chosen && chosen[1] != null || Object.keys(m.info.abilityMap || {}).length) throw Error('本局已选择过技能，停止接管，避免结束已有阵容');
+    }
+  }
+  function battleViewsReady(view) { return view && !view._close && !(view.clickMaskGr && view.clickMaskGr.visible) && !view._bulwarkUnlockPending; }
+  async function startOpeningBattle(m, view, empty, token) {
+    synchronizeReadyView(m, view);
+    if (empty) { if (m.getBagHeroInfoList().length || view.compBagLayer.heroItemList.length) throw Error('撤阵数据与画面尚未清空'); }
+    else for (let i = 0; i < 15; i++) { try { verifyReadyView(m, view); break; } catch (e) { if (i === 14) throw e; await sleep(100); if (!alive(token)) return; } }
+    if (!alive(token)) return;
+    view.clickMaskGr.visible = true;
+    try {
+      await native(m, fightStartPlan(m, empty ? '空阵容开战' : '开局开战'));
+      if (view._close) throw Error('战斗页面已关闭');
+      view.compBagLayer.touchChildren = false; view.compBagLayer.touchEnabled = false;
       await view.startFight();
-      if(!view.game)throw Error('战斗尚未生成');
-      if(!empty&&view.game.result===0&&(!view.game.entityMgr||!view.game.entityMgr.getAliveHeroList().length))throw Error('未生成出战神灵，停止核对');
-    }finally{if(!view._close)view.clickMaskGr.visible=false;}
+      if (!view.game) throw Error('战斗尚未生成');
+      if (!empty && view.game.result === 0 && (!view.game.entityMgr || !view.game.entityMgr.getAliveHeroList().length)) throw Error('未生成出战神灵，停止核对');
+    } finally { if (!view._close) view.clickMaskGr.visible = false; }
   }
-  function openOpeningBattle(){
-    const main=findView('BulwarkMainPanel');
-    if(main&&typeof main.enterBulwarkBattle==='function'){main.enterBulwarkBattle(false);return;}
-    const manager=w.ViewManager,panel=w.BulwarkBattlePanel;
-    if(!manager||typeof manager.ins!=='function'||!panel)throw Error('未找到降魔战斗入口，请打开降魔主页');
-    manager.ins().open(panel,false);
+  function openOpeningBattle() {
+    const main = findView('BulwarkMainPanel');
+    if (main && typeof main.enterBulwarkBattle === 'function') { main.enterBulwarkBattle(false); return; }
+    const manager = w.ViewManager, panel = w.BulwarkBattlePanel;
+    if (!manager || typeof manager.ins !== 'function' || !panel) throw Error('未找到上古战场入口，请打开上古战场主页');
+    manager.ins().open(panel, false);
   }
-  async function tickOpening(g,m,view,token){
-    const o=state.opening,round=Number(m.info&&m.info.round)||0;
-    if(!cfg.openingTargets.length)throw Error('请至少勾选一个开局目标技能');
-    if(m.info&&m.info.isDie){
-      if(m.isInFighting()||view&&view.clickMaskGr&&view.clickMaskGr.visible){state.action='等待失败结算确认';return;}
-      log('第'+o.attempt+'局已失败，结算后重开（不复活）');
-      await native(m,{kind:'失败结算',method:'sendSettleRequest',args:[],tag:14703});
-      if(Number(m.info.round)!==0)throw Error('失败结算未清空本局，停止核对');
-      if(view&&!view._close){if(view.game&&typeof view.endGame==='function')view.endGame();view.CloseSelf();}
-      const revive=findView('BulwarkRevivePanel');if(revive)revive.CloseSelf();
+
+  async function tickOpening(g, m, view, token) {
+    const o = state.opening, round = Number(m.info && m.info.round) || 0;
+    if (!cfg.openingTargets.length) throw Error('请至少勾选一个开局目标技能');
+    if (m.info && m.info.isDie) {
+      if (m.isInFighting() || view && view.clickMaskGr && view.clickMaskGr.visible) { state.action = '等待失败结算确认'; return; }
+      log('第' + o.attempt + '局已失败，结算后重开（不复活）');
+      await native(m, { kind: '失败结算', method: 'sendSettleRequest', args: [], tag: 14703 });
+      if (Number(m.info.round) !== 0) throw Error('失败结算未清空本局，停止核对');
+      if (view && !view._close) { if (view.game && typeof view.endGame === 'function') view.endGame(); view.CloseSelf(); }
+      const revive = findView('BulwarkRevivePanel'); if (revive) revive.CloseSelf();
       return;
     }
-    if(!round){
-      const main=findView('BulwarkMainPanel');
-      if(main&&main._activityData&&main._activityData.isReachGameplayEndTime())throw Error('降魔活动已结束');
-      if(typeof m.canFreePlay!=='function')throw Error('无法确认免费开局次数');
-      const cost=m.canFreePlay()?{id:0,count:0}:g.Config.BulwarkBaseConfig.gameCost;
-      if(!cost||!Number.isFinite(Number(cost.count))||Number(cost.count)<0)throw Error('开局费用配置无效');
-      const diamonds=Number(cost.count)>0?Number(cost.count):0;
-      if(diamonds&&Number(cost.id)!==10300000)throw Error('开局消耗不是钻石，停止核对');
-      if(o.spent+diamonds>cfg.openingDiamondLimit)throw Error('免费次数已用完，本次开局钻石上限不足（需'+diamonds+'，已用'+o.spent+' / '+cfg.openingDiamondLimit+'）');
-      if(diamonds&&Number(g.OpenBoxModel.getItemCountById(cost.id))<diamonds)throw Error('开局钻石不足');
-      if(!alive(token))return;
-      o.spent+=diamonds;
-      try{await native(m,{kind:'重新开局',method:'sendStartRequest',args:[],tag:14700});}
-      catch(e){if(e.rejectedReply)o.spent-=diamonds;throw e;}
-      if(Number(m.info.round)!==1||m.info.isDie)throw Error('重开后状态异常，停止核对');
-      o.attempt++;o.missed=false;o.weakFallback=false;state.refreshed=0;state.rejected.clear();
-      log('第'+o.attempt+'局开始；本次开局耗钻 '+o.spent+'/'+cfg.openingDiamondLimit);
-      if(alive(token)){o.awaitViewUntil=Date.now()+15000;openOpeningBattle();}
+    if (!round) {
+      const main = findView('BulwarkMainPanel');
+      if (main && main._activityData && main._activityData.isReachGameplayEndTime()) throw Error('上古战场活动已结束');
+      if (typeof m.canFreePlay !== 'function') throw Error('无法确认免费开局次数');
+      const cost = m.canFreePlay() ? { id: 0, count: 0 } : g.Config.BulwarkBaseConfig.gameCost;
+      if (!cost || !Number.isFinite(Number(cost.count)) || Number(cost.count) < 0) throw Error('开局费用配置无效');
+      const diamonds = Number(cost.count) > 0 ? Number(cost.count) : 0;
+      if (diamonds && Number(cost.id) !== 10300000) throw Error('开局消耗不是钻石，停止核对');
+      if (o.spent + diamonds > cfg.openingDiamondLimit) throw Error('免费次数已用完，本次开局钻石上限不足（需' + diamonds + '，已用' + o.spent + ' / ' + cfg.openingDiamondLimit + '）');
+      if (diamonds && Number(g.OpenBoxModel.getItemCountById(cost.id)) < diamonds) throw Error('开局钻石不足');
+      if (!alive(token)) return;
+      o.spent += diamonds;
+      try { await native(m, { kind: '重新开局', method: 'sendStartRequest', args: [], tag: 14700 }); }
+      catch (e) { if (e.rejectedReply) o.spent -= diamonds; throw e; }
+      if (Number(m.info.round) !== 1 || m.info.isDie) throw Error('重开后状态异常，停止核对');
+      o.attempt++; o.missed = false; o.weakFallback = false; state.refreshed = 0; state.rejected.clear();
+      log('第' + o.attempt + '局开始；本次开局耗钻 ' + o.spent + '/' + cfg.openingDiamondLimit);
+      if (alive(token)) { o.awaitViewUntil = Date.now() + 15000; openOpeningBattle(); }
       return;
     }
-    if(!view){if(o.awaitViewUntil&&Date.now()<o.awaitViewUntil){state.action='等待降魔战斗页面打开';return;}throw Error('请打开当前降魔战斗页面');}
-    o.awaitViewUntil=0;
-    const selection=findView('BulwarkAbilitySelectPanel');
-    if(selection&&selection._game&&selection.abilityList){
-      const provider=selection.abilityList.dataProvider,items=provider&&(provider.source||Array.from({length:provider.length||0},(_,i)=>provider.getItemAt(i)));
-      if(!items||!items.length){state.action='等待开局候选技能';return;}
-      const result=openingChoice(items,cfg.openingTargets),level=Number(selection._level),current=selection._game;
-      if(round===1&&level===1&&!o.missed){
-        if(current.chooseAbilitiyMap[1]!=null)throw Error('开局技能已经被选择，停止接管');
-        log('第'+o.attempt+'局1级候选：'+result.ids.map(id=>text(g,g.Config.BulwarkAbilityConfig[id].name)).join(' / '));
-        if(result.matched.length){
-          if(typeof current.pause==='function')current.pause();
-          stop('命中开局目标：'+result.matched.map(id=>text(g,g.Config.BulwarkAbilityConfig[id].name)).join('、')+'；保留候选弹窗，请手动选择');
+    if (!view) { if (o.awaitViewUntil && Date.now() < o.awaitViewUntil) { state.action = '等待上古战场战斗页面打开'; return; } throw Error('请打开当前上古战场战斗页面'); }
+    o.awaitViewUntil = 0;
+    const selection = findView('BulwarkAbilitySelectPanel');
+    if (selection && selection._game && selection.abilityList) {
+      const provider = selection.abilityList.dataProvider, items = provider && (provider.source || Array.from({ length: provider.length || 0 }, (_, i) => provider.getItemAt(i)));
+      if (!items || !items.length) { state.action = '等待开局候选技能'; return; }
+      const result = openingChoice(items, cfg.openingTargets), level = Number(selection._level), current = selection._game;
+      if (round === 1 && level === 1 && !o.missed) {
+        if (current.chooseAbilitiyMap[1] != null) throw Error('开局技能已经被选择，停止接管');
+        log('第' + o.attempt + '局1级候选：' + result.ids.map(id => text(g, g.Config.BulwarkAbilityConfig[id].name)).join(' / '));
+        if (result.matched.length) {
+          if (cfg.openingContinue) {
+            const best = chooseAbility(result.matched, cfg, current.getCurAbilityMap ? current.getCurAbilityMap() : {}, g.Config.BulwarkAbilityConfig) || result.matched[0];
+            log('命中开局目标（' + text(g, g.Config.BulwarkAbilityConfig[best].name) + '），已自动选择并转入后续推关');
+            current.chooseAbility(level, best);
+            selection.CloseSelf();
+            state.mode = 'normal'; state.opening = null; state.lastRound = 0; state.refreshed = 0; state.rejected.clear();
+            return;
+          }
+          if (typeof current.pause === 'function') current.pause();
+          stop('命中开局目标：' + result.matched.map(id => text(g, g.Config.BulwarkAbilityConfig[id].name)).join('、') + '；保留候选弹窗，请手动选择');
           return;
         }
-        o.missed=true;log('未命中，任选一个技能打完第1关；赢则下一关撤阵结束本局');
-      }else if(!o.missed)throw Error('已经错过1级技能选择，停止接管');
-      if(!result.fallback)throw Error('候选技能为空');
-      if(current.chooseAbilitiyMap[level]==null){current.chooseAbility(level,result.fallback);selection.CloseSelf();}
+        o.missed = true; log('未命中，任选一个技能打完第1关；赢则下一关撤阵速败重开');
+      } else if (!o.missed) throw Error('已经错过1级技能选择，停止接管');
+      if (!result.fallback) throw Error('候选技能为空');
+      if (current.chooseAbilitiyMap[level] == null) { current.chooseAbility(level, result.fallback); selection.CloseSelf(); }
       return;
     }
-    if(m.isInFighting()){
-      if(view.game&&view.game.result===0){view._battleSpeed=cfg.speed;view.game.setSpeed(cfg.speed);if(view.game.fire)view.game.fire.hold(round===1&&cfg.autoFire);}
-      state.action='刷开局第'+o.attempt+'局 · 第'+round+'关 · '+(o.missed?'未命中，等待本局自然结束':'等待1级技能候选');return;
-    }
-    if(!battleViewsReady(view))return;
-    synchronizeReadyView(m,view);
-    if(round>=2){
-      if(!o.missed)throw Error('第1关结束但未确认开局技能，停止以免误结束本局');
-      const heroes=m.getBagHeroInfoList();
-      if(heroes.length&&!o.weakFallback){
-        log('第'+round+'关撤下神灵 #'+heroes[0].uid);
-        await native(m,{kind:'撤下神灵',method:'sendHeroChangePosRequest',args:[[heroes[0].uid],[-1]],tag:14704});
-        synchronizeReadyView(m,view);return;
+    if (m.isInFighting()) {
+      // 刷开局阶段绝不自动用气/买气，避免浪费
+      if (view.game && view.game.result === 0) {
+        view._battleSpeed = cfg.speed; view.game.setSpeed(cfg.speed);
+        if (view.game.fire) view.game.fire.hold(false);
       }
-      if(o.weakFallback&&!heroes.length){
-        const b=board(g,m),weak=b.heroes.filter(h=>h.id>0&&h.pos<0).sort((a,b)=>Number(a.level)-Number(b.level)||a.id-b.id).map(h=>({h,p:placements(g,h,b,false)[0]})).find(x=>x.p);
-        if(!weak)throw Error('无法放置最低等级神灵');
-        await native(m,{kind:'最低等级单神灵上阵',method:'sendHeroChangePosRequest',args:[[weak.h.uid],[weak.p.pos]],tag:14704});return;
+      state.action = '刷开局第' + o.attempt + '局 · 第' + round + '关 · ' + (o.missed ? '未命中，等待本局自然结束' : '等待1级技能候选');
+      return;
+    }
+    if (!battleViewsReady(view)) return;
+    synchronizeReadyView(m, view);
+    if (round >= 2) {
+      if (!o.missed) throw Error('第1关结束但未确认开局技能，停止以免误结束本局');
+      const b2 = board(g, m), heroes = m.getBagHeroInfoList();
+      const cellCnt = h => { const f = footprint(g, h, 0, 0); return f.length || 99; };
+      const allCombat = b2.heroes.filter(h => Number(h.id) > 0).sort((a, b) => cellCnt(a) - cellCnt(b) || Number(a.level) - Number(b.level) || Number(a.id) - Number(b.id));
+      const keep = allCombat[0] || null;
+      const toRemove = heroes.find(h => !keep || h.uid !== keep.uid);
+      if (toRemove) {
+        log('第' + round + '关撤下多余神灵 #' + toRemove.uid + '（仅留占格最小单神灵速败重开）');
+        await native(m, { kind: '撤下神灵', method: 'sendHeroChangePosRequest', args: [[toRemove.uid], [-1]], tag: 14704 });
+        synchronizeReadyView(m, view); return;
       }
-      try{await startOpeningBattle(m,view,!o.weakFallback,token);}
-      catch(e){if(!o.weakFallback&&e.rejectedReply&&!m.isInFighting()){
-        o.weakFallback=true;log('游戏拒绝空阵容开战，改用最低等级单神灵且不放技能，等待失败');return;
-      }throw e;}
-      log('第'+round+'关已开战，关闭主动技能，等待游戏确认失败');return;
-    }
-    const b=board(g,m),plan=planReady(g,m,cfg);
-    if(plan){
-      try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply)state.rejected.add(plan.key);else throw e;}return;
-    }
-    if(!b.deployed.length){
-      const coins=Number(g.OpenBoxModel.getItemCountById(b.base.coinItem));
-      if(state.refreshed<cfg.refreshPerRound&&coins>=Number(b.base.refreshCoin)){
-        state.refreshed++;await native(m,{kind:'开局刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});return;
+      if (!heroes.length) {
+        const pick = allCombat.map(h => ({ h, p: placements(g, h, b2, false)[0], cells: cellCnt(h) })).find(x => x.p);
+        if (!pick) throw Error('无法放置占格最小神灵');
+        log('第' + round + '关上阵占格最小神灵（占' + pick.cells + '格 Lv.' + pick.h.level + '），关闭技能等待失败重开');
+        await native(m, { kind: '占格最小单神灵上阵', method: 'sendHeroChangePosRequest', args: [[pick.h.uid], [pick.p.pos]], tag: 14704 });
+        synchronizeReadyView(m, view); return;
       }
-      const fallback=b.heroes.filter(h=>h.id>0&&h.pos<0).map(h=>({h,p:placements(g,h,b,false)[0]})).find(x=>x.p);
-      if(!fallback)throw Error('没有可上阵神灵，无法进入第1关');
-      await native(m,{kind:'开局神灵上阵',method:'sendHeroChangePosRequest',args:[[fallback.h.uid],[fallback.p.pos]],tag:14704});return;
+      await startOpeningBattle(m, view, false, token);
+      log('第' + round + '关已单神灵开战（关闭技能），等待失败结算后自动重开'); return;
     }
-    await startOpeningBattle(m,view,false,token);log('第'+o.attempt+'局第1关开战，等待1级技能');
+    const b = board(g, m), plan = planOpeningReady(g, m, cfg, view);
+    if (plan) {
+      try { await native(m, plan); synchronizeReadyView(m, view); }
+      catch (e) { if ((plan.kind === '扩格' || plan.kind === '放入暂存区' || plan.kind === '挪入暂存区腾位') && e.rejectedReply) state.rejected.add(plan.key); else throw e; }
+      return;
+    }
+    const coreIds = parseOpeningCoreIds(cfg);
+    const hasCore = !coreIds.length || b.deployed.some(h => coreIds.includes(Number(h.id)));
+    const boardHasRoom = b.occupied.size < b.unlocked.size;
+    const tooWeak = b.deployed.length < 2 && b.deployed.every(h => Number(h.level) <= 1);
+    if (!b.deployed.length || !hasCore || boardHasRoom || tooWeak) {
+      const coins = Number(g.OpenBoxModel.getItemCountById(b.base.coinItem));
+      if (state.refreshed < cfg.refreshPerRound && coins >= Number(b.base.refreshCoin)) {
+        state.refreshed++;
+        log('第1关刷新补强阵容（第' + state.refreshed + '次，剩余铜钱' + coins + '）');
+        await native(m, { kind: '开局刷新', method: 'sendBattleRefreshRequest', args: [], tag: 14707 });
+        synchronizeReadyView(m, view); return;
+      }
+      if (!b.deployed.length) throw Error('没有可上阵神灵，无法进入第1关');
+    }
+    await startOpeningBattle(m, view, false, token); log('第' + o.attempt + '局第1关开战，等待1级技能');
   }
-  function stop(reason){
-    state.running=false;state.token++;clearTimeout(state.timer);state.timer=null;
-    const view=findView('BulwarkBattlePanel');if(view&&view.game&&view.game.fire)view.game.fire.hold(false);
-    log(reason||'已停止；当前已开始的战斗由游戏继续结算');
-  }
-  function renderStatus(){
-    const host=w.__YD_BULWARK_CONSOLE_HOST__;if(host&&typeof host.onStatus==='function')host.onStatus({running:state.running,action:state.action});
-    if(!state.panel)return;const status=state.panel.querySelector('[data-status]'),logs=state.panel.querySelector('[data-logs]');
-    if(status)status.textContent=(state.running?'运行中 · ':'已停止 · ')+state.action;
-    if(logs){const follow=logs.scrollHeight-logs.scrollTop-logs.clientHeight<25;logs.textContent=state.logs.slice(-35).join('\n');if(follow)logs.scrollTop=logs.scrollHeight;}
-    for(const selector of ['[data-start]','[data-opening-start]']){const btn=state.panel.querySelector(selector);if(btn)btn.disabled=state.running||state.busy;}
-  }
-  async function tick(token){
-    if(!alive(token))return;
-    state.busy=true;
-    try{
-      const host=w.__YD_BULWARK_CONSOLE_HOST__;if(host&&typeof host.canRun==='function'&&!host.canRun())throw Error('降魔功能已停止或当前区服不可用');
-      const g=game(),m=g.BulwarkModel,view=findView('BulwarkBattlePanel');cleanCfg(g);
-      if(state.owner&&(g!==state.owner||String(g.actorModel&&g.actorModel.actorID||'')!==state.actor))throw Error('角色已切换，停止降魔脚本');
-      if(state.mode==='opening'){
-        await tickOpening(g,m,view,token);
-      }else{
-      if(!view||!m.info)throw Error('请打开降魔备战/战斗页面，再启动脚本');
-      const round=Number(m.info.round)||0;
-      if(hasReachedTarget(round,cfg.stopRound)){stop('已通关第'+cfg.stopRound+'关，不再进入下一关');return;}
-      if(!round)throw Error('当前没有进行中的降魔挑战，请先手动进入一局');
-      if(m.info.isDie){stop('本局已失败，停止；不自动复活、不重新开局');return;}
-      if(round!==state.lastRound){state.lastRound=round;state.refreshed=0;state.rejected.clear();log('当前第 '+round+' 关，目标通关 '+cfg.stopRound+' 关');}
-      const selection=findView('BulwarkAbilitySelectPanel');
-      if(selection&&selection._game&&selection.abilityList){
-        const provider=selection.abilityList.dataProvider,items=provider&&(provider.source||Array.from({length:provider.length||0},(_,i)=>provider.getItemAt(i)));
-        if(items&&items.length){
-          const picked=chooseAbility(items,cfg,selection._game.getCurAbilityMap(),g.Config.BulwarkAbilityConfig);
-          if(!picked){stop('本次候选技能全部被禁用，请在配置中调整后继续');return;}
-          const level=selection._level,currentGame=selection._game;
-          if(currentGame.chooseAbilitiyMap[level]==null){
-            log('候选：'+items.map(x=>text(g,g.Config.BulwarkAbilityConfig[x.id].name)).join(' / ')+' → 选择 '+text(g,g.Config.BulwarkAbilityConfig[picked].name));
-            currentGame.chooseAbility(level,picked);selection.CloseSelf();
-          }
-        }
-      }else if(m.isInFighting()){
-        if(view.game&&view.game.result===0){view._battleSpeed=cfg.speed;view.game.setSpeed(cfg.speed);if(view.game.fire)view.game.fire.hold(cfg.autoFire);}
-        state.action='第'+round+'关战斗中 · '+cfg.speed+'倍速 · 等待技能或结算';renderStatus();
-      }else if(!(view.clickMaskGr&&view.clickMaskGr.visible)&&!view._bulwarkUnlockPending){
-        synchronizeReadyView(m,view);
-        const plan=planReady(g,m,cfg);
-        if(plan){
-          log('第'+round+'关 · '+plan.kind+(plan.hero?' '+(Number(plan.hero.id)===0?'地块':text(g,g.Config.BulwarkHeroConfig[plan.hero.id][1].name)):'')+(plan.target?' → '+String.fromCharCode(65+plan.target.col)+(plan.target.row+1):''));
-          try{await native(m,plan);synchronizeReadyView(m,view);}catch(e){if(plan.kind==='扩格'&&e.rejectedReply){state.rejected.add(plan.key);log('该扩格位置未通过，改试其他四周位置');}else throw e;}
-        }else{
-          const base=g.Config.BulwarkBaseConfig,coins=Number(g.OpenBoxModel.getItemCountById(base.coinItem)),boardState=board(g,m);
-          const needsGrowth=boardState.unlocked.size<Number(base.maxRow)*Number(base.maxCol)||boardState.occupied.size<boardState.unlocked.size||[1002,1005].some(id=>!boardState.deployed.some(h=>Number(h.id)===id))||boardState.deployed.some(h=>Number(h.level)<Math.max(...Object.keys(g.Config.BulwarkHeroConfig[h.id]||{}).map(Number)));
-          if(needsGrowth&&state.refreshed<cfg.refreshPerRound&&coins>=Number(base.refreshCoin)){
-            log('刷新神灵 '+(++state.refreshed)+'/'+cfg.refreshPerRound+'（本轮铜钱 '+coins+'）');
-            await native(m,{kind:'刷新',method:'sendBattleRefreshRequest',args:[],tag:14707});
-            synchronizeReadyView(m,view);
-          }else{
-            const wrong=boardState.deployed.filter(h=>![1001,1002,1005].includes(Number(h.id)));
-            if(wrong.length)throw Error('场上有阵容外神灵，请先移回备选区；脚本不会擅自丢弃已有神灵');
-            if(!boardState.deployed.some(h=>Number(h.id)===1001))throw Error('当前没有上阵后羿，且本轮刷新已结束；请调整刷新次数或手动补入后羿');
-            if([1002,1005].some(id=>boardState.deployed.filter(h=>Number(h.id)===id).length>1))throw Error('同种辅助上阵超过1个且当前无法合成，请手动移走多余辅助');
-            const supports=[1002,1005].filter(id=>!boardState.deployed.some(h=>Number(h.id)===id));
-            synchronizeReadyView(m,view);
-            for(let wait=0;wait<15;wait++){
-              try{verifyReadyView(m,view);break;}catch(e){if(wait===14)throw e;await sleep(100);}
-              if(!alive(token))return;
-            }
-            if(!alive(token))return;
-            const confirmedCount=verifyReadyView(m,view);
-            log('开战核对：数据与画面均为 '+confirmedCount+' 位神灵，上阵位置一致');
-            log('第'+round+'关开战：后羿'+boardState.deployed.filter(h=>Number(h.id)===1001).length+'，孙悟空'+boardState.deployed.filter(h=>Number(h.id)===1002).length+'，雷震子'+boardState.deployed.filter(h=>Number(h.id)===1005).length+(supports.length?'（缺少辅助，后续关卡继续补齐）':''));
-            view.clickMaskGr.visible=true;
-            try{
-              await native(m,{kind:'开战',method:'sendFightStartRequest',args:[],tag:14701});
-              if(view._close)throw Error('开战页面已关闭，请重新进入本局');
-              view.compBagLayer.touchChildren=false;view.compBagLayer.touchEnabled=false;
-              await view.startFight();
-              const entities=view.game&&view.game.entityMgr&&view.game.entityMgr.getAliveHeroList();
-              if(!entities||entities.length===0)throw Error('战斗未生成出战神灵，已停止；请重新进入挑战核对');
-              log('战斗已启动：实际出战 '+entities.length+' 位神灵');
-            }finally{if(!view._close)view.clickMaskGr.visible=false;}
 
+  function needsMoreRefresh(g, m, c) {
+    const b = board(g, m), base = b.base, bp = effectiveBlueprint(g, c);
+    if (b.unlocked.size < Number(base.maxRow) * Number(base.maxCol)) return true;
+    // 只要还有打工哪吒未替换完，继续刷新找后羿
+    if (b.deployed.some(h => Number(h.id) === 1003)) return true;
+    const wantedSet = new Set(blueprintHeroIds(c));
+    if (b.deployed.some(h => !wantedSet.has(Number(h.id)))) return true;
+    // 检查蓝图数量与等级是否全部满 6 级
+    const needCounts = new Map();
+    bp.forEach(s => needCounts.set(s.id, (needCounts.get(s.id) || 0) + 1));
+    for (const [id, need] of needCounts.entries()) {
+      const maxLv = Math.min(6, maxHeroLevel(g, id));
+      const okCnt = b.deployed.filter(h => Number(h.id) === id && Number(h.level) >= maxLv).length;
+      if (okCnt < need) return true;
+    }
+    return false;
+  }
+
+  function stop(reason) {
+    state.running = false; state.token++; clearTimeout(state.timer); state.timer = null;
+    const view = findView('BulwarkBattlePanel'); if (view && view.game && view.game.fire) view.game.fire.hold(false);
+    log(reason || '已停止；当前已开始的战斗由游戏继续结算');
+  }
+  function renderStatus() {
+    const host = w.__YD_BULWARK_CONSOLE_HOST__; if (host && typeof host.onStatus === 'function') host.onStatus({ running: state.running, action: state.action });
+    if (!state.panel) return;
+    const status = state.panel.querySelector('[data-status]'), logs = state.panel.querySelector('[data-logs]');
+    if (status) status.textContent = (state.running ? '运行中 · ' : '已停止 · ') + state.action;
+    if (logs) { const follow = logs.scrollHeight - logs.scrollTop - logs.clientHeight < 25; logs.textContent = state.logs.slice(-40).join('\n'); if (follow) logs.scrollTop = logs.scrollHeight; }
+    const startBtn = state.panel.querySelector('[data-start]');
+    if (startBtn) startBtn.disabled = state.running || state.busy;
+  }
+
+  async function tick(token) {
+    if (!alive(token)) return;
+    state.busy = true;
+    try {
+      const host = w.__YD_BULWARK_CONSOLE_HOST__; if (host && typeof host.canRun === 'function' && !host.canRun()) throw Error('上古战场功能已停止或当前区服不可用');
+      const g = game(), m = g.BulwarkModel, view = findView('BulwarkBattlePanel'); cleanCfg(g);
+      if (state.owner && (g !== state.owner || String(g.actorModel && g.actorModel.actorID || '') !== state.actor)) throw Error('角色已切换，停止上古战场脚本');
+      if (state.mode === 'opening') {
+        await tickOpening(g, m, view, token);
+      } else {
+        if (!view || !m.info) throw Error('请打开上古战场备战/战斗页面，再启动脚本');
+        const round = Number(m.info.round) || 0;
+        if (hasReachedTarget(round, cfg.stopRound)) { stop('已通关第' + cfg.stopRound + '关，不再进入下一关'); return; }
+        if (!round) throw Error('当前没有进行中的上古战场挑战，请先手动进入一局，或勾选「启用开局刷目标技能」后点击开始');
+
+        // 1. 战败处理：勾选自动复活且本局未复活过 → 买复活道具(如不足) + 复活 → 回到备战期用复活金币刷新更新阵容
+        if (m.info.isDie) {
+          if (m.isInFighting() || view && view.clickMaskGr && view.clickMaskGr.visible) { state.action = '等待战败结算确认'; return; }
+          const canRevive = cfg.autoRevive && (typeof m.hasRelive !== 'function' || !m.hasRelive());
+          if (!canRevive) { stop('本局已战败' + (cfg.autoRevive ? '且复活次数已用完' : '') + '，已停止'); return; }
+          const riseId = Number(g.Config.BulwarkBaseConfig && g.Config.BulwarkBaseConfig.riseCost) || 0;
+          if (riseId) {
+            let riseCnt = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(riseId)) || 0;
+            if (riseCnt < 1 && Date.now() >= state.reviveCooldownUntil) {
+              log('复活道具不足，自动购买复活礼包…');
+              const buyRes = await buyItemPack(g, riseId, 1);
+              if (buyRes.ok) { riseCnt = buyRes.now; log('已买复活礼包（库存 ' + buyRes.now + '）'); }
+              else { state.reviveCooldownUntil = Date.now() + 8000; stop('复活道具不足且购买未成功：' + buyRes.msg); return; }
+            }
+          }
+          log('第' + round + '关翻车，自动复活并准备用复活金币更新阵容…');
+          await native(m, { kind: '战败复活', method: 'sendReliveRequest', args: [], tag: 14706 });
+          const revivePanel = findView('BulwarkRevivePanel');
+          if (revivePanel) {
+            try { if (typeof revivePanel._reviveCall === 'function') revivePanel._reviveCall(); } catch (_) {}
+            try { revivePanel.CloseSelf(); } catch (_) {}
+          }
+          state.refreshed = 0; state.rejected.clear();
+          log('复活成功，返回备战期刷新金币并更新阵容');
+          return;
+        }
+
+        if (round !== state.lastRound) { state.lastRound = round; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear(); log('当前第 ' + round + ' 关，目标通关 ' + cfg.stopRound + ' 关'); }
+
+        // 2. 自动选技能（按开关）
+        const selection = findView('BulwarkAbilitySelectPanel');
+        if (selection && selection._game && selection.abilityList) {
+          if (cfg.autoSkill) {
+            const provider = selection.abilityList.dataProvider, items = provider && (provider.source || Array.from({ length: provider.length || 0 }, (_, i) => provider.getItemAt(i)));
+            if (items && items.length) {
+              const picked = chooseAbility(items, cfg, selection._game.getCurAbilityMap(), g.Config.BulwarkAbilityConfig);
+              if (!picked) { stop('本次候选技能全部被禁用，请在配置中调整后继续'); return; }
+              const level = selection._level, currentGame = selection._game;
+              if (currentGame.chooseAbilitiyMap[level] == null) {
+                log('候选：' + items.map(x => text(g, g.Config.BulwarkAbilityConfig[x.id].name)).join(' / ') + ' → 选择 ' + text(g, g.Config.BulwarkAbilityConfig[picked].name));
+                currentGame.chooseAbility(level, picked); selection.CloseSelf();
+              }
+            }
+          } else {
+            state.action = '第' + round + '关 · 等待手动选择技能';
+          }
+          return;
+        }
+
+        // 3. 战斗进行中：锁倍速 + 全程自动用气/补气/买99气
+        if (m.isInFighting() || (view.game && view.game.result === 0)) {
+          if (view.game && view.game.result === 0) {
+            try {
+              if (view._battleSpeed !== cfg.speed) {
+                view._battleSpeed = cfg.speed;
+                if (view.bulwarkSpeedBtn && cfg.speed === 3) view.bulwarkSpeedBtn.source = 'ui_battle_bm_beisu03';
+              }
+              view.game.setSpeed(cfg.speed);
+            } catch (_) {}
+            await maintainAutoFire(g, view, token);
+          }
+          state.action = '第' + round + '关战斗中 · ' + cfg.speed + '倍速' + (cfg.autoFire ? ' · 自动用气' : '') + (cfg.autoSkill ? ' · 自动选技' : '');
+          renderStatus();
+          return;
+        }
+
+        // 4. 备战期：若未勾选「自动布阵与开战」，则待命等玩家手动布阵开战（即原半自动体验）
+        if (!cfg.autoLayout) {
+          state.action = '第' + round + '关备战待命（手动布阵/开战；战斗中自动按开关执行）';
+          renderStatus();
+          return;
+        }
+
+        // 5. 全自动备战：丹药升4级 → 扩格/蓝图上阵/清理过渡卡 → 花光金币刷新 → 自动开战
+        if (battleViewsReady(view)) {
+          synchronizeReadyView(m, view);
+          // 5a. 检查是否有 <4 级的目标神灵需要吃丹药直接升到 4 级（丹药不足自动买，不设上限）
+          const elixirHero = findElixirCandidate(g, m, cfg);
+          if (elixirHero) {
+            const upId = Number(g.Config.BulwarkBaseConfig && g.Config.BulwarkBaseConfig.upgradeCost) || 0;
+            if (upId) {
+              let upCnt = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(upId)) || 0;
+              if (upCnt < 1) {
+                if (Date.now() < state.elixirCooldownUntil) { state.action = '等待补购升星丹药冷却…'; return; }
+                log('升星丹药不足，自动购买礼包 ×99…');
+                const buyRes = await buyItemPack(g, upId, 99);
+                if (buyRes.ok) { upCnt = buyRes.now; log('已买升星丹药礼包 ×' + buyRes.qty + '（+' + buyRes.gained + '，库存 ' + buyRes.now + '）'); }
+                else { const cd = buyRes.insufficient ? 60000 : 8000; state.elixirCooldownUntil = Date.now() + cd; log('买丹药礼包未成功（' + buyRes.msg + '），' + (cd / 1000) + '秒后重试'); return; }
+              }
+            }
+            log('第' + round + '关 · 丹药升级 ' + heroName(g, elixirHero.id) + ' Lv.' + elixirHero.level + ' → Lv.' + (Number(elixirHero.level) + 1));
+            await native(m, { kind: '丹药升级', method: 'sendHeroUpgradeRequest', args: [elixirHero.uid], tag: 14709 });
+            synchronizeReadyView(m, view);
+            return;
+          }
+
+          // 5b. 扩格 / 蓝图上阵 / 合成 / 暂存
+          const plan = planReady(g, m, cfg, view);
+          if (plan) {
+            log('第' + round + '关 · ' + plan.kind + (plan.hero ? ' ' + (Number(plan.hero.id) === 0 ? '地块' : heroName(g, plan.hero.id)) : '') + (plan.target ? ' → ' + String.fromCharCode(65 + plan.target.col) + (plan.target.row + 1) : ''));
+            try { await native(m, plan); synchronizeReadyView(m, view); }
+            catch (e) { if (['扩格', '放入暂存区', '暂存攒后羿', '撤下腾位', '撤下过渡卡', '哪吒换入暂存区', '撤下哪吒腾4格', '挪位腾2×2给哪吒', '悟空归位', '挪位给悟空归位'].includes(plan.kind) && e.rejectedReply) { state.rejected.add(plan.key); log(plan.kind + '未通过，尝试其他方案'); } else throw e; }
+            return;
+          }
+
+          // 5c. 每一关的金币都刷新，直到金币用完或阵容毕业
+          const base = g.Config.BulwarkBaseConfig, coins = Number(g.OpenBoxModel.getItemCountById(base.coinItem));
+          if (needsMoreRefresh(g, m, cfg) && state.refreshed < cfg.refreshPerRound && coins >= Number(base.refreshCoin)) {
+            log('第' + round + '关 · 刷新神灵 ' + (++state.refreshed) + '/' + cfg.refreshPerRound + '（剩余铜钱 ' + coins + '）');
+            await native(m, { kind: '刷新', method: 'sendBattleRefreshRequest', args: [], tag: 14707 });
+            synchronizeReadyView(m, view);
+            return;
+          }
+
+          // 5d. 开战前画面同步与核对
+          const boardState = board(g, m);
+          if (!boardState.deployed.length) throw Error('场上没有出战神灵，且本轮刷新已结束，请手动补位');
+          synchronizeReadyView(m, view);
+          for (let wait = 0; wait < 15; wait++) {
+            try { verifyReadyView(m, view); break; } catch (e) { if (wait === 14) throw e; await sleep(100); }
+            if (!alive(token)) return;
+          }
+          if (!alive(token)) return;
+          const confirmedCount = verifyReadyView(m, view);
+          log('第' + round + '关开战（已核对 ' + confirmedCount + ' 位神灵上阵）');
+          view.clickMaskGr.visible = true;
+          try {
+            await native(m, fightStartPlan(m, '开战'));
+            if (view._close) throw Error('开战页面已关闭，请重新进入本局');
+            view.compBagLayer.touchChildren = false; view.compBagLayer.touchEnabled = false;
+            await view.startFight();
+            const entities = view.game && view.game.entityMgr && view.game.entityMgr.getAliveHeroList();
+            if (!entities || entities.length === 0) throw Error('战斗未生成出战神灵，已停止；请重新进入挑战核对');
+            log('战斗已启动：实际出战 ' + entities.length + ' 位神灵');
+          } finally { if (!view._close) view.clickMaskGr.visible = false; }
+        }
+      }
+    } catch (e) { stop(e.message || String(e)); } finally {
+      state.busy = false; renderStatus();
+      if (alive(token)) state.timer = setTimeout(() => tick(token), (state.mode === 'normal' && cfg.autoFire) ? 180 : 380);
+    }
+  }
+
+  function save() { cleanCfg(game()); w.localStorage.setItem(KEY, JSON.stringify(cfg)); log('上古战场策略已保存；运行中会在下一次操作时生效'); }
+
+  function openPanel() {
+    let g; try { g = game(); cleanCfg(g); } catch (e) { w.alert(e.message); return; }
+    if (state.panel) { state.panel.style.display = 'block'; return; }
+    const panel = w.document.createElement('section'); state.panel = panel; panel.id = 'yd_bulwark_automation';
+    panel.style.cssText = 'position:fixed;right:18px;top:30px;width:min(740px,95vw);max-height:92vh;overflow:auto;z-index:2147483000;background:#111e24;color:#d9e8eb;border:1px solid #8da79a;border-radius:16px;padding:18px;box-shadow:0 15px 60px #0008;font:14px/1.55 system-ui;box-sizing:border-box';
+    panel.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:21px;color:#ffe0a1">上古战场 · 全自动策略面板</b><button data-hide>收起</button></div>' +
+      '<p data-status style="padding:10px;background:#233637;border-radius:8px"></p>' +
+      '<section style="padding:12px;border:1px solid #456862;border-radius:10px;background:#17292c;margin-bottom:12px">' +
+        '<b style="color:#a8f0d4">运行功能开关（自由组合：关闭「自动布阵与开战」即为原半自动）</b>' +
+        '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+          '<label><input data-auto-skill type="checkbox"> 自动选技能</label>' +
+          '<label><input data-fire type="checkbox"> 全程自动用气（缺气自动买×99，刷开局不用）</label>' +
+          '<label><input data-auto-layout type="checkbox"> 自动布阵与开战</label>' +
+          '<label><input data-auto-revive type="checkbox"> 翻车自动复活续打</label>' +
+        '</div>' +
+        '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px">' +
+          '<label>通关后停止 <input data-stop type="number" min="1" max="9999" style="width:68px"></label>' +
+          '<label>每关最多刷新 <input data-refresh type="number" min="0" max="99" style="width:55px"></label>' +
+          '<label>倍速 <select data-speed><option>1</option><option>2</option><option>3</option></select></label>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+          '<button data-start style="background:#1f6148;border-color:#7ce3be;color:#f4fff9">开始推关</button>' +
+          '<button data-stop-run style="background:#6e2f34;border-color:#d88088">停止</button>' +
+          '<button data-save>保存配置</button>' +
+          '<button data-reset-order>恢复默认技能排序</button>' +
+          '<button data-export>导出</button>' +
+          '<button data-import>导入</button>' +
+          '<input data-file type="file" accept="application/json" style="display:none">' +
+        '</div>' +
+      '</section>' +
+      '<section style="margin-bottom:12px;padding:12px;border:1px solid #7d8861;border-radius:10px;background:#20302b">' +
+        '<label style="display:inline-flex;align-items:center;gap:6px;color:#ffe0a1;font-weight:bold;cursor:pointer"><input data-opening-enabled type="checkbox"> 启用开局刷目标技能（刷开局阶段不用气，避免浪费）</label>' +
+        '<div style="font-size:12px;color:#b9c7b1;margin:6px 0">开启后点击顶部开始按钮会自动先刷开局：未命中时打完第1关、下一关仅留占格最小单神灵速败→结算→重开；若已在第2关及以后则自动跳过刷开局直接续推。</div>' +
+        '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
+          '<label style="color:#9ef2cc"><input data-opening-continue type="checkbox"> <b>命中目标后自动选最高优先级技能并无缝继续推关</b></label>' +
+          '<label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:92px"></label>' +
+          '<label>开局优先神灵 <select data-opening-hero><option value="1101,1003">巨灵神 / 哪吒（默认）</option><option value="1003">仅哪吒</option><option value="1101">仅巨灵神</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="1004">杨戬</option><option value="1006">盘古</option><option value="0">任意神灵（不刷新）</option></select></label>' +
+        '</div>' +
+        '<div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div>' +
+        '<div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:150px;overflow:auto"></div>' +
+      '</section>' +
+      '<section style="margin-bottom:12px;padding:12px;border:1px solid #59728a;border-radius:10px;background:#162531">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<b style="color:#9fd8ff">最终阵容格子配置（7×5 棋盘 · 默认 32后羿 + 1孙悟空，前期自动哪吒2×2打工过渡）</b>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap"><button data-bp-std>默认 32后羿+悟空</button><button data-bp-full>一键全后羿</button><button data-bp-clear>清空(用默认)</button></div>' +
+        '</div>' +
+        '<div data-bp-palette style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
+        '<div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">' +
+          '<div data-bp-grid style="display:grid;grid-template-columns:repeat(5,48px);gap:4px;background:#0c1720;padding:8px;border-radius:8px;border:1px solid #2e485c"></div>' +
+          '<div style="flex:1;min-width:200px"><div data-bp-summary style="font-size:13px;color:#cfe4f2"></div><div style="font-size:12px;color:#8aa7bc;margin-top:6px">操作：先在上方选一个神灵，再点左侧网格放置（按游戏真实占格形状铺放）；点击已放神灵或选「橡皮擦」可移除。</div></div>' +
+        '</div>' +
+      '</section>' +
+      '<section style="margin-top:12px;padding:12px;border:1px solid #49666e;border-radius:10px;background:#13232a">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<b style="color:#ffe0a1">技能优先级配置（左侧按英雄/公共筛选拖入右侧，右侧可上下拖动重排）</b>' +
+          '<div style="display:flex;gap:6px"><button data-queue-clear style="background:#5a2b30;border-color:#c9767e">清空右侧</button><button data-queue-reset>恢复默认35项</button></div>' +
+        '</div>' +
+        '<div data-skill-tabs style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
+        '<div class="yd-skill-board" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start">' +
+          '<div style="background:#0d1920;border:1px solid #2d4652;border-radius:8px;padding:8px">' +
+            '<div style="font-size:12px;color:#9fc5d6;margin-bottom:6px"><b>技能池</b> · 拖到右侧或点「+」按顺序加入</div>' +
+            '<div data-skill-pool style="max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:5px"></div>' +
+          '</div>' +
+          '<div data-skill-dropzone style="background:#0d1c19;border:1px dashed #4a8c76;border-radius:8px;padding:8px;min-height:180px">' +
+            '<div style="font-size:12px;color:#92e8c1;margin-bottom:6px"><b>最终优先级队列</b>（<span data-queue-count>0</span> 项 · #1 最优先 · 可上下拖动排序）</div>' +
+            '<div data-skills style="max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:5px;min-height:120px"></div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+      '<pre data-logs style="white-space:pre-wrap;max-height:140px;overflow:auto;background:#0a1419;padding:10px;border-radius:8px;font:12px/1.6 monospace"></pre>';
+
+    const style = w.document.createElement('style');
+    style.textContent = '#yd_bulwark_automation input:not([type=checkbox]),#yd_bulwark_automation select{background:#0e1b21;color:#dfedeb;border:1px solid #426261;border-radius:6px;padding:5px;box-sizing:border-box}#yd_bulwark_automation input[type=checkbox]{accent-color:#80c8ac}#yd_bulwark_automation button{background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:6px 10px;cursor:pointer}#yd_bulwark_automation button:disabled{opacity:.5;cursor:default}@media(max-width:640px){#yd_bulwark_automation .yd-skill-board{grid-template-columns:1fr!important}}.yd-drag-over{outline:2px solid #7ce3be!important;background:#1a3d33!important}.yd-drop-before{border-top:2px solid #7ce3be!important}';
+    panel.appendChild(style);
+    w.document.body.appendChild(panel);
+
+    const field = s => panel.querySelector(s);
+    let brushId = 1001; // 0 = 橡皮擦
+
+    field('[data-stop]').value = cfg.stopRound;
+    field('[data-refresh]').value = cfg.refreshPerRound;
+    field('[data-speed]').value = cfg.speed;
+    field('[data-auto-skill]').checked = cfg.autoSkill;
+    field('[data-fire]').checked = cfg.autoFire;
+    field('[data-auto-layout]').checked = cfg.autoLayout;
+    field('[data-auto-revive]').checked = cfg.autoRevive;
+    field('[data-opening-enabled]').checked = cfg.openingEnabled;
+    field('[data-opening-continue]').checked = cfg.openingContinue;
+    field('[data-opening-budget]').value = cfg.openingDiamondLimit;
+    field('[data-opening-hero]').value = String(cfg.openingHeroes);
+
+    function updateStartButtonLabel() {
+      const btn = field('[data-start]');
+      if (!btn) return;
+      if (field('[data-opening-enabled]').checked) {
+        btn.textContent = field('[data-opening-continue]').checked ? '开始（刷开局→推关）' : '开始（仅刷开局）';
+      } else {
+        btn.textContent = '开始推关';
+      }
+    }
+
+    function read() {
+      cfg.stopRound = Number(field('[data-stop]').value);
+      cfg.refreshPerRound = Number(field('[data-refresh]').value);
+      cfg.speed = Number(field('[data-speed]').value);
+      cfg.autoSkill = field('[data-auto-skill]').checked;
+      cfg.autoFire = field('[data-fire]').checked;
+      cfg.autoLayout = field('[data-auto-layout]').checked;
+      cfg.autoRevive = field('[data-auto-revive]').checked;
+      cfg.openingEnabled = field('[data-opening-enabled]').checked;
+      cfg.openingContinue = field('[data-opening-continue]').checked;
+      cfg.openingDiamondLimit = Number(field('[data-opening-budget]').value);
+      cfg.openingHeroes = String(field('[data-opening-hero]').value || '1101,1003');
+      cleanCfg(g);
+    }
+
+    function renderBlueprintUI() {
+      const heroes = heroCatalog(g);
+      const pal = field('[data-bp-palette]');
+      pal.innerHTML = heroes.map(h =>
+        '<button type="button" data-brush="' + h.id + '" style="background:' + (brushId === h.id ? h.bg : '#1c2b35') + ';border:2px solid ' + (brushId === h.id ? '#fff' : h.border) + ';color:#fff;font-size:12px;padding:4px 8px">' + esc(h.name) + ' (' + h.cells + '格)</button>'
+      ).join('') + '<button type="button" data-brush="0" style="background:' + (brushId === 0 ? '#682e34' : '#1c2b35') + ';border:2px solid ' + (brushId === 0 ? '#fff' : '#8a5258') + ';color:#ffd9d9;font-size:12px;padding:4px 8px">橡皮擦</button>';
+
+      const base = (g.Config && g.Config.BulwarkBaseConfig) || { maxRow: 7, maxCol: 5 };
+      const maxRow = Number(base.maxRow) || 7, maxCol = Number(base.maxCol) || 5;
+      const gridEl = field('[data-bp-grid]');
+      gridEl.style.gridTemplateColumns = 'repeat(' + maxCol + ',48px)';
+      const covered = blueprintCoveredCells(g, cfg.blueprint);
+      let html = '';
+      for (let r = 0; r < maxRow; r++) {
+        for (let c = 0; c < maxCol; c++) {
+          const hit = covered.get(uidPos(r, c));
+          const coord = String.fromCharCode(65 + c) + (r + 1);
+          if (hit) {
+            const p = HERO_PALETTE[hit.slot.id] || { bg: '#35505e', border: '#8ec4db' };
+            const isAnchor = hit.slot.row === r && hit.slot.col === c;
+            const nm = heroName(g, hit.slot.id);
+            html += '<button type="button" data-cell-r="' + r + '" data-cell-c="' + c + '" title="' + esc(nm) + ' @ ' + coord + '（点击移除）" style="height:38px;padding:0;font-size:11px;line-height:1.2;background:' + p.bg + ';border:1px solid ' + p.border + ';color:#fff;border-radius:6px">' + (isAnchor ? '<b>' + esc(nm.slice(0, 2)) + '</b>' : '·') + '<br><span style="font-size:9px;opacity:.75">' + coord + '</span></button>';
+          } else {
+            html += '<button type="button" data-cell-r="' + r + '" data-cell-c="' + c + '" title="点击放置 @ ' + coord + '" style="height:38px;padding:0;font-size:10px;background:#16242f;border:1px dashed #375166;color:#6e8ea6;border-radius:6px">' + coord + '</button>';
           }
         }
       }
+      gridEl.innerHTML = html;
+
+      const counts = new Map();
+      cfg.blueprint.forEach(s => counts.set(s.id, (counts.get(s.id) || 0) + 1));
+      const summary = cfg.blueprint.length
+        ? '已配置 ' + cfg.blueprint.length + ' 个位置（占 ' + covered.size + '/' + (maxRow * maxCol) + ' 格）：' + [...counts.entries()].map(([id, n]) => heroName(g, id) + ' ×' + n).join('、')
+        : '当前使用默认蓝图：32 后羿 + 1 孙悟空（D2/E2/E3），前期自动用最多 4 个 6 级哪吒(2×2)打工过渡，后期逐步全换 6 级后羿';
+      field('[data-bp-summary]').textContent = summary;
+    }
+
+    field('[data-bp-palette]').onclick = e => {
+      const b = e.target.closest('[data-brush]'); if (!b) return;
+      brushId = Number(b.dataset.brush); renderBlueprintUI();
+    };
+    field('[data-bp-grid]').onclick = e => {
+      const cell = e.target.closest('[data-cell-r]'); if (!cell) return;
+      const r = Number(cell.dataset.cellR), c = Number(cell.dataset.cellC);
+      const covered = blueprintCoveredCells(g, cfg.blueprint);
+      const hit = covered.get(uidPos(r, c));
+      if (hit) {
+        cfg.blueprint.splice(hit.idx, 1);
+        save(); renderBlueprintUI(); return;
       }
-    }catch(e){stop(e.message||String(e));return;}finally{state.busy=false;renderStatus();}
-    if(alive(token))state.timer=setTimeout(()=>tick(token),450);
+      if (brushId > 0) {
+        if (!canPlaceBlueprintItem(g, cfg.blueprint, brushId, r, c)) {
+          log('该位置空间不足或与其他神灵重叠，无法放置 ' + heroName(g, brushId));
+          return;
+        }
+        cfg.blueprint.push({ id: brushId, row: r, col: c });
+        save(); renderBlueprintUI();
+      }
+    };
+    field('[data-bp-full]').onclick = () => { cfg.blueprint = buildDefaultBlueprint(g, false); save(); renderBlueprintUI(); };
+    field('[data-bp-std]').onclick = () => { cfg.blueprint = buildDefaultBlueprint(g, true); save(); renderBlueprintUI(); };
+    field('[data-bp-clear]').onclick = () => { cfg.blueprint = []; save(); renderBlueprintUI(); };
+
+    function openingRows() {
+      const list = field('[data-opening-skills]'), scroll = list.scrollTop;
+      list.innerHTML = catalog(g).map(a => '<label title="' + esc(a.desc) + '" style="font-size:12px"><input type="checkbox" data-opening-skill="' + a.id + '" ' + (cfg.openingTargets.includes(a.id) ? 'checked' : '') + '> ' + esc(a.name) + ' <small style="color:#8ca29c">#' + a.id + '</small></label>').join('');
+      list.scrollTop = scroll;
+      field('[data-opening-summary]').textContent = '已选 ' + cfg.openingTargets.length + ' 个目标：' + catalog(g).filter(a => cfg.openingTargets.includes(a.id)).map(a => a.name).join('、');
+    }
+    field('[data-opening-skills]').onchange = e => {
+      const id = Number(e.target.dataset.openingSkill); if (!id) return;
+      cfg.openingTargets = e.target.checked ? [...new Set(cfg.openingTargets.concat(id))] : cfg.openingTargets.filter(x => x !== id);
+      save(); openingRows();
+    };
+
+    let skillTab = 'all', dragSkillId = 0;
+    function getActiveQueue() {
+      const dis = new Set(cfg.disabled);
+      return cfg.order.filter(id => !dis.has(id));
+    }
+    function setActiveQueue(nextActive) {
+      const allIds = catalog(g).map(a => a.id);
+      const activeSet = new Set(nextActive);
+      const inactive = allIds.filter(id => !activeSet.has(id));
+      cfg.order = [...nextActive, ...inactive];
+      cfg.disabled = inactive;
+    }
+    function insertSkillToQueue(id, beforeId) {
+      id = Number(id); if (!id) return;
+      const q = getActiveQueue().filter(x => x !== id);
+      if (beforeId && beforeId !== id) {
+        const idx = q.indexOf(Number(beforeId));
+        if (idx >= 0) q.splice(idx, 0, id);
+        else q.push(id);
+      } else {
+        q.push(id);
+      }
+      setActiveQueue(q);
+      save(); rows();
+    }
+    function removeSkillFromQueue(id) {
+      id = Number(id); if (!id) return;
+      setActiveQueue(getActiveQueue().filter(x => x !== id));
+      save(); rows();
+    }
+    function rows() {
+      const all = catalog(g), map = new Map(all.map(a => [a.id, a]));
+      const activeQueue = getActiveQueue();
+      const activeRank = new Map(activeQueue.map((id, i) => [id, i + 1]));
+
+      // Dynamic Hero Tabs (All, Common, each hero with skills)
+      const heroIds = [...new Set(all.map(a => a.heroId).filter(id => id > 0))].sort((a, b) => a - b);
+      const tabItems = [
+        { key: 'all', label: '全部 (' + all.length + ')' },
+        { key: '0', label: '公共技能 (' + all.filter(a => a.heroId === 0).length + ')' },
+        ...heroIds.map(hid => ({ key: String(hid), label: heroName(g, hid) + ' (' + all.filter(a => a.heroId === hid).length + ')' }))
+      ];
+      field('[data-skill-tabs]').innerHTML = tabItems.map(t =>
+        '<button type="button" data-stab="' + t.key + '" style="font-size:12px;padding:4px 9px;' + (skillTab === t.key ? 'background:#1f6148;border-color:#7ce3be;color:#fff' : 'background:#182b33;border-color:#3a5966;color:#b8d4df') + '">' + esc(t.label) + '</button>'
+      ).join('');
+
+      // Left Pool
+      const poolEl = field('[data-skill-pool]'), pScroll = poolEl.scrollTop;
+      const filtered = all.filter(a => skillTab === 'all' || String(a.heroId) === skillTab);
+      poolEl.innerHTML = filtered.map(a => {
+        const rk = activeRank.get(a.id);
+        const tag = a.heroId ? heroName(g, a.heroId) : '公共';
+        return '<div draggable="true" data-pool-skill="' + a.id + '" style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid ' + (rk ? '#2a423b' : '#355461') + ';border-radius:7px;background:' + (rk ? '#111f1c' : '#162933') + ';cursor:grab;opacity:' + (rk ? '.68' : '1') + '">' +
+          '<div style="flex:1;min-width:0"><div style="font-size:13px"><b>' + esc(a.name) + '</b> <small style="color:#8db6c7">[' + esc(tag) + ']</small></div><div style="font-size:11px;color:#93b0bc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(a.desc) + '">' + esc(a.desc) + '</div></div>' +
+          (rk ? '<span style="font-size:11px;color:#7ce3be;white-space:nowrap">#' + rk + '</span>' : '<button type="button" data-add-skill="' + a.id + '" style="padding:2px 8px;font-size:12px;background:#1f6148;border-color:#7ce3be">+</button>') +
+        '</div>';
+      }).join('') || '<div style="color:#7895a3;font-size:12px;padding:12px;text-align:center">该分类下暂无技能</div>';
+      poolEl.scrollTop = pScroll;
+
+      // Right Final Priority Queue
+      const host = field('[data-skills]'), qScroll = host.scrollTop;
+      field('[data-queue-count]').textContent = String(activeQueue.length);
+      host.innerHTML = activeQueue.map((id, i) => {
+        const a = map.get(id); if (!a) return '';
+        const tag = a.heroId ? heroName(g, a.heroId) : '公共';
+        return '<div draggable="true" data-skill="' + id + '" style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #3c6958;border-radius:7px;background:#152c25;cursor:grab">' +
+          '<span style="min-width:24px;font-weight:bold;color:#ffe0a1;font-size:12px">#' + (i + 1) + '</span>' +
+          '<div style="flex:1;min-width:0"><div style="font-size:13px"><b>' + esc(a.name) + '</b> <small style="color:#8cccb5">[' + esc(tag) + ']</small></div><div style="font-size:11px;color:#9bbdb1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(a.desc) + '">' + esc(a.desc) + '</div></div>' +
+          '<button type="button" data-top-skill="' + id + '" title="移到最前" style="padding:2px 6px;font-size:11px">顶</button>' +
+          '<button type="button" data-del-skill="' + id + '" title="移出队列" style="padding:2px 6px;font-size:11px;background:#5e2b31;border-color:#b86a73">×</button>' +
+        '</div>';
+      }).join('') || '<div style="color:#7da697;font-size:12px;padding:24px 8px;text-align:center">请从左侧拖动技能到这里，或点「+」按顺序加入</div>';
+      host.scrollTop = qScroll;
+    }
+
+    field('[data-skill-tabs]').onclick = e => {
+      const b = e.target.closest('[data-stab]'); if (!b) return;
+      skillTab = b.dataset.stab; rows();
+    };
+    field('[data-skill-pool]').onclick = e => {
+      const b = e.target.closest('[data-add-skill]'); if (!b) return;
+      insertSkillToQueue(Number(b.dataset.addSkill), 0);
+    };
+    field('[data-skill-pool]').ondragstart = e => {
+      const card = e.target.closest('[data-pool-skill]'); if (!card) return;
+      dragSkillId = Number(card.dataset.poolSkill);
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'copyMove'; e.dataTransfer.setData('text/plain', String(dragSkillId)); }
+    };
+
+    const dropZone = field('[data-skill-dropzone]');
+    const queueEl = field('[data-skills]');
+    queueEl.ondragstart = e => {
+      const card = e.target.closest('[data-skill]'); if (!card) return;
+      dragSkillId = Number(card.dataset.skill);
+      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragSkillId)); }
+    };
+    function clearDropStyles() {
+      dropZone.classList.remove('yd-drag-over');
+      queueEl.querySelectorAll('.yd-drop-before').forEach(el => el.classList.remove('yd-drop-before'));
+    }
+    dropZone.ondragover = e => {
+      e.preventDefault();
+      dropZone.classList.add('yd-drag-over');
+      queueEl.querySelectorAll('.yd-drop-before').forEach(el => el.classList.remove('yd-drop-before'));
+      const overCard = e.target.closest('[data-skill]');
+      if (overCard) overCard.classList.add('yd-drop-before');
+    };
+    dropZone.ondragleave = e => {
+      if (!dropZone.contains(e.relatedTarget)) clearDropStyles();
+    };
+    dropZone.ondrop = e => {
+      e.preventDefault();
+      const id = dragSkillId || Number(e.dataTransfer && e.dataTransfer.getData('text/plain'));
+      const overCard = e.target.closest('[data-skill]');
+      const beforeId = overCard ? Number(overCard.dataset.skill) : 0;
+      clearDropStyles();
+      dragSkillId = 0;
+      if (id) insertSkillToQueue(id, beforeId);
+    };
+    queueEl.onclick = e => {
+      const del = e.target.closest('[data-del-skill]');
+      if (del) { removeSkillFromQueue(Number(del.dataset.delSkill)); return; }
+      const top = e.target.closest('[data-top-skill]');
+      if (top) {
+        const id = Number(top.dataset.topSkill), q = getActiveQueue().filter(x => x !== id);
+        q.unshift(id); setActiveQueue(q); save(); rows();
+      }
+    };
+    field('[data-queue-clear]').onclick = () => { setActiveQueue([]); save(); rows(); log('已清空技能优先级队列，请从左侧按顺序拖入'); };
+    field('[data-queue-reset]').onclick = () => { cfg.order = DEFAULT_ORDER.slice(); cfg.disabled = []; save(); rows(); log('已恢复为默认35项技能优先级排序'); };
+    field('[data-save]').onclick = () => { read(); save(); };
+    field('[data-reset-order]').onclick = () => { cfg.order = DEFAULT_ORDER.slice(); cfg.disabled = []; save(); rows(); log('已恢复为默认35项技能优先级排序'); };
+
+    function startRun() {
+      const host = w.__YD_BULWARK_CONSOLE_HOST__; if (host && typeof host.canRun === 'function' && !host.canRun()) { log('上古战场功能当前不可用'); return; }
+      if (state.unconfirmed) { log('上一请求结果待核对，请刷新游戏确认状态后重新加载控制台；不会自动重发'); return; }
+      if (state.busy || state.running) { log('请先停止当前上古战场脚本并等待操作确认'); return; }
+      read(); save();
+      let mode = 'normal';
+      if (cfg.openingEnabled) {
+        if (!cfg.openingTargets.length) { log('已启用刷开局，请先勾选至少一个开局目标技能（或取消勾选刷开局）'); return; }
+        const view = findView('BulwarkBattlePanel');
+        const round = Number(g.BulwarkModel && g.BulwarkModel.info && g.BulwarkModel.info.round) || 0;
+        let canOpening = false;
+        try { openingStartCheck(g.BulwarkModel, view); canOpening = true; } catch (e) {
+          if (cfg.openingContinue && round >= 1 && view) {
+            log('当前已在第 ' + round + ' 关（或已选开局技能），自动跳过刷开局直接继续推关');
+            mode = 'normal';
+          } else {
+            log(e.message); return;
+          }
+        }
+        if (canOpening) {
+          if (!view && !findView('BulwarkMainPanel')) { log('请先打开上古战场主页或第1关'); return; }
+          mode = 'opening';
+          state.opening = { attempt: round > 0 ? 1 : 0, spent: 0, missed: false, weakFallback: false, awaitViewUntil: 0 };
+        } else {
+          state.opening = null;
+        }
+      } else {
+        state.opening = null;
+      }
+      state.mode = mode; state.owner = g; state.actor = String(g.actorModel && g.actorModel.actorID || ''); state.running = true;
+      const token = ++state.token; state.lastRound = 0; state.refreshed = 0; state.rejected.clear(); state.parkedNezha.clear();
+      log(mode === 'opening'
+        ? '开始刷开局：' + (cfg.openingContinue ? '命中后自动无缝转入推关' : '命中后暂停手选') + '；开局阶段不用气；钻石上限 ' + cfg.openingDiamondLimit
+        : '开始上古战场推关（至通关' + cfg.stopRound + '关）：' + [cfg.autoLayout ? '自动布阵开战' : '手动布阵开战', cfg.autoSkill ? '自动选技' : '', cfg.autoFire ? '全程用气' : '', '自动丹药升4级', cfg.autoRevive ? '翻车复活' : ''].filter(Boolean).join(' + '));
+      tick(token);
+    }
+
+    field('[data-opening-enabled]').onchange = () => { read(); save(); updateStartButtonLabel(); };
+    field('[data-opening-continue]').onchange = () => { read(); save(); updateStartButtonLabel(); };
+    field('[data-start]').onclick = () => startRun();
+    field('[data-stop-run]').onclick = () => stop();
+    field('[data-hide]').onclick = () => { panel.style.display = 'none'; };
+    field('[data-export]').onclick = () => {
+      read();
+      const a = w.document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify({ version: 2, config: cfg }, null, 2)], { type: 'application/json' }));
+      a.href = url; a.download = '上古战场策略.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    field('[data-import]').onclick = () => field('[data-file]').click();
+    field('[data-file]').onchange = async e => {
+      try {
+        const f = e.target.files[0]; if (!f) return; if (f.size > 1000000) throw Error('配置文件过大');
+        const data = JSON.parse(await f.text()); cfg = normalize(data.config || data, catalog(g).map(a => a.id));
+        save(); panel.remove(); state.panel = null; openPanel();
+      } catch (e) { log('导入失败：' + e.message); }
+    };
+    renderBlueprintUI(); rows(); openingRows(); updateStartButtonLabel(); renderStatus();
   }
-  function save(){cleanCfg(game());w.localStorage.setItem(KEY,JSON.stringify(cfg));log('策略已保存；运行中会在下一次操作时读取新配置');}
-  function openPanel(){
-    let g;try{g=game();cleanCfg(g);}catch(e){w.alert(e.message);return;}
-    if(state.panel){state.panel.style.display='block';return;}
-    const panel=w.document.createElement('section');state.panel=panel;panel.id='yd_bulwark_automation';
-    panel.style.cssText='position:fixed;right:18px;top:35px;width:min(690px,94vw);max-height:90vh;overflow:auto;z-index:2147483000;background:#111e24;color:#d9e8eb;border:1px solid #8da79a;border-radius:16px;padding:18px;box-shadow:0 15px 60px #0008;font:14px/1.55 system-ui;box-sizing:border-box';
-    panel.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:22px;color:#ffe0a1">降魔 · 阵容与技能策略</b><button data-hide>收起</button></div><p data-status style="padding:10px;background:#233637;border-radius:8px"></p>'+ 
-      '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>通关后停止 <input data-stop type="number" min="1" max="9999" style="width:65px"></label><label>每关最多刷新 <input data-refresh type="number" min="0" max="30" style="width:50px"></label><label>倍速 <select data-speed><option>1</option><option>2</option><option>3</option></select></label><label><input data-fire type="checkbox">自动释放万法无疆</label></div>'+ 
-      '<p style="color:#a5c4c4">普通自动玩：其余全部后羿 + 1孙悟空 + 1雷震子，自动布阵并向四周扩格，只用现有材料和局内铜钱。下方开局刷技能单独控制重开钻石预算。</p>'+
-      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button data-start>开始自动玩</button><button data-stop-run>停止</button><button data-save>保存配置</button><button data-export>导出</button><button data-import>导入</button><input data-file type="file" accept="application/json" style="display:none"></div>'+ 
-      '<section style="margin-top:15px;padding:12px;border:1px solid #7d8861;border-radius:10px;background:#20302b"><b style="color:#ffe0a1">开局刷技能 · 命中任意一个即停</b><div style="font-size:12px;color:#b9c7b1;margin:6px 0">只检查第1关的1级候选，不自动选择命中的技能。未命中则任选一个打完第1关；赢了在下一关撤阵，失败后结算重开。免费次数用完后，每局按游戏费用扣钻；上限0只用免费次数。不复活、不买礼包。</div><label>本次开局钻石上限 <input data-opening-budget type="number" min="0" step="150" style="width:100px"></label><div data-opening-summary style="margin:7px 0;color:#f6dc9e"></div><div data-opening-skills style="display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:180px;overflow:auto"></div><p style="margin-bottom:0"><button data-opening-start>开始刷开局</button><button data-opening-stop>停止刷开局</button></p></section>'+
-      '<div style="margin-top:15px;display:flex;justify-content:space-between"><b>全部技能优先级 · 数字越小越优先</b><select data-filter><option value="all">全部技能</option><option value="1001">后羿</option><option value="1002">孙悟空</option><option value="1005">雷震子</option><option value="0">通用</option><option value="other">其他神灵</option></select></div>'+ 
-      '<div style="color:#9cb3bc;font-size:12px">只有当次真实候选中的技能会被选择；禁用的不会选，全部禁用时暂停。两个同名的神谕启运按效果分别配置。</div><div data-skills style="margin-top:8px;max-height:360px;overflow:auto"></div><pre data-logs style="white-space:pre-wrap;max-height:140px;overflow:auto;background:#0a1419;padding:10px;border-radius:8px;font:12px/1.6 monospace"></pre>';
-    const style=w.document.createElement('style');style.textContent='#yd_bulwark_automation input:not([type=checkbox]),#yd_bulwark_automation select{background:#0e1b21;color:#dfedeb;border:1px solid #426261;border-radius:6px;padding:5px;box-sizing:border-box}#yd_bulwark_automation input[type=checkbox]{accent-color:#80c8ac}#yd_bulwark_automation button{background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:6px 10px;cursor:pointer}#yd_bulwark_automation button:disabled{opacity:.5;cursor:default}';panel.appendChild(style);
-    w.document.body.appendChild(panel);
-    panel.querySelectorAll('button').forEach(b=>b.style.cssText='background:#294641;color:#e5f0ec;border:1px solid #668a7b;border-radius:7px;padding:7px 12px;cursor:pointer');
-    const field=s=>panel.querySelector(s);
-    field('[data-stop]').value=cfg.stopRound;field('[data-refresh]').value=cfg.refreshPerRound;field('[data-speed]').value=cfg.speed;field('[data-fire]').checked=cfg.autoFire;field('[data-opening-budget]').value=cfg.openingDiamondLimit;
-    function read(){cfg.stopRound=Number(field('[data-stop]').value);cfg.refreshPerRound=Number(field('[data-refresh]').value);cfg.speed=Number(field('[data-speed]').value);cfg.autoFire=field('[data-fire]').checked;cfg.openingDiamondLimit=Number(field('[data-opening-budget]').value);cleanCfg(g);}
-    function openingRows(){
-      const list=field('[data-opening-skills]'),scroll=list.scrollTop;
-      list.innerHTML=catalog(g).map(a=>'<label title="'+esc(a.desc)+'" style="font-size:12px"><input type="checkbox" data-opening-skill="'+a.id+'" '+(cfg.openingTargets.includes(a.id)?'checked':'')+'> '+esc(a.name)+' <small style="color:#8ca29c">#'+a.id+'</small></label>').join('');list.scrollTop=scroll;
-      field('[data-opening-summary]').textContent='已选 '+cfg.openingTargets.length+' 个目标：'+catalog(g).filter(a=>cfg.openingTargets.includes(a.id)).map(a=>a.name).join('、');
+
+  const button = w.document.createElement('button');
+  button.id = 'yd_bulwark_launcher'; button.textContent = '上古战场';
+  button.style.cssText = 'position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';
+  button.onclick = openPanel;
+  if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
+
+  w.YDBulwark = {
+    version: 'console-v15-unified-start',
+    openPanel, stop,
+    dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
+    getConfig() { return JSON.parse(JSON.stringify(cfg)); },
+    getStatus() { return { running: state.running, mode: state.mode, action: state.action, opening: state.opening && { attempt: state.opening.attempt, spent: state.opening.spent, missed: state.opening.missed }, logs: state.logs.slice(-30) }; },
+    core: {
+      native, normalize, normalizeBlueprint, blueprintHeroIds, blueprintCoveredCells, canPlaceBlueprintItem, buildDefaultBlueprint, findElixirCandidate,
+      hasReachedTarget, chooseAbility, openingChoice, openingStartCheck, tickOpening, buyItemPack, buyFirePack,
+      placements, footprint, planReady, planOpeningReady, fightStartPlan, uidPos, decode, defaults, synchronizeReadyView, verifyReadyView
     }
-    field('[data-opening-skills]').onchange=e=>{const id=Number(e.target.dataset.openingSkill);if(!id)return;cfg.openingTargets=e.target.checked?[...new Set(cfg.openingTargets.concat(id))]:cfg.openingTargets.filter(x=>x!==id);save();openingRows();};
-    function rows(){
-      const host=field('[data-skills]'),scroll=host.scrollTop,filter=field('[data-filter]').value,map=new Map(catalog(g).map(a=>[a.id,a]));
-      host.innerHTML=cfg.order.map((id,i)=>{
-        const a=map.get(id);if(!a)return '';if(filter!=='all'&&(filter==='other'?[0,1001,1002,1005].includes(a.heroId):a.heroId!==Number(filter)))return '';
-        return '<div data-skill="'+id+'" style="display:grid;grid-template-columns:26px 52px 1fr 58px;gap:8px;padding:10px 4px;border-bottom:1px solid #304249;align-items:center"><input data-enable type="checkbox" '+(!cfg.disabled.includes(id)?'checked':'')+'><input data-rank type="number" min="1" max="'+cfg.order.length+'" value="'+(i+1)+'" style="width:46px"><div><b>'+esc(a.name)+'</b><div style="color:#aac0c8;font-size:12px">'+esc(a.desc)+'</div><small style="color:#7f999f">'+(a.limit<0?'可重复选择':'每局最多'+a.limit+'次')+' · #'+id+'</small></div><div><button data-up style="padding:3px 6px">↑</button><button data-down style="padding:3px 6px">↓</button></div></div>';
-      }).join('');host.scrollTop=scroll;
-    }
-    field('[data-skills]').onchange=e=>{
-      const row=e.target.closest('[data-skill]');if(!row)return;const id=Number(row.dataset.skill);
-      if(e.target.matches('[data-enable]'))cfg.disabled=e.target.checked?cfg.disabled.filter(x=>x!==id):[...new Set(cfg.disabled.concat(id))];
-      else if(e.target.matches('[data-rank]')){const n=Math.max(0,Math.min(cfg.order.length-1,Number(e.target.value)-1));cfg.order.splice(cfg.order.indexOf(id),1);cfg.order.splice(n,0,id);}
-      save();rows();
-    };
-    field('[data-skills]').onclick=e=>{
-      if(!e.target.matches('[data-up],[data-down]'))return;const id=Number(e.target.closest('[data-skill]').dataset.skill),i=cfg.order.indexOf(id),j=i+(e.target.matches('[data-up]')?-1:1);
-      if(j>=0&&j<cfg.order.length){[cfg.order[i],cfg.order[j]]=[cfg.order[j],cfg.order[i]];save();rows();}
-    };
-    field('[data-filter]').onchange=rows;field('[data-save]').onclick=()=>{read();save();};
-    function startRun(mode){
-      const host=w.__YD_BULWARK_CONSOLE_HOST__;if(host&&typeof host.canRun==='function'&&!host.canRun()){log('降魔功能当前不可用');return;}
-      if(state.unconfirmed){log('上一请求结果待核对，请刷新游戏确认状态后重新加载控制台；不会自动重发');return;}
-      if(state.busy||state.running){log('请先停止当前降魔脚本并等待操作确认');return;}
-      read();save();
-      if(mode==='opening'){
-        if(!cfg.openingTargets.length){log('请先勾选至少一个开局目标技能');return;}
-        if(!findView('BulwarkBattlePanel')&&!findView('BulwarkMainPanel')){log('请先打开降魔主页或第1关');return;}
-        try{openingStartCheck(g.BulwarkModel,findView('BulwarkBattlePanel'));}catch(e){log(e.message);return;}
-        state.opening={attempt:Number(g.BulwarkModel.info&&g.BulwarkModel.info.round)>0?1:0,spent:0,missed:false,weakFallback:false,awaitViewUntil:0};
-      }else state.opening=null;
-      state.mode=mode;state.owner=g;state.actor=String(g.actorModel&&g.actorModel.actorID||'');state.running=true;const token=++state.token;state.lastRound=0;state.refreshed=0;state.rejected.clear();
-      log(mode==='opening'?'开始刷开局：1级候选命中任意目标即停；开局钻石上限 '+cfg.openingDiamondLimit:'开始，真实战斗运行至通关'+cfg.stopRound+'关');tick(token);
-    }
-    field('[data-start]').onclick=()=>startRun('normal');field('[data-opening-start]').onclick=()=>startRun('opening');field('[data-opening-stop]').onclick=()=>stop();
-    field('[data-stop-run]').onclick=()=>stop();field('[data-hide]').onclick=()=>{panel.style.display='none';};
-    field('[data-export]').onclick=()=>{read();const a=w.document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({version:1,config:cfg},null,2)],{type:'application/json'}));a.href=url;a.download='降魔策略.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-    field('[data-import]').onclick=()=>field('[data-file]').click();field('[data-file]').onchange=async e=>{
-      try{const f=e.target.files[0];if(!f)return;if(f.size>1000000)throw Error('配置文件过大');const data=JSON.parse(await f.text());cfg=normalize(data.config||data,catalog(g).map(a=>a.id));save();panel.remove();state.panel=null;openPanel();}catch(e){log('导入失败：'+e.message);}
-    };
-    rows();openingRows();renderStatus();
-  }
-  const button=w.document.createElement('button');button.id='yd_bulwark_launcher';button.textContent='降魔策略';button.style.cssText='position:fixed;right:18px;bottom:150px;z-index:2147482999;background:#173c39;color:#ffe0a1;border:1px solid #aaad7d;border-radius:10px;padding:10px 16px;font-weight:bold;cursor:pointer';button.onclick=openPanel;if(!w.__YD_BULWARK_CONSOLE_HOST__)w.document.body.appendChild(button);
-  w.YDBulwark={version:"console-v4-opening",openPanel,stop,dispose(){stop('脚本已更新');button.remove();if(state.panel)state.panel.remove();state.panel=null;},getConfig(){return JSON.parse(JSON.stringify(cfg));},getStatus(){return {running:state.running,mode:state.mode,action:state.action,opening:state.opening&&{attempt:state.opening.attempt,spent:state.opening.spent,missed:state.opening.missed},logs:state.logs.slice(-30)};},core:{native,normalize,hasReachedTarget,chooseAbility,openingChoice,openingStartCheck,tickOpening,placements,footprint,planReady,uidPos,decode,defaults,synchronizeReadyView,verifyReadyView}};
+  };
   openPanel();
 })(window);
+
 </script><script>
 document.getElementById('yd_bulwark_launcher').remove();
 const p=document.getElementById('yd_bulwark_automation');
 p.style.cssText='position:relative;margin:28px auto;width:min(960px,96vw);padding:24px;background:#111e24;color:#d9e8eb;border:1px solid #506d6a;border-radius:16px;font:14px/1.55 system-ui;box-sizing:border-box';
 p.querySelector('[data-start]').remove();p.querySelector('[data-stop-run]').remove();p.querySelector('[data-hide]').remove();
-p.querySelector('[data-opening-start]').remove();p.querySelector('[data-opening-stop]').remove();
 p.querySelector('[data-status]').textContent='全部35个技能 · 修改后可导出，在游戏内控制台导入使用';
 p.querySelector('[data-logs]').style.display='none';p.querySelector('[data-skills]').style.maxHeight='none';
 </script></body></html>
