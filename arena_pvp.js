@@ -2,40 +2,65 @@
   'use strict';
   if (w.YDArenaPvP && typeof w.YDArenaPvP.dispose === 'function') w.YDArenaPvP.dispose();
 
-  const KEY = 'yd_arena_pvp_v1';
+  const KEY = 'yd_arena_pvp_v2';
   const MODE_META = {
-    crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动刷新列表 · 冲榜/守榜' },
-    cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '随机匹配 · 起手换牌 · 内置AI自动出牌 · 连打' },
-    autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '4人随机匹配自走棋 · 官方ProMax AI买卡合星布阵 · 秒点准备' },
-    defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '随机匹配双塔PK · 自动选卡/合成/升塔 · 自动领段位首奖' },
-    minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '随机匹配战宠塔防 · 自动召唤/同阶合成/放技能 · 连打' }
+    crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
+    defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：爱丽丝/伊斯塔尔/阿波罗/希尔芙）· 优先合星升塔' },
+    minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒480放兔爆1200金 · 留猫狗合猪兔 · 猫技能好了就放' },
+    cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '可配置出战阵营（默认：蜀国）· 起手换牌 · 智能前后排站位' },
+    autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '可配置目标阵容（默认：4刺客2斗士）· 前期打工过渡 · ProMax AI凑阵' }
   };
 
+  const DEFAULT_DT_HEROES = ['爱丽丝', '伊斯塔尔', '阿波罗', '希尔芙'];
+  const DEFAULT_AC_CARDS = ['魅影', '高渐离', '黑无常', '李元霸', '重甲骑士', '精灵刺客'];
+  const DEFAULT_AC_CORES = ['魅影', '高渐离', '黑无常'];
+  const MINION_SPECIES = [
+    { type: 1, name: '猪' },
+    { type: 2, name: '兔' },
+    { type: 3, name: '狗' },
+    { type: 4, name: '猫' }
+  ];
+
   const defaults = () => ({
-    activeTab: 'crossSports',
+    activeTab: 'defenceTower',
     maxGames: 20,
     keepTickets: 0,
-    // 巅峰角斗场
+    // 1. 巅峰角斗场
     csMaxPowerRatio: 95,
     csTargetRank: 10,
     csAllowDiamondRefresh: true,
     csMaxRefresh: 3,
     csGuardEnabled: false,
     csGuardMinutes: 10,
-    // 群雄天梯
-    cwLineupIndex: 0,
-    cwMaxFails: 5,
-    // 异界争锋
-    acMaxFails: 5,
-    // 双塔奇兵
+    // 2. 双塔奇兵
     dtAutoClaimReward: true,
-    dtMaxFails: 5,
-    // 战宠塔防
-    mnMaxFails: 5
+    dtCoreHeroes: DEFAULT_DT_HEROES.join(','),
+    dtRefreshForCore: true,
+    dtMaxRefreshPerWave: 2,
+    // 3. 战宠塔防
+    mnOpenerSummons: 4,
+    mnOpenerRabbitCoin: 480,
+    mnKeepTypes: [3, 4],   // 默认尽量保留 狗(3) + 猫(4)
+    mnMergeTypes: [1, 2],  // 默认直接合成 猪(1) + 兔(2)
+    mnAutoCatSkill: true,
+    mnAutoDogPigSkill: true,
+    mnEmergencyEmptySlots: 2,
+    // 4. 群雄天梯
+    cwCampName: '蜀',      // 默认自动匹配蜀国卡组，可选 蜀/魏/吴/群/manual
+    cwLineupIndex: 0,
+    cwSmartRow: true,
+    // 5. 异界争锋
+    acUseCustomLineup: true,
+    acTargetCards: DEFAULT_AC_CARDS.join(','),
+    acCoreCards: DEFAULT_AC_CORES.join(','),
+    acPivotRound: 6
   });
 
   let cfg = defaults();
-  try { Object.assign(cfg, JSON.parse(w.localStorage.getItem(KEY) || '{}')); } catch (_) {}
+  try {
+    const saved = JSON.parse(w.localStorage.getItem(KEY) || '{}');
+    if (saved && typeof saved === 'object') Object.assign(cfg, saved);
+  } catch (_) {}
   function saveCfg() { try { w.localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (_) {} }
 
   const state = {
@@ -49,8 +74,16 @@
     logs: [],
     stats: { games: 0, wins: 0, fails: 0, refreshes: 0 },
     lastActionAt: 0,
+    // 异界争锋单局状态
     acAI: null,
-    acSessionRef: null
+    acSessionRef: null,
+    acLineupApplied: false,
+    // 战宠塔防单局状态
+    mnSessionRef: null,
+    mnRabbitOpened: false,
+    // 双塔奇兵单波刷新计数
+    dtRefreshCount: 0,
+    dtLastCardSig: ''
   };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,8 +91,43 @@
   function log(msg) {
     state.action = msg;
     state.logs.push('[' + new Date().toLocaleTimeString() + '] ' + msg);
-    if (state.logs.length > 120) state.logs.shift();
+    if (state.logs.length > 140) state.logs.shift();
     renderStatus();
+  }
+
+  function parseNameList(str) {
+    return String(str || '')
+      .split(/[,，、\s\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function langText(id) {
+    if (id == null || id === '') return '';
+    if (typeof id === 'string' && !/^\d+$/.test(id)) return id;
+    try {
+      const fns = [
+        w.CommonUtils && w.CommonUtils.ConvertLanguageToText,
+        w.UIUtils && w.UIUtils.ConvertLanguageToText,
+        w.LanguageManager && w.LanguageManager.ConvertLanguageToText,
+        w.GameGlobalYDXZ && w.GameGlobalYDXZ.LanguageModel && w.GameGlobalYDXZ.LanguageModel.getText
+      ];
+      for (const fn of fns) {
+        if (typeof fn === 'function') {
+          const r = fn(Number(id));
+          if (r && String(r) !== String(id)) return String(r);
+        }
+      }
+      const g = w.GameGlobalYDXZ;
+      if (g && g.Config) {
+        const lk = g.Config.LanguageConfig || g.Config.LangConfig || g.Config.KnightsLangConfig;
+        if (lk && lk[id]) {
+          const v = lk[id];
+          return typeof v === 'string' ? v : String(v.cn || v.zh || v.text || v.desc || v.value || id);
+        }
+      }
+    } catch (_) {}
+    return String(id);
   }
 
   function findView(names) {
@@ -83,7 +151,7 @@
   }
 
   function tapBtn(btn) {
-    if (!btn || !btn.visible || btn.enabled === false) return false;
+    if (!btn || !btn.visible || btn.enabled === false || btn.touchEnabled === false) return false;
     try {
       if (w.egret && w.egret.TouchEvent) {
         btn.dispatchEventWith(w.egret.TouchEvent.TOUCH_TAP, true);
@@ -182,7 +250,6 @@
           return;
         }
       }
-      // 刷新次数用完或CD中，挑战力最低的兜底或等待CD
       if (valid.length && state.stats.refreshes >= (Number(cfg.csMaxRefresh) || 3)) {
         target = valid.slice().sort((a, b) => (Number(a.power) || 0) - (Number(b.power) || 0))[0];
       } else {
@@ -222,7 +289,428 @@
     await sleep(1500);
   }
 
-  // ==================== 2. 群雄天梯 (CardWarModel) ====================
+  // ==================== 2. 双塔奇兵 (DefenceTowerModel · 核心卡组策略) ====================
+  function getDtHeroName(g, hid, cell) {
+    try {
+      if (cell && cell.nameLab && cell.nameLab.text) return String(cell.nameLab.text).trim();
+      if (cell && cell.heroNameLab && cell.heroNameLab.text) return String(cell.heroNameLab.text).trim();
+      const hCfg = g.Config && g.Config.TowerDefenseHeroConfig && g.Config.TowerDefenseHeroConfig[hid];
+      if (hCfg) {
+        const n = langText(hCfg.nameDesc || hCfg.name);
+        if (n && !/^\d+$/.test(n)) return n.trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  async function tickDefenceTower(g, token) {
+    const model = g.DefenceTowerModel;
+    if (!model) throw Error('未读取到双塔奇兵模块');
+
+    // 1. 结算页自动关闭 + 领段位首达奖励
+    const endPop = findView(['DefenceTowerRankBattleEndPanel', 'DefenceTowerBattleEndPanel']);
+    if (endPop) {
+      state.dtRefreshCount = 0;
+      state.dtLastCardSig = '';
+      if (endPop.certainBtn && endPop.certainBtn.visible) tapBtn(endPop.certainBtn);
+      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
+      log('双塔奇兵：本场结算完成');
+      await sleep(600);
+      if (cfg.dtAutoClaimReward && typeof model.cehckRankFirstRewardRed === 'function' && model.cehckRankFirstRewardRed()) {
+        try {
+          const list = model.getRankFirstRewardsData ? model.getRankFirstRewardsData() : [];
+          for (const r of list) {
+            if (r && r.canGet && typeof model.sendRankReward === 'function') {
+              model.sendRankReward(r.id);
+              log('双塔奇兵：已领取段位首达奖励 #' + r.id);
+            }
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+
+    // 2. 匹配中等待
+    if (findView(['DefenceTowerBattleMatchingPanel', 'DefenceTowerBattleMatchedPanel'])) {
+      state.action = '双塔奇兵随机匹配中…';
+      renderStatus();
+      return;
+    }
+
+    // 3. 局内运营：优先核心卡（默认 爱丽丝/伊斯塔尔/阿波罗/希尔芙），未命中可刷新，金币够自动升塔
+    const layer = findView('DefenceTowerBattleLayer');
+    if (layer) {
+      const coreNames = parseNameList(cfg.dtCoreHeroes);
+      if (Date.now() - state.lastActionAt > 360) {
+        state.lastActionAt = Date.now();
+        const coin = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
+        const bdm = g.DefenceTowerBattleDataManager;
+        const em = g.DefenceTowerEntityManager;
+        let acted = false;
+
+        // 3a. 升塔优先判断：如果场上人数已满且金币足够升塔，先升塔腾格子
+        try {
+          if (bdm && em && typeof layer.OnUpgradeClick === 'function') {
+            const curCount = Number(em.GetHeroCount && em.GetHeroCount(1)) || 0;
+            const maxCount = Number(bdm.GetHeroMaxCount && bdm.GetHeroMaxCount(1)) || 0;
+            const lv = Number(bdm.GetTowerLevel && bdm.GetTowerLevel(1)) || 1;
+            const costs = g.Config && g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost;
+            const cost = costs && Number(costs[lv - 1]) || 0;
+            if (cost > 0 && coin >= cost && (curCount >= maxCount || !(layer.heroList && layer.heroList.visible))) {
+              layer.OnUpgradeClick();
+              acted = true;
+              log('双塔奇兵：升级战车塔至 Lv.' + (lv + 1) + '（耗金 ' + cost + '）');
+            }
+          }
+        } catch (_) {}
+
+        // 3b. 候选英雄三选一
+        if (!acted && layer.heroList && layer.heroList.visible) {
+          try {
+            const listComp = layer.heroList;
+            const n = listComp.numElements || 0;
+            const candidates = [];
+            for (let i = 0; i < n; i++) {
+              const cell = listComp.getElementAt(i);
+              if (!cell || !cell.visible || !cell.data) continue;
+              const hid = Number(cell.data.id || cell.data.heroId || cell.data) || 0;
+              if (!hid) continue;
+              const name = getDtHeroName(g, hid, cell);
+              const coreIdx = coreNames.findIndex((cn) => name && (name === cn || name.includes(cn) || cn.includes(name)));
+              const curStar = bdm && typeof bdm.GetHeroStarByHeroId === 'function' ? Number(bdm.GetHeroStarByHeroId(hid, 1)) || 0 : 0;
+              const hCfg = g.Config && g.Config.TowerDefenseHeroConfig && g.Config.TowerDefenseHeroConfig[hid];
+              const maxStar = (hCfg && Number(hCfg.maxStar)) || 4;
+              const quality = (hCfg && Number(hCfg.quality)) || Number(cell.data.quality) || 0;
+              const isMaxed = curStar >= maxStar;
+              // 检查空位是否满了（新英雄需要空位，已上阵英雄直接升星不需要空位）
+              const curCount = em && typeof em.GetHeroCount === 'function' ? Number(em.GetHeroCount(1)) || 0 : 0;
+              const maxCount = bdm && typeof bdm.GetHeroMaxCount === 'function' ? Number(bdm.GetHeroMaxCount(1)) || 99 : 99;
+              const canPick = !isMaxed && (curStar > 0 || curCount < maxCount);
+
+              let score = 0;
+              if (coreIdx >= 0) {
+                score += 20000 - coreIdx * 200; // 核心卡最高优先
+                if (curStar > 0) score += 2000 + curStar * 500; // 已上阵核心优先升星
+              } else {
+                if (curStar > 0) score += 1200 + curStar * 200;
+                else score += 300 + quality * 40;
+              }
+              candidates.push({ i, cell, hid, name, coreIdx, curStar, canPick, score });
+            }
+
+            const sig = candidates.map((c) => c.hid).join(',');
+            if (sig && sig !== state.dtLastCardSig) {
+              state.dtLastCardSig = sig;
+              state.dtRefreshCount = 0;
+            }
+
+            const pickable = candidates.filter((c) => c.canPick).sort((a, b) => b.score - a.score);
+            const hasCore = pickable.some((c) => c.coreIdx >= 0);
+
+            // 若未命中任何核心卡且开启刷新找核心，优先花金币刷新
+            if (!hasCore && cfg.dtRefreshForCore && coreNames.length > 0 && state.dtRefreshCount < (Number(cfg.dtMaxRefreshPerWave) || 2) && typeof layer.OnRefreshClick === 'function') {
+              const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
+              if (coin >= refCost) {
+                state.dtRefreshCount++;
+                layer.OnRefreshClick();
+                acted = true;
+                log('双塔奇兵：候选未出核心卡，花费 ' + refCost + ' 金刷新（第 ' + state.dtRefreshCount + ' 次）');
+              }
+            }
+
+            if (!acted && pickable.length > 0) {
+              const best = pickable[0];
+              // 兼容 ItemRenderer 点击和 OnItemClick
+              if (tapBtn(best.cell)) {
+                acted = true;
+              } else if (typeof layer.OnItemClick === 'function') {
+                listComp.selectedIndex = best.i;
+                listComp.selectedItem = best.cell.data;
+                layer.OnItemClick({ item: best.cell.data, itemIndex: best.i });
+                acted = true;
+              }
+              if (acted) {
+                log('双塔奇兵：选择 ' + (best.coreIdx >= 0 ? '★核心 ' : '') + (best.name || '#' + best.hid) + (best.curStar > 0 ? '（升至 ' + (best.curStar + 1) + ' 星）' : '（上阵）'));
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      const coinNow = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
+      state.action = '双塔奇兵对战中（金币 ' + coinNow + '）· 核心卡：' + (coreNames.join('/') || '自动');
+      renderStatus();
+      return;
+    }
+
+    // 4. 战斗外：检查门票并自动开排位
+    const multi = model.multipleChallengeData;
+    if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
+      stop('双塔奇兵：挑战券不足，已停止');
+      return;
+    }
+    state.stats.games++;
+    const teamId = typeof model.GetBattleTeamId === 'function' ? model.GetBattleTeamId() : 1;
+    const mult = (multi && Number(multi.multiple)) || 1;
+    log('双塔奇兵第 ' + state.stats.games + ' 场：开始随机匹配（队伍 ' + teamId + '，核心：' + parseNameList(cfg.dtCoreHeroes).join('/') + '）');
+    model.sendRankBattleStart(teamId, mult);
+    await sleep(1500);
+  }
+
+  // ==================== 3. 战宠塔防 (MinionModel · 开局4抽攒480兔爆金 + 留猫狗合猪兔 + 技能循环) ====================
+  function getMinionEntityType(g, ent) {
+    try {
+      const hid = ent.data && (ent.data.id || ent.data.heroId);
+      const car = ent.career || (ent.data && ent.data.career);
+      const pCfg = g.Config && g.Config.MinionPartnerConfig && g.Config.MinionPartnerConfig[hid] && g.Config.MinionPartnerConfig[hid][car];
+      if (pCfg && pCfg.type) return Number(pCfg.type);
+      if (car >= 100 && car < 500) return Math.floor(car / 100);
+    } catch (_) {}
+    return 0;
+  }
+
+  function tryCastMinionSkill(g, bp, em, bdm, targetType, reasonLabel) {
+    try {
+      const life = em && typeof em.getLifeEntityByCamp === 'function' ? em.getLifeEntityByCamp(1) : null;
+      if (life && Number(life.uniqueSkillCD) > 0) return false;
+      // 优先走真实 UI 技能格点击
+      const cells = typeof bp.getHeroListCamp === 'function' ? bp.getHeroListCamp(1) : (bp._heroCellMap && bp._heroCellMap[1]) || [];
+      for (const cell of cells) {
+        if (!cell || !cell.data) continue;
+        const pCfg = g.Config && g.Config.MinionPartnerConfig && g.Config.MinionPartnerConfig[cell.data.heroId] && g.Config.MinionPartnerConfig[cell.data.heroId][cell.data.career];
+        const t = pCfg ? Number(pCfg.type) : Math.floor((Number(cell.data.career) || 0) / 100);
+        if (t === targetType) {
+          if (tapBtn(cell)) {
+            log('战宠塔防：释放【' + (MINION_SPECIES.find((s) => s.type === targetType) || { name: t }).name + '】技能' + (reasonLabel ? '（' + reasonLabel + '）' : ''));
+            return true;
+          }
+          if (life && typeof life.useUniqueSkill === 'function' && bdm && typeof bdm.getPoolHeroByType === 'function') {
+            const ph = bdm.getPoolHeroByType(1, targetType);
+            if (ph && ph.skillId) {
+              life.useUniqueSkill(ph.skillId, targetType);
+              log('战宠塔防：释放【' + (MINION_SPECIES.find((s) => s.type === targetType) || { name: t }).name + '】技能' + (reasonLabel ? '（' + reasonLabel + '）' : ''));
+              return true;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  async function tickMinionTower(g, token) {
+    const model = g.MinionModel;
+    if (!model) throw Error('未读取到战宠塔防模块');
+
+    // 1. 结算页自动关闭
+    const endPop = findView(['MinionBattleEndPanel', 'MinionBattlePveEndPanel']);
+    if (endPop) {
+      state.mnSessionRef = null;
+      state.mnRabbitOpened = false;
+      if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
+      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
+      log('战宠塔防：本场结算完成');
+      await sleep(700);
+      return;
+    }
+
+    // 2. 匹配中等待
+    if (findView(['MinionBattleMatchingPanel', 'MinionBattleMatchedPanel'])) {
+      state.action = '战宠塔防随机匹配中…';
+      renderStatus();
+      return;
+    }
+
+    // 3. 局内运营：严格执行用户 2.1 ~ 2.5 战术
+    const bp = findView('MinionBattlePanel');
+    if (bp) {
+      if (state.mnSessionRef !== bp) {
+        state.mnSessionRef = bp;
+        state.mnRabbitOpened = false;
+        log('战宠塔防：进入对局，执行【开局' + cfg.mnOpenerSummons + '抽 → 攒' + cfg.mnOpenerRabbitCoin + '放兔 → 留猫狗合猪兔 → 猫技能优先】');
+      }
+
+      const em = w.MinionEntityMgr && typeof w.MinionEntityMgr.ins === 'function' ? w.MinionEntityMgr.ins() : null;
+      const bdm = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
+      const bd = bdm && typeof bdm.getBattleDataByCamp === 'function' ? bdm.getBattleDataByCamp(1) : null;
+      const coin = bd ? Number(bd.coin) || 0 : 0;
+      const summonCount = bdm && typeof bdm.getSummonCount === 'function' ? Number(bdm.getSummonCount(1)) || 0 : 0;
+      const summonCost = bdm && typeof bdm.getSummonCost === 'function' ? Number(bdm.getSummonCost(1)) || 0 : 0;
+      const emptySits = bdm && typeof bdm.getEmptySitCount === 'function' ? Number(bdm.getEmptySitCount(1)) : 99;
+      const hasRabbitInPool = !!(bdm && typeof bdm.getPoolHeroByType === 'function' && bdm.getPoolHeroByType(1, 2));
+
+      if (Date.now() - state.lastActionAt > 280) {
+        state.lastActionAt = Date.now();
+        const openerSummons = Math.max(0, Number(cfg.mnOpenerSummons) || 4);
+        const rabbitTargetCoin = Math.max(0, Number(cfg.mnOpenerRabbitCoin) || 480);
+        const mergeTypes = Array.isArray(cfg.mnMergeTypes) ? cfg.mnMergeTypes.map(Number) : [1, 2];
+        const keepTypes = Array.isArray(cfg.mnKeepTypes) ? cfg.mnKeepTypes.map(Number) : [3, 4];
+
+        let phaseText = '';
+        let holdingForRabbit = false;
+
+        // 2.1 开局阶段：先召唤 N 次花光金币，再攒到 480 币放兔子技能得 1200 金币
+        if (!state.mnRabbitOpened && hasRabbitInPool && rabbitTargetCoin > 0) {
+          if (summonCount < openerSummons) {
+            phaseText = '开局召唤中 (' + summonCount + '/' + openerSummons + ')';
+            if (bp.summonBtn && bp.summonBtn.visible && bp.summonBtn.enabled !== false && (summonCost === 0 || coin >= summonCost)) {
+              tapBtn(bp.summonBtn);
+            }
+          } else if (coin < rabbitTargetCoin) {
+            holdingForRabbit = true;
+            phaseText = '攒币等兔子技能 (' + coin + '/' + rabbitTargetCoin + ')';
+          } else {
+            // 金币已 >= 480，释放兔子技能！
+            const ok = tryCastMinionSkill(g, bp, em, bdm, 2, '开局攒够' + coin + '币爆1200金');
+            if (ok) {
+              state.mnRabbitOpened = true;
+              phaseText = '兔子技能已爆金，进入召唤合成循环';
+            } else {
+              holdingForRabbit = true;
+              phaseText = '金币已够(' + coin + ')，等待兔子技能CD就绪';
+            }
+          }
+        }
+
+        // 2.2 ~ 2.5 正常召唤合成 + 技能释放循环
+        if (!holdingForRabbit && (state.mnRabbitOpened || !hasRabbitInPool || rabbitTargetCoin <= 0)) {
+          phaseText = '召唤合成循环（金币 ' + coin + '，空位 ' + emptySits + '）';
+
+          // 2.3 猫的技能好了直接用（随机升级宠物等级）；2.5 狗和猪找机会放
+          let skillUsed = false;
+          if (cfg.mnAutoCatSkill) {
+            skillUsed = tryCastMinionSkill(g, bp, em, bdm, 4, '随机升级场上战宠');
+          }
+          if (!skillUsed && cfg.mnAutoDogPigSkill) {
+            // 有怪物在场时再放狗(3)/猪(1)技能
+            const hasEnemy = (em && typeof em.getMonsterUidsByCamp === 'function' && (em.getMonsterUidsByCamp(1) || []).length > 0) || summonCount >= 6;
+            if (hasEnemy) {
+              skillUsed = tryCastMinionSkill(g, bp, em, bdm, 3, '狗技能输出') || tryCastMinionSkill(g, bp, em, bdm, 1, '猪技能控场/爆发');
+            }
+          }
+
+          // 2.2 合成：优先直接合成 猪/兔（cfg.mnMergeTypes）；尽量保留 猫/狗（cfg.mnKeepTypes），仅在空位紧缺时合最低星猫狗腾位置
+          let merged = false;
+          if (em && typeof em.getHeroUidsByCamp === 'function' && typeof em.heroCompUp === 'function') {
+            const uids = em.getHeroUidsByCamp(1) || [];
+            const mergePairs = [];
+            const keepPairs = [];
+            const buckets = {};
+            for (let i = 0; i < uids.length; i++) {
+              const ent = em.getEntityByUid(uids[i]);
+              if (!ent || !ent.data) continue;
+              const lv = Number(ent.data.lv || ent.lv || 1);
+              const car = Number(ent.career || 0);
+              const spType = getMinionEntityType(g, ent);
+              const key = car + '_' + lv;
+              if (!buckets[key]) buckets[key] = { uids: [], lv, spType };
+              buckets[key].uids.push(uids[i]);
+            }
+            for (const k in buckets) {
+              const b = buckets[k];
+              if (b.uids.length < 2) continue;
+              if (mergeTypes.includes(b.spType) || !keepTypes.includes(b.spType)) {
+                mergePairs.push(b);
+              } else {
+                keepPairs.push(b);
+              }
+            }
+            // 先合猪/兔（低星优先）
+            mergePairs.sort((a, b) => a.lv - b.lv);
+            if (mergePairs.length > 0) {
+              em.heroCompUp(mergePairs[0].uids[0], mergePairs[0].uids[1]);
+              merged = true;
+            } else if (emptySits <= Math.max(0, Number(cfg.mnEmergencyEmptySlots) || 2) && keepPairs.length > 0) {
+              // 棋盘快满时，才合最低星的猫/狗腾出格子继续抽
+              keepPairs.sort((a, b) => a.lv - b.lv);
+              em.heroCompUp(keepPairs[0].uids[0], keepPairs[0].uids[1]);
+              merged = true;
+            }
+          }
+
+          // 持续召唤
+          if (!merged && emptySits > 0 && bp.summonBtn && bp.summonBtn.visible && bp.summonBtn.enabled !== false) {
+            if (summonCost === 0 || coin >= summonCost) {
+              tapBtn(bp.summonBtn);
+            }
+          }
+        }
+
+        state.action = '战宠塔防 · ' + phaseText;
+        renderStatus();
+      }
+      return;
+    }
+
+    // 4. 战斗外：检查开放与门票并开启排位匹配
+    if (typeof model.checkRankOpen === 'function' && !model.checkRankOpen(false)) {
+      stop('战宠塔防：当前不在排位开放时间，已停止');
+      return;
+    }
+    const multi = model.multipleChallengeData;
+    if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
+      stop('战宠塔防：挑战券不足，已停止');
+      return;
+    }
+    state.stats.games++;
+    const mult = (multi && Number(multi.multiple)) || 1;
+    log('战宠塔防第 ' + state.stats.games + ' 场：开始随机匹配（倍率 ' + mult + '）');
+    model.sendMinionTowerStart(mult, '', () => {});
+    await sleep(1500);
+  }
+
+  // ==================== 4. 群雄天梯 (CardWarModel · 阵营自选 + 前后排站位) ====================
+  function resolveCardWarLineupIndex(g, model) {
+    const campWant = String(cfg.cwCampName || '').trim();
+    if (!campWant || campWant === 'manual') {
+      return Number(cfg.cwLineupIndex) || Number(model.lineupIndex) || 0;
+    }
+    try {
+      const campLang = (w.CardWarConst && w.CardWarConst.CardWarCampLangId) || {};
+      const map = model._lineupMap || {};
+      const keys = Object.keys(map).map(Number).filter((k) => Array.isArray(map[k]) && map[k].length > 0);
+      for (const idx of keys) {
+        const campId = typeof model.parseCampByLineupIndex === 'function' ? model.parseCampByLineupIndex(idx) : Math.floor(idx / 10);
+        const cname = langText(campLang[campId]);
+        if (cname && cname.includes(campWant)) return idx;
+      }
+      // 常见阵营编号兜底：1=魏, 2=蜀, 3=吴, 4=群（或通过卡组内卡牌阵营检测）
+      for (const idx of keys) {
+        const deck = map[idx] || [];
+        const campId = typeof model.getCampByLineup === 'function' ? model.getCampByLineup(deck) : 0;
+        const cname = langText(campLang[campId]);
+        if (cname && cname.includes(campWant)) return idx;
+      }
+    } catch (_) {}
+    return Number(cfg.cwLineupIndex) || Number(model.lineupIndex) || 0;
+  }
+
+  function pickSmartCardWarPos(ai, bm, card) {
+    try {
+      const rows = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Row_Count) || 3;
+      const cols = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Col_Count) || 3;
+      const empties = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (ai && typeof ai.checkSetBlockHaveRole === 'function' && !ai.checkSetBlockHaveRole(r, c, true)) {
+            empties.push({ row: r, col: c });
+          }
+        }
+      }
+      if (!empties.length) return ai && typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : null;
+      if (!cfg.cwSmartRow || !card) return empties[0];
+
+      // 判断前排坦克 vs 后排输出：血量高/护盾/嘲讽/攻击低偏前排(col=0或row=0)，高攻脆皮偏后排
+      const hp = Number(card.hp || card.maxHp || 0);
+      const atk = Number(card.atk || card.attack || 0);
+      const isTank = hp >= atk * 1.6 || Number(card.shield || 0) > 0;
+      empties.sort((a, b) => isTank ? (a.row - b.row || a.col - b.col) : (b.row - a.row || a.col - b.col));
+      return empties[0];
+    } catch (_) {
+      return ai && typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : { row: 0, col: 0 };
+    }
+  }
+
   async function tickCardWar(g, token) {
     const model = g.CardWarModel;
     if (!model) throw Error('未读取到群雄天梯模块');
@@ -241,7 +729,7 @@
         if (handPop.confirmBtn) tapBtn(handPop.confirmBtn);
         else if (typeof handPop.onConfirmClick === 'function') handPop.onConfirmClick();
         else if (typeof handPop.CloseSelf === 'function') handPop.CloseSelf();
-        log('群雄天梯：已完成起手换牌');
+        log('群雄天梯：已完成起手换牌（换掉高费卡手牌）');
       } catch (_) {}
       await sleep(500);
       return;
@@ -257,7 +745,7 @@
       return;
     }
 
-    // 3. 战斗进行中：调用官方 CardWarBattleAIManager 为我方算最优出牌并点准备
+    // 3. 战斗进行中
     const battlePanel = findView('CardWarBattleMainPanel');
     const bm = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
     const ai = w.CardWarBattleAIManager && typeof w.CardWarBattleAIManager.ins === 'function' ? w.CardWarBattleAIManager.ins() : null;
@@ -267,8 +755,7 @@
         await sleep(500);
         return;
       }
-      // 我方准备出牌阶段（readyBtn 可点击时）
-      if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 450) {
+      if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 420) {
         state.lastActionAt = Date.now();
         let played = false;
         try {
@@ -276,18 +763,17 @@
             const plan = ai.calcAiResultDataList(true);
             if (Array.isArray(plan) && plan.length > 0) {
               const card = plan[0];
-              const pos = typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : { row: 1, col: 1 };
+              const pos = pickSmartCardWarPos(ai, bm, card);
               if (card && pos && typeof bm.useHandCard === 'function') {
                 bm.useHandCard(card, pos.row, pos.col, true);
                 played = true;
               }
             }
           }
-          // 兜底：从手牌里挑费用最高且出得起的牌打到空位
           if (!played && Array.isArray(bm.selfHandCardDataList)) {
             const curCost = Number(bm.selfCost) || 0;
             const playable = bm.selfHandCardDataList.filter((c) => c && Number(c.cost) <= curCost).sort((a, b) => Number(b.cost) - Number(a.cost));
-            const pos = ai && typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : null;
+            const pos = playable.length ? pickSmartCardWarPos(ai, bm, playable[0]) : null;
             if (playable.length && pos && typeof bm.useHandCard === 'function') {
               bm.useHandCard(playable[0], pos.row, pos.col, true);
               played = true;
@@ -299,15 +785,15 @@
           state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋';
           renderStatus();
         }
-        await sleep(350);
+        await sleep(320);
         return;
       }
-      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合）…';
+      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合 · ' + (cfg.cwCampName === 'manual' ? '自定义' : cfg.cwCampName + '国') + '）…';
       renderStatus();
       return;
     }
 
-    // 4. 战斗外：检查排位券并自动匹配开打
+    // 4. 战斗外：自动匹配蜀国/指定阵营卡组开打
     if (model._isFight) {
       state.action = '群雄天梯匹配中…';
       renderStatus();
@@ -320,13 +806,50 @@
     }
     state.stats.games++;
     const mult = (multi && Number(multi.multiple)) || 1;
-    const lineupIdx = Number(cfg.cwLineupIndex) || Number(model.lineupIndex) || 0;
-    log('群雄天梯第 ' + state.stats.games + ' 场：开始随机匹配（阵容 #' + (lineupIdx + 1) + '，倍率 ' + mult + '）');
+    const lineupIdx = resolveCardWarLineupIndex(g, model);
+    log('群雄天梯第 ' + state.stats.games + ' 场：开始随机匹配（' + (cfg.cwCampName === 'manual' ? '阵容 #' + lineupIdx : cfg.cwCampName + '国卡组 #' + lineupIdx) + '，倍率 ' + mult + '）');
     model.sendBattleStart(lineupIdx, mult);
     await sleep(1500);
   }
 
-  // ==================== 3. 异界争锋 (AutoChessModel + ProMax AI) ====================
+  // ==================== 5. 异界争锋 (AutoChessModel · 可配置4刺客2斗士 + 前期打工) ====================
+  function resolveAutoChessCustomLineup() {
+    const targetNames = parseNameList(cfg.acTargetCards);
+    const coreNames = parseNameList(cfg.acCoreCards);
+    if (!targetNames.length) return null;
+    try {
+      const cfgMgr = (w.AutoChessConfigMgr && typeof w.AutoChessConfigMgr.ins === 'function' && w.AutoChessConfigMgr.ins()) ||
+        (w.GameGlobalYDXZ && w.GameGlobalYDXZ.Config);
+      const cardTable = cfgMgr && (cfgMgr.AutoChessCardConfig || cfgMgr.AutoChessChessConfig);
+      if (!cardTable) return null;
+      const cards = [];
+      const cores = [];
+      const matchedNames = [];
+      for (const idKey in cardTable) {
+        const c = cardTable[idKey];
+        if (!c) continue;
+        const name = langText(c.name || c.nameId || c.heroName);
+        if (!name) continue;
+        if (targetNames.some((tn) => name === tn || name.includes(tn))) {
+          cards.push(Number(c.id || idKey));
+          matchedNames.push(name);
+          if (coreNames.some((cn) => name === cn || name.includes(cn))) {
+            cores.push(Number(c.id || idKey));
+          }
+        }
+      }
+      if (cards.length > 0) {
+        return {
+          id: 9999,
+          cards,
+          cores: cores.length ? cores : cards.slice(0, 3),
+          matchedNames
+        };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async function tickAutoChess(g, token) {
     const model = w.AutoChessModel && typeof w.AutoChessModel.ins === 'function' ? w.AutoChessModel.ins() : null;
     if (!model) throw Error('未读取到异界争锋模块，请先打开一次异界争锋');
@@ -336,6 +859,7 @@
     if (settle) {
       state.acAI = null;
       state.acSessionRef = null;
+      state.acLineupApplied = false;
       if (settle.confirmBtn) tapBtn(settle.confirmBtn);
       else if (settle.closeBtn) tapBtn(settle.closeBtn);
       else if (typeof settle.CloseSelf === 'function') settle.CloseSelf();
@@ -344,7 +868,7 @@
       return;
     }
 
-    // 2. 战斗内：挂载官方 AutoChessCardPlayerAIProMax 自动买卡/合星/布阵 + 秒点准备
+    // 2. 战斗内：挂载官方 ProMax AI + 注入用户配置阵容（默认 4刺客2斗士），前期打工过渡
     const bp = findView('AutoChessBattlePanel');
     if (bp) {
       const cm = bp._AutoChessCardManager;
@@ -353,14 +877,37 @@
       if (cm && selfPlayer) {
         if (state.acSessionRef !== cm) {
           state.acSessionRef = cm;
+          state.acLineupApplied = false;
           state.acAI = w.AutoChessCardPlayerAIProMax ? new w.AutoChessCardPlayerAIProMax(selfPlayer) : null;
-          if (state.acAI) log('异界争锋：已接入官方 ProMax AI 接管买卡/合星/布阵');
+          if (state.acAI) log('异界争锋：已接入 ProMax AI（前期打工 → 目标：' + (cfg.acUseCustomLineup ? parseNameList(cfg.acTargetCards).join('/') : '官方自适应') + '）');
         }
-        // 准备阶段（非战斗中）：执行 AI 决策，决策完成后自动点准备
-        if (!bp._isInBattle && Date.now() - state.lastActionAt > 260) {
+
+        // 在过渡回合到来时（默认第6回合，支持自定义）锁定目标 4刺客2斗士 阵容
+        const curRound = Number(cm.round) || 1;
+        const pivotRound = Math.max(1, Number(cfg.acPivotRound) || 6);
+        if (state.acAI && cfg.acUseCustomLineup && curRound >= pivotRound && !state.acLineupApplied) {
+          const custom = resolveAutoChessCustomLineup();
+          if (custom) {
+            state.acAI._finalLineup = { id: custom.id, cards: custom.cards, cores: custom.cores };
+            state.acAI._candidateLineups = [state.acAI._finalLineup];
+            state.acLineupApplied = true;
+            log('异界争锋第 ' + curRound + ' 回合：已锁定目标阵容 [' + custom.matchedNames.join(' / ') + ']');
+          }
+        }
+
+        if (!bp._isInBattle && Date.now() - state.lastActionAt > 250) {
           state.lastActionAt = Date.now();
           if (state.acAI && typeof state.acAI.decideAction === 'function') {
-            try { state.acAI.decideAction(cm); } catch (_) {}
+            try {
+              // 若配置了更早/更晚过渡回合，临时对齐 AI 的回合判断
+              if (cfg.acUseCustomLineup && state.acLineupApplied && curRound < 6 && typeof state.acAI._runLineupPhase === 'function') {
+                const act = state.acAI._runLineupPhase(cm);
+                if (!act) state.acAI._doneForRound = true;
+                else if (w.AutoChessEventMgr && w.AutoChessEventMgr.ins) w.AutoChessEventMgr.ins().dispatch(304, act);
+              } else {
+                state.acAI.decideAction(cm);
+              }
+            } catch (_) {}
             if (state.acAI._doneForRound) {
               if (bp.readyBtn && bp.readyBtn.visible && bp.readyBtn.enabled !== false) {
                 tapBtn(bp.readyBtn);
@@ -369,11 +916,11 @@
               }
             }
           }
-          state.action = '异界争锋第 ' + (cm.round || 1) + ' 回合：AI 自动买卡/合星/布阵中…';
+          state.action = '异界争锋第 ' + curRound + ' 回合：' + (curRound < pivotRound ? '前期打工保血' : '凑目标阵容中（' + (cfg.acUseCustomLineup ? '4刺2斗/自定义' : '自适应') + '）');
           renderStatus();
           return;
         }
-        state.action = '异界争锋第 ' + (cm.round || 1) + ' 回合对战观战中…';
+        state.action = '异界争锋第 ' + curRound + ' 回合对战观战中…';
         renderStatus();
         return;
       }
@@ -413,177 +960,6 @@
     }
   }
 
-  // ==================== 4. 双塔奇兵 (DefenceTowerModel) ====================
-  async function tickDefenceTower(g, token) {
-    const model = g.DefenceTowerModel;
-    if (!model) throw Error('未读取到双塔奇兵模块');
-
-    // 1. 结算页自动关闭 + 领段位首达奖励
-    const endPop = findView(['DefenceTowerRankBattleEndPanel', 'DefenceTowerBattleEndPanel']);
-    if (endPop) {
-      if (endPop.certainBtn && endPop.certainBtn.visible) tapBtn(endPop.certainBtn);
-      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
-      log('双塔奇兵：本场结算完成');
-      await sleep(600);
-      if (cfg.dtAutoClaimReward && typeof model.cehckRankFirstRewardRed === 'function' && model.cehckRankFirstRewardRed()) {
-        try {
-          const list = model.getRankFirstRewardsData ? model.getRankFirstRewardsData() : [];
-          for (const r of list) {
-            if (r && r.canGet && typeof model.sendRankReward === 'function') {
-              model.sendRankReward(r.id);
-              log('双塔奇兵：已领取段位首达奖励 #' + r.id);
-            }
-          }
-        } catch (_) {}
-      }
-      return;
-    }
-
-    // 2. 匹配/入场动画等待
-    if (findView(['DefenceTowerBattleMatchingPanel', 'DefenceTowerBattleMatchedPanel'])) {
-      state.action = '双塔奇兵随机匹配中…';
-      renderStatus();
-      return;
-    }
-
-    // 3. 局内运营：优先选卡上阵/合成，金币够升塔，不满意刷新
-    const layer = findView('DefenceTowerBattleLayer');
-    if (layer) {
-      if (Date.now() - state.lastActionAt > 400) {
-        state.lastActionAt = Date.now();
-        const coin = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
-        const bdm = g.DefenceTowerBattleDataManager;
-        let acted = false;
-        // 3a. 尝试点击 3 张候选英雄卡中星级/收益最高的（优先能升级已上阵英雄的）
-        try {
-          const cards = layer.heroCardList || layer._heroCardCellList || [];
-          const listComp = layer.cardList || layer.heroList;
-          const items = Array.isArray(cards) && cards.length
-            ? cards
-            : (listComp && listComp.numElements ? Array.from({ length: listComp.numElements }, (_, i) => listComp.getElementAt(i)) : []);
-          let bestCell = null, bestScore = -1;
-          for (const cell of items) {
-            if (!cell || !cell.visible || !cell.data) continue;
-            const hid = Number(cell.data.id || cell.data.heroId) || 0;
-            if (!hid) continue;
-            const curStar = bdm && typeof bdm.GetHeroStarByHeroId === 'function' ? Number(bdm.GetHeroStarByHeroId(hid, 1)) || 0 : 0;
-            const sc = (curStar > 0 ? 1000 + curStar * 100 : 500) + (Number(cell.data.quality) || 0) * 10;
-            if (sc > bestScore) { bestScore = sc; bestCell = cell; }
-          }
-          if (bestCell && tapBtn(bestCell)) acted = true;
-        } catch (_) {}
-
-        // 3b. 金币足够时升塔
-        if (!acted && bdm && typeof layer.OnUpgradeClick === 'function') {
-          const lv = Number(bdm.GetTowerLevel(1)) || 1;
-          const cost = Number(g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost[lv - 1]) || 0;
-          if (cost > 0 && coin >= cost) {
-            try { layer.OnUpgradeClick(); acted = true; } catch (_) {}
-          }
-        }
-
-        // 3c. 金币富裕时刷新候选
-        if (!acted && bdm && typeof layer.OnRefreshClick === 'function') {
-          const refCost = Number(bdm.GetHeroRefreshCostNum && bdm.GetHeroRefreshCostNum()) || 999999;
-          if (coin >= refCost * 2) {
-            try { layer.OnRefreshClick(); } catch (_) {}
-          }
-        }
-      }
-      const coinNow = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
-      state.action = '双塔奇兵对战中（金币 ' + coinNow + '）· 自动选卡/合星/升塔';
-      renderStatus();
-      return;
-    }
-
-    // 4. 战斗外：检查门票并自动开排位
-    const multi = model.multipleChallengeData;
-    if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
-      stop('双塔奇兵：挑战券不足，已停止');
-      return;
-    }
-    state.stats.games++;
-    const teamId = typeof model.GetBattleTeamId === 'function' ? model.GetBattleTeamId() : 1;
-    const mult = (multi && Number(multi.multiple)) || 1;
-    log('双塔奇兵第 ' + state.stats.games + ' 场：开始随机匹配（队伍 ' + teamId + '，倍率 ' + mult + '）');
-    model.sendRankBattleStart(teamId, mult);
-    await sleep(1500);
-  }
-
-  // ==================== 5. 战宠塔防 (MinionModel) ====================
-  async function tickMinionTower(g, token) {
-    const model = g.MinionModel;
-    if (!model) throw Error('未读取到战宠塔防模块');
-
-    // 1. 结算页自动关闭
-    const endPop = findView(['MinionBattleEndPanel', 'MinionBattlePveEndPanel']);
-    if (endPop) {
-      if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
-      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
-      log('战宠塔防：本场结算完成');
-      await sleep(700);
-      return;
-    }
-
-    // 2. 匹配中等待
-    if (findView(['MinionBattleMatchingPanel', 'MinionBattleMatchedPanel'])) {
-      state.action = '战宠塔防随机匹配中…';
-      renderStatus();
-      return;
-    }
-
-    // 3. 局内运营：自动召唤战宠 + 自动同阶合成 + 自动释放技能
-    const bp = findView('MinionBattlePanel');
-    if (bp) {
-      if (Date.now() - state.lastActionAt > 350) {
-        state.lastActionAt = Date.now();
-        // 3a. 召唤战宠
-        if (bp.summonBtn && bp.summonBtn.visible && bp.summonBtn.enabled !== false) {
-          tapBtn(bp.summonBtn);
-        }
-        // 3b. 同职业同星级自动合成（复刻 MinionAIMgr 对我方阵营 camp=1 的合成逻辑）
-        try {
-          const em = w.MinionEntityMgr && typeof w.MinionEntityMgr.ins === 'function' ? w.MinionEntityMgr.ins() : null;
-          if (em && typeof em.getHeroUidsByCamp === 'function' && typeof em.heroCompUp === 'function') {
-            const uids = em.getHeroUidsByCamp(1) || [];
-            const buckets = {};
-            for (let i = 0; i < uids.length; i++) {
-              const ent = em.getEntityByUid(uids[i]);
-              if (!ent || !ent.data) continue;
-              const key = String(ent.career) + '_' + String(ent.data.lv || ent.lv || 1);
-              (buckets[key] = buckets[key] || []).push(uids[i]);
-            }
-            for (const k in buckets) {
-              if (buckets[k].length >= 2) {
-                em.heroCompUp(buckets[k][0], buckets[k][1]);
-                break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-      state.action = '战宠塔防对战中 · 自动召唤/合成战宠';
-      renderStatus();
-      return;
-    }
-
-    // 4. 战斗外：检查开放与门票并开启排位匹配
-    if (typeof model.checkRankOpen === 'function' && !model.checkRankOpen(false)) {
-      stop('战宠塔防：当前不在排位开放时间，已停止');
-      return;
-    }
-    const multi = model.multipleChallengeData;
-    if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
-      stop('战宠塔防：挑战券不足，已停止');
-      return;
-    }
-    state.stats.games++;
-    const mult = (multi && Number(multi.multiple)) || 1;
-    log('战宠塔防第 ' + state.stats.games + ' 场：开始随机匹配（倍率 ' + mult + '）');
-    model.sendMinionTowerStart(mult, '', () => {});
-    await sleep(1500);
-  }
-
   // ==================== 主循环调度 ====================
   async function tick(token) {
     if (!alive(token)) return;
@@ -614,7 +990,7 @@
       state.busy = false;
       renderStatus();
     }
-    if (alive(token)) state.timer = setTimeout(() => tick(token), 400);
+    if (alive(token)) state.timer = setTimeout(() => tick(token), 350);
   }
 
   function startMode(modeKey) {
@@ -625,6 +1001,11 @@
     state.stats = { games: 0, wins: 0, fails: 0, refreshes: 0 };
     state.acAI = null;
     state.acSessionRef = null;
+    state.acLineupApplied = false;
+    state.mnSessionRef = null;
+    state.mnRabbitOpened = false;
+    state.dtRefreshCount = 0;
+    state.dtLastCardSig = '';
     const tok = ++state.token;
     log('启动「' + MODE_META[modeKey].name + '」全自动（上限 ' + (cfg.maxGames > 0 ? cfg.maxGames + ' 场' : '不限') + '）');
     tick(tok);
@@ -646,7 +1027,7 @@
     const lg = state.panel.querySelector('[data-ap-logs]');
     const bStart = state.panel.querySelector('[data-ap-start]');
     if (st) st.textContent = (state.running ? '运行中 [' + (MODE_META[state.mode] ? MODE_META[state.mode].name : '') + '] · ' : '已停止 · ') + state.action;
-    if (lg) { lg.textContent = state.logs.slice(-45).join('\n'); lg.scrollTop = lg.scrollHeight; }
+    if (lg) { lg.textContent = state.logs.slice(-50).join('\n'); lg.scrollTop = lg.scrollHeight; }
     if (bStart) bStart.disabled = state.running || state.busy;
   }
 
@@ -661,10 +1042,10 @@
     const panel = w.document.createElement('section');
     state.panel = panel;
     panel.id = 'yd_arena_pvp_panel';
-    panel.style.cssText = 'position:fixed;right:18px;top:36px;width:min(540px,95vw);max-height:90vh;overflow:auto;z-index:2147483002;background:#121b22;color:#e5eef5;border:1px solid #7aa6c4;border-radius:14px;padding:14px;box-shadow:0 14px 48px #000b;font:13px/1.5 system-ui;box-sizing:border-box';
+    panel.style.cssText = 'position:fixed;right:18px;top:30px;width:min(560px,95vw);max-height:92vh;overflow:auto;z-index:2147483002;background:#121b22;color:#e5eef5;border:1px solid #7aa6c4;border-radius:14px;padding:14px;box-shadow:0 14px 48px #000b;font:13px/1.5 system-ui;box-sizing:border-box';
     panel.innerHTML =
       '<div data-ap-drag style="display:flex;justify-content:space-between;align-items:center;cursor:move;margin-bottom:8px">' +
-        '<b style="font-size:17px;color:#ffd98a">角斗场 5大PK全自动总控</b>' +
+        '<b style="font-size:16px;color:#ffd98a">角斗场 5大PK全自动 · 阵容战术版</b>' +
         '<button data-ap-hide type="button" style="padding:4px 10px;border:1px solid #5c7b91;border-radius:6px;background:#1c303d;color:#dcecf7;cursor:pointer">收起</button>' +
       '</div>' +
       '<div data-ap-tabs style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>' +
@@ -681,7 +1062,7 @@
     const bodyEl = panel.querySelector('[data-ap-body]');
 
     function renderTab() {
-      const cur = cfg.activeTab || 'crossSports';
+      const cur = cfg.activeTab || 'defenceTower';
       tabsEl.innerHTML = Object.keys(MODE_META).map((k) => {
         const m = MODE_META[k], active = k === cur;
         return '<button type="button" data-tab="' + k + '" style="padding:6px 10px;border-radius:7px;cursor:pointer;font-weight:bold;font-size:12px;border:1px solid ' + (active ? m.color : '#365063') + ';background:' + (active ? '#233b4d' : '#14222b') + ';color:' + (active ? m.color : '#a4bece') + '">' + m.name + '</button>';
@@ -694,57 +1075,124 @@
       let extraHtml = '';
       if (cur === 'crossSports') {
         extraHtml =
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">' +
             '<label>只打战力≤自身 <input data-f="csMaxPowerRatio" type="number" min="50" max="200" style="width:58px"> %</label>' +
             '<label>目标排名 ≤ <input data-f="csTargetRank" type="number" min="0" max="9999" style="width:62px">（0不限）</label>' +
           '</div>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
-            '<label><input data-f="csAllowDiamondRefresh" type="checkbox"> 打不过自动20钻刷新（最多 <input data-f="csMaxRefresh" type="number" min="0" max="20" style="width:45px"> 次）</label>' +
-          '</div>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
-            '<label><input data-f="csGuardEnabled" type="checkbox"> 达标后开启定时守榜（每 <input data-f="csGuardMinutes" type="number" min="1" max="120" style="width:45px"> 分钟巡检）</label>' +
-          '</div>';
-      } else if (cur === 'cardWar') {
-        extraHtml =
-          '<div style="margin-top:6px"><label>出战卡组编号（0=当前默认，0~2）：<input data-f="cwLineupIndex" type="number" min="0" max="5" style="width:52px"></label></div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">起手自动换掉≥4费卡手牌，我方回合调用游戏内置 AI 自动出牌并点准备，结算后自动连打。</div>';
-      } else if (cur === 'autoChess') {
-        extraHtml =
-          '<div style="font-size:11px;color:#93b3c7;margin-top:6px">自动4人随机匹配，局内直接接入游戏官方 ProMax 自走棋 AI 自动买卡/凑羁绊/3合1升星/布阵，操作完毕立即点准备加速节奏。</div>';
+          '<div style="margin-top:6px"><label><input data-f="csAllowDiamondRefresh" type="checkbox"> 打不过自动20钻刷新（最多 <input data-f="csMaxRefresh" type="number" min="0" max="20" style="width:45px"> 次）</label></div>' +
+          '<div style="margin-top:6px"><label><input data-f="csGuardEnabled" type="checkbox"> 达标后开启定时守榜（每 <input data-f="csGuardMinutes" type="number" min="1" max="120" style="width:45px"> 分钟巡检）</label></div>';
       } else if (cur === 'defenceTower') {
         extraHtml =
-          '<div style="margin-top:6px"><label><input data-f="dtAutoClaimReward" type="checkbox"> 每场结束后自动检测并领取段位首达奖励</label></div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">随机匹配进局后自动优先合星/上阵高品魂卡英雄、金币够自动升塔，结算后自动连打。</div>';
+          '<div style="margin-top:8px">核心优先卡（逗号分隔，默认预置 4 核心）：</div>' +
+          '<div style="display:flex;gap:6px;margin-top:4px">' +
+            '<input data-f="dtCoreHeroes" type="text" style="flex:1">' +
+            '<button data-preset-dt type="button" style="padding:4px 8px;border:1px solid #5987a8;border-radius:6px;background:#193142;color:#b8e1ff;cursor:pointer;font-size:11px">恢复默认4核</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
+            '<label><input data-f="dtRefreshForCore" type="checkbox"> 没出核心卡先花金币刷新（单波最多 <input data-f="dtMaxRefreshPerWave" type="number" min="0" max="10" style="width:42px"> 次）</label>' +
+          '</div>' +
+          '<div style="margin-top:6px"><label><input data-f="dtAutoClaimReward" type="checkbox"> 结算后自动领取段位首达奖励</label></div>';
       } else if (cur === 'minionTower') {
+        const keepSet = new Set((cfg.mnKeepTypes || [3, 4]).map(Number));
+        const mergeSet = new Set((cfg.mnMergeTypes || [1, 2]).map(Number));
         extraHtml =
-          '<div style="font-size:11px;color:#93b3c7;margin-top:6px">随机匹配进局后自动召唤战宠、同职业同星级自动合成升星，结算后自动退出并开下一把。</div>';
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">' +
+            '<label>开局先召唤 <input data-f="mnOpenerSummons" type="number" min="0" max="15" style="width:46px"> 次</label>' +
+            '<label>攒到 <input data-f="mnOpenerRabbitCoin" type="number" min="0" max="2000" style="width:62px"> 币放兔子技能</label>' +
+          '</div>' +
+          '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<span>尽量保留打伤害：</span>' +
+            MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-keep="' + s.type + '"' + (keepSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
+          '</div>' +
+          '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<span>直接合成腾位：</span>' +
+            MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-merge="' + s.type + '"' + (mergeSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
+          '</div>' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
+            '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级战宠）</label>' +
+            '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放</label>' +
+          '</div>' +
+          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">默认预设：开局4抽 → 攒480币放兔得1200金 → 留猫狗、猪兔直接合（剩≤' + (cfg.mnEmergencyEmptySlots || 2) + '空位才合低星猫狗）→ 猫技能CD好了立刻放。</div>';
+      } else if (cur === 'cardWar') {
+        extraHtml =
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
+            '<label>优先阵营：<select data-f="cwCampName" style="background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:5px;padding:3px 6px">' +
+              '<option value="蜀">蜀国（默认推荐）</option>' +
+              '<option value="魏">魏国</option>' +
+              '<option value="吴">吴国</option>' +
+              '<option value="群">群雄</option>' +
+              '<option value="manual">手动指定编号</option>' +
+            '</select></label>' +
+            '<label>手动编号：<input data-f="cwLineupIndex" type="number" min="0" max="50" style="width:52px"></label>' +
+          '</div>' +
+          '<div style="margin-top:6px"><label><input data-f="cwSmartRow" type="checkbox"> 智能前后排站位（高血/护盾放前排，高攻输出放后排）</label></div>' +
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">自动识别并选择【蜀国】卡组匹配，起手换掉≥4费卡手牌，结合内置AI出牌连打。</div>';
+      } else if (cur === 'autoChess') {
+        extraHtml =
+          '<div style="margin-top:8px"><label><input data-f="acUseCustomLineup" type="checkbox"> 启用指定目标阵容（取消勾选则由官方 ProMax AI 自适应）</label></div>' +
+          '<div style="margin-top:6px">目标阵容（逗号分隔，默认预置 4刺客2斗士）：</div>' +
+          '<div style="display:flex;gap:6px;margin-top:4px">' +
+            '<input data-f="acTargetCards" type="text" style="flex:1">' +
+            '<button data-preset-ac type="button" style="padding:4px 8px;border:1px solid #59a88c;border-radius:6px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">恢复4刺2斗</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+            '<label>主C核心卡：<input data-f="acCoreCards" type="text" style="width:170px"></label>' +
+            '<label>第 <input data-f="acPivotRound" type="number" min="1" max="12" style="width:44px"> 回合起锁阵（前期打工保血）</label>' +
+          '</div>' +
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">默认4刺2斗：魅影 + 高渐离 + 黑无常 + 精灵刺客（4刺客） + 李元霸 + 重甲骑士（2斗士）。前5回合自动找强卡打工，第6回合起锁阵凑齐。</div>';
       }
 
       bodyEl.innerHTML =
-        '<div style="color:' + meta.color + ';font-weight:bold;margin-bottom:4px">' + meta.name + '</div>' +
+        '<div style="color:' + meta.color + ';font-weight:bold;margin-bottom:3px">' + meta.name + '</div>' +
         '<div style="font-size:11px;color:#95b1c4;margin-bottom:8px">' + meta.desc + '</div>' +
-        '<div style="display:flex;gap:14px;flex-wrap:wrap">' +
-          '<label>最多连打场次 <input data-f="maxGames" type="number" min="0" max="999" style="width:58px">（0不限）</label>' +
-          '<label>保留最少挑战券 <input data-f="keepTickets" type="number" min="0" max="999" style="width:58px"></label>' +
+        '<div style="display:flex;gap:14px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid #1e3240">' +
+          '<label>最多连打场次 <input data-f="maxGames" type="number" min="0" max="999" style="width:56px">（0不限）</label>' +
+          '<label>保留最少挑战券 <input data-f="keepTickets" type="number" min="0" max="999" style="width:56px"></label>' +
         '</div>' +
         extraHtml;
 
-      bodyEl.querySelectorAll('input').forEach((inp) => {
+      bodyEl.querySelectorAll('input[data-f], select[data-f]').forEach((inp) => {
         if (inp.type !== 'checkbox') inp.style.cssText += ';background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:5px;padding:3px 6px';
         const k = inp.dataset.f;
         if (!k) return;
         if (inp.type === 'checkbox') inp.checked = !!cfg[k];
         else inp.value = String(cfg[k] != null ? cfg[k] : '');
         inp.onchange = () => {
-          cfg[k] = inp.type === 'checkbox' ? inp.checked : Number(inp.value);
+          if (inp.type === 'checkbox') cfg[k] = inp.checked;
+          else if (inp.type === 'number') cfg[k] = Number(inp.value);
+          else cfg[k] = inp.value;
           saveCfg();
         };
       });
+
+      // 战宠保留/合成多选绑定
+      bodyEl.querySelectorAll('input[data-mn-keep]').forEach((cb) => {
+        cb.onchange = () => {
+          const vals = [];
+          bodyEl.querySelectorAll('input[data-mn-keep]:checked').forEach((x) => vals.push(Number(x.dataset.mnKeep)));
+          cfg.mnKeepTypes = vals;
+          saveCfg();
+        };
+      });
+      bodyEl.querySelectorAll('input[data-mn-merge]').forEach((cb) => {
+        cb.onchange = () => {
+          const vals = [];
+          bodyEl.querySelectorAll('input[data-mn-merge]:checked').forEach((x) => vals.push(Number(x.dataset.mnMerge)));
+          cfg.mnMergeTypes = vals;
+          saveCfg();
+        };
+      });
+
+      const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
+      if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); saveCfg(); renderTab(); };
+      const bPresetAc = bodyEl.querySelector('[data-preset-ac]');
+      if (bPresetAc) bPresetAc.onclick = () => { cfg.acTargetCards = DEFAULT_AC_CARDS.join(','); cfg.acCoreCards = DEFAULT_AC_CORES.join(','); cfg.acPivotRound = 6; saveCfg(); renderTab(); };
+
       panel.querySelector('[data-ap-start]').textContent = '启动「' + meta.name + '」全自动';
     }
 
     w._ydArenaRenderTab = renderTab;
-    panel.querySelector('[data-ap-start]').onclick = () => startMode(cfg.activeTab || 'crossSports');
+    panel.querySelector('[data-ap-start]').onclick = () => startMode(cfg.activeTab || 'defenceTower');
     panel.querySelector('[data-ap-stop]').onclick = () => stop('手动停止');
     panel.querySelector('[data-ap-hide]').onclick = () => { panel.style.display = 'none'; };
 
@@ -759,7 +1207,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v1',
+    version: 'arena-pvp-v2-tactics',
     openPanel,
     startMode,
     stop,
