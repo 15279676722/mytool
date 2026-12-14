@@ -350,8 +350,8 @@
 
         // 1d. 词条/武器选择弹窗
         const wsView = vm && w.DragonTDWordSelectViewComponent ? vm.getComponent(w.DragonTDWordSelectViewComponent) : null;
-        if (wsView && !wsView.isDestroy && wsView.isInteractable() && Array.isArray(wsView._curWords) && wsView._curWords.length > 0) {
-          if (Date.now() - state.lastWordActionAt > 350) {
+        if (wsView && !wsView.isDestroy) {
+          if (wsView.isInteractable() && Array.isArray(wsView._curWords) && wsView._curWords.length > 0 && Date.now() - state.lastWordActionAt > 450) {
             state.lastWordActionAt = Date.now();
             const wMap = cfgData.DragonTDWordConfig || {};
             let bestIdx = 0, bestScore = -1e12;
@@ -462,8 +462,8 @@
     } finally {
       state.busy = false;
       renderStatus();
+      if (alive(token)) state.timer = setTimeout(() => tick(token), 220);
     }
-    if (alive(token)) state.timer = setTimeout(() => tick(token), 220);
   }
 
   function stop(reason) {
@@ -559,7 +559,7 @@
   }
 
   w.YDDragonTD = {
-    version: 'dragontd-v2',
+    version: 'dragontd-v3',
     openPanel,
     stop,
     dispose() { stop('脚本已更新'); if (state.panel) state.panel.remove(); state.panel = null; },
