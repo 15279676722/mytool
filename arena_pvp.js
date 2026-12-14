@@ -514,7 +514,7 @@
     const teamId = typeof model.GetBattleTeamId === 'function' ? model.GetBattleTeamId() : 1;
     log('双塔奇兵第 ' + state.stats.games + ' 场：打开官方匹配界面（队伍 ' + teamId + '，核心：' + parseNameList(cfg.dtCoreHeroes).join('/') + '）');
     try {
-      model.curBattleType = 2; // 2 = 排位模式
+      if (g.DefenceTowerBattleDataManager) g.DefenceTowerBattleDataManager.BattleType = 2; // 2 = 排位模式（DefenceTowerBattleMatchingPanel 判定字段）
       const startPop = findView('DefenceTowerStartBattlePanel');
       if (startPop && startPop.battleBtn && tapBtn(startPop.battleBtn)) {
         // 已点击出战按钮
@@ -752,6 +752,7 @@
     const mult = (multi && Number(multi.multiple)) || 1;
     log('战宠塔防第 ' + state.stats.games + ' 场：打开官方随机匹配（倍率 ' + mult + '）');
     try {
+      if (w.MinionGameMgr && typeof w.MinionGameMgr.ins === 'function') w.MinionGameMgr.ins().battleType = 2; // 2 = 排位模式
       if (w.ViewManager && w.MinionBattleMatchingPanel) {
         w.ViewManager.ins().open(w.MinionBattleMatchingPanel);
       } else {
@@ -913,6 +914,7 @@
     const lineupIdx = resolveCardWarLineupIndex(g, model);
     log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (cfg.cwCampName === 'manual' ? '阵容 #' + lineupIdx : cfg.cwCampName + '国卡组 #' + lineupIdx) + '，倍率 ' + mult + '）');
     try {
+      if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins().battleType = 2; // 2 = 天梯排位
       if (w.ViewManager && w.CardWarMatchingPanel) {
         w.ViewManager.ins().open(w.CardWarMatchingPanel, lineupIdx);
       } else {
@@ -1360,7 +1362,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v5',
+    version: 'arena-pvp-v6',
     openPanel,
     startMode,
     stop,
