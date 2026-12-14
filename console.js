@@ -1,13 +1,19 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="20261214-bulwark-v15-unified-start";
+  window.__YD_RUNTIME_BUILD__="20261214-pet-refine-3of4";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
-  if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;
+  if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
   var legacyBulwarkEntry=document.getElementById('yd_bulwark_launcher');if(legacyBulwarkEntry)legacyBulwarkEntry.remove();
   var FEATURE_KEYS = {
     bulwark: "bulwarkAutomation",
     bulwarkFire: "bulwarkAutomation",
     dragonTD: "bulwarkAutomation",
+    arenaPvp: "bulwarkAutomation",
+    arenaCrossSports: "bulwarkAutomation",
+    arenaCardWar: "bulwarkAutomation",
+    arenaAutoChess: "bulwarkAutomation",
+    arenaDefenceTower: "bulwarkAutomation",
+    arenaMinionTower: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
@@ -9621,18 +9627,23 @@
         },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
       });
     }
-    if(petRefineHits(pet.passiveSkillList)>=2) { log("当前技能已命中至少2项目标，无需洗练");return; }
-    log("开始洗练出战魔兽；金币模式，四种目标命中任意2种即保留");
+    if(petRefineHits(pet.passiveSkillList)===4) { log("当前技能已命中4/4，无需洗练");return; }
+    log("开始洗练出战魔兽；金币模式，命中任意3种替换并继续，4种齐全即停");
     while(alive()) {
       pet=checkedPet();
       var preview=pet.refiningSkillList||[];
-      if(petRefineHits(preview)>=2) {
+      if(petRefineHits(preview)>=3) {
         var expected=preview.map(function(s){return Number(s.id);});
         var applied=await rpc(11410,{uid:uid,giveup:false});
-        if(!Array.isArray(applied.passiveSkillList) || petRefineHits(applied.passiveSkillList)<2 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
-        log("已命中并替换，停止洗练："+applied.passiveSkillList.filter(function(s){return PET_REFINE_TARGETS[s.id];}).map(function(s){return PET_REFINE_TARGETS[s.id];}).join("、")+"；本次洗练"+attempts+"次");return;
+        if(!Array.isArray(applied.passiveSkillList) || petRefineHits(applied.passiveSkillList)<3 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
+        current=signature(applied.passiveSkillList);
+        var hits=petRefineHits(applied.passiveSkillList);
+        log("已替换 "+hits+"/4 · "+(hits===4?"目标齐全，停止洗练":"继续洗练")+" · 本次 "+attempts+" 次");
+        if(hits===4||!alive())return;
+        pet=checkedPet();
       }
       var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
+      if(row && Number(row.quality)<6 && pet.passiveSkillList.length<4){log("当前品质不足四个技能位，停止金币洗练");return;}
       var costs=quality&&quality.trainingCost;
       if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
       if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
@@ -9640,7 +9651,7 @@
       var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
       if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
       attempts++;
-      log("洗练第"+attempts+"次 · 目标命中"+petRefineHits(w.refiningSkillList)+"/2");
+      log("洗练第"+attempts+"次 · 目标命中"+petRefineHits(w.refiningSkillList)+"/4");
       await new Promise(function(resolve){ydWorkerSetTimeout(resolve,350);});
     }
     log("已停止；未替换未达标的技能");
@@ -9662,7 +9673,7 @@
     if(petSkillInlinePanel){parent.appendChild(petSkillInlinePanel);return;}
     var panel=document.createElement("div");petSkillInlinePanel=panel;
     panel.style.cssText="padding:12px;margin-top:10px;border:1px solid #52664b;border-radius:9px;background:#1c2c20;color:#cfe3ca;font:12px/1.7 sans-serif";
-    panel.innerHTML="<b style='color:#ffe3a0'>出战魔兽 · 技能洗练</b><p>高级/中级攻击百分比、高级/中级血量百分比，命中任意两种即替换并停止。当前已达标则不洗练。</p><div style='color:#a6bc9f'>使用金币洗练；金币不足、切换出战魔兽或技能方案时停止。</div><p><button data-go style='padding:8px 14px;background:#315b39;color:#eaffed;border:1px solid #789771;border-radius:6px'>检查并开始</button> <button data-stop style='padding:8px 14px;background:#59392b;color:#ffe4c6;border:1px solid #977156;border-radius:6px'>停止洗练</button></p><div data-status style='color:#ffd987;overflow-wrap:anywhere'>待检查</div>";
+    panel.innerHTML="<b style='color:#ffe3a0'>出战魔兽 · 技能洗练</b><p>高级/中级攻击百分比、高级/中级血量百分比，命中任意三种替换并继续，四种齐全即停。重复词条只算一种。</p><div style='color:#a6bc9f'>使用金币洗练；金币不足、切换出战魔兽或技能方案时停止。</div><p><button data-go style='padding:8px 14px;background:#315b39;color:#eaffed;border:1px solid #789771;border-radius:6px'>检查并开始</button> <button data-stop style='padding:8px 14px;background:#59392b;color:#ffe4c6;border:1px solid #977156;border-radius:6px'>停止洗练</button></p><div data-status style='color:#ffd987;overflow-wrap:anywhere'>待检查</div>";
     parent.appendChild(panel);
     panel.querySelector('[data-go]').onclick=async function(){
       if(ACTIVE.petSkill || ACTIVE.petGrowth || !featureAllowed('petSkill'))return;
@@ -10171,7 +10182,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     bulwarkFire: "停止自动用气",
@@ -10384,6 +10395,34 @@
     }
     await dragonTDLoading;
   }
+  var arenaPvpLoading=null;
+  async function openArenaPvpConsole(tabKey){
+    if(!__consoleAllowed()||!featureAllowed("arenaPvp"))return;
+    window.__YD_ARENA_PVP_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("arenaPvp");},
+      onStatus:function(info){var changed=!!ACTIVE.arenaPvp!==!!info.running;ACTIVE.arenaPvp=!!info.running;STOP.arenaPvp=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="角斗场："+info.action;}
+    };
+    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v1"){window.YDArenaPvP.openPanel(tabKey);return;}
+    if(!arenaPvpLoading){
+      st.textContent="正在加载角斗场5大PK全自动模块…";
+      arenaPvpLoading=(async function(){
+        var urls=[
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@97532cbb10cd3638aaf7845e9e8e9982b27dd865/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/97532cbb10cd3638aaf7845e9e8e9982b27dd865/arena_pvp.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("角斗场模块拉取失败");
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);
+        if(tabKey&&window.YDArenaPvP)window.YDArenaPvP.openPanel(tabKey);
+        uiLog("已打开角斗场5大PK全自动总控","info");
+      })().catch(function(e){st.textContent="角斗场加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){arenaPvpLoading=null;});
+    }
+    await arenaPvpLoading;
+  }
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
   STOP.eggDraw=STOP.moonDraw=false;
@@ -10398,6 +10437,13 @@
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
     {name:"幸运扭蛋",icon:"蛋",color:"#7ce6b8",note:"自动开扭蛋宝箱 · 最多三连 · 保底单抽",draw:52,buttons:[]},
     {name:"月光宝盒",icon:"月",color:"#c6a8ff",note:"优先十连 · 候选领第1项 · 自动兑换",draw:57,buttons:[]}
+    ]},
+    {name:"角斗场",icon:"斗",color:"#ffcf70",note:"巅峰角斗场 · 群雄天梯 · 异界争锋 · 双塔奇兵 · 战宠塔防",buttons:[
+      {key:"arenaCrossSports",text:"巅峰角斗场（挑软柿子/冲榜/守榜）",note:"战力筛选对手 · 打不过自动刷新 · 定时守榜"},
+      {key:"arenaCardWar",text:"群雄天梯（自动换牌/出牌连打）",note:"随机匹配 · 内置AI自动出牌 · 结算连打"},
+      {key:"arenaAutoChess",text:"异界争锋（4人自走棋 ProMax AI）",note:"随机匹配 · 官方ProMax AI买卡合星布阵 · 自动准备"},
+      {key:"arenaDefenceTower",text:"双塔奇兵（自动选卡/合星/升塔）",note:"随机匹配 · 自动领段位首达奖励 · 连打"},
+      {key:"arenaMinionTower",text:"战宠塔防（自动召唤/同阶合成）",note:"随机匹配 · 自动召唤合星 · 结算连打"}
     ]},
     { name:"家园",icon:"园",color:"#9fd886",note:"选种施肥 · 主线领奖 · 训练场均衡升级",buttons:[{key:"homeAuto"}]},
     { name: "魔兽", icon: "兽", color: "#d7b2ff", note: "指定魔兽觉醒强化 · 吞噬10阶 · 出战技能洗练", buttons: [{key:"petGrowth",text:"指定魔兽进阶强化",note:"目标/材料自选 · 璀璨+25 · 吞噬10阶"},{key:"petSkill",text:"出战魔兽技能洗练",note:"金币洗练"}] },
@@ -10612,6 +10658,11 @@
         if (!__consoleAllowed()) return;
         if(item.key==="bulwark"){openBulwarkConsole();return;}
         if(item.key==="dragonTD"){openDragonTDConsole();return;}
+        if(item.key==="arenaCrossSports"){openArenaPvpConsole("crossSports");return;}
+        if(item.key==="arenaCardWar"){openArenaPvpConsole("cardWar");return;}
+        if(item.key==="arenaAutoChess"){openArenaPvpConsole("autoChess");return;}
+        if(item.key==="arenaDefenceTower"){openArenaPvpConsole("defenceTower");return;}
+        if(item.key==="arenaMinionTower"){openArenaPvpConsole("minionTower");return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
@@ -10812,7 +10863,7 @@
     });
   }
   box.querySelector("#yd_stop").onclick = function(){
-    if(window.YDBulwark)window.YDBulwark.stop("跃动控制台：全部停止");if(window.YDDragonTD)window.YDDragonTD.stop("跃动控制台：全部停止");
+    if(window.YDBulwark)window.YDBulwark.stop("跃动控制台：全部停止");if(window.YDDragonTD)window.YDDragonTD.stop("跃动控制台：全部停止");if(window.YDArenaPvP)window.YDArenaPvP.stop("跃动控制台：全部停止");
     var activeBeforeStop = Object.keys(ACTIVE)
       .filter(function (key) { return ACTIVE[key]; })
       .map(function (key) { return NAME[key]; });
@@ -10840,7 +10891,7 @@
   };
   box.querySelector("#yd_open_report").onclick = openSessionReport;
   box.querySelector("#yd_download_report").onclick = downloadSessionReport;
-  box.querySelector("#yd_close").onclick = function(){ giftClosed=true;clearTimeout(giftTimer);document.querySelector("#yd_gift_panel #gp_close")?.click();clearInterval(versionTimer);clearInterval(petGuardTimer);clickScope.abort();if(ydSubObs)ydSubObs.disconnect();if(ydBgWorker)ydBgWorker.terminate();if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;delete window.__YD_DRAGONT_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
+  box.querySelector("#yd_close").onclick = function(){ giftClosed=true;clearTimeout(giftTimer);document.querySelector("#yd_gift_panel #gp_close")?.click();clearInterval(versionTimer);clearInterval(petGuardTimer);clickScope.abort();if(ydSubObs)ydSubObs.disconnect();if(ydBgWorker)ydBgWorker.terminate();if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
 
   var dragHeader = box.querySelector("#yd_drag");
   var dragging = false, dragX = 0, dragY = 0;
