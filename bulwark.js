@@ -242,12 +242,13 @@
   }
 
   function isNezhaWorkerNeeded(g, m, c) {
-    // 阶段二（后羿成型期）单向不可逆：一旦开始下哪吒或全盘满格后羿全6级，本局永久不再新上哪吒
+    // 阶段二（后羿成型期）单向不可逆：一旦开始下哪吒或全盘满格后羿成型，本局永久不再新上哪吒
     if (state.nezhaRetired) return false;
     const b = board(g, m), bp = effectiveBlueprint(g, c);
     const maxRow = Number(b.base.maxRow) || 7, maxCol = Number(b.base.maxCol) || 5;
-    const deployedNezha = b.deployed.filter(h => Number(h.id) === 1003);
-    const nezha6 = deployedNezha.filter(h => Number(h.level) >= 6).length;
+    // 场上 + 暂存区合并统计哪吒数量，绝不凑出第5个哪吒
+    const ownedNezha = b.heroes.filter(h => Number(h.id) === 1003 && h.pos !== -1);
+    const nezha6 = ownedNezha.filter(h => Number(h.level) >= 6).length;
     const targetCount = bp.length;
     const wantedSet = new Set(blueprintHeroIds(c));
     const deployedWanted = b.deployed.filter(h => wantedSet.has(Number(h.id)));
@@ -255,17 +256,16 @@
       state.nezhaRetired = true;
       return false;
     }
-    // 35格全解锁且满盘时，若场上已有 >=16 个6级后羿且无4/5级后羿可合，直接单向切入后羿成型期
-    if (b.unlocked.size >= maxRow * maxCol && b.occupied.size >= b.unlocked.size) {
-      const hy = b.deployed.filter(h => Number(h.id) === 1001);
-      const hy6 = hy.filter(h => Number(h.level) >= 6).length;
-      const hasLowHy = hy.some(h => Number(h.level) < 6);
-      if (hy6 >= 16 && !hasLowHy) {
+    // 35格全解锁后：只要场上已有 >=16 个6级后羿（不要求0个4/5级），或暂存区已有被换下的6级哪吒，即使中途重载脚本也立刻锁入阶段二
+    if (b.unlocked.size >= maxRow * maxCol) {
+      const hy6 = b.deployed.filter(h => Number(h.id) === 1001 && Number(h.level) >= 6).length;
+      const stagedNz6 = b.heroes.some(h => Number(h.id) === 1003 && h.pos === -2 && Number(h.level) >= 6);
+      if (hy6 >= 16 || (stagedNz6 && hy6 >= 10)) {
         state.nezhaRetired = true;
         return false;
       }
     }
-    if (nezha6 >= 4) return false;
+    if (nezha6 >= 4 || ownedNezha.length >= 4) return false;
     return true;
   }
 
@@ -616,8 +616,8 @@
             log('进入阶段二（后羿成型期）：开始逐步撤下打工哪吒，本局不再新上哪吒');
           }
           state.parkedNezha.add(dropNz.uid);
-          const dest = freeStaging > 0 ? -2 : -1;
-          return { kind: dest === -2 ? '哪吒换入暂存区' : '撤下哪吒腾4格', method: 'sendHeroChangePosRequest', args: [[dropNz.uid], [dest]], tag: 14704, key: 'replace_nz:' + dropNz.uid, hero: dropNz };
+          // 阶段二撤下的哪吒直接丢回 -1，不占用宝贵的暂存位（暂存位全部留给后羿）
+          return { kind: '撤下哪吒腾4格', method: 'sendHeroChangePosRequest', args: [[dropNz.uid], [-1]], tag: 14704, key: 'replace_nz:' + dropNz.uid, hero: dropNz };
         }
       }
     }
@@ -1661,7 +1661,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v19-relayout-phase2',
+    version: 'console-v20-nezha-cap4',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
