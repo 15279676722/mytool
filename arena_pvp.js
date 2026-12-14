@@ -234,20 +234,37 @@
       return;
     }
 
-    const list = Array.isArray(data.challengelist) ? data.challengelist : [];
+    const rawList = Array.isArray(data.challengelist) ? data.challengelist : [];
+    const list = rawList.map((s) => {
+      if (!s) return null;
+      const pid = s.playerId || s.dbid;
+      if (!pid && pid !== 0) return null;
+      const isRobot = Number(pid) < 1e4;
+      const robotCfg = isRobot && g.Config && g.Config.KnightsBaseRobotConfig && g.Config.KnightsBaseRobotConfig[pid];
+      return {
+        playerId: pid,
+        name: isRobot ? (robotCfg ? langText(robotCfg.namelangid) : ('机器人#' + pid)) : (s.name || String(pid)),
+        headId: isRobot ? (robotCfg ? robotCfg.picture : 0) : (s.headId || s.headid || 0),
+        headurl: isRobot ? '' : (s.headurl || ''),
+        frame: isRobot ? 0 : (s.frame || 0),
+        rankNum: Number(s.rankNum != null ? s.rankNum : s.score) || 0,
+        power: Number(s.power) || 0,
+        lv: Number(s.level || s.lv) || 0,
+        isRobot
+      };
+    }).filter(Boolean);
     const nowMs = (w.DateUtil && w.DateUtil.serverTimeMilli) || Date.now();
     const myPower = getMyPower(g);
     const maxPower = myPower > 0 ? myPower * (Number(cfg.csMaxPowerRatio) || 95) / 100 : Infinity;
 
     const valid = list.filter((op) => {
-      if (!op || !op.playerId) return false;
       const cd = typeof model.GetArenaChallengeTime === 'function' ? Number(model.GetArenaChallengeTime(op.playerId)) || 0 : 0;
       return cd < nowMs;
     });
 
     const beatable = valid
-      .filter((op) => (Number(op.power) || 0) <= maxPower)
-      .sort((a, b) => (Number(a.rankNum || a.rank) || 99999) - (Number(b.rankNum || b.rank) || 99999) || (Number(a.power) || 0) - (Number(b.power) || 0));
+      .filter((op) => op.power <= maxPower)
+      .sort((a, b) => b.rankNum - a.rankNum || a.power - b.power);
 
     let target = beatable[0] || null;
     if (!target) {
@@ -331,16 +348,14 @@
         const h = tbl[k];
         if (!h) continue;
         const q = Number(h.quality) || 0;
-        if (q < 6) continue; // 展示超凡(7)与红卡(6)供勾选
         const hid = Number(h.id || k);
         const name = getDtHeroName(g, hid, null);
         if (!name) continue;
         const key = name + '_' + q;
         if (seenNameQuality.has(key)) continue;
         seenNameQuality.add(key);
-        out.push({ hid, name, quality: q, tag: q >= 7 ? '超凡' : '红' });
+        out.push({ hid, name, quality: q });
       }
-      // 超凡排前面，其次红卡
       out.sort((a, b) => b.quality - a.quality || a.hid - b.hid);
     } catch (_) {}
     return out;
@@ -1176,20 +1191,27 @@
       } else if (cur === 'defenceTower') {
         const dtSelected = new Set(parseNameList(cfg.dtCoreHeroes));
         const heroChoices = listDtSelectableHeroes(w.GameGlobalYDXZ);
-        // 按名称去重展示（若同时有超凡和红卡，标注「超凡优先」），点击直接勾选
+        // 按名称去重展示（全部品质均可选；若同时有超凡和红卡，标注「超凡优先」且局内优先选超凡）
         const byName = new Map();
         for (const h of heroChoices) {
           const prev = byName.get(h.name);
-          if (!prev) byName.set(h.name, { name: h.name, hasTrans: h.quality >= 7, hasRed: h.quality === 6 });
-          else { if (h.quality >= 7) prev.hasTrans = true; if (h.quality === 6) prev.hasRed = true; }
+          if (!prev) byName.set(h.name, { name: h.name, maxQ: h.quality });
+          else if (h.quality > prev.maxQ) prev.maxQ = h.quality;
         }
-        const uniqueList = Array.from(byName.values()).sort((a, b) => (b.hasTrans ? 1 : 0) - (a.hasTrans ? 1 : 0));
+        const uniqueList = Array.from(byName.values()).sort((a, b) => b.maxQ - a.maxQ);
+        const qBadge = (q) => {
+          if (q >= 7) return '<span style="color:#ffd479;font-size:10px">[超凡优先]</span>';
+          if (q === 6) return '<span style="color:#ff8f8f;font-size:10px">[红]</span>';
+          if (q === 5) return '<span style="color:#ffb86c;font-size:10px">[橙]</span>';
+          if (q === 4) return '<span style="color:#c792ea;font-size:10px">[紫]</span>';
+          if (q === 3) return '<span style="color:#7fc8ff;font-size:10px">[蓝]</span>';
+          return '<span style="color:#8ce09b;font-size:10px">[绿]</span>';
+        };
         const chipsHtml = uniqueList.length
           ? uniqueList.map((u) => {
               const checked = dtSelected.has(u.name);
-              const badge = u.hasTrans ? '<span style="color:#ffd479;font-size:10px">[超凡优先]</span>' : '<span style="color:#ff9c9c;font-size:10px">[红]</span>';
               return '<label style="display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:6px;cursor:pointer;font-size:12px;border:1px solid ' + (checked ? '#7fc8ff' : '#2d4759') + ';background:' + (checked ? '#1d3b52' : '#101d26') + '">' +
-                '<input type="checkbox" data-dt-hero="' + u.name + '"' + (checked ? ' checked' : '') + '> ' + u.name + ' ' + badge + '</label>';
+                '<input type="checkbox" data-dt-hero="' + u.name + '"' + (checked ? ' checked' : '') + '> ' + u.name + ' ' + qBadge(u.maxQ) + '</label>';
             }).join('')
           : '<div style="font-size:11px;color:#95b1c4">暂未读取到魂卡表，可先点开一次双塔奇兵界面或点击「恢复默认4核」</div>';
         extraHtml =
@@ -1329,7 +1351,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v3-fix6',
+    version: 'arena-pvp-v4',
     openPanel,
     startMode,
     stop,
