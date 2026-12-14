@@ -1,12 +1,13 @@
 (function(){
   window.__YD_RUNTIME_BUILD__="20261214-bulwark-v15-unified-start";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
-  if(window.YDBulwark)window.YDBulwark.dispose();
+  if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
   var legacyBulwarkEntry=document.getElementById('yd_bulwark_launcher');if(legacyBulwarkEntry)legacyBulwarkEntry.remove();
   var FEATURE_KEYS = {
     bulwark: "bulwarkAutomation",
     bulwarkFire: "bulwarkAutomation",
+    dragonTD: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
@@ -10170,7 +10171,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     bulwarkFire: "停止自动用气",
@@ -10357,6 +10358,32 @@
     }
     await bulwarkLoading;
   }
+  var dragonTDLoading=null;
+  async function openDragonTDConsole(){
+    if(!__consoleAllowed()||!featureAllowed("dragonTD"))return;
+    window.__YD_DRAGONT_CONSOLE_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("dragonTD");},
+      onStatus:function(info){var changed=!!ACTIVE.dragonTD!==!!info.running;ACTIVE.dragonTD=!!info.running;STOP.dragonTD=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="密卷伏龙："+info.action;}
+    };
+    if(window.YDDragonTD&&window.YDDragonTD.version==="dragontd-v1"){window.YDDragonTD.openPanel();return;}
+    if(!dragonTDLoading){
+      st.textContent="正在加载密卷伏龙全自动模块…";
+      dragonTDLoading=(async function(){
+        var urls=[
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@23341c5a28294549e6c8c4c27478b94ac39868dc/dragontd.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/23341c5a28294549e6c8c4c27478b94ac39868dc/dragontd.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("密卷伏龙脚本拉取失败");
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);uiLog("已打开密卷伏龙全自动：普通/困难/地狱自动配装+走位+选词条","info");
+      })().catch(function(e){st.textContent="密卷伏龙加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){dragonTDLoading=null;});
+    }
+    await dragonTDLoading;
+  }
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
   STOP.eggDraw=STOP.moonDraw=false;
@@ -10365,7 +10392,8 @@
   let homePanel=null;
   NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
-    {name:"活动",icon:"活",color:"#ffd67d",note:"千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
+    {name:"活动",icon:"活",color:"#ffd67d",note:"密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
+    {name:"密卷伏龙",icon:"龙",color:"#7fe0c3",note:"普通/困难/地狱30关全自动 · 按关配装(回旋镖/一阳指/旋转刀锋) · 卡箱走位与选词条",buttons:[{key:"dragonTD",text:"打开密卷伏龙全自动面板",note:"自动切换每关核心武器 · 自动走位/瞄准 · 自动选最优词条"}]},
     {name:"千里独行",icon:"车",color:"#f5cc7d",note:"安全吃子 · 道具连击 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
     {name:"幸运扭蛋",icon:"蛋",color:"#7ce6b8",note:"自动开扭蛋宝箱 · 最多三连 · 保底单抽",draw:52,buttons:[]},
@@ -10567,7 +10595,7 @@
       var controlled = featureState(item.key);
       var taskRunning = !!ACTIVE[item.key];
       var taskStopping = !!STOP[item.key];
-      var actionText = item.key === "bulwark" && taskRunning ? "查看上古策略（运行中）" : !controlled.enabled && !taskRunning
+      var actionText = (item.key === "bulwark" || item.key === "dragonTD") && taskRunning ? ("查看" + (item.key === "dragonTD" ? "密卷伏龙" : "上古策略") + "（运行中）") : !controlled.enabled && !taskRunning
         ? "【已失效】" + item.text
         : taskRunning
         ? (taskStopping ? "正在停止..." : (STOP_LABELS[item.key] || "停止任务"))
@@ -10583,6 +10611,7 @@
       button.onclick = function() {
         if (!__consoleAllowed()) return;
         if(item.key==="bulwark"){openBulwarkConsole();return;}
+        if(item.key==="dragonTD"){openDragonTDConsole();return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
@@ -10783,7 +10812,7 @@
     });
   }
   box.querySelector("#yd_stop").onclick = function(){
-    if(window.YDBulwark)window.YDBulwark.stop("跃动控制台：全部停止");
+    if(window.YDBulwark)window.YDBulwark.stop("跃动控制台：全部停止");if(window.YDDragonTD)window.YDDragonTD.stop("跃动控制台：全部停止");
     var activeBeforeStop = Object.keys(ACTIVE)
       .filter(function (key) { return ACTIVE[key]; })
       .map(function (key) { return NAME[key]; });
@@ -10811,7 +10840,7 @@
   };
   box.querySelector("#yd_open_report").onclick = openSessionReport;
   box.querySelector("#yd_download_report").onclick = downloadSessionReport;
-  box.querySelector("#yd_close").onclick = function(){ giftClosed=true;clearTimeout(giftTimer);document.querySelector("#yd_gift_panel #gp_close")?.click();clearInterval(versionTimer);clearInterval(petGuardTimer);clickScope.abort();if(ydSubObs)ydSubObs.disconnect();if(ydBgWorker)ydBgWorker.terminate();if(window.YDBulwark)window.YDBulwark.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
+  box.querySelector("#yd_close").onclick = function(){ giftClosed=true;clearTimeout(giftTimer);document.querySelector("#yd_gift_panel #gp_close")?.click();clearInterval(versionTimer);clearInterval(petGuardTimer);clickScope.abort();if(ydSubObs)ydSubObs.disconnect();if(ydBgWorker)ydBgWorker.terminate();if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();delete window.__YD_BULWARK_CONSOLE_HOST__;delete window.__YD_DRAGONT_CONSOLE_HOST__;for (var k in STOP) STOP[k] = true; for (var k2 in ACTIVE) ACTIVE[k2] = false; if (box.parentNode) box.parentNode.removeChild(box); };
 
   var dragHeader = box.querySelector("#yd_drag");
   var dragging = false, dragX = 0, dragY = 0;
