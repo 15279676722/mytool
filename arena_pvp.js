@@ -516,13 +516,19 @@
     try {
       if (g.DefenceTowerBattleDataManager) g.DefenceTowerBattleDataManager.BattleType = 2; // 2 = 排位模式（DefenceTowerBattleMatchingPanel 判定字段）
       const startPop = findView('DefenceTowerStartBattlePanel');
+      let matchView = null;
       if (startPop && startPop.battleBtn && tapBtn(startPop.battleBtn)) {
-        // 已点击出战按钮
+        matchView = findView('DefenceTowerBattleMatchingPanel');
       } else if (w.ViewManager && w.DefenceTowerBattleMatchingPanel) {
-        w.ViewManager.ins().open(w.DefenceTowerBattleMatchingPanel);
+        matchView = w.ViewManager.ins().open(w.DefenceTowerBattleMatchingPanel);
       } else {
         const mult = (multi && Number(multi.multiple)) || 1;
         model.sendRankBattleStart(teamId, mult);
+      }
+      // 修复游戏自身面板复用 bug：第 2 场起 _isFisrtMatch 会残留为 false 导致永远不发匹配请求
+      if (matchView) {
+        matchView._isFisrtMatch = true;
+        if (matchView.cancelBtn) matchView.cancelBtn.visible = true;
       }
     } catch (e) {
       throw Error('双塔奇兵发起匹配失败：' + (e && e.message || e));
@@ -581,8 +587,13 @@
     }
 
     // 2. 匹配中等待
-    if (findView(['MinionBattleMatchingPanel', 'MinionBattleMatchedPanel'])) {
-      state.action = '战宠塔防随机匹配中…';
+    const mnMatch = findView(['MinionBattleMatchingPanel', 'MinionBattleMatchedPanel']);
+    if (mnMatch) {
+      if (Number(mnMatch._curWaitTime) >= 12 && mnMatch.cancelBtn && !mnMatch.cancelBtn.visible) {
+        state.action = '战宠塔防：跨服匹配无响应（如开着极速开箱请先暂停开箱，或稍后重试）';
+      } else {
+        state.action = '战宠塔防随机匹配中…（' + (Number(mnMatch._curWaitTime) || 0) + '秒）';
+      }
       renderStatus();
       return;
     }
@@ -753,11 +764,16 @@
     log('战宠塔防第 ' + state.stats.games + ' 场：打开官方随机匹配（倍率 ' + mult + '）');
     try {
       if (w.MinionGameMgr && typeof w.MinionGameMgr.ins === 'function') w.MinionGameMgr.ins().battleType = 2; // 2 = 排位模式
-      if (w.ViewManager && w.MinionBattleMatchingPanel) {
-        w.ViewManager.ins().open(w.MinionBattleMatchingPanel);
+      const ent = findView('MinionEntrancePanel');
+      let matchView = null;
+      if (ent && ent.startBtn && tapBtn(ent.startBtn)) {
+        matchView = findView('MinionBattleMatchingPanel');
+      } else if (w.ViewManager && w.MinionBattleMatchingPanel) {
+        matchView = w.ViewManager.ins().open(w.MinionBattleMatchingPanel);
       } else {
         model.sendMinionTowerStart(mult, undefined, () => {});
       }
+      if (matchView && matchView.cancelBtn) matchView.cancelBtn.visible = true;
     } catch (e) {
       throw Error('战宠塔防发起匹配失败：' + (e && e.message || e));
     }
@@ -915,10 +931,16 @@
     log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (cfg.cwCampName === 'manual' ? '阵容 #' + lineupIdx : cfg.cwCampName + '国卡组 #' + lineupIdx) + '，倍率 ' + mult + '）');
     try {
       if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins().battleType = 2; // 2 = 天梯排位
+      let matchView = null;
       if (w.ViewManager && w.CardWarMatchingPanel) {
-        w.ViewManager.ins().open(w.CardWarMatchingPanel, lineupIdx);
+        matchView = w.ViewManager.ins().open(w.CardWarMatchingPanel, lineupIdx);
       } else {
         model.sendBattleStart(lineupIdx, mult);
+      }
+      // 修复游戏自身面板复用 bug：第 2 场起 _isFisrtMatch 会残留为 false 导致卡在匹配中
+      if (matchView) {
+        matchView._isFisrtMatch = true;
+        if (matchView.cancelBtn) matchView.cancelBtn.visible = true;
       }
     } catch (e) {
       throw Error('群雄天梯发起匹配失败：' + (e && e.message || e));
@@ -1362,7 +1384,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v6',
+    version: 'arena-pvp-v7',
     openPanel,
     startMode,
     stop,
