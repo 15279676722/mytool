@@ -479,15 +479,15 @@
               }
             }
 
-            if (!acted && pickable.length > 0) {
+            if (!acted && pickable.length > 0 && layer.m_fsmState !== 2) {
               const best = pickable[0];
-              // 兼容 ItemRenderer 点击和 OnItemClick
-              if (tapBtn(best.cell)) {
-                acted = true;
-              } else if (typeof layer.OnItemClick === 'function') {
+              // 关键修复：heroList 是 eui.List，必须直接调用 layer.OnItemClick({ item, itemIndex })，不能用 TOUCH_TAP
+              if (typeof layer.OnItemClick === 'function') {
                 listComp.selectedIndex = best.i;
                 listComp.selectedItem = best.cell.data;
                 layer.OnItemClick({ item: best.cell.data, itemIndex: best.i });
+                acted = true;
+              } else if (tapBtn(best.cell)) {
                 acted = true;
               }
               if (acted) {
@@ -1384,7 +1384,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v7',
+    version: 'arena-pvp-v8',
     openPanel,
     startMode,
     stop,
