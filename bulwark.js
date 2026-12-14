@@ -253,24 +253,43 @@
     return true;
   }
 
-  function findElixirCandidate(g, m, c) {
-    // 丹药始终自动升至4级（丹药仅对 <4 级有效）
+  function findElixirCandidate(g, m, c, view) {
+    // 丹药始终自动升至4级（丹药仅对 <4 级有效）；绝不对无法上阵/无法合成/无法暂存的刷新区卡浪费丹药！
     const b = board(g, m), wanted = new Set(blueprintHeroIds(c));
     const needNezha = isNezhaWorkerNeeded(g, m, c);
-    const wukong6 = b.deployed.some(h => Number(h.id) === 1002 && Number(h.level) >= 6);
+    const wukong6 = b.heroes.some(h => Number(h.id) === 1002 && h.pos !== -1 && Number(h.level) >= 6);
+    const freeStaging = getFreeStagingSlots(m, view);
+    const canUseRefreshHero = (h) => {
+      const id = Number(h.id);
+      // 1. 升到4级后能否直接与场上/暂存区已有4级同卡合成？
+      if (b.heroes.some(t => t.uid !== h.uid && Number(t.id) === id && Number(t.level) === 4)) return true;
+      // 2. 棋盘能否直接放得下它？
+      if (placements(g, h, b, false).length > 0) return true;
+      // 3. 后羿即使棋盘满格，只要场上有可替换的哪吒/杂卡或可合成腾位的4/5级后羿，就能上阵
+      if (id === 1001) {
+        if (b.deployed.some(d => Number(d.id) === 1003 || !wanted.has(Number(d.id)))) return true;
+        const depHy = b.deployed.filter(d => Number(d.id) === 1001);
+        if (depHy.filter(d => Number(d.level) === 4).length >= 2 || depHy.filter(d => Number(d.level) === 5).length >= 2) return true;
+      }
+      // 4. 暂存区还有空位可以保存
+      if (freeStaging > 0) return true;
+      return false;
+    };
     const canUpgrade = h => {
       const id = Number(h.id), lv = Number(h.level);
       if (lv >= 4 || id <= 0) return false;
       if (id === 1002 && wukong6) return false;
-      if (wanted.has(id)) return true;
-      if (id === 1003 && needNezha) return true;
-      return false;
+      if (!wanted.has(id) && !(id === 1003 && needNezha)) return false;
+      // 刷新区(-1)的卡：先确认能出战/合成/暂存再用丹药，避免升完级又被刷新扔掉
+      if (Number(h.pos) === -1 && !canUseRefreshHero(h)) return false;
+      return true;
     };
     const deployedLow = b.deployed.filter(canUpgrade)
       .sort((a, b) => Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
     if (deployedLow.length) return deployedLow[0];
+    // 暂存区(-2)优先于刷新区(-1)升级
     const benchLow = b.heroes.filter(h => h.pos < 0 && canUpgrade(h))
-      .sort((a, b) => Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
+      .sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(a.id !== 1001) - Number(b.id !== 1001) || Number(b.level) - Number(a.level));
     if (benchLow.length) return benchLow[0];
     return null;
   }
@@ -303,18 +322,26 @@
     const deployedWukong = b.deployed.filter(h => Number(h.id) === 1002);
     const benchWukong = bench.filter(h => Number(h.id) === 1002).sort((a, b) => Number(b.level) - Number(a.level));
     if (wantedSet.has(1002)) {
-      // 2a. 悟空 4->5->6 合成
+      // 2a. 悟空合成（场上+备战/暂存、场上+场上、暂存区+备战区/暂存区，优先把结果留在暂存区 -2）
+      const wkMax = maxHeroLevel(g, 1002);
       for (const bw of benchWukong) {
         const lv = Number(bw.level);
-        if (lv < 4 || lv >= maxHeroLevel(g, 1002)) continue;
+        if (lv >= wkMax) continue;
         const tw = deployedWukong.find(t => Number(t.level) === lv);
         if (tw) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [tw.uid, bw.uid], tag: 14705, key: 'wk_merge:' + bw.uid };
       }
       if (deployedWukong.length > 1) {
         for (const w1 of deployedWukong) {
-          const w2 = deployedWukong.find(t => t.uid !== w1.uid && Number(t.level) === Number(w1.level) && Number(w1.level) < maxHeroLevel(g, 1002));
+          const w2 = deployedWukong.find(t => t.uid !== w1.uid && Number(t.level) === Number(w1.level) && Number(w1.level) < wkMax);
           if (w2) return { kind: '悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_dmerge:' + w2.uid };
         }
+      }
+      const benchWkOrdered = benchWukong.slice().sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(b.level) - Number(a.level));
+      for (const w1 of benchWkOrdered) {
+        const lv = Number(w1.level);
+        if (lv >= wkMax) continue;
+        const w2 = benchWkOrdered.find(t => t.uid !== w1.uid && Number(t.level) === lv);
+        if (w2) return { kind: '暂存/备战悟空合成', method: 'sendHeroCompRequest', args: [w1.uid, w2.uid], tag: 14705, key: 'wk_bmerge:' + w2.uid };
       }
       // 2b. 场上还没悟空且备战区有悟空 -> 优先放蓝图精确位
       if (!deployedWukong.length && benchWukong.length) {
@@ -391,12 +418,13 @@
         const n2 = deployedNezha.find(t => t.uid !== n1.uid && Number(t.level) === lv);
         if (n2) return { kind: '哪吒合成', method: 'sendHeroCompRequest', args: [n1.uid, n2.uid], tag: 14705, key: 'nz_dmerge:' + n2.uid };
       }
-      // 3c. 备战区两个同级哪吒合成
-      for (const b1 of benchNezha) {
+      // 3c. 暂存/备战区两个同级哪吒合成（优先把结果留在暂存区 -2）
+      const benchNzOrdered = benchNezha.slice().sort((a, b) => Number(a.pos !== -2) - Number(b.pos !== -2) || Number(b.level) - Number(a.level));
+      for (const b1 of benchNzOrdered) {
         const lv = Number(b1.level);
         if (lv < 4 || lv >= nzMax) continue;
-        const b2 = benchNezha.find(t => t.uid !== b1.uid && Number(t.level) === lv);
-        if (b2) return { kind: '哪吒合成', method: 'sendHeroCompRequest', args: [b1.uid, b2.uid], tag: 14705, key: 'nz_bmerge:' + b2.uid };
+        const b2 = benchNzOrdered.find(t => t.uid !== b1.uid && Number(t.level) === lv);
+        if (b2) return { kind: '暂存/备战哪吒合成', method: 'sendHeroCompRequest', args: [b1.uid, b2.uid], tag: 14705, key: 'nz_bmerge:' + b2.uid };
       }
       // 3d. 上阵打工哪吒（最多 4 个，优先避开悟空蓝图格；已被替换让位给后羿的哪吒本关不再拉回棋盘）
       const deployableNezha = benchNezha.filter(nz => !state.parkedNezha.has(nz.uid));
@@ -463,6 +491,14 @@
         if (lv >= hMax) continue;
         const pair = sameDeployed.filter(d => Number(d.level) === lv);
         if (pair.length >= 2) return { kind: '满格合成腾位', method: 'sendHeroCompRequest', args: [pair[0].uid, pair[1].uid], tag: 14705, key: 'board_merge:' + pair[1].uid };
+      }
+      // 暂存区/备战区两张同级蓝图卡也直接合成（例如暂存4级 + 备战4级 -> 暂存5级）
+      const sameBench = targetBench.filter(x => Number(x.id) === hid);
+      for (const b1 of sameBench) {
+        const lv = Number(b1.level);
+        if (lv >= hMax) continue;
+        const b2 = sameBench.find(t => t.uid !== b1.uid && Number(t.level) === lv);
+        if (b2) return { kind: '暂存/备战合成', method: 'sendHeroCompRequest', args: [b1.uid, b2.uid], tag: 14705, key: 'bench_merge:' + b2.uid };
       }
 
       // 4d. 场上已满且无法再合出空位 -> 替换打工哪吒腾出 4 格：
@@ -1056,7 +1092,7 @@
         if (battleViewsReady(view)) {
           synchronizeReadyView(m, view);
           // 5a. 检查是否有 <4 级的目标神灵需要吃丹药直接升到 4 级（丹药不足自动买，不设上限）
-          const elixirHero = findElixirCandidate(g, m, cfg);
+          const elixirHero = findElixirCandidate(g, m, cfg, view);
           if (elixirHero) {
             const upId = Number(g.Config.BulwarkBaseConfig && g.Config.BulwarkBaseConfig.upgradeCost) || 0;
             if (upId) {
@@ -1514,7 +1550,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v16-nezha-only',
+    version: 'console-v17-stage-merge',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
