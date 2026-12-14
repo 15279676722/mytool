@@ -10376,13 +10376,13 @@
       canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("dragonTD");},
       onStatus:function(info){var changed=!!ACTIVE.dragonTD!==!!info.running;ACTIVE.dragonTD=!!info.running;STOP.dragonTD=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="密卷伏龙："+info.action;}
     };
-    if(window.YDDragonTD&&window.YDDragonTD.version==="dragontd-v3"){window.YDDragonTD.openPanel();return;}
+    if(window.YDDragonTD&&window.YDDragonTD.version==="dragontd-v4"){window.YDDragonTD.openPanel();return;}
     if(!dragonTDLoading){
       st.textContent="正在加载密卷伏龙全自动模块…";
       dragonTDLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@732d19e684dbdf51422c4066e72d271833e54c41/dragontd.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/732d19e684dbdf51422c4066e72d271833e54c41/dragontd.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@6c309483bb406ea7410507693240adbdd20ce87a/dragontd.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/6c309483bb406ea7410507693240adbdd20ce87a/dragontd.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){

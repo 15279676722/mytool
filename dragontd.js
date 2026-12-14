@@ -234,62 +234,153 @@
     return score;
   }
 
+  function collectLiveSegments(env, game) {
+    const { bc, cfgData } = env;
+    const segs = (game.unitManager && game.unitManager.monsterSegmentList) || [];
+    const gameW = Number(bc.GameWidth) || 720;
+    const wallW = Number(bc.WallWidth) || 620;
+    const wallH = Number(bc.WallHeight) || 1100;
+    const left = gameW / 2 - wallW / 2 - 20;
+    const right = gameW / 2 + wallW / 2 + 20;
+    const out = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (!seg || seg.isDestroy) continue;
+      const info = seg.info || (w.DragonTDMonsterSegmentInfoComponent ? seg.getComponent(w.DragonTDMonsterSegmentInfoComponent) : null);
+      if (!info || info.isDead) continue;
+      const hp = typeof info.getHp === 'function' ? Number(info.getHp()) : 1;
+      if (!(hp > 0)) continue;
+      const pos = typeof info.getPosition === 'function' ? info.getPosition() : seg.position;
+      if (!pos || !isFinite(pos.x) || !isFinite(pos.y)) continue;
+      // 过滤尚未进入画面内的蛇节
+      if (pos.x < left || pos.x > right || pos.y < -20 || pos.y > wallH + 120) continue;
+      const boxId = Number(info.boxId) || 0;
+      const boxCfg = boxId > 0 && cfgData.DragonTDBoxConfig ? cfgData.DragonTDBoxConfig[boxId] : null;
+      const boxPriority = boxId > 0 ? (Number(boxCfg && (boxCfg.type || boxCfg.quality)) || boxId) : 0;
+      out.push({ x: pos.x, y: pos.y, hp, boxId, boxPriority, segIndex: Number(info.segIndex) || 0 });
+    }
+    return out;
+  }
+
   function applyBattleControl(env, game, levelId) {
     const { bc } = env;
-    const stageIdx = stageIdxOf(levelId);
-    const strat = STAGE_STRATEGIES[stageIdx] || STAGE_STRATEGIES[1];
     const player = game.unitManager && game.unitManager.player;
     if (!player || !player.position || !game.commandComponent) return;
+
+    const now = Date.now();
+    if (now - state.lastAimAt < 100) return;
+    state.lastAimAt = now;
 
     const p = player.position;
     const gameW = Number(bc.GameWidth) || 720;
     const wallW = Number(bc.WallWidth) || 620;
-    const minX = gameW / 2 - wallW / 2 + 28;
-    const maxX = gameW / 2 + wallW / 2 - 28;
-    const midX = gameW / 2;
+    const minX = gameW / 2 - wallW / 2 + 24;
+    const maxX = gameW / 2 + wallW / 2 - 24;
+    const attackMode = Number(game.levelComponent && game.levelComponent.attackMode) || 1;
+    const segs = collectLiveSegments(env, game);
+    if (!segs.length) return;
 
-    const now = Date.now();
-    if (now - state.lastAimAt < 180) return;
-    state.lastAimAt = now;
-
-    if (strat.move === 'left_2box_then_right') {
-      const targetX = state.boxSelectCount < 2 ? minX : maxX;
-      game.commandComponent.onTouchPlayer({ x: targetX, y: p.y });
-    } else if (strat.move === 'right_2box_then_left') {
-      const targetX = state.boxSelectCount < 2 ? maxX : minX;
-      game.commandComponent.onTouchPlayer({ x: targetX, y: p.y });
-    } else if (strat.move === 'center') {
-      game.commandComponent.onTouchPlayer({ x: midX, y: p.y });
-    } else if (strat.move === 'right') {
-      game.commandComponent.onTouchPlayer({ x: maxX, y: p.y });
-    } else if (strat.move === 'aim_left') {
-      game.commandComponent.onTouchPlayer({ x: p.x - 240, y: p.y - 30 });
-    } else if (strat.move === 'aim_up') {
-      game.commandComponent.onTouchPlayer({ x: p.x, y: p.y - 260 });
-    } else if (strat.move === 'aim_down') {
-      game.commandComponent.onTouchPlayer({ x: p.x, y: p.y + 260 });
-    } else if (strat.move === 'aim_sides') {
-      // 2关打两边卡箱子：优先瞄准场上带箱子的蛇节，否则左右交替扫射
-      let targetPt = null;
-      const segs = (game.unitManager && game.unitManager.monsterSegmentList) || [];
-      let bestDist = 1e9;
+    if (attackMode === 2) {
+      // 360° 中心炮台模式（2/4/6/7/10关等）：实时锁定最优宝箱 / 贴脸威胁
+      // 1. 优先处理贴脸威胁（距离玩家 < 165px 的蛇节）
+      let urgent = null, urgentDist = 1e9;
       for (let i = 0; i < segs.length; i++) {
-        const seg = segs[i];
-        if (!seg || seg.isDestroy || !seg.position) continue;
-        const info = w.DragonTDMonsterSegmentInfoComponent ? seg.getComponent(w.DragonTDMonsterSegmentInfoComponent) : null;
-        if (info && !info.isDead && info.boxId > 0) {
-          const dx = seg.position.x - p.x, dy = seg.position.y - p.y;
-          const d = dx * dx + dy * dy;
-          if (d < bestDist) { bestDist = d; targetPt = seg.position; }
+        const s = segs[i];
+        const d = Math.hypot(s.x - p.x, s.y - p.y);
+        if (d < 165 && d < urgentDist) { urgentDist = d; urgent = s; }
+      }
+      if (urgent) {
+        game.commandComponent.onTouchPlayer({ x: urgent.x, y: urgent.y });
+        return;
+      }
+
+      // 2. 主动找箱子打：综合血量低（最快开箱滚雪球）、距离近、射线无高血量遮挡
+      const boxes = segs.filter((s) => s.boxId > 0);
+      if (boxes.length > 0) {
+        let best = boxes[0], bestScore = -1e12;
+        for (let i = 0; i < boxes.length; i++) {
+          const b = boxes[i];
+          const dx = b.x - p.x, dy = b.y - p.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          // 检测从玩家到该箱子的射线上是否有其他蛇节挡在前面
+          let blockedCount = 0;
+          const ux = dx / dist, uy = dy / dist;
+          for (let j = 0; j < segs.length; j++) {
+            const o = segs[j];
+            if (o === b) continue;
+            const ox = o.x - p.x, oy = o.y - p.y;
+            const proj = ox * ux + oy * uy;
+            if (proj > 20 && proj < dist - 28) {
+              const perp = Math.abs(ox * uy - oy * ux);
+              if (perp < 34) blockedCount++;
+            }
+          }
+          // 越低血量、越近、越无遮挡的箱子得分越高
+          const sc = 100000 - Math.log2(b.hp + 1) * 9000 - dist * 18 - blockedCount * 14000 + b.boxPriority * 800;
+          if (sc > bestScore) { bestScore = sc; best = b; }
         }
+        game.commandComponent.onTouchPlayer({ x: best.x, y: best.y });
+        return;
       }
-      if (targetPt) {
-        game.commandComponent.onTouchPlayer({ x: targetPt.x, y: targetPt.y });
-      } else {
-        state.aimFlip = (state.aimFlip + 1) % 2;
-        game.commandComponent.onTouchPlayer({ x: p.x + (state.aimFlip ? 240 : -240), y: p.y - 40 });
+
+      // 3. 场上暂时没有箱子：打离玩家最近且血量最低的蛇节，尽快推进把下一个箱子拉出来
+      let target = segs[0], bestScore = -1e12;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const dist = Math.hypot(s.x - p.x, s.y - p.y);
+        const sc = -dist * 2.5 - Math.log2(s.hp + 1) * 400;
+        if (sc > bestScore) { bestScore = sc; target = s; }
       }
+      game.commandComponent.onTouchPlayer({ x: target.x, y: target.y });
+      return;
     }
+
+    // 底部左右移动向上射击模式（1/3/5/8/9关等）：实时走位对准箱子与底部威胁
+    const above = segs.filter((s) => s.y < p.y - 10);
+    const pool = above.length ? above : segs;
+
+    // 1. 紧急防漏：有蛇节逼近底部防线（距离玩家 y < 220）优先移动到它正下方击退
+    let danger = null, maxY = -1e9;
+    for (let i = 0; i < pool.length; i++) {
+      const s = pool[i];
+      if (s.y > p.y - 220 && s.y > maxY) { maxY = s.y; danger = s; }
+    }
+    if (danger) {
+      const tx = Math.max(minX, Math.min(maxX, danger.x));
+      game.commandComponent.onTouchPlayer({ x: tx, y: p.y });
+      return;
+    }
+
+    // 2. 主动找箱子打：优先选正下方无遮挡、血量最低、位置偏下（最容易直接打爆）的箱子
+    const boxes = pool.filter((s) => s.boxId > 0);
+    if (boxes.length > 0) {
+      let best = boxes[0], bestScore = -1e12;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        let blockedBelow = 0;
+        for (let j = 0; j < pool.length; j++) {
+          const o = pool[j];
+          if (o === b) continue;
+          if (o.y > b.y + 20 && Math.abs(o.x - b.x) < 40) blockedBelow++;
+        }
+        const moveDist = Math.abs(b.x - p.x);
+        const sc = 100000 - blockedBelow * 16000 - Math.log2(b.hp + 1) * 8500 + b.y * 22 - moveDist * 6 + b.boxPriority * 800;
+        if (sc > bestScore) { bestScore = sc; best = b; }
+      }
+      const tx = Math.max(minX, Math.min(maxX, best.x));
+      game.commandComponent.onTouchPlayer({ x: tx, y: p.y });
+      return;
+    }
+
+    // 3. 场上无箱子：对准最靠下（最接近底部）且血量较低的蛇节输出
+    let target = pool[0], bestScore = -1e12;
+    for (let i = 0; i < pool.length; i++) {
+      const s = pool[i];
+      const sc = s.y * 3 - Math.log2(s.hp + 1) * 350 - Math.abs(s.x - p.x) * 0.4;
+      if (sc > bestScore) { bestScore = sc; target = s; }
+    }
+    const tx = Math.max(minX, Math.min(maxX, target.x));
+    game.commandComponent.onTouchPlayer({ x: tx, y: p.y });
   }
 
   async function tick(token) {
@@ -462,7 +553,7 @@
     } finally {
       state.busy = false;
       renderStatus();
-      if (alive(token)) state.timer = setTimeout(() => tick(token), 220);
+      if (alive(token)) state.timer = setTimeout(() => tick(token), 120);
     }
   }
 
@@ -559,7 +650,7 @@
   }
 
   w.YDDragonTD = {
-    version: 'dragontd-v3',
+    version: 'dragontd-v4',
     openPanel,
     stop,
     dispose() { stop('脚本已更新'); if (state.panel) state.panel.remove(); state.panel = null; },
