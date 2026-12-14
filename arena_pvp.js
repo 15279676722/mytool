@@ -545,27 +545,20 @@
   function tryCastMinionSkill(g, bp, em, bdm, targetType, reasonLabel) {
     try {
       const life = em && typeof em.getLifeEntityByCamp === 'function' ? em.getLifeEntityByCamp(1) : null;
-      if (life && Number(life.uniqueSkillCD) > 0) return false;
-      // 优先走真实 UI 技能格点击
-      const cells = typeof bp.getHeroListCamp === 'function' ? bp.getHeroListCamp(1) : (bp._heroCellMap && bp._heroCellMap[1]) || [];
-      for (const cell of cells) {
-        if (!cell || !cell.data) continue;
-        const pCfg = g.Config && g.Config.MinionPartnerConfig && g.Config.MinionPartnerConfig[cell.data.heroId] && g.Config.MinionPartnerConfig[cell.data.heroId][cell.data.career];
-        const t = pCfg ? Number(pCfg.type) : Math.floor((Number(cell.data.career) || 0) / 100);
-        if (t === targetType) {
-          if (tapBtn(cell)) {
-            log('战宠塔防：释放【' + (MINION_SPECIES.find((s) => s.type === targetType) || { name: t }).name + '】技能' + (reasonLabel ? '（' + reasonLabel + '）' : ''));
-            return true;
-          }
-          if (life && typeof life.useUniqueSkill === 'function' && bdm && typeof bdm.getPoolHeroByType === 'function') {
-            const ph = bdm.getPoolHeroByType(1, targetType);
-            if (ph && ph.skillId) {
-              life.useUniqueSkill(ph.skillId, targetType);
-              log('战宠塔防：释放【' + (MINION_SPECIES.find((s) => s.type === targetType) || { name: t }).name + '】技能' + (reasonLabel ? '（' + reasonLabel + '）' : ''));
-              return true;
-            }
-          }
-        }
+      if (!life || typeof life.useUniqueSkill !== 'function') return false;
+      if (Number(life.uniqueSkillCD) > 0 || Number(life._uniqueSkillCD) > 0) return false;
+      const ph = bdm && typeof bdm.getPoolHeroByType === 'function' ? bdm.getPoolHeroByType(1, targetType) : null;
+      if (!ph || !ph.skillId) return false;
+      const skCfg = g.Config && g.Config.MinionUniqueSkillConfig && g.Config.MinionUniqueSkillConfig[ph.skillId];
+      const maxUse = (skCfg && Number(skCfg.useCount)) || 1;
+      const usedBefore = typeof life.getUseSkillCountByType === 'function' ? (Number(life.getUseSkillCountByType(ph.skillId)) || 0) : 0;
+      if (usedBefore >= maxUse) return false;
+      life.useUniqueSkill(ph.skillId, targetType);
+      const usedAfter = typeof life.getUseSkillCountByType === 'function' ? (Number(life.getUseSkillCountByType(ph.skillId)) || 0) : (usedBefore + 1);
+      if (usedAfter > usedBefore || Number(life._uniqueSkillCD) > 0 || Number(life.uniqueSkillCD) > 0) {
+        const spName = (MINION_SPECIES.find((s) => s.type === targetType) || { name: targetType }).name;
+        log('战宠塔防：已释放【' + spName + '】技能 #' + ph.skillId + (reasonLabel ? '（' + reasonLabel + '）' : ''));
+        return true;
       }
     } catch (_) {}
     return false;
@@ -729,7 +722,23 @@
       return;
     }
 
-    // 4. 战斗外：检查开放与门票，走官方 MinionBattleMatchingPanel 匹配（不传空字符串 target，避免跨服数据不可用报错）
+    // 4. 战斗外：开打前自动把兔切为经济技能(skillIndex=1)、猫切为升级/发育技能(skillIndex=0)，再走官方匹配
+    try {
+      const obList = model._towerInfo && model._towerInfo.outboundList;
+      if (Array.isArray(obList) && typeof model.sendMinionChangeSkillIndex === 'function') {
+        if (obList[1] && Number(obList[1].skillIndex) !== 1) {
+          model.sendMinionChangeSkillIndex(2, 1);
+          log('战宠塔防：已自动切换【兔】为经济技能（爆金币）');
+          await sleep(250);
+        }
+        if (obList[3] && Number(obList[3].skillIndex) !== 0) {
+          model.sendMinionChangeSkillIndex(4, 0);
+          log('战宠塔防：已自动切换【猫】为经济/升级技能');
+          await sleep(250);
+        }
+      }
+    } catch (_) {}
+
     if (typeof model.checkRankOpen === 'function' && !model.checkRankOpen(false)) {
       stop('战宠塔防：当前不在排位开放时间，已停止');
       return;
@@ -1351,7 +1360,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v4',
+    version: 'arena-pvp-v5',
     openPanel,
     startMode,
     stop,
