@@ -2775,19 +2775,19 @@
 
   var ARTIFACT_RETAIN_KEY = "yd_console_artifact_retain_v1";
   var ARTIFACT_QUALITY_LABELS = {
-    3: "品质3（蓝/优秀）",
-    4: "品质4（紫/精良）",
-    5: "品质5（橙/史诗）",
-    6: "品质6（红/传说）",
-    7: "品质7（彩/神话）",
-    8: "品质8（至尊/不朽）"
+    3: "精良的及以上（蓝 · 品质3）",
+    4: "稀有的及以上（紫 · 品质4）",
+    5: "史诗的及以上（金 · 品质5）",
+    6: "传说的及以上（橙 · 品质6）",
+    7: "完美的及以上（红 · 品质7）"
+  // 品质简写（对齐游戏内自动锻造文案）
   };
   var ARTIFACT_SKILL_QUALITY_LABELS = {
     "-1": "不限技能品质",
-    3: "技能品质≥3（蓝）",
-    4: "技能品质≥4（紫）",
-    5: "技能品质≥5（橙）",
-    6: "技能品质≥6（红）"
+    3: "精良的及以上（蓝 · 品质3）",
+    4: "稀有的及以上（紫 · 品质4）",
+    5: "史诗的及以上（金 · 品质5）",
+    6: "传说的及以上（橙 · 品质6）"
   };
   function loadArtifactRetainConfig() {
     var def = { enabled: true, followGame: true, equipQuality: 7, skillQuality: -1, operator: "&&", upgradeArtifact: false };
@@ -2797,7 +2797,7 @@
         def.enabled = raw.enabled !== false;
         def.followGame = raw.followGame !== false;
         var eq = Number(raw.equipQuality);
-        if ([3, 4, 5, 6, 7, 8].indexOf(eq) >= 0) def.equipQuality = eq;
+        if ([3, 4, 5, 6, 7].indexOf(eq) >= 0) def.equipQuality = eq;
         var sk = Number(raw.skillQuality);
         if ([-1, 3, 4, 5, 6].indexOf(sk) >= 0) def.skillQuality = sk;
         if (raw.operator === "||" || raw.operator === "&&") def.operator = raw.operator;
@@ -2857,9 +2857,9 @@
   function artifactRetainSummaryText() {
     var eff = getEffectiveArtifactRetain(window.GameGlobalYDXZ);
     if (!eff.enabled) return "锻造保留：关（全部自动分解）";
-    var skTxt = eff.skillQuality === -1 ? "技能不限" : ("技能≥" + eff.skillQuality);
+    var skTxt = eff.skillQuality === -1 ? "技能不限" : ("技能" + ({3:"精良",4:"稀有",5:"史诗",6:"传说"}[eff.skillQuality] || eff.skillQuality) + "及以上");
     var opTxt = eff.operator === "||" ? "或" : "且";
-    return "锻造保留：品质≥" + eff.equipQuality + " " + opTxt + " " + skTxt + (eff.fromGame ? "（同步游戏）" : "");
+    return "锻造保留：" + (({3:"精良",4:"稀有",5:"史诗",6:"传说",7:"完美"}[eff.equipQuality] || ("品质" + eff.equipQuality)) + "及以上") + " " + opTxt + " " + skTxt + (eff.fromGame ? "（同步游戏）" : "");
   }
   function openArtifactRetainPanel() {
     var old = document.getElementById("yd_artifact_retain_panel");
@@ -2876,12 +2876,12 @@
       "</div>" +
       "<label style='display:block;margin:6px 0'><input id='yd_ar_en' type='checkbox'> 开启按条件保留（关闭则全部自动分解）</label>" +
       "<label style='display:block;margin:6px 0'><input id='yd_ar_game' type='checkbox'> 自动同步游戏内「自动锻造」委托筛选设置</label>" +
-      "<div style='font-size:11px;color:#9fc4a2;margin:0 0 8px 18px'>" + (eff.fromGame ? ("当前游戏内设置：品质≥" + eff.equipQuality + " " + (eff.operator === "||" ? "或" : "且") + " " + (eff.skillQuality === -1 ? "技能不限" : "技能≥" + eff.skillQuality)) : "未检测到游戏内委托设置，将使用下方手动配置") + "</div>" +
+      "<div style='font-size:11px;color:#9fc4a2;margin:0 0 8px 18px'>" + (eff.fromGame ? ("当前游戏内设置：" + (({3:"精良",4:"稀有",5:"史诗",6:"传说",7:"完美"}[eff.equipQuality] || ("品质" + eff.equipQuality)) + "的及以上") + " " + (eff.operator === "||" ? "或" : "且") + " " + (eff.skillQuality === -1 ? "技能不限" : ("技能" + ({3:"精良",4:"稀有",5:"史诗",6:"传说"}[eff.skillQuality] || eff.skillQuality) + "的及以上"))) : "未检测到游戏内委托设置，将使用下方手动配置") + "</div>" +
       "<div id='yd_ar_manual' style='padding:8px;border:1px solid #354738;border-radius:8px;background:#0e1712;margin-bottom:8px'>" +
-        "<div style='margin-bottom:6px'>神器最低品质：<select id='yd_ar_eq' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
-          [3,4,5,6,7,8].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_QUALITY_LABELS[q]+"</option>"; }).join("") +
+        "<div style='margin-bottom:6px'>装备品质：<select id='yd_ar_eq' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          [3,4,5,6,7].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_QUALITY_LABELS[q]+"</option>"; }).join("") +
         "</select></div>" +
-        "<div style='margin-bottom:6px'>技能最低品质：<select id='yd_ar_sk' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+        "<div style='margin-bottom:6px'>技能品质：<select id='yd_ar_sk' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
           [-1,3,4,5,6].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_SKILL_QUALITY_LABELS[q]+"</option>"; }).join("") +
         "</select></div>" +
         "<div>条件关系：<select id='yd_ar_op' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
