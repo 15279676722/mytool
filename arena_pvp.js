@@ -970,7 +970,7 @@
     const lineupIdx = resolveCardWarLineupIndex(g, model);
     log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (cfg.cwCampName === 'manual' ? '阵容 #' + lineupIdx : cfg.cwCampName + '国卡组 #' + lineupIdx) + '，倍率 ' + mult + '）');
     try {
-      if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins().battleType = 2; // 2 = 天梯排位
+      if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins()._battleType = 2; // 2 = 天梯排位（battleType 为只读 getter）
       let matchView = null;
       if (w.ViewManager && w.CardWarMatchingPanel) {
         matchView = w.ViewManager.ins().open(w.CardWarMatchingPanel, lineupIdx);
@@ -1420,7 +1420,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v9',
+    version: 'arena-pvp-v10',
     openPanel,
     startMode,
     stop,
