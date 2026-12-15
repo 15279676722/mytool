@@ -265,7 +265,8 @@
         return false;
       }
     }
-    if (nezha6 >= 4 || ownedNezha.length >= 4) return false;
+    // 仅在 4 只哪吒全部达到 6 级后停止打工招募（有 4/5 级哪吒时仍需继续拿哪吒合成到 4 只满级 6 级）
+    if (nezha6 >= 4) return false;
     return true;
   }
 
@@ -273,22 +274,30 @@
     // 丹药始终自动升至4级（丹药仅对 <4 级有效）；绝不对无法上阵/无法合成/无法暂存的刷新区卡浪费丹药！
     const b = board(g, m), wanted = new Set(blueprintHeroIds(c));
     const needNezha = isNezhaWorkerNeeded(g, m, c);
+    const ownedNezha = b.heroes.filter(h => Number(h.id) === 1003 && h.pos !== -1);
+    const deployedNezhaCount = b.deployed.filter(h => Number(h.id) === 1003).length;
+    const stagedNezhaCount = b.heroes.filter(h => Number(h.id) === 1003 && h.pos === -2).length;
+    const canStageNezha = needNezha && (ownedNezha.length < 4 || (!ownedNezha.some(x => Number(x.level) === 4) && stagedNezhaCount < 1));
     const wukong6 = b.heroes.some(h => Number(h.id) === 1002 && h.pos !== -1 && Number(h.level) >= 6);
     const freeStaging = getFreeStagingSlots(m, view);
     const canUseRefreshHero = (h) => {
       const id = Number(h.id);
       // 1. 升到4级后能否直接与场上/暂存区已有4级同卡合成？
       if (b.heroes.some(t => t.uid !== h.uid && Number(t.id) === id && Number(t.level) === 4)) return true;
-      // 2. 棋盘能否直接放得下它？
-      if (placements(g, h, b, false).length > 0) return true;
-      // 3. 后羿即使棋盘满格，只要场上有可替换的哪吒/杂卡或可合成腾位的4/5级后羿，就能上阵
+      // 2. 棋盘能否直接放得下它？（哪吒已满4只上阵时不可再直接放第5只）
+      if (!(id === 1003 && deployedNezhaCount >= 4) && placements(g, h, b, false).length > 0) return true;
+      // 3. 后羿或未满4只的哪吒：即使棋盘满格，只要场上有可替换卡或可合成腾位的4/5级后羿，就能上阵
       if (id === 1001) {
         if (b.deployed.some(d => Number(d.id) === 1003 || !wanted.has(Number(d.id)))) return true;
         const depHy = b.deployed.filter(d => Number(d.id) === 1001);
         if (depHy.filter(d => Number(d.level) === 4).length >= 2 || depHy.filter(d => Number(d.level) === 5).length >= 2) return true;
       }
-      // 4. 暂存区还有空位可以保存
-      if (freeStaging > 0) return true;
+      if (id === 1003 && deployedNezhaCount < 4) {
+        const depHy = b.deployed.filter(d => Number(d.id) === 1001);
+        if (depHy.filter(d => Number(d.level) === 4).length >= 2 || depHy.filter(d => Number(d.level) === 5).length >= 2) return true;
+      }
+      // 4. 暂存区还有空位可以保存（哪吒未满4只，或需要1只4级暂存作为5->6合成素材）
+      if (freeStaging > 0 && (id !== 1003 || canStageNezha)) return true;
       return false;
     };
     const canUpgrade = h => {
@@ -622,13 +631,16 @@
       }
     }
 
-    // 5. 后期收尾：暂存区有空位保存有用卡（已有6级猴子后绝不再把新猴子放进暂存区；不需要打工哪吒后也不再存哪吒）
+    // 5. 后期收尾：暂存区有空位保存有用卡（已有6级猴子后绝不再把新猴子放进暂存区；哪吒仅在未满4只或需1只4级升5->6素材时暂存）
     if (freeStaging > 0) {
+      const ownedNezha = b.heroes.filter(x => Number(x.id) === 1003 && x.pos !== -1);
+      const stagedNezhaCount = b.heroes.filter(x => Number(x.id) === 1003 && x.pos === -2).length;
+      const canStageNezha = needNezha && (ownedNezha.length < 4 || (!ownedNezha.some(x => Number(x.level) === 4) && stagedNezhaCount < 1));
       const keep = refreshBench
         .filter(h => {
           const id = Number(h.id);
           if (id === 1002 && hasWukong6) return false;
-          if (id === 1003 && !needNezha) return false;
+          if (id === 1003 && !canStageNezha) return false;
           return (wantedSet.has(id) || id === 1003) && !state.rejected.has('stage:' + h.uid);
         })
         .sort((a, b) => Number(b.id === 1001) - Number(a.id === 1001) || Number(b.level) - Number(a.level))[0];
@@ -1712,7 +1724,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v21-skill-sort',
+    version: 'console-v22-nezha4-lv6',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
