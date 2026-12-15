@@ -7640,20 +7640,20 @@
     return petPack?"四种璀璨魔兽已全部强化+25，禁止购买魔兽礼包":"";
   }
 
-  function voucherPayOnce(payId, count, label) {
+  function voucherPayOnce(payId, count, label, guard) {
     // 并发安全：通过串行队列确保多活动并发时不会撞上“购买过于频繁”
     var job = voucherPayQueue.then(function () {
       if(window.__YD_STARTER_GENERATION__!==starterGeneration)return {ok:false,reason:"旧脚本已停止，不再下单"};
       if(islandOnlyMode&&!/海岛/.test(label||""))return {ok:false,reason:"纯海岛模式已阻止其他礼包购买"};
       var denied=monsterPurchaseDenied(window.GameGlobalYDXZ,payId,label)||specialistPurchase(payId,count);
       if(denied)return {ok:false,reason:denied};
-      return voucherPayOnceInternal(payId, count, label);
+      return voucherPayOnceInternal(payId, count, label, guard);
     });
     voucherPayQueue = job.catch(function () {});
     return job;
   }
 
-  async function voucherPayOnceInternal(payId, count, label) {
+  async function voucherPayOnceInternal(payId, count, label, guard) {
     var g = window.GameGlobalYDXZ;
     var api = window.VOUCHER_API;
     var userInfo = window.UserInfo;
@@ -7672,6 +7672,7 @@
       if (waitMs > 0) await sleep(waitMs);
       var goalDenied=monsterPurchaseDenied(g,payId,label);
       if(goalDenied){addLog(goalDenied,"success");return {ok:false,reason:goalDenied};}
+      if(guard&&!guard())return {ok:false,reason:"角色、阶段或限购已变化"};
       lastVoucherPayAt = Date.now();
       var controller = window.AbortController ? new window.AbortController() : null;
       var timeoutId = null;
@@ -15291,6 +15292,73 @@
     }finally{soulCardAutomationState.running=false;}
   }
 
+  let guildBossBusy=false;
+  async function dailyGuildBoss(g,tok){
+    const b=g.WorldBossModel,ob=g.OpenBoxModel,c=g.Config,base=c.WorldBossBaseConfig;
+    const role=g.actorModel?.actorID,guild=()=>g.OpenBoxGuildModel?.guildinfo?.summary?.id,id=guild(),end=b?.endTime;
+    function finish(text){setDailyStopReason("guild_inspire",text,"#a8df9b");addLog("联盟BOSS："+text);}
+    if(!role||!id||!g.OpenBoxGuildModel.isJoinGuild())return finish("未加入联盟");
+    if(!b||!base||b.stage!==1||!(end>grangeAutomationNow()))return finish("当前不在备战期");
+    if(!b.isCanJoin())return finish("本期已绑定其他联盟");
+    if(guildBossBusy)return finish("已有鼓舞任务在执行");
+    const active=()=>dailyTaskStillAlive(tok)&&role===g.actorModel.actorID&&guild()===id&&b.isCanJoin()&&b.stage===1&&b.endTime===end&&end>grangeAutomationNow();
+    const counts=[0,0],issues=[];
+    const inventory=i=>Number(ob.getItemCountById(i));
+    const limits=base.inspireCount;
+    if(![0,1].every(i=>Number.isInteger(limits?.[i])&&limits[i]>=0&&limits[i]<=10))throw Error("鼓舞上限变化，请核对");
+    async function inspire(type){
+      const costs=type?base.exInspireCost:base.inspireCost;
+      while(active()&&counts[type]<limits[type]){
+        const cost=costs?.[counts[type]]||costs?.[costs.length-1];
+        if(!cost||!(cost.count>0)||(type?cost.id!==19000001||cost.count!==1:!((cost.id===10100000&&cost.count<=100000)||(cost.id===10300000&&cost.count<=120))))throw Error("鼓舞消耗配置变化");
+        if(!(inventory(cost.id)>=cost.count)){issues.push(({10100000:"金币",10300000:"钻石",19000001:"精英令旗"})[cost.id]+"不足");break;}
+        const r=await gameRpc(b,14100,{type,guildId:id},12000);
+        if(!rpcSucceeded(r)){issues.push(responseMessage(r,"鼓舞未成功"));break;}
+        if(!active())return;
+        if(b.getMyInspireCount(type)===counts[type])b.addMyInspireCount(type);
+        b.updateBindGuildKey();
+        counts[type]++;
+        if(Number(b.getMyInspireCount(type))!==counts[type])throw Error("鼓舞次数变化，暂停核对");
+        await sleep(250);
+      }
+    }
+    guildBossBusy=true;
+    try{
+      if(!active())return;
+      const info=await gameRpc(b,14104,{guildId:id},12000);
+      if(!active())return;
+      if(!rpcSucceeded(info)||(!info.guildInspire&&!info.guildExInspire))throw Error("鼓舞记录未确认，不购买");
+      b._guildInspire=info.guildInspire||{};b._guildExInspire=info.guildExInspire||{};
+      for(const type of [0,1]){
+        const n=Number(b.getMyInspireCount(type));
+        if(!Number.isInteger(n)||n<0||n>limits[type])throw Error("个人鼓舞次数异常");
+        counts[type]=n;
+      }
+      await inspire(0);
+      for(const pid of [860001,860002]){
+        if(!active())return;
+        if(counts[1]>=limits[1])break;
+        if(!Array.isArray(ob.info?.rechargeinfo?.records)){issues.push("购买记录未同步");break;}
+        const pkg=c.KnightsPackageConfig[pid],sg=c.KnightsShopGoodsConfig[pkg?.ShopGoodsId],pay=c.PayItemsConfig[pid];
+        const [price,max,flags]=pid===860001?[30,1,2]:[68,2,4];
+        if(!base.inspirePackage?.includes(pid)||!sg?.switch||sg.payId!==pid||sg.id!==pid||sg.limit!==max||pay?.cash!==price||pkg.count[pkg.item.indexOf(19000001)]!==flags){issues.push("礼包配置变化 #"+pid);continue;}
+        const before=Number(ob.getBuyItemCount(pid)),stock=inventory(19000001);
+        if(!Number.isInteger(before)||before<0||!Number.isFinite(stock))throw Error("礼包记录异常");
+        const qty=max-before;
+        if(qty<=0)continue;
+        const result=await voucherPayOnce(pid,qty,"联盟BOSS鼓舞礼包 #"+pid,()=>active()&&Number(ob.getBuyItemCount(pid))===before);
+        if(!result.ok){issues.push("礼包 #"+pid+" "+result.reason);break;}
+        for(let i=0;i<25&&active()&&inventory(19000001)<stock+qty*flags;i++)await sleep(200);
+        if(inventory(19000001)<stock+qty*flags){issues.push("令旗到账未确认，不重复购买");break;}
+      }
+      await inspire(1);
+      if(!active())return;
+      const summary="普通 "+counts[0]+"/"+limits[0]+"，高级 "+counts[1]+"/"+limits[1];
+      if(issues.length)throw Error(summary+" · "+issues.join("，"));
+      finish(summary);
+    }finally{guildBossBusy=false;}
+  }
+
   async function runAutoJoinFirstGuild(g,token) {
     var model=g&&g.OpenBoxGuildModel,ob=g&&g.OpenBoxModel,id="guild_auto_join";
     if(!model||!ob||typeof model.isJoinGuild!=="function")throw new Error("联盟模块尚未就绪");
@@ -15432,6 +15500,10 @@
       title:"E15. 魂卡召唤与成长（红卡觉醒至超凡即停）",
       desc:"买完含奇迹魂石的魂卡礼包；用完现有召唤材料，不耗钻抽卡。分解未装备、未锁定的红色以下卡；优先当前装备红卡，突破、升级、觉醒至超凡，超凡卡不再培养。",
       run:async function(g,tok){await runSoulCardAutomation(g,tok);}},
+    {id:"guild_inspire",group:"voucher",costTag:"钻石+代金券",defaultChecked:true,
+      title:"联盟 BOSS 助力（普通鼓舞＋高级鼓舞）",
+      desc:"仅备战期执行，参与后绑定当前联盟。普通最多10万金币和970钻，鼓舞礼包30券×1、68券×2，按剩余限购补齐并使用令旗，不买挑战券。",
+      run:dailyGuildBoss},
     {id:"guild_auto_join",group:"free",costTag:"免费",defaultChecked:true,
       title:"B15. 自动加入第一个联盟",
       desc:"已有联盟即跳过；按页面等级排序加入第一家联盟，需要审核则提交申请并结束。满员或未达等级要求时保留现状，下次启动再检查。",
@@ -16121,7 +16193,7 @@
       "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
     ];
     var preOrder = [
-      "claim_mails", "guild_auto_join", "honor_road",
+      "claim_mails", "guild_auto_join", "guild_inspire", "honor_road",
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
