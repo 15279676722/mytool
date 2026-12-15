@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 01:08:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-16 01:16:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -14,6 +14,7 @@
     arenaAutoChess: "bulwarkAutomation",
     arenaDefenceTower: "bulwarkAutomation",
     arenaMinionTower: "bulwarkAutomation",
+    starWish: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
