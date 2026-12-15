@@ -285,16 +285,16 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local67',loaderVersion:'202612151946',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local68',loaderVersion:'202612152035',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function getBundle(url,force=false){
   if(localStarter&&!force&&!cachedBundle&&/mytool-dist(?:@master|\/master\/)/i.test(url||DEFAULT_LOADER_URLS[0]))cachedBundle={...localStarter,fetchedAt:Date.now()};
-  if(!force&&cachedBundle&&Date.now()-cachedBundle.fetchedAt<300000&&cachedBundle.commit==='local67')return Promise.resolve(cachedBundle);
+  if(!force&&cachedBundle&&Date.now()-cachedBundle.fetchedAt<300000&&cachedBundle.commit==='local68')return Promise.resolve(cachedBundle);
   if(!bundleLoads.has(url))bundleLoads.set(url,loadBundle(url,force).finally(()=>bundleLoads.delete(url)));
   return bundleLoads.get(url);
 }
-async function loadBundle(primaryUrl, forceRefresh = false) {
+async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false) {
   if (!forceRefresh && cachedBundle && Date.now() - cachedBundle.fetchedAt < 300000) {
     return cachedBundle;
   }
@@ -313,8 +313,14 @@ async function loadBundle(primaryUrl, forceRefresh = false) {
   const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
   const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
   if(movingProject)valid.sort((a,b)=>Number((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-Number((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
-  if(localStarter&&movingProject&&Number(((valid[0]||'').match(/loaderVersion\s*=\s*["'](\d+)/)||[])[1]||0)<=Number(localStarter.loaderVersion))return cachedBundle={...localStarter,fetchedAt:Date.now()};
-  loaderTxt=valid[0]||'';
+  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12,14}["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
+  if(verifyUpdate&&!remote)throw Error('未获得有效线上版本，保留当前脚本');
+  const remoteVersion=remote?.match(/loaderVersion\s*=\s*["'](\d+)/)?.[1];
+  if(movingProject||verifyUpdate){
+    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>Number(b.loaderVersion)-Number(a.loaderVersion))[0];
+    if(best&&Number(remoteVersion||0)<=Number(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
+  }
+  loaderTxt=remote||valid[0]||'';
   if(movingProject&&Number((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<Number(MIN_STARTER_BUNDLE.loaderVersion)){
     loaderTxt='const runtimeToken = "'+MIN_STARTER_BUNDLE.runtimeToken+'"; const loaderVersion = "'+MIN_STARTER_BUNDLE.loaderVersion+'"; const commit = "'+MIN_STARTER_BUNDLE.commit+'";';
   }
@@ -341,10 +347,15 @@ async function loadBundle(primaryUrl, forceRefresh = false) {
   for (const pu of pkgUrls) {
     try {
       const txt = await fetchText(pu, 12000);
-      if (txt && txt.length > 50000) { protectedCode = txt; break; }
+      if (txt && txt.length > 50000) {
+        if((movingProject||verifyUpdate)&&(!txt.includes('checkFleetZone')||!txt.includes('getFleetSnapshot')||!txt.includes('executeFleetCommand')))throw Error('运行包缺少区服校验或控制接口');
+        new (require('node:vm').Script)(txt);
+        protectedCode = txt; break;
+      }
     } catch (e) { lastErr = e; }
   }
   if (!protectedCode) throw lastErr || new Error('无法拉取 starter.protected.js');
+  if(cachedBundle?.protectedCode&&Number(cachedBundle.loaderVersion)>Number(loaderVersion))return cachedBundle;
   cachedBundle = { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt: Date.now() };
   return cachedBundle;
 }
@@ -505,6 +516,7 @@ async function runCheckedFleetAction({action,ids}){
 function startFleetOperation(action,ids,reason,options={}){
   if(!['restart','launch','close'].includes(action))throw new Error('批次操作无效');
   if(config.islandOnly&&action!=='close')throw new Error('纯海岛模式中请使用海岛上线；练号重启请先恢复普通模式');
+  if(scriptUpdate.running)throw Error('正在更新起号脚本，请稍后操作');
   if(restartAllInProgress)throw new Error('已有批次操作在执行，请等待或取消');
   if(!Array.isArray(ids)||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('账号范围无效');
   ids=[...new Set(ids)].filter(id=>action==='restart'&&options.includeOffline?true:action==='launch'?!accountWindowRunning(id):accountWindowRunning(id));
@@ -609,6 +621,90 @@ function claimTarget(account, port, target) {
   return true;
 }
 
+// Read version from the live page, including pages injected by an earlier launcher.
+function pageScriptInfo(){
+  const api=window.YDStarter;
+  if(!api||typeof api.getFleetSnapshot!=='function')return null;
+  const meta=window.__YD_PAGE_SCRIPT__;
+  const known=meta&&meta.api===api;
+  return {version:String(known?meta.version:window.__YD_STARTER_LOADER_VERSION__||''),
+    build:String(known?meta.build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||'').slice(0,100),
+    commit:known?meta.commit:'',source:known?(meta.commit.startsWith('local')?'内置':'在线'):'旧版页签'};
+}
+const readPageScript='('+pageScriptInfo.toString()+')()';
+let scriptUpdate={running:false,message:'点击检查，发现新版后自动更新所有已打开的起号页签。',results:{}};
+function scriptInstaller(bundle){
+  const identity={version:String(bundle.loaderVersion),commit:bundle.commit};
+  return '(function(){const previous=window.YDStarter;'+
+    'if(previous?.getFleetSnapshot?.()?.specialist?.running)throw Error("专项运行中，请停止专项后再更新");'+
+    '["yd_starter_panel","yd_starter_toggle","yd_daily_tasks_panel","yd_parallel_log_panel","yd_daily_sub_modal","yd_fleet_console_panel"].forEach(function(id){document.getElementById(id)?.remove()});'+
+    'window.__YD_STARTER_LOADED__=false;window.__YD_RUNTIME_BUILD__="";window.__YD_STARTER_BUILD__="";'+
+    'window.__YD_FLEET_LITE__='+JSON.stringify(config.fleetLite!==false)+';window.__YD_COLLAPSE_PANELS__=true;'+
+    'window.__YD_STARTER_LOADER_VERSION__='+JSON.stringify(identity.version)+';'+
+    'window.__YD_PROTECTED_RUNTIME__={token:'+JSON.stringify(bundle.runtimeToken)+',issuedAt:Date.now()};'+
+    'try{\n'+bundle.protectedCode+'\n}finally{delete window.__YD_PROTECTED_RUNTIME__;}'+
+    'const api=window.YDStarter;if(!api||api===previous||typeof api.getFleetSnapshot!=="function"||typeof api.executeFleetCommand!=="function"||typeof api.checkFleetZone!=="function")throw Error("新版脚本未初始化");'+
+    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||""});'+
+    'return '+readPageScript+';})()';
+}
+function beginScriptUpdate(){
+  if(scriptUpdate.running)return;
+  if(restartAllInProgress||restartCheckPending)throw Error('批次操作中，请稍后检查');
+  const job=scriptUpdate={running:true,message:'正在检查线上起号脚本…',results:{}};
+  return runScriptUpdate(job).catch(e=>{job.message='更新未完成 · '+e.message.slice(0,140);}).finally(()=>{job.running=false;});
+}
+async function runScriptUpdate(job){
+  const url=config.loaderUrl;
+  const pack=await loadBundle(url,true,true);
+  if(!pack?.protectedCode||!pack.commit||!pack.loaderVersion||!pack.runtimeToken)throw Error('加载器未提供可验证的起号包');
+  const install=scriptInstaller(pack);
+  new (require('node:vm').Script)(install);
+  const target=String(pack.loaderVersion);
+  job.message='已检查 · 正在核对页签版本…';
+  await reconnectExistingWindows();
+  const todo=config.accounts.filter(a=>accountWindowRunning(a.id));
+  const label=(pack.commit.startsWith('local')?'内置':'在线')+target;
+  const stats={updated:0,same:0,newer:0,failed:0},total=todo.length;
+  let next=0,done=0;
+  async function update(a){
+    const inst=instances.get(a.id),cdp=inst?.cdp;
+    if(!cdp?.connected)throw Error('窗口未连接');
+    const current=await cdp.evalJson(readPageScript);
+    inst.scriptInfo=current;
+    if(current?.version&&Number(current.version)>Number(target))return 'newer';
+    if(current?.version===target&&(!current.commit||current.commit===pack.commit))return 'same';
+    if(!current&&!await cdp.evalJson('!!(document.body&&window.GameGlobalYDXZ)'))throw Error('正在等待游戏页面');
+    await checkZone(inst.acc,cdp);
+    if(cdp!==inst.cdp||!cdp.connected||instances.get(a.id)!==inst)throw Error('账号窗口发生变化');
+    await cdp.evalJson(install,false,30000);
+    const actual=await cdp.evalJson(readPageScript);
+    inst.scriptInfo=actual;
+    if(!actual||actual.version!==target||actual.commit!==pack.commit)throw Error('页签版本回读不一致');
+    inst.recruitCapsSignature='';
+    await syncRecruitCaps(inst);
+    await cdp.evalJson('window.YDStarter.executeFleetCommand("island_mode",'+JSON.stringify({enabled:!!config.islandOnly})+')',true);
+    inst.snapshot=await cdp.evalJson('window.YDStarter.getFleetSnapshot()');
+    if(!inst.snapshot)throw Error('未读取到新版状态');
+    inst.state='online';
+    return 'updated';
+  }
+  async function worker(){
+    while(next<total){
+      const a=todo[next++];
+      job.results[a.id]='核对中';
+      try{
+        const key=await update(a);
+        stats[key]++;
+        job.results[a.id]={same:'版本一致',updated:'已重注',newer:'页签较新，保留'}[key];
+      }catch(e){stats.failed++;job.results[a.id]='未完成 · '+String(e.message).split('\n')[0].slice(0,88);}
+      job.message=label+' · 已检查 '+(++done)+'/'+total+' 个页签';
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(3,total)},worker));
+  job.message=label+' · '+(pack.remoteVersion?'线上 '+pack.remoteVersion+' · ':'')+'已重注 '+stats.updated+'，版本一致 '+stats.same+'，保留较新 '+stats.newer+'，未完成 '+stats.failed+(total?'':' · 当前无打开的页签')+(stats.updated?'。原任务需手动启动。':'');
+}
+
+
 async function attachAndInject(inst, autoStart) {
   inst.state = 'connecting';
   addInstLog(inst, '等待浏览器页面就绪 (CDP端口 ' + inst.port + ')...');
@@ -682,16 +778,7 @@ async function attachAndInject(inst, autoStart) {
     const bundle = localStarter && !latest.protectedCode?.includes('checkFleetZone') ? localStarter : latest;
     if (bundle.protectedCode) {
       addInstLog(inst, '运行包已就绪（' + bundle.commit.slice(0, 7) + '，' + Math.round(bundle.protectedCode.length / 1024) + 'KB），秒级直注页面...');
-      const injectScript =
-        '(function(){' +
-          '["yd_starter_panel","yd_starter_toggle","yd_daily_tasks_panel","yd_parallel_log_panel","yd_daily_sub_modal","yd_fleet_console_panel"].forEach(function(id){var e=document.getElementById(id);if(e)e.remove();});' +
-          'try{delete window.__YD_STARTER_LOADED__;}catch(e){window.__YD_STARTER_LOADED__=false;}' +
-          'window.__YD_FLEET_LITE__='+JSON.stringify((config.fleetLite!==false))+';window.__YD_COLLAPSE_PANELS__=true;window.__YD_STARTER_LOADER_VERSION__=' + JSON.stringify(bundle.loaderVersion) + ';' +
-          'window.__YD_PROTECTED_RUNTIME__={token:' + JSON.stringify(bundle.runtimeToken) + ',issuedAt:Date.now()};' +
-          'try{' + bundle.protectedCode + '\n}finally{delete window.__YD_PROTECTED_RUNTIME__;}' +
-          'return !!(window.YDStarter && typeof window.YDStarter.getFleetSnapshot === "function");' +
-        '})()';
-      await cdp.evalJson(injectScript, false);
+      inst.scriptInfo=await cdp.evalJson(scriptInstaller(bundle),false,30000);
     } else {
       await cdp.evalJson(bundle.fallbackLoader, true);
     }
@@ -1312,7 +1399,8 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
     jobs.push((async () => {
       try {
         await syncRecruitCaps(inst);
-        const snap = await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),window.YDStarter.getFleetSnapshot()) : null');
+        const snap = await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{scriptInfo:'+readPageScript+'})) : null');
+        inst.scriptInfo=snap?.scriptInfo||null;
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
@@ -1328,7 +1416,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
 let lastLitePoll=0;
 // Background poller: refresh live snapshots from all connected instances every 2.5s + check periodic auto-restart
 setInterval(async () => {
-  if (!config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
+  if (!scriptUpdate.running && !config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
     restartAllAccounts('定时自动重启（每 ' + config.autoRestartMinutes + ' 分钟）').catch(e => {fleetOperation={action:'restart',running:false,rows:[],message:'检查失败 · '+e.message};rescheduleAutoRestart()});
   }
   if(!(config.fleetLite!==false)||config.islandOnly||Date.now()-lastLitePoll>=4900){lastLitePoll=Date.now();await pollAllSnapshotsNow();}
@@ -1371,8 +1459,9 @@ input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v67）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
-    <div class="sub">每个账号独立浏览器隔离目录（绝不串号） · 自动禁用 Chrome/Edge 后台节流（最小化/切后台永不暂停） · 自动拉取最新脚本</div>
+    <h1>跃动多开起号总控台（便携版 v68）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
+    <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
     <div class="row">
       <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
@@ -1737,8 +1826,19 @@ document.addEventListener('click',async function(e){const b=e.target.closest('bu
 
 document.addEventListener('click',async function(e){var b=e.target.closest('[data-rename-id]');if(!b)return;var name=prompt('输入账号显示名（本地备注，不修改登录账号）：');if(name===null)return;try{var r=await api('/api/accounts/rename',{id:b.dataset.renameId,name:name});if(r.error)alert(r.error);else await refresh();}catch(e){alert(e.message);}});
 async function restoreNormalMode(){const r=await api('/api/restore-normal',{enabled:false});if(r.failed)alert('已退出纯海岛，但有'+r.failed+'个账号未同步');await refresh();}
+async function updateOpenTabs(){
+  const btn=document.getElementById('scriptUpdateBtn');
+  btn.disabled=true;
+  try{await api('/api/starter/update',{});await refresh();}
+  catch(e){document.getElementById('scriptProgress').textContent=e.message;btn.disabled=false;}
+}
 async function refresh() {
   const data = await api('/api/state');
+  const u=data.scriptUpdate;
+  const updateButton=document.getElementById('scriptUpdateBtn');
+  updateButton.disabled=!!u.running;
+  updateButton.textContent=u.running?'正在检查和更新…':'检查并更新起号脚本';
+  document.getElementById('scriptProgress').textContent=u.message;
   applyLiteUI(data.config.fleetLite!==false);
   lastData = data;
 
@@ -1813,6 +1913,8 @@ function renderTable(data) {
     const s = it.snapshot || {};
     const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
     const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
+    const meta=it.scriptInfo,notice=data.scriptUpdate.results[it.id];
+    const scriptLine='<div style="font-size:11px;color:#83dacc;overflow-wrap:anywhere">'+(meta?'脚本 '+esc(meta.source)+' '+esc(meta.version||'版本未知')+(meta.build?'<br>运行包 '+esc(meta.build):'')+(meta.commit?' · '+esc(meta.commit.slice(0,8)):''):it.windowRunning?'脚本待识别':'')+(notice&&it.windowRunning?'<br>'+esc(notice):'')+'</div>';
     const capText='<div style="font-size:11px;color:#9fb5c8">战力上限：'+(capSynced?'已下发':'待下发，请重注')+' · 群雄'+(cap.warlordWan||'不限')+' / 秘宝'+(cap.rarityWan||'不限')+'万</div>';
     const pwr = fmtPower(s.power);
     const wPwr = fmtPower(s.warlordPower);
@@ -1869,7 +1971,7 @@ function renderTable(data) {
         '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
           '<div style="color:#ffb8d8">' + esc(s.einherjarText || '-') + '</div>' +
           '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + (s.dailyErrorCount > 0 ? ' <span class="badge b-err">异常' + s.dailyErrorCount + '</span>' : '') + '</div>' +
-          '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8" title="' + esc(s.lastErrorText || s.taskText || s.statusText) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
+          scriptLine + '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8" title="' + esc(s.lastErrorText || s.taskText || s.statusText) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
         '</td>' +
         actBtns +
       '</tr>';
@@ -1892,7 +1994,7 @@ function renderTable(data) {
       '</td>' +
       '<td style="white-space:nowrap;font-size:11px;color:#ffb8d8">' + esc(s.einherjarText || '-') + '</td>' +
       '<td style="max-width:200px">' +
-        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' + capText +
+        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' + scriptLine + capText +
         '<div style="margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8;font-size:11px" title="' + esc(s.taskText || s.statusText || it.lastMsg) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
       '</td>' +
       actBtns +
@@ -2798,12 +2900,13 @@ async function startServer() {
             server: a.server,
             invite: a.invite,
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
+            scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',
             snapshot: inst ? (config.islandOnly?Object.assign({},inst.snapshot,{recentLogs:(islandCache.get(a.id)||{}).logs||[],taskText:'纯海岛模式：其他任务已请求停止',statusText:'纯海岛模式'}):inst.snapshot) : null,
             logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
           };
         });
-        return sendJson({ config, items, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation });
+        return sendJson({ config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation });
       }
       if(req.method==='POST'&&req.url==='/api/account-batches'){
         const b=await readJsonBody(req);config.restartBatches=config.restartBatches||[];
@@ -2882,7 +2985,12 @@ async function startServer() {
         const b = await readJsonBody(req);
         return sendJson(await focusAccountWindow(b.id));
       }
+      if(req.method==='POST'&&req.url==='/api/starter/update'){
+        beginScriptUpdate();
+        return sendJson({ok:true});
+      }
       if (req.method === 'POST' && req.url === '/api/instance/reinject') {
+        if(scriptUpdate.running)return sendJson({error:'正在更新起号脚本'},409);
         const b = await readJsonBody(req);
         const inst = instances.get(b.id);
         if (!inst) return sendJson({ error: '窗口未启动' }, 400);

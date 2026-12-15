@@ -14019,7 +14019,7 @@
           } else {
             addLog(labelPrefix + " " + itemName + " 购买失败：" + batchRes.reason, "warn");
           }
-        } else if ((!gRow.costId || !gRow.costId.length) && Number(gRow.timesForFree || 0) >= 0) {
+        } else if (Number(shopId) !== 41 && (!gRow.costId || !gRow.costId.length) && Number(gRow.timesForFree || 0) >= 0) {
           try {
             ob.sendBuyGoods(gid, 1);
             totalBought++;
@@ -15917,6 +15917,42 @@
       run: async function (g, tok) { await buyMallShopByIds(g, tok, [49], "幻铠礼包", true); }
     },
     {
+      id: "mall_daily_free",
+      group: "mall",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "每日礼包免费全领",
+      desc: "领取每日礼包中已开放且还有次数的免费档，不花钻石或代金券。",
+      run: async function (g, tok) {
+        var ob = g.OpenBoxModel, cfg = g.Config || {};
+        var shop = (cfg.KnightsShopConfig || {})[41];
+        if (!ob || !shop || !Array.isArray(shop.goods)) throw new Error("每日礼包数据未就绪");
+        var ids = Array.from(new Set(shop.goods.map(Number)));
+        for (var i = 0; i < ids.length && dailyTaskStillAlive(tok); i++) {
+          var gid = ids[i], row = (cfg.KnightsShopGoodsConfig || {})[gid];
+          if (!gid || !row || Number(row.timesForFree || 0) < 0) continue;
+          if (row.payId && Number(row.payId) !== 0) {
+            var pay = (cfg.PayItemsConfig || {})[row.payId];
+            if (!pay || pay.cash == null || Number(pay.cash) !== 0) continue;
+          }
+          if ([row.costId, row.costCount].some(function (v) {
+            return v != null && (Array.isArray(v) ? v.some(function (n) { return Number(n) !== 0; }) : Number(v) !== 0);
+          })) continue;
+          try {
+            if (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid)) continue;
+            var bought = Number(ob.getBuyItemCount(gid) || 0);
+            var left = Number(row.limit || 1) - bought;
+            if (!Number.isSafeInteger(left) || bought < 0) continue;
+            while (left-- > 0 && dailyTaskStillAlive(tok)) {
+              await ob.sendBuyGoods(gid, 1);
+              addLog("每日礼包：已请求免费领取 #" + gid);
+              await sleep(250);
+            }
+          } catch (err) { addLog("每日礼包免费领取 #" + gid + "：" + err.message, "warn"); }
+        }
+      }
+    },
+    {
       id: "mall_daily_chest",
       group: "mall",
       costTag: "代金券",
@@ -16584,7 +16620,7 @@
       "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
     ];
     var preOrder = [
-      "claim_mails", "camp_war", "guild_auto_join", "guild_inspire", "honor_road",
+      "claim_mails", "mall_daily_free", "camp_war", "guild_auto_join", "guild_inspire", "honor_road",
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
