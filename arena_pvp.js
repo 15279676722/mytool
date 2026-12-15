@@ -841,6 +841,77 @@
     return { camp: wantCamp, lineupIdx: Number(model.lineupIndex) || 1 };
   }
 
+  function planSelfCardWarRecords(bm, ai) {
+    const rows = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Row_Count) || 3;
+    const cols = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Col_Count) || 3;
+    const combos = ai && typeof ai.calcAiResultDataList === 'function' ? ai.calcAiResultDataList(true) : [];
+    // 若 calcAiResultDataList 为空，兜底按费用从高到低贪心选牌
+    let bestCombo = [];
+    if (Array.isArray(combos) && combos.length > 0) {
+      let bestScore = -1e12;
+      for (const combo of combos) {
+        if (!Array.isArray(combo) || !combo.length) continue;
+        let sc = 0;
+        for (const c of combo) sc += (c && typeof c.getUseScore === 'function' ? Number(c.getUseScore()) : Number(c && c.cost) * 100) || 0;
+        if (sc > bestScore) { bestScore = sc; bestCombo = combo; }
+      }
+    } else if (Array.isArray(bm.selfHandCardDataList)) {
+      let leftCost = Number(bm.selfCost) || 0;
+      const sorted = bm.selfHandCardDataList.slice().filter(Boolean).sort((a, b) => Number(b.cost || 0) - Number(a.cost || 0));
+      for (const c of sorted) {
+        const cost = Number(c.cost || 0);
+        if (cost <= leftCost) { bestCombo.push(c); leftCost -= cost; }
+      }
+    }
+
+    const usedSelfCells = new Set();
+    const records = [];
+    for (const card of bestCombo) {
+      if (!card) continue;
+      const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+      if (!isMagic) {
+        // 武将卡：严格只放在我方棋盘（posIsSelf: true）空位上！
+        const empties = [];
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const key = r + '_' + c;
+            if (usedSelfCells.has(key)) continue;
+            if (ai && typeof ai.checkSetBlockHaveRole === 'function' && ai.checkSetBlockHaveRole(r, c, true)) continue;
+            empties.push({ row: r, col: c });
+          }
+        }
+        if (!empties.length) continue;
+        const hp = Number(card.hp || card.maxHp || 0);
+        const atk = Number(card.atk || card.attack || 0);
+        const isTank = hp >= atk * 1.6 || Number(card.shield || 0) > 0;
+        // 前排肉盾优先放靠前格，后排输出优先放靠后格
+        empties.sort((a, b) => isTank ? (a.col - b.col || a.row - b.row) : (b.col - a.col || a.row - b.row));
+        const pick = empties[0];
+        usedSelfCells.add(pick.row + '_' + pick.col);
+        records.push({ uid: card.uid, row: pick.row, col: pick.col, isSelf: true, posIsSelf: true });
+      } else {
+        // 法术卡：根据目标类型判断放敌方(false)还是我方(true)
+        const tType = typeof bm.checkCardTargetUseType === 'function' ? Number(bm.checkCardTargetUseType(card.id)) : 2;
+        const sides = tType === 103 ? [false, true] : (tType === 2 || tType === 102) ? [false] : [true];
+        const needRole = ai && typeof ai.checkCardNeedOrderRole === 'function' && ai.checkCardNeedOrderRole(card.id);
+        let chosen = null;
+        for (const side of sides) {
+          for (let r = 0; r < rows && !chosen; r++) {
+            for (let c = 0; c < cols && !chosen; c++) {
+              if (needRole && ai && typeof ai.checkSetBlockHaveRole === 'function' && !ai.checkSetBlockHaveRole(r, c, side)) continue;
+              chosen = { row: r, col: c, posIsSelf: side };
+            }
+          }
+        }
+        if (!chosen && !needRole) chosen = { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0] };
+        if (chosen) {
+          records.push({ uid: card.uid, row: chosen.row, col: chosen.col, isSelf: true, posIsSelf: chosen.posIsSelf });
+        }
+      }
+    }
+    return records;
+  }
+
   async function tickCardWar(g, token) {
     const model = g.CardWarModel;
     if (!model) throw Error('未读取到群雄天梯模块');
@@ -889,14 +960,12 @@
         state.lastActionAt = Date.now();
         let playedCount = 0;
         try {
-          // 关键修复：直接调用游戏原生 AI 规划器 calcNormalAiReadyRecordData(true) + bm.addReadyRecordData(rec, true) 出牌！
-          if (ai && typeof ai.calcNormalAiReadyRecordData === 'function' && typeof bm.addReadyRecordData === 'function') {
-            const records = ai.calcNormalAiReadyRecordData(true);
-            if (Array.isArray(records) && records.length > 0) {
-              for (const rec of records) {
-                bm.addReadyRecordData(rec, true);
-                playedCount++;
-              }
+          // 关键修复：游戏原生 getPosList 硬编码了 posIsSelf=false（敌方视角），必须用我方视角 planSelfCardWarRecords 确保武将落在我方棋盘！
+          if (typeof bm.addReadyRecordData === 'function') {
+            const records = planSelfCardWarRecords(bm, ai);
+            for (const rec of records) {
+              bm.addReadyRecordData(rec, true);
+              playedCount++;
             }
           }
         } catch (_) {}
@@ -1378,7 +1447,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v11',
+    version: 'arena-pvp-v12',
     openPanel,
     startMode,
     stop,

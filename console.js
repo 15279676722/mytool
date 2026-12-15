@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-15 22:05:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-15 22:11:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10402,13 +10402,13 @@
       canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("arenaPvp");},
       onStatus:function(info){var changed=!!ACTIVE.arenaPvp!==!!info.running;ACTIVE.arenaPvp=!!info.running;STOP.arenaPvp=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="角斗场："+info.action;}
     };
-    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v11"){window.YDArenaPvP.openPanel(tabKey);return;}
+    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v12"){window.YDArenaPvP.openPanel(tabKey);return;}
     if(!arenaPvpLoading){
       st.textContent="正在加载角斗场5大PK全自动模块…";
       arenaPvpLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@2594c563e1e0c1f506ffdd73148ab9f2a97f5e7c/arena_pvp.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/2594c563e1e0c1f506ffdd73148ab9f2a97f5e7c/arena_pvp.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@624da4b91ea54c975fad60ab4f885fb22cf56e1e/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/624da4b91ea54c975fad60ab4f885fb22cf56e1e/arena_pvp.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
