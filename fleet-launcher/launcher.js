@@ -1452,6 +1452,25 @@ setInterval(async () => {
   await tickIslandConstruction();
 }, 2500);
 
+function readEquipmentPreview(){
+  const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel,c=g?.Config||{};
+  if(!ob?.getEquipByPart||!g.actorModel?.actorID)return {error:'请等待角色登录并进入游戏'};
+  const title=(key,fallback)=>String(c.KnightsLangConfig?.[key]||key||fallback).slice(0,48);
+  const slots=Array.from({length:12},(_,idx)=>{
+    const part=idx+1,e=ob.getEquipByPart(part);
+    if(!e)return null;
+    const row=c.KnightsItemConfig?.[e.id]||{};
+    const attrs=e.attrs||e.attr||e.attrList||e.extraAttr||[];
+    return {part,name:title(row.nameCN||row.name||e.name,'装备 '+e.id),quality:Number(row.quality??e.quality),level:Number(e.lv??e.level),
+      refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):e.refineLv,
+      attrs:Array.isArray(attrs)?attrs.slice(0,24).map(a=>{
+        const id=a?.type??a?.id??a?.attrType;
+        return [title(c.KnightsAttributeConfig?.[id]?.name,'属性 '+id),Number(a?.value??a?.val)];
+      }):[]};
+  });
+  return {slots,ts:Date.now()};
+}
+
 function getDashboardHtml(key='') {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1483,24 +1502,65 @@ function getDashboardHtml(key='') {
   .b-off { background: #263240; color: #9ab0c4; }
   .b-err { background: #5a2220; color: #ffa49c; }
   .logs { background: #070d14; border: 1px solid #22374f; border-radius: 8px; padding: 10px; height: 220px; overflow: auto; font: 12px/1.5 Consolas, monospace; color: #b5d3ea; white-space: pre-wrap; }
-input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36be9b;cursor:pointer;vertical-align:middle}label:has(input[type=checkbox]){cursor:pointer;padding:6px}td:has(input[type=checkbox]){cursor:pointer}</style>
+input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36be9b;cursor:pointer;vertical-align:middle}label:has(input[type=checkbox]){cursor:pointer;padding:6px}td:has(input[type=checkbox]){cursor:pointer}
+body{background:var(--wall,#0b131c)}
+.card,dialog{background:var(--panel,#111d2b);border:1px solid var(--edge,#304b69)}
+th,.pager,tbody tr:hover{background:var(--raised,#162638)}
+.pager{padding:10px;border-radius:10px}
+dialog{width:min(850px,95vw);color:#e4f0fb;border-radius:16px;padding:22px;max-height:92vh;box-shadow:0 18px 80px #0009}
+dialog::backdrop{background:#030913aa}
+dialog header,dialog footer{display:flex;align-items:center;justify-content:space-between;padding:10px 0;font-size:18px}
+dialog footer{justify-content:flex-end;border-top:1px solid var(--edge);margin-top:18px}
+dialog h3{font-size:14px;color:#92ccff;margin-top:22px}
+dialog input[type=color]{vertical-align:middle;padding:2px}
+dialog section .row{margin:14px 0}
+.previewBtn{color:#8ae5d1}
+#tbody td:last-child{white-space:normal!important;min-width:208px;width:265px}
+#tbody td:last-child button{margin:2px;padding:6px 8px}
+#gearBody{display:grid;grid-template-columns:185px 1fr;gap:16px}
+#gearSide{border:1px solid var(--edge);border-radius:12px;padding:14px;background:linear-gradient(155deg,#294263,#172332);line-height:1.7;color:#b6d2ec}
+#gearSide b{display:block;color:#ffe5ac;margin-bottom:10px}
+#gearSide progress{width:100%;accent-color:#49d4ac}
+#gearSide .crest{margin:8px auto 16px;display:grid;place-items:center;width:80px;height:80px;border:2px solid #c8aa6d;border-radius:50%;background:#162b43;box-shadow:0 0 0 5px #efd29321;color:#ffdd8b;font-size:19px}
+@media(max-width:760px){#gearBody{display:block}#gearSide{display:none}}
+#gearInfo{line-height:1.9;background:linear-gradient(110deg,#182f52,#174a55);border-radius:12px;padding:14px 18px}
+#gearInfo strong{font-size:21px;color:#ffd184}
+#gearInfo .wallet{display:inline-flex;gap:18px;margin-left:18px}
+.wallet{line-height:1.6;font-size:11px;color:#a3dbff}
+.wallet div+div{color:#ffdb88}
+#gearState{color:#adc9df;margin:12px 0}
+#gearGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#gearGrid button{white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.6;padding:10px;background:linear-gradient(135deg,#20394f,#101c2a);border-top:3px solid var(--rank);min-height:88px}
+#gearGrid button[aria-pressed=true]{outline:2px solid #71f2d4}
+#gearGrid b{display:block;color:var(--rank);font-size:14px}
+#gearAttrs{padding:14px 0;color:#98ebd9;line-height:1.8}
+#gearAttrs span{display:inline-block;margin-right:16px}
+@media(max-width:640px){#gearGrid{grid-template-columns:repeat(2,1fr)}}
+</style>
 </head>
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v69）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v70）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
-    <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
-    <div class="row">
+<dialog id="prefs">
+<header><b>⚙ 设置</b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div class="row"><button id="gameTab" onclick="showPrefs(true)">游戏设置</button><button id="deskTab" onclick="showPrefs(false)">控制台设置</button></div>
+<section id="gamePrefs"><h3>上线与招募</h3>
+      <label style="margin-top:16px"><input id="autoStartOnLaunch" type="checkbox" /> 启动窗口后自动起号（角色或主线目标达160级、主线完成时自动执行勾选的日常）</label>
+<div class="row">      <label>群雄战力上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <label>秘宝战力上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给；单次提升可能略超目标</span></div>
+<h3>游戏连接</h3>    <div class="row">
       <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
       <label style="flex:1;min-width:260px">脚本加载器 URL：<input id="loaderUrl" style="width:100%;margin-top:4px" /></label>
-    </div>
-    <div class="row">
-      <label style="flex:1;min-width:280px">本机浏览器路径（自动识别 Edge/Chrome）：<input id="browserPath" style="width:100%;margin-top:4px" /></label>
-      <label style="margin-top:16px"><input id="autoStartOnLaunch" type="checkbox" /> 启动窗口后自动起号（角色或主线目标达160级、主线完成时自动执行勾选的日常）</label>
-    </div>
-    <div class="row">
+    </div></section>
+<section id="deskPrefs" hidden><h3>主题与背景</h3>
+<div class="row"><select id="skin" onchange="applySkin(true)"><option value="navy">深海蓝</option><option value="forest">松石绿</option><option value="plum">暮光紫</option><option value="graphite">石墨灰</option></select>
+<label>自定义背景 <input type="color" id="wall" value="#0b131c" oninput="applySkin(false)"></label><small>外观自动保存到当前浏览器</small></div>
+<h3>浏览器与性能</h3>    <div class="row">
+      <label style="flex:1;min-width:280px">本机浏览器路径（自动识别 Edge/Chrome）：<input id="browserPath" style="width:100%;margin-top:4px" /></label></div>    <div class="row">
       <button type="button" id="fleetLite" onclick="toggleLite(this)">极速模式</button> <small>开启后收起面板，关闭日常刷屏日志，任务照常跑。关闭后可查看详细日志。</small> <label>浏览器布局 <select id="tabMode"><option value="windows">每号独立窗口（默认）</option><option value="tabs">同一窗口多标签</option></select></label><small>多标签共享 Cookie 与本地存储，切换布局请先关闭各账号窗口再上线。</small><label>性能模式：
         <select id="perfMode" style="min-width:340px">
           <option value="standard">标准模式（独立进程 · 原画质 · 约1.3~1.5GB/号）</option>
@@ -1510,15 +1570,15 @@ input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36
       </label>
       <span style="color:#88a6c4;font-size:11px">切换模式后点「保存全局设置」并「重启所选」生效</span>
     </div>
-    <div class="row">
+<h3>定时重启</h3>    <div class="row">
       <label><input id="autoRestartEnabled" onchange="markRestartDraft()" type="checkbox" /> 开启定时重启</label>
       <label>间隔（分钟）：<input id="autoRestartMinutes" oninput="markRestartDraft()" type="number" min="1" max="1440" style="width:80px" /></label>
-      <label>重启范围：<select id="autoRestartScope" onchange="markRestartDraft()"><option value="active">当前正在练号的账号</option><option value="running">当前已打开的账号窗口</option><option value="batches">选定批次内已打开的窗口</option><option value="all">全部账号（含已关闭账号）</option></select></label><span id="restartCountdown" style="color:#ffd97d;font-size:12px"></span>
-      <label>群雄战力上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
-      <label>秘宝战力上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
-      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给；单次提升可能略超目标</span>
-      <button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button><div id="restartPreview" style="flex:1 0 100%;box-sizing:border-box;background:#0c1926;border:1px solid #2f4962;border-radius:9px;padding:10px 14px;line-height:1.8;font-size:13px"></div>
-    </div>
+      <label>重启范围：<select id="autoRestartScope" onchange="markRestartDraft()"><option value="active">当前正在练号的账号</option><option value="running">当前已打开的账号窗口</option><option value="batches">选定批次内已打开的窗口</option><option value="all">全部账号（含已关闭账号）</option></select></label></div>
+<div id="restartPreview" style="flex:1 0 100%;box-sizing:border-box;background:#0c1926;border:1px solid #2f4962;border-radius:9px;padding:10px 14px;line-height:1.8;font-size:13px"></div></section>
+<footer><button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button></footer></dialog>
+<span id="restartCountdown" class="sub"></span>
+<dialog id="gearView"><header><b id="gearTitle">角色预览</b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div id="gearInfo"></div><div id="gearState" role="status"></div><div id="gearBody"><aside id="gearSide"></aside><div id="gearGrid"></div></div><div id="gearAttrs"></div></dialog>
   </div>
 
   <div class="card">
@@ -1558,16 +1618,19 @@ input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36
     <div id="fleetBatchPanel" style="border:1px solid #35526e;border-radius:10px;padding:14px;margin:12px 0">
       <strong style="color:#9fd0ff">自定义练号批次</strong>
       <p class="sub">顶部操作仅作用于当前列表内勾选的账号。上线按全局自动起号设置执行。勾选账号后可保存为批次。支持多选批次；重复账号只操作一次。手动批次重启只处理已打开的窗口。定时选择「全部账号」会启动已关闭账号。启动批次可开启尚未运行的账号。</p>
-      <div class="row"><button onclick="selectAllFleetAccounts(true)">勾选当前列表全部</button><button onclick="selectAllFleetAccounts(false)">清空账号选择</button><span id="fleetSelectedCount"></span><input id="fleetBatchName" placeholder="新批次名称，例如第二批10号"><button class="btn-green" onclick="saveFleetBatch()">将勾选账号保存为新批次</button><select id="fleetBatchFilter" onchange="refresh()"><option value="">显示全部账号</option></select></div>
+      <div class="row"><button onclick="selectAllFleetAccounts(true)">勾选当前列表全部</button><button onclick="selectAllFleetAccounts(false)">清空账号选择</button><span id="fleetSelectedCount"></span><input id="fleetBatchName" placeholder="新批次名称，例如第二批10号"><button class="btn-green" onclick="saveFleetBatch()">将勾选账号保存为新批次</button><select id="fleetBatchFilter" onchange="setPage(1)"><option value="">显示全部账号</option></select></div>
       <div id="fleetBatchList"></div>
       <div class="row" style="margin-top:10px"><button class="btn-gold" onclick="runFleetBatch('restart')">重启选中批次</button><button class="btn-green" onclick="runFleetBatch('launch')">启动选中批次</button><button class="btn-red" onclick="runFleetBatch('close')">关闭选中批次</button><button onclick="cancelFleetOperation()">取消后续操作</button></div>
       <div id="fleetOperationStatus" class="sub"></div>
       <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
     </div>
-    <table>
+<div class="row pager"><label>排序 <select id="powerOrder" onchange="setPage(1)"><option value="0">默认顺序</option><option value="-1">战力从高到低</option><option value="1">战力从低到高</option></select></label>
+<label>每页 <select id="pageSize" onchange="setPage(1)"><option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option></select></label>
+<button id="prevPage" onclick="setPage(pageNo-1)">上一页</button><span id="pageInfo"></span><button id="nextPage" onclick="setPage(pageNo+1)">下一页</button><small>翻页保留勾选，顶部操作包含当前筛选范围内所有已选页。</small></div>
+<div style="overflow:auto"><table>
       <thead id="thead">
         <tr>
-          <th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">全选</label> 账号 / 区服</th>
+          <th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th>
           <th>等级 / 总战力</th>
           <th>群雄 / 秘宝战力</th>
           <th>魔兽（出战 / 助战）</th>
@@ -1578,7 +1641,7 @@ input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
-    </table>
+    </table></div>
   </div>
 
   <div class="card">
@@ -1600,6 +1663,90 @@ async function fleetFetch(url,args={}){
 
 let selectedId = '';
 let lastData = null;
+const byId=id=>document.getElementById(id);
+const skins={navy:['#0b131c','#111d2b','#162638','#304b69'],forest:['#071b19','#102c28','#193d36','#396656'],plum:['#191428','#261e38','#36294b','#584574'],graphite:['#131517','#202326','#2c3036','#474f56']};
+function applySkin(reset){
+ const name=byId('skin').value,colors=skins[name];
+ if(reset)byId('wall').value=colors[0];
+ const wall=byId('wall').value;
+ ['wall','panel','raised','edge'].forEach((k,i)=>document.body.style.setProperty('--'+k,i?colors[i]:wall));
+ try{localStorage.setItem('fleetLook',JSON.stringify({name,wall,size:byId('pageSize').value,order:byId('powerOrder').value}))}catch{}
+}
+try{
+ const pref=JSON.parse(localStorage.getItem('fleetLook')||'{}');
+ if(Object.hasOwn(skins,pref.name)){
+   byId('skin').value=pref.name;byId('wall').value=pref.wall;
+   if(['5','10','20','50','100'].includes(pref.size))byId('pageSize').value=pref.size;
+   if(['0','1','-1'].includes(pref.order))byId('powerOrder').value=pref.order;
+ }
+}catch{}
+
+applySkin(false);
+function openPrefs(){if(lastData){showPrefs(true);byId('prefs').showModal()}}
+function showPrefs(game){
+ byId('gamePrefs').hidden=!game;byId('deskPrefs').hidden=game;
+ byId('gameTab').classList.toggle('btn-green',game);byId('deskTab').classList.toggle('btn-green',!game);
+}
+let pageNo=1;
+function setPage(n){pageNo=n;applySkin(false);if(lastData)renderTable(lastData)}
+function pageRows(items){
+ const size=Number(byId('pageSize').value)||10,order=Number(byId('powerOrder').value);
+ const pages=Math.max(1,Math.ceil(items.length/size));
+ pageNo=Math.max(1,Math.min(pages,pageNo));
+ byId('prevPage').disabled=pageNo===1;byId('nextPage').disabled=pageNo===pages;
+ byId('pageInfo').textContent=pageNo+' / '+pages+' 页 · 共 '+items.length+' 号';
+ const list=items.slice();
+ if(order)list.sort((a,b)=>{
+   const x=Number(a.snapshot?.power)||0,y=Number(b.snapshot?.power)||0;
+   return x&&y?(x-y)*order:Number(!!y)-Number(!!x);
+ });
+ return list.slice((pageNo-1)*size,pageNo*size);
+}
+function amount(v){return v!=null&&Number.isFinite(Number(v))?Number(v).toLocaleString('zh-CN'):'—'}
+function wallet(s){
+ if(s.loggedIn===false)return '<div class="wallet">余额待登录</div>';
+ const stale=s.voucherBalanceUpdatedAt&&Date.now()-s.voucherBalanceUpdatedAt>60000;
+ return '<div class="wallet"><div>钻石 '+amount(s.diamonds)+'</div><div>代金券 '+amount(s.voucherBalance)+(stale?' · 待更新':'')+'</div></div>';
+}
+let viewing=null;
+function renderGear(session){
+ const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
+ byId('gearTitle').textContent=(s.roleName||it?.label||it?.account||'角色')+' · 装备预览';
+ byId('gearInfo').innerHTML='<strong>Lv.'+amount(s.lv)+'　战力 '+amount(s.power)+'</strong>'+wallet(s)+
+ '<div>宝箱 '+amount(s.chests)+'　至尊 '+amount(s.supremeCnt)+' / 12　日常运行 '+amount(s.dailyActiveCount)+' 项</div><div>主线　'+esc(s.taskText||'等待读取')+'</div><div>'+esc(s.statusText||'')+'</div>';
+ byId('gearSide').innerHTML='<div class="crest">Lv.'+amount(s.lv)+'</div>至尊装备　'+amount(s.supremeCnt)+' / 12<progress max="12" value="'+(Number(s.supremeCnt)||0)+'"></progress>'+
+   [['试炼关卡',s.trialStage],['群雄战力',amount(s.warlordPower)],['秘宝战力',amount(s.rarityPower)],['出战魔兽',s.petMain],['战魂',s.einherjarText]].map(([k,v])=>'<div>'+k+'<b>'+esc(v||'—')+'</b></div>').join('');
+ if(!session.slots)return;
+ const picked=session.slots[session.index];
+ byId('gearGrid').innerHTML=session.slots.map((e,i)=>{
+   const rank=!e?'#8199b0':e.quality>=10?'#ffe28c':e.quality>=7?'#ffa798':'#a8d7ff';
+   return '<button style="--rank:'+rank+'" data-slot="'+i+'" aria-pressed="'+(i===session.index)+'">'+
+    '部位 '+(i+1)+(e?' · '+(e.quality===10?'至尊':'品质 '+amount(e.quality))+'<b>'+esc(e.name)+'</b>Lv.'+amount(e.level)+' · 精炼 '+amount(e.refine):'<b>未穿戴</b>')+'</button>';
+ }).join('');
+ byId('gearAttrs').innerHTML=picked?'<b>'+esc(picked.name)+'</b>　'+(picked.attrs.map(([k,v])=>'<span>'+esc(k)+' '+amount(v)+'</span>').join('')||'暂无属性数据'):'该部位未穿戴';
+}
+async function refreshGear(session){
+ if(viewing!==session)return;
+ renderGear(session);
+ try{
+   const res=await fleetFetch('/api/equipment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:session.id})});
+   const data=await res.json();
+   if(viewing!==session)return;
+   if(data.error)throw Error(data.error);
+   if(!session.slots)session.index=Math.max(0,data.slots.findIndex(Boolean));
+   session.slots=data.slots;
+   renderGear(session);
+   byId('gearState').textContent='装备更新于 '+new Date(data.ts).toLocaleTimeString()+' · 每 5 秒刷新 · 点击部位查看属性原值';
+ }catch(e){if(viewing===session)byId('gearState').textContent=e.message+(session.slots?' · 以下为上次读取结果':'')}
+ if(viewing===session)session.timer=setTimeout(()=>refreshGear(session),5000);
+}
+byId('gearView').onclose=()=>{clearTimeout(viewing?.timer);viewing=null};
+byId('gearGrid').onclick=e=>{const b=e.target.closest('[data-slot]');if(b&&viewing){viewing.index=Number(b.dataset.slot);renderGear(viewing)}};
+byId('tbody').addEventListener('click',e=>{
+ const b=e.target.closest('[data-gear]');if(!b)return;
+ byId('gearState').textContent='正在读取装备…';byId('gearGrid').replaceChildren();byId('gearAttrs').replaceChildren();
+ byId('gearView').showModal();refreshGear(viewing={id:b.dataset.gear});
+});
 let detailMode = false;
 
 function toggleDetailMode() {
@@ -1736,7 +1883,7 @@ async function saveGlobal() {
     recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0},
     tabMode:document.getElementById('tabMode').value==='tabs',perfMode: document.getElementById('perfMode').value || 'standard'
   });
-  if(!saved.error)fleetRestartDirty=false;refresh();
+  if(!saved.error){fleetRestartDirty=false;byId('prefs').close()}refresh();
 }
 
 async function addSingle() {
@@ -1780,13 +1927,13 @@ async function act(id, type) {
 }
 
 function checkedFleetIds(){
-  return Array.from(document.querySelectorAll('#tbody [data-fleet-account]:checked'),el=>el.dataset.fleetAccount);
+  return visibleFleetAccounts().filter(a=>fleetSelectedAccounts.has(a.id)).map(a=>a.id);
 }
 function syncFleetChecks(){
   const checks=document.querySelectorAll('#tbody [data-fleet-account]'),n=checkedFleetIds().length;
-  const all=document.getElementById('fleetAll');
-  if(all){all.disabled=!checks.length;all.checked=n>0&&n===checks.length;all.indeterminate=n>0&&n<checks.length;}
-  document.getElementById('fleetTargetCount').textContent='当前选中 '+n+'/'+checks.length+' 号';
+  const all=document.getElementById('fleetAll'),here=Array.from(checks).filter(x=>x.checked).length;
+  if(all){all.disabled=!checks.length;all.checked=here>0&&here===checks.length;all.indeterminate=here>0&&here<checks.length;}
+  document.getElementById('fleetTargetCount').textContent='跨页已选 '+n+'/'+visibleFleetAccounts().length+' 号';
   document.querySelectorAll('[data-fleet-action]').forEach(b=>b.disabled=!n);
 }
 function toggleFleetList(checked){
@@ -1872,7 +2019,7 @@ async function refresh() {
   lastData = data;
 
   renderFleetBatches(data);
-  if (!document.activeElement || !['gameUrl','loaderUrl','browserPath','autoRestartMinutes','tabMode','perfMode','warlordCapWan','rarityCapWan'].includes(document.activeElement.id)) {
+  if (!byId('prefs').open && (!document.activeElement || !['gameUrl','loaderUrl','browserPath','autoRestartMinutes','tabMode','perfMode','warlordCapWan','rarityCapWan'].includes(document.activeElement.id))) {
     document.getElementById('gameUrl').value = data.config.gameUrl || '';
     document.getElementById('loaderUrl').value = data.config.loaderUrl || '';
     document.getElementById('browserPath').value = data.config.browserPath || '';
@@ -1933,12 +2080,12 @@ function renderTable(data) {
   const thead = document.getElementById('thead');
   if (thead) {
     thead.innerHTML = detailMode
-      ? '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">全选</label> 账号 / 区服</th><th>等级 / 总战力 / 装备</th><th>核心资源（钻/箱/玉符/极品矿/血符）</th><th>群雄 / 秘宝 / 试炼</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂 & 状态异常</th><th>操作</th></tr>'
-      : '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">全选</label> 账号 / 区服</th><th>等级 / 总战力</th><th>群雄 / 秘宝战力</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂（品阶 / 星数）</th><th>状态 / 进度</th><th>操作</th></tr>';
+      ? '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th><th>等级 / 总战力 / 装备</th><th>宝箱 / 玉符 / 极品矿 / 血符</th><th>群雄 / 秘宝 / 试炼</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂 & 状态异常</th><th>操作</th></tr>'
+      : '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th><th>等级 / 总战力</th><th>群雄 / 秘宝战力</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂（品阶 / 星数）</th><th>状态 / 进度</th><th>操作</th></tr>';
   }
 
   const tbody = document.getElementById('tbody');
-  tbody.innerHTML = items.map(it => {
+  tbody.innerHTML = pageRows(items).map(it => {
     const s = it.snapshot || {};
     const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
     const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
@@ -1965,7 +2112,7 @@ function renderTable(data) {
       '<button onclick="delAcc(\\'' + it.id + '\\')">删</button>' +
     '</td>';
     if(isAlive)actBtns=actBtns.replace('</td>','<button data-restart-id="'+esc(it.id)+'">重启本号</button></td>');
-    actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> ');
+    actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> <button class="previewBtn" data-gear="'+esc(it.id)+'">预览</button></td>');
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
     const accCell = '<td><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> <b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
@@ -1976,12 +2123,11 @@ function renderTable(data) {
       return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
         accCell +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
-          '<div>Lv.' + (s.lv || 0) + ' · <b style="color:#ffd97d">' + pwr + '</b></div>' +
+          '<div>Lv.' + (s.lv || 0) + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
           '<div style="color:#a8df9b">至尊 ' + (s.supremeCnt || 0) + '/12' + (s.minRefineStar > 0 ? ' · 精炼≥' + s.minRefineStar + '★' : '') + '</div>' +
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
-          '<div>钻: <b style="color:#8fc6ff">' + fmtPower(s.diamonds) + '</b> · 箱: <b style="color:#ffd97d">' + fmtPower(s.chests) + '</b></div>' +
-          '<div title="'+esc(s.voucherBalanceUpdatedAt ? '更新于 '+new Date(s.voucherBalanceUpdatedAt).toLocaleTimeString() : '请重注最新脚本，等待读取余额')+'">代金券: <b style="color:#ffd97d">'+(s.voucherBalance != null && Number.isFinite(Number(s.voucherBalance)) ? Number(s.voucherBalance).toLocaleString() : '未读取')+'</b>'+ (s.voucherBalanceUpdatedAt && Date.now()-s.voucherBalanceUpdatedAt>60000?' <span style="color:#bda779">待更新</span>':'')+'</div>' +
+          '<div>宝箱 '+amount(s.chests)+'</div>' +
           '<div>玉符: <b style="color:#c9a8ff">' + (s.yufu || 0) + '</b> · 极品矿: <b style="color:#7ee08f">' + (s.superOre || 0) + '</b> · 血符: <b>Lv.' + (s.hpRuneLv || 0) + '</b></div>' +
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
@@ -2008,7 +2154,7 @@ function renderTable(data) {
 
     return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
       accCell +
-      '<td style="white-space:nowrap"><div>Lv.' + (s.lv || 0) + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div></td>' +
+      '<td style="white-space:nowrap"><div>Lv.' + (s.lv || 0) + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
       '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
         '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
         '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' +
@@ -2913,6 +3059,15 @@ async function startServer() {
         fs.writeFileSync(CONFIG_PATH,JSON.stringify(next,null,2),'utf8');
         config=next;instances.clear();targetOwners.clear();rescheduleAutoRestart();
         return sendJson({ok:true,accounts:config.accounts.length});
+      }
+      if(req.method==='POST'&&req.url==='/api/equipment'){
+        const {id}=await readJsonBody(req);
+        const inst=instances.get(id),cdp=inst?.cdp;
+        if(!cdp?.connected)return sendJson({error:'账号未连接，请先上线'},409);
+        await checkZone(inst.acc,cdp,true);
+        const result=await cdp.evalJson('('+readEquipmentPreview.toString()+')()',false,5000);
+        if(instances.get(id)?.cdp!==cdp)return sendJson({error:'账号连接已变化，请重新预览'},409);
+        return sendJson(result||{error:'暂未读到装备'});
       }
       if (req.method === 'POST' && req.url === '/api/refresh') {
         await pollAllSnapshotsNow(true);
