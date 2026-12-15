@@ -1,0 +1,12 @@
+{
+  "name": "mytool-build",
+  "private": true,
+  "description": "Build starter.js into mytool-dist/starter.protected.js and publish",
+  "scripts": {
+    "starter": "node build-starter.js",
+    "starter:push": "node build-starter.js --push"
+  },
+  "devDependencies": {
+    "javascript-obfuscator": "^5.11.0"
+  }
+}

@@ -1,0 +1,10 @@
+const fs=require('fs'),assert=require('node:assert/strict')
+const s=fs.readFileSync('console.js','utf8'),start=s.indexOf('function isRedOrTop',s.indexOf('function openSoulPanel')),end=s.indexOf('function syncNativeSoulLocks',start)
+const {compute,html}=Function('model','cfg','attrName',s.slice(start,end)+';return {compute:computeSoulRefineLocks,html:attrHtml}')({getSoulCardAttrTierImage:(t,v)=>'dian'+v},{},()=> '闪避')
+const a=value=>({type:9,value}),baseAttr=[a(7),a(5),a(6)]
+for(const [tier,color] of [[5,'#ffdf32'],[6,'#ff881c'],[7,'#ff5049']])assert(html(a(tier),1).includes(color))
+const check=values=>compute({baseAttr,awakeAttr:values.map(a)},[],[],9,9,5)
+assert.deepEqual(check([5,6,6,5]),{base:[],awake:[]})
+assert.deepEqual(check([7,6,7,7]),{base:[],awake:[0,2,3]})
+assert.deepEqual(check([7,7,7,7]),{base:[0],awake:[0,1,2,3]})
+console.log('soul tiers and lock priority OK')

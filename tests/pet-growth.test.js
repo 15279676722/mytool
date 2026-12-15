@@ -43,6 +43,26 @@ const plan=(extra={})=>({targets:[1],materials:[2,3,4,5,6,7,8,9],terminal:90,buy
   h=setup({ore:0,buy:async()=>({ok:false,reason:'购买条件缺失',unavailable:true})});h.pets[0].id=900;result=await h.engine.run(plan({buy:true,packs:{400043:1,400044:1},budget:99999}));assert(!result[0].ok);assert(h.logs.at(-1).endsWith('礼包已确认购买支出 0'));assert.equal(h.logs.filter(x=>x.includes('尝试购买')).length,1);
   h=setup({ore:0,buy:async()=>{buys++;return {ok:true};}});h.pets[0].id=900;result=await h.engine.run(plan({buy:true,packs:{400043:1},budget:10000}));assert(!result[0].ok);assert.equal(buys,2,'one purchase even if delivery fails to replenish');
   h=setup({ore:0,buy:async()=>{throw Error('支付待核对');}});h.pets[0].id=900;await assert.rejects(h.engine.run(plan({targets:[1,2],buy:true,packs:{400043:10},budget:10000})),/支付待核对/);
+  for(const scenario of ['cooldown','reject','normal','limit','backtrack']){
+    h=setup();Object.assign(h.pets[0],{id:802,enhanceLv:4,swallowLv:7});
+    let tries=0;const original=h.pm.Rpc;
+    h.pm.Rpc=function(tag,data,done,bad){
+      if(tag===11420){
+        tries++;
+        if(scenario==='limit'||(scenario==='cooldown'&&tries===1))return done({result:1,error:'action_rate_limited',retryAfterMs:1400});
+        if(scenario==='reject')return done({result:72,error:'denied'});
+        if(scenario==='normal'&&tries===1)return done({result:0,warcraft:{...h.pets[0]}});
+      }
+      if(tag===11421&&scenario==='backtrack')return bad({result:21,msg:'回溯不可用'});
+      return original.call(this,tag,data,done,bad);
+    };
+    if(scenario==='backtrack')h.pets[0].failEnhanceLv=5;
+    result=await h.engine.run(plan({terminal:82}));
+    if(scenario==='reject'){assert.equal(tries,1);assert.match(result[0].reason,/强化.*11420.*denied.*72/)}
+    else if(scenario==='limit'){assert.equal(tries,6);assert(!result[0].ok)}
+    else if(scenario==='backtrack'){assert.equal(tries,0);assert.match(result[0].reason,/11421.*回溯不可用/)}
+    else {assert(result[0].ok);assert.equal(tries,17);assert(h.logs.some(l=>l.includes(scenario==='normal'?'本次强化未提升':'1.65 秒')))}
+  }
   h=setup({timeout:true});await assert.rejects(h.engine.run(plan()),/结果待确认/);assert.equal(h.calls.length,1);assert(h.receipts.at(-1));
   h=setup({malformed:true});await assert.rejects(h.engine.run(plan()),/待核对/);assert.equal(h.calls.length,1);
   h=setup();h.stop();await assert.rejects(h.engine.run(plan()),/已停止/);assert.equal(h.calls.length,0);

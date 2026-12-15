@@ -27,21 +27,35 @@
     // Only its synchronous Rpc call is wrapped; the original method is restored immediately.
     async function invoke(method,args,tag){
       check(); if(uncertain)throw new Error('上一请求待核对，已停止');
+      var action=({11419:'觉醒',11420:'强化',11421:'放弃回溯',11411:'吞噬'})[tag]||method;
+      function responseError(reply){
+        var details=reply&&typeof reply==='object'?reply:{error:reply};
+        var reason=details.error||details.data?.error||details.message||details.msg||details.reason||details.data?.message;
+        var code=details.result??details.code??details.data?.result;
+        var rate=reason==='action_rate_limited'||details.data?.error==='action_rate_limited';
+        var e=new Error(action+'（'+tag+'）'+(rate?'操作限频':String(reason||'游戏拒绝请求').slice(0,160))+(code!=null?' · 返回码 '+code:''));
+        if(rate&&!details.warcraft)e.cooldown=Math.max(1000,Number(details.retryAfterMs||details.data?.retryAfterMs)||0)+250;
+        return e;
+      }
       pending({kind:'rpc',method:method,uid:args[0],at:Date.now()});
       return new Promise(function(resolve,reject){
         var original=pm.Rpc, captured=false, settled=false;
         var timer=setTimeout(function(){if(settled)return;settled=true;uncertain=true;reject(new Error(method+'结果待确认，停止并保留核对记录'));},host.timeout||45000);
-        function fail(e,known){if(settled)return;settled=true;clearTimeout(timer);if(known)pending(null);else uncertain=true;reject(new Error(String(e&&e.message||e||'游戏请求失败')));}
+        function fail(e,known){if(settled)return;settled=true;clearTimeout(timer);if(known)pending(null);else uncertain=true;reject(e instanceof Error?e:new Error(String(e&&e.message||e||'游戏请求失败')));}
         pm.Rpc=function(t,data,done,bad){
           if(Number(t)!==tag)return original.apply(this,arguments);
           captured=true;
           return original.call(this,t,data,function(reply){
             if(settled)return;
             if(String(g.actorModel.actorID)!==actor)return fail('回包时角色已切换，结果待核对',false);
-            if(!reply||Number(reply.result||0)!==0)return fail(reply&&reply.message||'游戏拒绝请求',true);
+            if(!reply)return fail(action+' 无有效回包，结果待核对',false);
+            if(Number(reply.result||0)!==0||reply.error||reply.data?.error){
+              const error=responseError(reply);
+              return fail(error,!reply.warcraft);
+            }
             if(!reply.warcraft||!Number(reply.warcraft.id)||(reply.warcraft.uid!=null&&Number(reply.warcraft.uid)!==Number(args[0])))return fail('回包缺少对应魔兽，结果待核对',false);
             try{done.call(pm,reply);settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
-          },function(e){fail(e,true);});
+          },function(e){fail(responseError(e),true);});
         };
         try{if(typeof pm[method]!=='function')throw new Error('当前游戏不支持 '+method);pm[method].apply(pm,args);if(!captured)fail('未捕获游戏请求，停止核对',false);}catch(e){fail(e,false);}finally{pm.Rpc=original;}
       });
@@ -75,15 +89,35 @@
         }return false;
       }
       async function enhance(uid,goal){
+        var retries=0;
+        async function send(method,args,tag){
+          try{await invoke(method,args,tag);retries=0;return true;}
+          catch(e){
+            if(!e.cooldown||e.cooldown>60000||++retries>5)throw e;
+            log(e.message+' · 等待 '+(e.cooldown/1000)+' 秒后重新检查（'+retries+'/5）');
+            await (host.wait||function(ms){return new Promise(function(r){setTimeout(r,ms);});})(e.cooldown);
+            check();return false;
+          }
+        }
         for(var attempt=0;attempt<5000;attempt++){
           check();var p=pet(uid);if(Number(p.enhanceLv||0)>=goal)return;
-          if(p.failEnhanceLv>0){await invoke('sendBacktrack',[uid,true],11421);continue;}
+          if(p.failEnhanceLv>0){
+            log('强化 +'+p.enhanceLv+' · 上次失败待处理，放弃回溯后继续');
+            if(await send('sendBacktrack',[uid,true],11421)&&pet(uid).failEnhanceLv>0)throw Error('回溯状态未清除，暂停核对');
+            continue;
+          }
           var c=pm.getKnightsWarcraftEnhanceConfig(p,Number(p.enhanceLv||0));
           if(!c||!Array.isArray(c.cost)||!c.cost.length)throw new Error('当前品阶强化上限为 +'+p.enhanceLv);
           var ns=Number(c.material&&c.material['304000002']||0),short=c.cost.some(function(x){return count(x.id)<Number(x.count);}),ss=ns>0&&count(304000002)<ns;
-          if(short||ss){if(await buy(ss))continue;throw new Error(ss?'极品魔能矿不足，礼包未启用、预算或份数已用完':'强化材料不足，礼包未启用、预算或份数已用完');}
+          if(short||ss){
+            log('强化材料不足 · '+c.cost.concat(ns?[{id:304000002,count:ns}]:[]).filter(x=>count(x.id)<x.count).map(x=>'材料 '+x.id+' 现有 '+count(x.id)+' / 需要 '+x.count).join('，'));
+            if(await buy(ss))continue;throw new Error(ss?'极品魔能矿不足，礼包未启用、预算或份数已用完':'强化材料不足，礼包未启用、预算或份数已用完');}
           var before=Number(p.enhanceLv||0);
-          await invoke('sendUpgrade',[uid,ns>0?304000002:0],11420);
+          log('尝试强化 +'+before+' → +'+(before+1)+' · '+(ns?'极品魔能矿 ×'+ns:'普通强化'));
+          if(!await send('sendUpgrade',[uid,ns>0?304000002:0],11420))continue;
+          check();
+          if(Number(pet(uid).enhanceLv||0)<=before)log('本次强化未提升，重新检查材料后继续');
+          else
           log(name(pet(uid))+' 强化 +'+before+' → +'+pet(uid).enhanceLv+'（目标 +'+goal+'）');
           await (host.wait||function(ms){return new Promise(function(r){setTimeout(r,ms);});})(180);
         }throw new Error('强化尝试达到5000次，停止核对');
