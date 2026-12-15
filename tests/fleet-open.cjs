@@ -1,0 +1,38 @@
+const fs=require('fs'),os=require('os'),path=require('path'),assert=require('assert/strict'),cp=require('child_process');
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'yd51-')),exe=!!process.argv[2],f=path.join(tmp,exe?'test.exe':'test.js');
+fs.copyFileSync(process.argv[2]||'fleet-launcher/launcher.js',f);
+const child=cp.spawn(exe?f:process.execPath,exe?['--no-open']:[f,'--no-open'],{windowsHide:true,cwd:tmp});
+const timer=setTimeout(()=>{child.kill();process.exitCode=1},15000);
+child.stderr.pipe(process.stderr);
+let ready=false;
+child.stdout.on('data',async d=>{
+ const u=d.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!u||ready)return;ready=true;
+ try{
+ const post=(p,b)=>fetch(u+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+ for(const path of ['/api/state','/api/config/export','/api/island/state'])assert.equal((await fetch(u+path)).status,401);
+ for(const path of ['/api/panel','/api/batch','/api/config','/api/refresh'])assert.equal((await post(path,{})).status,401);
+ const body=await(await fetch(u+'/')).text();
+ assert(body.includes('便携版 v67')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
+ const code=body.split('<script>')[1].split('</script>')[0];new Function(code);
+ const mainKey=code.match(/const fleetKey="([a-f0-9]{64})"/)?.[1];assert(!!mainKey);
+ const h={'X-Fleet-Key':mainKey};
+ assert.equal((await fetch(u+'/api/state',{headers:h})).status,200);
+ assert(body.includes('id="fleetLite"'));
+ assert(!body.includes('id="visibleOnly"')&&!body.includes('id="collapsePanels"'));const mode=async()=> (await(await fetch(u+'/api/state',{headers:h})).json()).config.fleetLite;
+ assert.equal(await mode(),true);
+ for(const enabled of [false,true]){
+ assert.equal((await fetch(u+'/api/lite',{headers:h,method:'POST',body:JSON.stringify({enabled})})).status,200);
+ assert.equal(await mode(),enabled);
+ }
+ console.log('mode PASS');
+ const r=await fetch(u+'/api/accounts/add',{headers:h,method:'POST',body:JSON.stringify({accounts:[{account:'mock1',server:'9区'},{account:'mock2',server:'19区'}]})});
+assert.equal((await r.json()).error,'当前区服未授权，请检查账号选区。');
+assert.equal((await(await fetch(u+'/api/state',{headers:h})).json()).items.length,0);
+console.log('mixed batch blocked PASS');const sea=await(await fetch(u+'/island')).text();
+ assert(sea.includes('海岛指挥台')&&!sea.includes('锁定总控台')&&!sea.includes('输入访问密码'));
+ const seaCode=sea.split('<script>')[1].split('</script>')[0];new Function(seaCode);
+ const key=seaCode.match(/\)\("([a-f0-9]{64})"\)/)?.[1];assert.equal(key,mainKey);
+ const headers={'X-Fleet-Key':key},state=()=>fetch(u+'/api/island/state',{headers});
+ assert.equal((await state()).status,200);console.log('both pages open PASS',exe)
+ }finally{clearTimeout(timer);child.kill()}
+});
