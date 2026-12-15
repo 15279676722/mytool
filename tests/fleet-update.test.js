@@ -12,11 +12,16 @@ let mode='normal',downloads=0;
 ctx.fetchText=async u=>{
  if(mode==='offline')throw Error('offline');
  if(u.includes('starter.protected.js')){downloads++;return mode==='bad'?'<html>'.repeat(10000):fixture;}
+ if(mode==='limited'){
+   if(u.includes('api.github'))throw Error('HTTP 403');
+   if(u.includes('info/refs'))return 'd'.repeat(40)+' refs/heads/master\n';
+   if(u.includes('d'.repeat(40)))return loader(202612152100,'b');
+ }
  if(u.includes('api.github'))return JSON.stringify({content:Buffer.from(loader(mode==='old'?202612111111:202612152100,'b')).toString('base64')});
  return loader(202612131305,'a');
 };
 vm.createContext(ctx);
-vm.runInContext(section('async function loadBundle(','// Lightweight CDP client')+section('function pageScriptInfo()','async function attachAndInject(')+';this.job=()=>scriptUpdate;',ctx);
+vm.runInContext('const bundleLoads=new Map();'+section('function checkStartupScript(','// Lightweight CDP client')+section('function pageScriptInfo()','async function attachAndInject(')+';this.job=()=>scriptUpdate;',ctx);
 function add(id,version){
  const acc={id};ctx.config.accounts.push(acc);if(id==='closed')return;
  const api={getFleetSnapshot:()=>({specialist:{running:id==='busy'}})};
@@ -25,6 +30,17 @@ function add(id,version){
  instances.set(id,{acc,cdp:{connected:true,evalJson:async expr=>vm.runInContext(expr,page)}});
 }
 (async()=>{
+ for(const test of ['offline','bad','old','limited','normal']){
+   mode=test;downloads=0;ctx.cachedBundle=null;
+   const pending=ctx.checkStartupScript();
+   assert.equal(ctx.job().checking,true);
+   const packs=await Promise.all([pending,...Array.from({length:9},()=>ctx.getBundle(url))]);
+   assert.ok(packs.every(pack=>pack===packs[0]));
+   assert.equal(packs[0].loaderVersion,['normal','limited'].includes(test)?'202612152100':local.loaderVersion);
+   assert.equal(ctx.job().checking,false);
+   if(test==='normal')assert.equal(downloads,1);
+ }
+ ctx.cachedBundle=null;
  add('one','202612111000');add('two',undefined);add('busy','202612111000');add('blocked','202612111000');add('same','202612152100');add('ahead','202612162100');add('closed');
  mode='offline';await ctx.beginScriptUpdate();assert.match(ctx.job().message,/未获得有效/);
  mode='bad';await ctx.beginScriptUpdate();assert.match(ctx.job().message,/未完成/);assert.equal(ctx.cachedBundle,null);

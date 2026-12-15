@@ -2,7 +2,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),assert=require('ass
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'yd51-')),exe=!!process.argv[2],f=path.join(tmp,exe?'test.exe':'test.js');
 fs.copyFileSync(process.argv[2]||'fleet-launcher/launcher.js',f);
 const child=cp.spawn(exe?f:process.execPath,exe?['--no-open']:[f,'--no-open'],{windowsHide:true,cwd:tmp});
-const timer=setTimeout(()=>{child.kill();process.exitCode=1},15000);
+const timer=setTimeout(()=>{child.kill();process.exitCode=1},40000);
 child.stderr.pipe(process.stderr);
 let ready=false;
 child.stdout.on('data',async d=>{
@@ -12,10 +12,19 @@ child.stdout.on('data',async d=>{
  for(const path of ['/api/state','/api/config/export','/api/island/state'])assert.equal((await fetch(u+path)).status,401);
  for(const path of ['/api/starter/update','/api/panel','/api/batch','/api/config','/api/refresh'])assert.equal((await post(path,{})).status,401);
  const body=await(await fetch(u+'/')).text();
- assert(body.includes('便携版 v68')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
+ assert(body.includes('便携版 v69')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
  const code=body.split('<script>')[1].split('</script>')[0];new Function(code);
  const mainKey=code.match(/const fleetKey="([a-f0-9]{64})"/)?.[1];assert(!!mainKey);
  const h={'X-Fleet-Key':mainKey};
+ if(process.env.CHECK_FLEET_STARTUP){
+   let state;
+   do{
+     await new Promise(resolve=>setTimeout(resolve,400));
+     state=(await (await fetch(u+'/api/state',{headers:h})).json()).scriptUpdate;
+   }while(state.checking);
+   console.log(state.message);
+   assert.match(state.message,/启动检查/);
+ }
  assert.equal((await fetch(u+'/api/state',{headers:h})).status,200);
  assert(body.includes('id="fleetLite"') && body.includes('id="scriptUpdateBtn"'));
  assert(!body.includes('id="visibleOnly"')&&!body.includes('id="collapsePanels"'));const mode=async()=> (await(await fetch(u+'/api/state',{headers:h})).json()).config.fleetLite;

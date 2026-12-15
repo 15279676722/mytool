@@ -178,6 +178,8 @@ function httpGetText(url, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
     const req = http.get(url, { timeout: timeoutMs }, (res) => {
       let data = '';
+      res.setEncoding('utf8');
+      res.on('error',reject);
       res.on('data', (c) => (data += c));
       res.on('end', () => resolve(data));
     });
@@ -288,13 +290,32 @@ try{
   if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local68',loaderVersion:'202612152035',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
+function checkStartupScript(){
+  const url=config.loaderUrl||DEFAULT_LOADER_URLS[0];
+  if(!/mytool-dist(?:@master|\/master\/)/i.test(url))return;
+  const job=scriptUpdate;
+  job.checking=true;
+  job.message='启动检查中，正在比较线上与内置脚本…';
+  const work=loadBundle(url,true,true,true).then(pack=>{
+    const online=pack.remoteVersion||pack.loaderVersion;
+    job.message='启动检查 · 线上 '+online+' · 内置 '+(localStarter?.loaderVersion||'无')+' · 新上线使用'+(pack.commit===localStarter?.commit?'内置':'线上')+' '+pack.loaderVersion;
+    return pack;
+  }).catch(()=>{
+    const fallback=cachedBundle?.protectedCode?cachedBundle:localStarter;
+    job.message='启动检查未成功 · '+(fallback?'新上线使用已有脚本 '+fallback.loaderVersion:'上线时重试');
+    if(fallback)cachedBundle={...fallback,fetchedAt:Date.now()};
+    return fallback;
+  }).finally(()=>{job.checking=false;bundleLoads.delete(url)});
+  bundleLoads.set(url,work);
+  return work;
+}
 function getBundle(url,force=false){
-  if(localStarter&&!force&&!cachedBundle&&/mytool-dist(?:@master|\/master\/)/i.test(url||DEFAULT_LOADER_URLS[0]))cachedBundle={...localStarter,fetchedAt:Date.now()};
-  if(!force&&cachedBundle&&Date.now()-cachedBundle.fetchedAt<300000&&cachedBundle.commit==='local68')return Promise.resolve(cachedBundle);
+  url=url||DEFAULT_LOADER_URLS[0];
+  if(!force&&cachedBundle?.protectedCode&&Date.now()-cachedBundle.fetchedAt<300000)return Promise.resolve(cachedBundle);
   if(!bundleLoads.has(url))bundleLoads.set(url,loadBundle(url,force).finally(()=>bundleLoads.delete(url)));
   return bundleLoads.get(url);
 }
-async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false) {
+async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false, startup = false) {
   if (!forceRefresh && cachedBundle && Date.now() - cachedBundle.fetchedAt < 300000) {
     return cachedBundle;
   }
@@ -307,8 +328,15 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
   let loaderTxt = '';
   let lastErr = null;
   const movingProject=/mytool-dist(?:@master|\/master\/)/i.test(primaryUrl||DEFAULT_LOADER_URLS[0]);
-  const requests=urls.map(async u=>{const sep=u.includes('?')?'&':'?';return fetchText(u+sep+'_t='+Date.now(),10000);});
+  const requests=(startup?DEFAULT_LOADER_URLS:urls).map(async u=>{const sep=u.includes('?')?'&':'?';return fetchText(u+sep+'_t='+Date.now(),10000);});
   if(movingProject)requests.push(fetchText('https://api.github.com/repos/15279676722/mytool-dist/contents/starter_loader.js?ref=master&_t='+Date.now(),8000).then(txt=>{const api=JSON.parse(txt);if(!api.content)throw new Error('GitHub未返回加载器内容');return Buffer.from(api.content,'base64').toString('utf8');}));
+  // Git branch refs remain available when the REST API is rate-limited.
+  if(movingProject)requests.push((async()=>{
+    const refs=await fetchText('https://github.com/15279676722/mytool-dist.git/info/refs?service=git-upload-pack',5000);
+    const head=refs.match(/([a-f0-9]{40}) refs\/heads\/master(?:\x00|\s|$)/)?.[1];
+    if(!head)throw Error('未获取到发布分支');
+    return fetchText('https://raw.githubusercontent.com/15279676722/mytool-dist/'+head+'/starter_loader.js',6000);
+  })());
   const candidates=await Promise.allSettled(requests);
   const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
   const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
@@ -329,6 +357,7 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
   const tokM = loaderTxt.match(/runtimeToken\s*=\s*"([^"]+)"/);
   const verM = loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/);
   const shaM = loaderTxt.match(/commit\s*=\s*"([^"]+)"/);
+  if(verifyUpdate&&(!tokM||!shaM||!verM))throw Error('线上加载器格式无效');
   if (!tokM || !shaM) {
     // Fallback: execute loader directly if custom URL format
     cachedBundle = { fallbackLoader: loaderTxt, fetchedAt: Date.now() };
@@ -344,9 +373,9 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
     'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/' + commit + '/starter.protected.js'
   ];
   let protectedCode = '';
-  for (const pu of pkgUrls) {
+  for (const pu of (startup?[pkgUrls[1],pkgUrls[0]]:pkgUrls)) {
     try {
-      const txt = await fetchText(pu, 12000);
+      const txt = await fetchText(pu, startup?8000:12000);
       if (txt && txt.length > 50000) {
         if((movingProject||verifyUpdate)&&(!txt.includes('checkFleetZone')||!txt.includes('getFleetSnapshot')||!txt.includes('executeFleetCommand')))throw Error('运行包缺少区服校验或控制接口');
         new (require('node:vm').Script)(txt);
@@ -648,7 +677,7 @@ function scriptInstaller(bundle){
     'return '+readPageScript+';})()';
 }
 function beginScriptUpdate(){
-  if(scriptUpdate.running)return;
+  if(scriptUpdate.running||scriptUpdate.checking)return;
   if(restartAllInProgress||restartCheckPending)throw Error('批次操作中，请稍后检查');
   const job=scriptUpdate={running:true,message:'正在检查线上起号脚本…',results:{}};
   return runScriptUpdate(job).catch(e=>{job.message='更新未完成 · '+e.message.slice(0,140);}).finally(()=>{job.running=false;});
@@ -701,7 +730,7 @@ async function runScriptUpdate(job){
     }
   }
   await Promise.all(Array.from({length:Math.min(3,total)},worker));
-  job.message=label+' · '+(pack.remoteVersion?'线上 '+pack.remoteVersion+' · ':'')+'已重注 '+stats.updated+'，版本一致 '+stats.same+'，保留较新 '+stats.newer+'，未完成 '+stats.failed+(total?'':' · 当前无打开的页签')+(stats.updated?'。原任务需手动启动。':'');
+  job.message=label+' · '+(pack.remoteVersion?'线上 '+pack.remoteVersion+' · ':'')+'已重注 '+stats.updated+'，原本已是该版本 '+stats.same+'，保留更高版本 '+stats.newer+'，未完成 '+stats.failed+(total?'':' · 当前无打开的页签')+(stats.updated?'。已重注的页签需手动重新启动任务。':'');
 }
 
 
@@ -1459,7 +1488,7 @@ input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36
 <body>
 <div class="wrap">
   <div class="card">
-    <h1>跃动多开起号总控台（便携版 v68）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
+    <h1>跃动多开起号总控台（便携版 v69）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
     <div class="sub" style="color:#ffd97d">新增日常：魂卡成长至超凡 · 自动加入联盟 · 家园种植与升级。可在游戏内起号控制台的日常任务清单中开关。</div>
@@ -1836,7 +1865,7 @@ async function refresh() {
   const data = await api('/api/state');
   const u=data.scriptUpdate;
   const updateButton=document.getElementById('scriptUpdateBtn');
-  updateButton.disabled=!!u.running;
+  updateButton.disabled=!!(u.running||u.checking);
   updateButton.textContent=u.running?'正在检查和更新…':'检查并更新起号脚本';
   document.getElementById('scriptProgress').textContent=u.message;
   applyLiteUI(data.config.fleetLite!==false);
@@ -3026,6 +3055,7 @@ async function startServer() {
     console.log('  配置保存目录: ' + BASE_DIR);
     console.log('  关闭本窗口将停止总控服务（按 Ctrl+C 退出）');
     console.log('====================================================');
+    checkStartupScript();
     refreshZones();setInterval(refreshZones,15000).unref();
     reconnectExistingWindows().catch(() => {});
     if (process.argv.indexOf('--no-open') < 0) {
