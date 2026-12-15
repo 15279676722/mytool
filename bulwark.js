@@ -1528,9 +1528,11 @@
       host.innerHTML = activeQueue.map((id, i) => {
         const a = map.get(id); if (!a) return '';
         const tag = a.heroId ? heroName(g, a.heroId) : '公共';
-        return '<div draggable="true" data-skill="' + id + '" style="display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #3c6958;border-radius:7px;background:#152c25;cursor:grab">' +
+        return '<div data-skill="' + id + '" style="display:flex;align-items:center;gap:5px;padding:6px 8px;border:1px solid #3c6958;border-radius:7px;background:#152c25;cursor:grab;user-select:none">' +
           '<span style="min-width:24px;font-weight:bold;color:#ffe0a1;font-size:12px">#' + (i + 1) + '</span>' +
           '<div style="flex:1;min-width:0"><div style="font-size:13px"><b>' + esc(a.name) + '</b> <small style="color:#8cccb5">[' + esc(tag) + ']</small></div><div style="font-size:11px;color:#9bbdb1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(a.desc) + '">' + esc(a.desc) + '</div></div>' +
+          '<button type="button" data-up-skill="' + id + '" title="上移一位" style="padding:2px 6px;font-size:11px">↑</button>' +
+          '<button type="button" data-down-skill="' + id + '" title="下移一位" style="padding:2px 6px;font-size:11px">↓</button>' +
           '<button type="button" data-top-skill="' + id + '" title="移到最前" style="padding:2px 6px;font-size:11px">顶</button>' +
           '<button type="button" data-del-skill="' + id + '" title="移出队列" style="padding:2px 6px;font-size:11px;background:#5e2b31;border-color:#b86a73">×</button>' +
         '</div>';
@@ -1554,15 +1556,52 @@
 
     const dropZone = field('[data-skill-dropzone]');
     const queueEl = field('[data-skills]');
-    queueEl.ondragstart = e => {
-      const card = e.target.closest('[data-skill]'); if (!card) return;
-      dragSkillId = Number(card.dataset.skill);
-      if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragSkillId)); }
-    };
     function clearDropStyles() {
       dropZone.classList.remove('yd-drag-over');
       queueEl.querySelectorAll('.yd-drop-before').forEach(el => el.classList.remove('yd-drop-before'));
+      queueEl.querySelectorAll('[data-skill]').forEach(el => { el.style.opacity = ''; });
     }
+    // 鼠标拖拽排序（绕过 Egret 全局 dragstart 拦截，100% 可用）
+    let mouseDragId = 0, mouseDragTargetId = 0, mouseDragMoved = false, mouseDownY = 0;
+    queueEl.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const card = e.target.closest('[data-skill]'); if (!card) return;
+      e.stopPropagation();
+      mouseDragId = Number(card.dataset.skill);
+      mouseDragTargetId = 0;
+      mouseDragMoved = false;
+      mouseDownY = e.clientY;
+    });
+    w.addEventListener('mousemove', e => {
+      if (!mouseDragId) return;
+      if (!mouseDragMoved && Math.abs(e.clientY - mouseDownY) < 6) return;
+      mouseDragMoved = true;
+      clearDropStyles();
+      const srcEl = queueEl.querySelector('[data-skill="' + mouseDragId + '"]');
+      if (srcEl) srcEl.style.opacity = '0.45';
+      const elUnder = w.document.elementFromPoint(e.clientX, e.clientY);
+      const overCard = elUnder && elUnder.closest ? elUnder.closest('[data-skill]') : null;
+      if (overCard && queueEl.contains(overCard)) {
+        const tid = Number(overCard.dataset.skill);
+        if (tid !== mouseDragId) {
+          overCard.classList.add('yd-drop-before');
+          mouseDragTargetId = tid;
+        } else {
+          mouseDragTargetId = 0;
+        }
+      } else {
+        mouseDragTargetId = 0;
+      }
+    });
+    w.addEventListener('mouseup', () => {
+      if (!mouseDragId) return;
+      const sid = mouseDragId, tid = mouseDragTargetId, moved = mouseDragMoved;
+      mouseDragId = 0; mouseDragTargetId = 0; mouseDragMoved = false;
+      clearDropStyles();
+      if (moved && sid && tid && sid !== tid) {
+        insertSkillToQueue(sid, tid);
+      }
+    });
     dropZone.ondragover = e => {
       e.preventDefault();
       dropZone.classList.add('yd-drag-over');
@@ -1585,6 +1624,18 @@
     queueEl.onclick = e => {
       const del = e.target.closest('[data-del-skill]');
       if (del) { removeSkillFromQueue(Number(del.dataset.delSkill)); return; }
+      const up = e.target.closest('[data-up-skill]');
+      if (up) {
+        const id = Number(up.dataset.upSkill), q = getActiveQueue(), idx = q.indexOf(id);
+        if (idx > 0) { const tmp = q[idx - 1]; q[idx - 1] = q[idx]; q[idx] = tmp; setActiveQueue(q); save(); rows(); }
+        return;
+      }
+      const down = e.target.closest('[data-down-skill]');
+      if (down) {
+        const id = Number(down.dataset.downSkill), q = getActiveQueue(), idx = q.indexOf(id);
+        if (idx >= 0 && idx < q.length - 1) { const tmp = q[idx + 1]; q[idx + 1] = q[idx]; q[idx] = tmp; setActiveQueue(q); save(); rows(); }
+        return;
+      }
       const top = e.target.closest('[data-top-skill]');
       if (top) {
         const id = Number(top.dataset.topSkill), q = getActiveQueue().filter(x => x !== id);
@@ -1661,7 +1712,7 @@
   if (!w.__YD_BULWARK_CONSOLE_HOST__) w.document.body.appendChild(button);
 
   w.YDBulwark = {
-    version: 'console-v20-nezha-cap4',
+    version: 'console-v21-skill-sort',
     openPanel, stop,
     dispose() { stop('脚本已更新'); button.remove(); if (state.panel) state.panel.remove(); state.panel = null; },
     getConfig() { return JSON.parse(JSON.stringify(cfg)); },
