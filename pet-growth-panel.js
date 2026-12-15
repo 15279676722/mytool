@@ -72,7 +72,8 @@
     panel.querySelector('[data-stop]').onclick=function(){host.stop();log('已请求停止，等待当前请求返回');};
     panel.querySelector('[data-start]').onclick=async function(){
       if(!engine||!host.start())return;
-      if(receipt){host.finish();return log('有待核对请求，请先在游戏核对并解除暂停');}
+      if(receipt&&receipt.kind==='pay'){host.finish();return log('有待核对支付请求，请先在游戏核对并解除暂停');}
+      if(receipt&&receipt.kind!=='pay')pending(null);
       this.disabled=true;
       try{var config=plan();localStorage.setItem(key,JSON.stringify(config));engine=makeEngine();await engine.run(config);}catch(e){log('已停止：'+e.message);}finally{host.finish();this.disabled=false;}
     };

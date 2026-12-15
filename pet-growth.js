@@ -37,11 +37,12 @@
         if(rate&&!details.warcraft)e.cooldown=Math.max(1000,Number(details.retryAfterMs||details.data?.retryAfterMs)||0)+250;
         return e;
       }
+      var isUpgradeRpc=(tag===11420||tag===11421);
       pending({kind:'rpc',method:method,uid:args[0],at:Date.now()});
       return new Promise(function(resolve,reject){
         var original=pm.Rpc, captured=false, settled=false;
-        var timer=setTimeout(function(){if(settled)return;settled=true;uncertain=true;reject(new Error(method+'结果待确认，停止并保留核对记录'));},host.timeout||45000);
-        function fail(e,known){if(settled)return;settled=true;clearTimeout(timer);if(known)pending(null);else uncertain=true;reject(e instanceof Error?e:new Error(String(e&&e.message||e||'游戏请求失败')));}
+        var timer=setTimeout(function(){if(settled)return;settled=true;if(isUpgradeRpc){pending(null);var te=new Error(action+'等待回包超时，将重新核对并重试');te.retryable=true;reject(te);return;}uncertain=true;reject(new Error(method+'结果待确认，停止并保留核对记录'));},host.timeout||45000);
+        function fail(e,known){if(settled)return;settled=true;clearTimeout(timer);if(known||isUpgradeRpc)pending(null);else uncertain=true;var err=e instanceof Error?e:new Error(String(e&&e.message||e||'游戏请求失败'));if(isUpgradeRpc&&!err.cooldown&&!known)err.retryable=true;reject(err);}
         pm.Rpc=function(t,data,done,bad){
           if(Number(t)!==tag)return original.apply(this,arguments);
           captured=true;
@@ -49,11 +50,16 @@
             if(settled)return;
             if(String(g.actorModel.actorID)!==actor)return fail('回包时角色已切换，结果待核对',false);
             if(!reply)return fail(action+' 无有效回包，结果待核对',false);
+            var hasValidPet=!!(reply.warcraft&&Number(reply.warcraft.id)&&(reply.warcraft.uid==null||Number(reply.warcraft.uid)===Number(args[0])));
+            if(isUpgradeRpc&&hasValidPet&&!reply.error&&!(reply.data&&reply.data.error)){
+              try{done.call(pm,reply);settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
+              return;
+            }
             if(Number(reply.result||0)!==0||reply.error||reply.data?.error){
               const error=responseError(reply);
               return fail(error,!reply.warcraft);
             }
-            if(!reply.warcraft||!Number(reply.warcraft.id)||(reply.warcraft.uid!=null&&Number(reply.warcraft.uid)!==Number(args[0])))return fail('回包缺少对应魔兽，结果待核对',false);
+            if(!hasValidPet)return fail('回包缺少对应魔兽，结果待核对',false);
             try{done.call(pm,reply);settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
           },function(e){fail(responseError(e),true);});
         };
@@ -93,9 +99,10 @@
         async function send(method,args,tag){
           try{await invoke(method,args,tag);retries=0;return true;}
           catch(e){
-            if(!e.cooldown||e.cooldown>60000||++retries>5)throw e;
-            log(e.message+' · 等待 '+(e.cooldown/1000)+' 秒后重新检查（'+retries+'/5）');
-            await (host.wait||function(ms){return new Promise(function(r){setTimeout(r,ms);});})(e.cooldown);
+            var waitMs=e.cooldown||(e.retryable?1500:0);
+            if(!waitMs||waitMs>60000||++retries>5)throw e;
+            log(e.message+' · 等待 '+(waitMs/1000)+' 秒后重新检查（'+retries+'/5）');
+            await (host.wait||function(ms){return new Promise(function(r){setTimeout(r,ms);});})(waitMs);
             check();return false;
           }
         }
