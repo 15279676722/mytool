@@ -46,8 +46,7 @@
     mnAutoDogPigSkill: true,
     mnEmergencyEmptySlots: 2,
     // 4. 群雄天梯
-    cwCampName: '蜀',      // 默认自动匹配蜀国卡组，可选 蜀/魏/吴/群/manual
-    cwLineupIndex: 0,
+    cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
     // 5. 异界争锋
     acUseCustomLineup: true,
@@ -820,56 +819,26 @@
     await sleep(1800);
   }
 
-  // ==================== 4. 群雄天梯 (CardWarModel · 阵营自选 + 前后排站位) ====================
+  // ==================== 4. 群雄天梯 (CardWarModel · 阵营自选 + 官方AI出牌) ====================
+  const CARDWAR_CAMPS = { 1: '蜀国', 2: '吴国', 3: '魏国' };
   function resolveCardWarLineupIndex(g, model) {
-    const campWant = String(cfg.cwCampName || '').trim();
-    if (!campWant || campWant === 'manual') {
-      return Number(cfg.cwLineupIndex) || Number(model.lineupIndex) || 0;
-    }
+    const wantCamp = [1, 2, 3].includes(Number(cfg.cwCampId)) ? Number(cfg.cwCampId) : 1;
+    const order = [wantCamp, 1, 2, 3].filter((v, i, a) => a.indexOf(v) === i);
     try {
-      const campLang = (w.CardWarConst && w.CardWarConst.CardWarCampLangId) || {};
-      const map = model._lineupMap || {};
-      const keys = Object.keys(map).map(Number).filter((k) => Array.isArray(map[k]) && map[k].length > 0);
-      for (const idx of keys) {
-        const campId = typeof model.parseCampByLineupIndex === 'function' ? model.parseCampByLineupIndex(idx) : Math.floor(idx / 10);
-        const cname = langText(campLang[campId]);
-        if (cname && cname.includes(campWant)) return idx;
-      }
-      // 常见阵营编号兜底：1=魏, 2=蜀, 3=吴, 4=群（或通过卡组内卡牌阵营检测）
-      for (const idx of keys) {
-        const deck = map[idx] || [];
-        const campId = typeof model.getCampByLineup === 'function' ? model.getCampByLineup(deck) : 0;
-        const cname = langText(campLang[campId]);
-        if (cname && cname.includes(campWant)) return idx;
-      }
-    } catch (_) {}
-    return Number(cfg.cwLineupIndex) || Number(model.lineupIndex) || 0;
-  }
-
-  function pickSmartCardWarPos(ai, bm, card) {
-    try {
-      const rows = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Row_Count) || 3;
-      const cols = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Col_Count) || 3;
-      const empties = [];
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          if (ai && typeof ai.checkSetBlockHaveRole === 'function' && !ai.checkSetBlockHaveRole(r, c, true)) {
-            empties.push({ row: r, col: c });
+      for (const camp of order) {
+        if (typeof model.getLocalIndex === 'function' && typeof model.getLineupByIndex === 'function' && typeof model.getLocalLineupIndex === 'function') {
+          const localIdx = model.getLocalIndex(camp);
+          const deck = model.getLineupByIndex(camp, localIdx);
+          if (Array.isArray(deck) && deck.length > 0) {
+            return { camp, lineupIdx: model.getLocalLineupIndex(camp) };
           }
         }
       }
-      if (!empties.length) return ai && typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : null;
-      if (!cfg.cwSmartRow || !card) return empties[0];
-
-      // 判断前排坦克 vs 后排输出：血量高/护盾/嘲讽/攻击低偏前排(col=0或row=0)，高攻脆皮偏后排
-      const hp = Number(card.hp || card.maxHp || 0);
-      const atk = Number(card.atk || card.attack || 0);
-      const isTank = hp >= atk * 1.6 || Number(card.shield || 0) > 0;
-      empties.sort((a, b) => isTank ? (a.row - b.row || a.col - b.col) : (b.row - a.row || a.col - b.col));
-      return empties[0];
-    } catch (_) {
-      return ai && typeof ai.getRandomEmptyBlockPos === 'function' ? ai.getRandomEmptyBlockPos(true) : { row: 0, col: 0 };
-    }
+      if (typeof model.getLocalLineupIndex === 'function') {
+        return { camp: wantCamp, lineupIdx: model.getLocalLineupIndex(wantCamp) };
+      }
+    } catch (_) {}
+    return { camp: wantCamp, lineupIdx: Number(model.lineupIndex) || 1 };
   }
 
   async function tickCardWar(g, token) {
@@ -916,40 +885,32 @@
         await sleep(500);
         return;
       }
-      if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 420) {
+      if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 450) {
         state.lastActionAt = Date.now();
-        let played = false;
+        let playedCount = 0;
         try {
-          if (ai && typeof ai.calcAiResultDataList === 'function') {
-            const plan = ai.calcAiResultDataList(true);
-            if (Array.isArray(plan) && plan.length > 0) {
-              const card = plan[0];
-              const pos = pickSmartCardWarPos(ai, bm, card);
-              if (card && pos && typeof bm.useHandCard === 'function') {
-                bm.useHandCard(card, pos.row, pos.col, true);
-                played = true;
+          // 关键修复：直接调用游戏原生 AI 规划器 calcNormalAiReadyRecordData(true) + bm.addReadyRecordData(rec, true) 出牌！
+          if (ai && typeof ai.calcNormalAiReadyRecordData === 'function' && typeof bm.addReadyRecordData === 'function') {
+            const records = ai.calcNormalAiReadyRecordData(true);
+            if (Array.isArray(records) && records.length > 0) {
+              for (const rec of records) {
+                bm.addReadyRecordData(rec, true);
+                playedCount++;
               }
             }
           }
-          if (!played && Array.isArray(bm.selfHandCardDataList)) {
-            const curCost = Number(bm.selfCost) || 0;
-            const playable = bm.selfHandCardDataList.filter((c) => c && Number(c.cost) <= curCost).sort((a, b) => Number(b.cost) - Number(a.cost));
-            const pos = playable.length ? pickSmartCardWarPos(ai, bm, playable[0]) : null;
-            if (playable.length && pos && typeof bm.useHandCard === 'function') {
-              bm.useHandCard(playable[0], pos.row, pos.col, true);
-              played = true;
-            }
-          }
         } catch (_) {}
-        if (!played) {
-          tapBtn(battlePanel.readyBtn);
-          state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋';
-          renderStatus();
+        if (playedCount > 0) {
+          log('群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合自动上阵/施法 ' + playedCount + ' 张牌');
+          await sleep(260);
         }
-        await sleep(320);
+        tapBtn(battlePanel.readyBtn);
+        state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋';
+        renderStatus();
+        await sleep(350);
         return;
       }
-      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合 · ' + (cfg.cwCampName === 'manual' ? '自定义' : cfg.cwCampName + '国') + '）…';
+      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合 · ' + (CARDWAR_CAMPS[Number(cfg.cwCampId)] || '蜀国') + '）…';
       renderStatus();
       return;
     }
@@ -967,8 +928,9 @@
     }
     state.stats.games++;
     const mult = (multi && Number(multi.multiple)) || 1;
-    const lineupIdx = resolveCardWarLineupIndex(g, model);
-    log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (cfg.cwCampName === 'manual' ? '阵容 #' + lineupIdx : cfg.cwCampName + '国卡组 #' + lineupIdx) + '，倍率 ' + mult + '）');
+    const picked = resolveCardWarLineupIndex(g, model);
+    const lineupIdx = picked.lineupIdx;
+    log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (CARDWAR_CAMPS[picked.camp] || '蜀国') + '卡组 #' + lineupIdx + '，倍率 ' + mult + '）');
     try {
       if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins()._battleType = 2; // 2 = 天梯排位（battleType 为只读 getter）
       let matchView = null;
@@ -1318,17 +1280,13 @@
       } else if (cur === 'cardWar') {
         extraHtml =
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
-            '<label>优先阵营：<select data-f="cwCampName" style="background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:5px;padding:3px 6px">' +
-              '<option value="蜀">蜀国（默认推荐）</option>' +
-              '<option value="魏">魏国</option>' +
-              '<option value="吴">吴国</option>' +
-              '<option value="群">群雄</option>' +
-              '<option value="manual">手动指定编号</option>' +
+            '<label>出战阵营：<select data-f="cwCampId" style="background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:5px;padding:3px 6px">' +
+              '<option value="1">蜀国（默认推荐）</option>' +
+              '<option value="2">吴国</option>' +
+              '<option value="3">魏国</option>' +
             '</select></label>' +
-            '<label>手动编号：<input data-f="cwLineupIndex" type="number" min="0" max="50" style="width:52px"></label>' +
           '</div>' +
-          '<div style="margin-top:6px"><label><input data-f="cwSmartRow" type="checkbox"> 智能前后排站位（高血/护盾放前排，高攻输出放后排）</label></div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">自动识别并选择【蜀国】卡组匹配，起手换掉≥4费卡手牌，结合内置AI出牌连打。</div>';
+          '<div style="font-size:11px;color:#93b3c7;margin-top:6px">自动选用对应阵营当前卡组匹配，起手换掉≥4费卡手牌，局内由游戏原生 AI 自动计算最优出牌与前后排站位。</div>';
       } else if (cur === 'autoChess') {
         extraHtml =
           '<div style="margin-top:8px"><label><input data-f="acUseCustomLineup" type="checkbox"> 启用指定目标阵容（取消勾选则由官方 ProMax AI 自适应）</label></div>' +
@@ -1420,7 +1378,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v10',
+    version: 'arena-pvp-v11',
     openPanel,
     startMode,
     stop,
