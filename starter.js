@@ -7723,33 +7723,62 @@
   var lastVoucherPayAt = 0;
   var voucherPayQueue = Promise.resolve();
 
-  function monsterPurchaseGoalReached(g,eggOnly) {
-    var pm=g&&g.PetModel, configs=g&&g.Config&&g.Config.KnightsWarcraftConfig||{}, families={};
-    (pm&&pm.petList||[]).forEach(function(p){
-      var c=p&&configs[p.id];
-      if(!c||Number(c.type)!==1||Number(c.quality)<9||p.inBag||(!eggOnly&&Number(p.enhanceLv||0)<25))return;
-      var key=Number(p.id)>=70000?"sp_"+Math.floor((Number(p.id)%10000)/100):String(c.name||Math.floor(Number(p.id)/100));
-      families[key]=true;
+  function monsterAssistsGoalReached(g, targetLv) {
+    var pm = g && g.PetModel, configs = g && g.Config && g.Config.KnightsWarcraftConfig || {};
+    var needLv = Math.max(1, Number(targetLv) || 300);
+    if (!pm || !Array.isArray(pm.petList)) return false;
+    var byUid = {};
+    pm.petList.forEach(function (p) { if (p && Number(p.uid) > 0) byUid[Number(p.uid)] = p; });
+    var assists = (pm.petAssistList || []).map(function (uid) { return byUid[Number(uid)]; }).filter(function (p) {
+      return p && !p.inBag && configs[p.id] && Number(configs[p.id].type) === 1;
     });
-    return Object.keys(families).length>=4;
+    if (assists.length < 3) return false;
+    return assists.slice(0, 3).every(function (p) { return Number(p.lv || 0) >= needLv; });
   }
-  function monsterPurchaseDenied(g,payId,label) {
-    if(!monsterPurchaseGoalReached(g,true))return "";
-    var config=g&&g.Config||{},id=Number(payId),pay=(config.PayItemsConfig||{})[id]||{};
-    var packs=config.KnightsPackageConfig||{},goods=config.KnightsShopGoodsConfig||{};
-    const hasEgg=pkg=>Array.isArray(pkg?.item)&&pkg.item.some(n=>+n>=301000001&&+n<=301000003);
-    if((id>=608061&&id<=608066)||/魔兽蛋|魔兽成长|魔兽限时礼包/.test(String(label||"")+String(pay.nameCN||""))||hasEgg(packs[id])||
-      Object.values(goods).some(row=>+row?.payId===id&&hasEgg(packs[row.id])))return "已集齐四种璀璨，不再购买魔兽蛋";
-    if(!monsterPurchaseGoalReached(g))return "";
-    var petItem=function(item){return (Number(item)>=301000001&&Number(item)<=304999999);};
-    var petPack=/魔兽/.test(String(label||"")+String(pay.nameCN||""));
-    [400043,400044,643005,643006,608061,608062,608063,608064,608065,608066].forEach(function(pid){if(pid===id)petPack=true;});
-    Object.keys(goods).forEach(function(k){var row=goods[k];if(Number(row.payId)!==id)return;
-      var pkg=packs[id]||packs[row.id]||{};
-      if((pkg.item||[]).some(petItem))petPack=true;
+  function monsterPurchaseGoalReached(g, eggOnly) {
+    var pm = g && g.PetModel, configs = g && g.Config && g.Config.KnightsWarcraftConfig || {}, families = {};
+    (pm && pm.petList || []).forEach(function (p) {
+      var c = p && configs[p.id];
+      if (!c || Number(c.type) !== 1 || Number(c.quality) < 9 || p.inBag || (!eggOnly && Number(p.enhanceLv || 0) < 25)) return;
+      var key = Number(p.id) >= 70000 ? "sp_" + Math.floor((Number(p.id) % 10000) / 100) : String(c.name || Math.floor(Number(p.id) / 100));
+      families[key] = true;
     });
-    var direct=packs[id]||{};if((direct.item||[]).some(petItem))petPack=true;
-    return petPack?"四种璀璨魔兽已全部强化+25，禁止购买魔兽礼包":"";
+    if (Object.keys(families).length < 4) return false;
+    // 3只助战魔兽未全部达到300级前，不视为买蛋/买包目标达成（继续买蛋开经验精灵喂养助战）
+    return monsterAssistsGoalReached(g, 300);
+  }
+  function monsterPurchaseDenied(g, payId, label) {
+    var config = g && g.Config || {}, id = Number(payId), pay = (config.PayItemsConfig || {})[id] || {};
+    var packs = config.KnightsPackageConfig || {}, goods = config.KnightsShopGoodsConfig || {};
+    const hasEgg = pkg => Array.isArray(pkg?.item) && pkg.item.some(n => +n >= 301000001 && +n <= 301000003);
+    const hasOre = pkg => Array.isArray(pkg?.item) && pkg.item.some(n => +n >= 304000000 && +n <= 304999999);
+    const isEggPack = (id >= 608061 && id <= 608066) || /魔兽蛋|魔兽成长|魔兽限时礼包/.test(String(label || "") + String(pay.nameCN || "")) || hasEgg(packs[id]) ||
+      Object.values(goods).some(row => +row?.payId === id && hasEgg(packs[row.id]));
+    const isOrePack = [400043, 400044, 643005, 643006].indexOf(id) >= 0 || /魔能矿|魔兽强化礼包/.test(String(label || "") + String(pay.nameCN || "")) ||
+      (!isEggPack && (hasOre(packs[id]) || Object.values(goods).some(row => +row?.payId === id && hasOre(packs[row.id]))));
+    // 四种璀璨全部+25后即停买魔能矿强化包（但若3助战未满300级，仍允许买蛋包供经验精灵）
+    if (isOrePack) {
+      var pm = g && g.PetModel, wc = config.KnightsWarcraftConfig || {}, fam25 = {};
+      (pm && pm.petList || []).forEach(function (p) {
+        var c = p && wc[p.id];
+        if (!c || Number(c.type) !== 1 || Number(c.quality) < 9 || p.inBag || Number(p.enhanceLv || 0) < 25) return;
+        fam25[Number(p.id) >= 70000 ? "sp_" + Math.floor((Number(p.id) % 10000) / 100) : String(c.name || Math.floor(Number(p.id) / 100))] = true;
+      });
+      if (Object.keys(fam25).length >= 4) return "四种璀璨魔兽已全部强化+25，不再购买魔能矿礼包";
+    }
+    if (!monsterPurchaseGoalReached(g, true)) return "";
+    if (isEggPack) return "已集齐四种璀璨且3只助战均达300级，不再购买魔兽蛋";
+    if (!monsterPurchaseGoalReached(g, false)) return "";
+    var petItem = function (item) { return (Number(item) >= 301000001 && Number(item) <= 304999999); };
+    var petPack = /魔兽/.test(String(label || "") + String(pay.nameCN || ""));
+    [400043, 400044, 643005, 643006, 608061, 608062, 608063, 608064, 608065, 608066].forEach(function (pid) { if (pid === id) petPack = true; });
+    Object.keys(goods).forEach(function (k) {
+      var row = goods[k]; if (Number(row.payId) !== id) return;
+      var pkg = packs[id] || packs[row.id] || {};
+      if ((pkg.item || []).some(petItem)) petPack = true;
+    });
+    var direct = packs[id] || {}; if ((direct.item || []).some(petItem)) petPack = true;
+    return petPack ? "四种璀璨+25且3只助战均达300级，禁止购买魔兽礼包" : "";
   }
 
   function voucherPayOnce(payId, count, label, guard) {
@@ -10587,16 +10616,18 @@
         if(!old||Number(p.enhanceLv||0)>Number(old.enhanceLv||0))byType[key]=p;
       });
       var list=Object.keys(byType).map(function(k){return byType[k];});
-      var ready=list.length>=4,done=list.filter(function(p){return Number(p.enhanceLv||0)>=25;}).length>=4;
-      return {ready:ready,done:done,count:list.length};
+      var has4=list.length>=4, enhanceDone=list.filter(function(p){return Number(p.enhanceLv||0)>=25;}).length>=4;
+      var assistsDone=monsterAssistsGoalReached(g,300);
+      // ready：四种璀璨齐且3只助战均达300级才停买蛋；done：且全部+25才彻底停止魔兽养成
+      return {ready:has4&&assistsDone, has4:has4, enhanceDone:enhanceDone, assistsDone:assistsDone, done:enhanceDone&&assistsDone, count:list.length};
     }
     function stopForFourBrilliant() {
       if(cfg.stopFourBrilliant25===false||!fourBrilliantGoal().done)return false;
-      var text="四种璀璨已+25，停止强化和购买；本轮开蛋 "+hatchedTotal+"，合成 "+composed+"，喂养 "+totalFed+" 次";
+      var text="四种璀璨已+25且3只助战均达300级，停止强化和购买；本轮开蛋 "+hatchedTotal+"，合成 "+composed+"，喂养 "+totalFed+" 次";
       addLog("魔兽："+text,"success");setDailyStopReason("pet_auto_enhance",text,"#a8df9b");return true;
     }
 
-    if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready)cfg.maxLv=25;
+    if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().has4)cfg.maxLv=25;
 
     function isTrained(p) {
       if (!p) return false;
@@ -10666,11 +10697,21 @@
       var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
       var eqPet = eqUid ? getPetByUid(eqUid) : null;
       if (eqPet && notMax(eqPet) && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
-      for(const uid of pm.petAssistList||[]){
-        const assist=getPetByUid(uid);
-        if(notMax(assist)&&Number(wcMap[assist.id]?.type)===1)return assist;
-      }
-      if(fourBrilliantGoal().ready)return null;
+      // 3只助战魔兽按等级从低到高平均喂养，先全部拉到 300 级！
+      var assistPets = (pm.petAssistList || []).map(function (uid) { return getPetByUid(uid); }).filter(function (p) {
+        return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1;
+      });
+      var under300 = assistPets.filter(function (p) {
+        return Number(p.lv || 0) < Math.min(300, getPetLevelLimit(g, p));
+      }).sort(function (a, b) {
+        return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
+      });
+      if (under300.length) return under300[0];
+      if (fourBrilliantGoal().ready) return null;
+      var otherAssists = assistPets.filter(notMax).sort(function (a, b) {
+        return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
+      });
+      if (otherAssists.length) return otherAssists[0];
       var mythics = (pm.petList || []).filter(function (p) {
         return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1 && Number(wcMap[p.id].quality) >= 8;
       });
@@ -11366,8 +11407,8 @@
       orePackExhausted = false;
       oreFailed = {};
       for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
-        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().ready)maxLv=25;
-        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().done)return "maxed";
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().has4)maxLv=25;
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().enhanceDone)return "maxed";
         var pet = getPetByUid(curUid);
         if (!pet || !isPetEnhanceUnlocked(g, pet)) return "missing";
         var curLv = Number(pet.enhanceLv || 0);
@@ -16963,7 +17004,7 @@
         "<label><input id='ys_e2_comp' type='checkbox' " + (cfg.autoComposeAndShard !== false ? "checked" : "") + "> 参考助手逻辑：超凡以下全部自动合成 + 5碎片/超凡箱合成</label>" +
         "<label><input id='ys_e2_exp' type='checkbox' " + (cfg.mergeExpSpirits !== false ? "checked" : "") + "> 喂食目标满级时，经验精灵合并到一起释放格子</label>" +
         "<label><input id='ys_e2_awake' type='checkbox' " + (cfg.autoAwake !== false ? "checked" : "") + "> 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒</label>" +
-        "<label><input id='ys_e2_four25' type='checkbox' " + (cfg.stopFourBrilliant25 !== false ? "checked" : "") + "> 四种璀璨+25后停止强化。集齐四种即停买蛋，继续开库存蛋、合成和喂养助战</label>" +
+        "<label><input id='ys_e2_four25' type='checkbox' " + (cfg.stopFourBrilliant25 !== false ? "checked" : "") + "> 四种璀璨+25且3只助战均达300级后停止（助战未满300级前继续买蛋/开蛋并平均喂养助战至300级）</label>" +
         "<label><input id='ys_e2_skill_refine' type='checkbox' " + (cfg.autoSkillRefine !== false ? "checked" : "") + "> 出战技能金币洗练：高级/中级攻击百分比、血量百分比，任意3种替换并继续，4种齐全即停</label>" +
         "<label><input id='ys_e2_super' type='checkbox' " + (cfg.useSuperOre !== false ? "checked" : "") + "> 使用极品魔能矿（304000002）保底强化（不足停手防掉级）</label>" +
         "<label><input id='ys_e2_bt' type='checkbox' " + (cfg.autoBacktrack !== false ? "checked" : "") + "> 失败触发回溯弹窗时自动放弃回溯继续强化</label>" +
