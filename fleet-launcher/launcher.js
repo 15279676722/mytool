@@ -1455,20 +1455,67 @@ setInterval(async () => {
 function readEquipmentPreview(){
   const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel,c=g?.Config||{};
   if(!ob?.getEquipByPart||!g.actorModel?.actorID)return {error:'请等待角色登录并进入游戏'};
-  const title=(key,fallback)=>String(c.KnightsLangConfig?.[key]||key||fallback).slice(0,48);
+  const title=(key,fallback)=>{
+    if(key==null||key==='')return fallback;
+    try{
+      if(window.CommonUtils?.ConvertLanguageToText){const t=window.CommonUtils.ConvertLanguageToText(Number(key));if(t&&String(t)!==String(key))return String(t).slice(0,48);}
+    }catch{}
+    return String(c.KnightsLangConfig?.[key]||key||fallback).slice(0,48);
+  };
   const slots=Array.from({length:12},(_,idx)=>{
     const part=idx+1,e=ob.getEquipByPart(part);
     if(!e)return null;
     const row=c.KnightsItemConfig?.[e.id]||{};
     const attrs=e.attrs||e.attr||e.attrList||e.extraAttr||[];
     return {part,name:title(row.nameCN||row.name||e.name,'装备 '+e.id),quality:Number(row.quality??e.quality),level:Number(e.lv??e.level),
-      refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):e.refineLv,
+      refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):Number(e.refineLv||0),
       attrs:Array.isArray(attrs)?attrs.slice(0,24).map(a=>{
         const id=a?.type??a?.id??a?.attrType;
-        return [title(c.KnightsAttributeConfig?.[id]?.name,'属性 '+id),Number(a?.value??a?.val)];
+        return [title(c.KnightsAttributeConfig?.[id]?.name,'属性 '+id),Number(a?.value??a?.val),Number(c.KnightsAttributeConfig?.[id]?.type||1)];
       }):[]};
   });
-  return {slots,ts:Date.now()};
+  // 读取角色总属性（速度/生命/攻击/防御 + 吸血/反击/连击/闪避/暴击/击晕 + 全部抗性）
+  let baseStats=[],combatStats=[],extraStats=[];
+  try{
+    const raw=typeof ob.getPlayerAttrs==='function'?ob.getPlayerAttrs():null;
+    if(raw&&typeof raw==='object'){
+      const baseIds=[[1,'速度'],[2,'生命'],[3,'攻击'],[4,'防御']];
+      const combatIds=[[5,'吸血'],[6,'反击'],[7,'连击'],[8,'闪避'],[9,'暴击'],[10,'击晕']];
+      const attrCfg=c.KnightsAttributeConfig||{};
+      baseStats=baseIds.map(([id,fb])=>({id,name:title(attrCfg[id]?.name,fb),val:Number(raw[id]||0)}));
+      combatStats=combatIds.map(([id,fb])=>({id,name:title(attrCfg[id]?.name,fb),val:Number(raw[id]||0)}));
+      const seen=new Set([1,2,3,4,5,6,7,8,9,10]);
+      for(const k in raw){
+        const id=Number(k),v=Number(raw[k]||0);
+        if(seen.has(id)||!v)continue;
+        const ac=attrCfg[id];
+        if(!ac)continue;
+        extraStats.push({id,name:title(ac.name,'属性'+id),val:v,type:Number(ac.type||1)});
+      }
+    }
+  }catch{}
+  // 读取 4 个特殊部位：坐骑 / 神器 / 战鹰 / 战旗
+  const specials=[];
+  try{
+    const hm=g.HorseModel;
+    const hLv=Number(hm?.horseLv||hm?.lv||hm?.info?.lv||0),hRank=Number(hm?.horseRank||hm?.rank||hm?.info?.rank||0);
+    specials.push({key:'horse',icon:'🐴',label:'坐骑',name:hRank>0?(hRank+'阶'):'坐骑',lv:hLv,quality:hLv>0?8:0});
+  }catch{specials.push({key:'horse',icon:'🐴',label:'坐骑',name:'坐骑',lv:0,quality:0});}
+  try{
+    const art=g.ArtifactModel?.getEquipArtifact?.();
+    const ac=art&&c.KnightsArtifactConfig?.[art.id];
+    specials.push({key:'artifact',icon:'🏺',label:'神器',name:ac?title(ac.name,'神器'):'神器',lv:Number(art?.lv||art?.level||0),quality:Number(ac?.quality||art?.quality||0)});
+  }catch{specials.push({key:'artifact',icon:'🏺',label:'神器',name:'神器',lv:0,quality:0});}
+  try{
+    const em=g.ElfinModel;
+    const eLv=Number(em?.elfinLv||em?.lv||em?.info?.lv||0),eRank=Number(em?.elfinRank||em?.stage||em?.info?.stage||0);
+    specials.push({key:'elfin',icon:'🦅',label:'战鹰',name:eRank>0?(eRank+'阶'):'战鹰',lv:eLv,quality:eLv>0?8:0});
+  }catch{specials.push({key:'elfin',icon:'🦅',label:'战鹰',name:'战鹰',lv:0,quality:0});}
+  try{
+    const wi=g.WingModel?.drawWingInfo||g.WingModel?.getWingInfo?.();
+    specials.push({key:'wing',icon:'🚩',label:'战旗',name:'战旗',lv:Number(wi?.lv||wi?.level||0),quality:Number(wi?.quality||(wi?8:0))});
+  }catch{specials.push({key:'wing',icon:'🚩',label:'战旗',name:'战旗',lv:0,quality:0});}
+  return {slots,baseStats,combatStats,extraStats,specials,ts:Date.now()};
 }
 
 function getDashboardHtml(key='') {
@@ -1517,31 +1564,58 @@ dialog section .row{margin:14px 0}
 .previewBtn{color:#8ae5d1}
 #tbody td:last-child{white-space:normal!important;min-width:208px;width:265px}
 #tbody td:last-child button{margin:2px;padding:6px 8px}
-#gearBody{display:grid;grid-template-columns:185px 1fr;gap:16px}
-#gearSide{border:1px solid var(--edge);border-radius:12px;padding:14px;background:linear-gradient(155deg,#294263,#172332);line-height:1.7;color:#b6d2ec}
-#gearSide b{display:block;color:#ffe5ac;margin-bottom:10px}
-#gearSide progress{width:100%;accent-color:#49d4ac}
-#gearSide .crest{margin:8px auto 16px;display:grid;place-items:center;width:80px;height:80px;border:2px solid #c8aa6d;border-radius:50%;background:#162b43;box-shadow:0 0 0 5px #efd29321;color:#ffdd8b;font-size:19px}
-@media(max-width:760px){#gearBody{display:block}#gearSide{display:none}}
-#gearInfo{line-height:1.9;background:linear-gradient(110deg,#182f52,#174a55);border-radius:12px;padding:14px 18px}
-#gearInfo strong{font-size:21px;color:#ffd184}
-#gearInfo .wallet{display:inline-flex;gap:18px;margin-left:18px}
-.wallet{line-height:1.6;font-size:11px;color:#a3dbff}
-.wallet div+div{color:#ffdb88}
-#gearState{color:#adc9df;margin:12px 0}
+#gearView{width:min(940px,96vw);background:#2b1e14;border:3px solid #a87e46;border-radius:16px;padding:14px 16px;color:#4a2b13;box-shadow:0 20px 80px #000c}
+#gearView header{padding:4px 4px 10px;color:#ffe6a6}
+#gearView header button{background:#6b3b1e;border-color:#d4a359;color:#fff0cc}
+#gearInfo{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:linear-gradient(180deg,#442c1a,#2f1d11);border:1px solid #8a6234;border-radius:10px;padding:8px 14px;color:#ffe8b8;margin-bottom:10px}
+#gearInfo .g-role{display:flex;align-items:center;gap:10px}
+#gearInfo .g-lv{background:linear-gradient(180deg,#ffcf5c,#d4851c);color:#3c1d05;font-weight:900;padding:2px 9px;border-radius:99px;font-size:13px}
+#gearInfo .g-res{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-weight:bold}
+#gearInfo .g-pill{background:#1d120a;border:1px solid #7d5932;border-radius:99px;padding:3px 10px;color:#ffe49b}
+#gearInfo .g-pill.dia{color:#7ee3ff}
+#gearInfo .g-pill.vou{color:#9effa8}
+#gearBody{display:grid;grid-template-columns:255px 1fr;gap:14px;background:linear-gradient(180deg,#f0dbb2 0%,#e4c794 100%);border:2px solid #9f7541;border-radius:12px;padding:14px;box-shadow:inset 0 0 24px #b88a4d55}
+#gearSide{display:flex;flex-direction:column;gap:8px;color:#4e2c11}
+.g-hero-card{background:linear-gradient(180deg,#f9eccd,#e6c891);border:2px solid #b58447;border-radius:12px;padding:10px;text-align:center;box-shadow:inset 0 1px 0 #fff9}
+.g-crest{margin:2px auto 6px;display:grid;place-items:center;width:68px;height:68px;border:3px solid #d99b2e;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3cc,#d69a38);color:#4d2405;font-size:18px;font-weight:900;box-shadow:0 4px 12px #8a561055}
+.g-power-bar{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(90deg,#9c2c18,#d9521f,#9c2c18);color:#fff5c2;font-weight:900;font-size:18px;padding:4px 14px;border-radius:99px;border:1.5px solid #ffd46b;text-shadow:0 1px 3px #4a1004;letter-spacing:.3px}
+.g-stat-box{background:#e7cb98;border:1.5px solid #bc9259;border-radius:9px;padding:8px 10px;font-size:13px;line-height:1.7}
+.g-stat-row{display:flex;justify-content:space-between;align-items:center;border-bottom:1px dashed #c8a26d;padding:1px 0}
+.g-stat-row:last-child{border-bottom:none}
+.g-stat-row span{color:#5e3514;font-weight:bold}
+.g-stat-row b{color:#3c1f08;font-size:14px}
+.g-stat-row.hot span,.g-stat-row.hot b{color:#0f7b72}
+.g-detail-btn{width:100%;background:linear-gradient(180deg,#d8ad6d,#b98443);border:1.5px solid #8a5d27;color:#4a260a;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:bold;text-align:left;display:flex;justify-content:space-between}
+.g-extra-stats{background:#efe0bd;border:1px solid #be965d;border-radius:8px;padding:6px 8px;font-size:11px;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;max-height:140px;overflow:auto}
+#gearRight{display:flex;flex-direction:column;gap:10px}
 #gearGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-#gearGrid button{white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.6;padding:10px;background:linear-gradient(135deg,#20394f,#101c2a);border-top:3px solid var(--rank);min-height:88px}
-#gearGrid button[aria-pressed=true]{outline:2px solid #71f2d4}
-#gearGrid b{display:block;color:var(--rank);font-size:14px}
-#gearAttrs{padding:14px 0;color:#98ebd9;line-height:1.8}
-#gearAttrs span{display:inline-block;margin-right:16px}
-@media(max-width:640px){#gearGrid{grid-template-columns:repeat(2,1fr)}}
+#gearGrid button{position:relative;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.35;padding:8px 6px 6px;border-radius:10px;border:2.5px solid var(--rank);background:var(--bg);color:#fff8e6;min-height:84px;box-shadow:0 3px 8px #5c3a1644,inset 0 1px 0 #fff5;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+#gearGrid button[aria-pressed=true]{outline:3px solid #22d3ee;transform:translateY(-1px)}
+#gearGrid .g-part-ico{font-size:20px;line-height:1}
+#gearGrid .g-part-name{font-size:12px;font-weight:900;color:#fff7d6;text-shadow:0 1px 2px #000a}
+#gearGrid .g-part-lv{background:#0009;color:#ffe699;font-size:11px;font-weight:bold;padding:1px 7px;border-radius:99px}
+#gearGrid .g-part-ref{position:absolute;top:3px;left:4px;font-size:9px;background:linear-gradient(180deg,#ff5e9c,#7c3aed);color:#fff;padding:1px 4px;border-radius:4px;font-weight:bold}
+#gearGrid .g-part-q{position:absolute;top:3px;right:4px;font-size:9px;background:#0008;color:var(--rank);padding:1px 4px;border-radius:4px;font-weight:bold}
+#gearSpecials{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.g-spec-tile{background:linear-gradient(160deg,#cf4747,#8a1f24);border:2px solid #ff9d8f;border-radius:10px;padding:7px 6px;text-align:center;color:#fff4e0;box-shadow:0 3px 6px #5c3a1633}
+.g-spec-tile .ico{font-size:18px}
+.g-spec-tile b{display:block;font-size:12px;color:#ffe6a3}
+.g-spec-tile small{display:inline-block;margin-top:2px;background:#0007;padding:1px 6px;border-radius:99px;font-size:10px;color:#fff}
+#gearSystems{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;background:#d8b782;border:1.5px solid #b48a52;border-radius:10px;padding:9px}
+.g-sys-item{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}
+.g-sys-badge{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:18px;background:radial-gradient(circle at 30% 30%,#fff0b8,#d89d3c);border:2px solid #966424;box-shadow:0 2px 5px #5c3a1644}
+.g-sys-item b{font-size:12px;color:#4a260a}
+.g-sys-item small{font-size:10px;color:#6e4019;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gearAttrs{margin-top:10px;padding:9px 12px;background:#3a2515;border:1px solid #8a6234;border-radius:9px;color:#ffe9b5;line-height:1.7;font-size:12px}
+#gearAttrs span{display:inline-block;margin-right:14px;color:#a5f3d8}
+#gearState{color:#cfa976;margin:6px 2px 0;font-size:11px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+@media(max-width:780px){#gearBody{grid-template-columns:1fr}#gearGrid,#gearSpecials,#gearSystems{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v70）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v71）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1578,7 +1652,7 @@ dialog section .row{margin:14px 0}
 <footer><button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button></footer></dialog>
 <span id="restartCountdown" class="sub"></span>
 <dialog id="gearView"><header><b id="gearTitle">角色预览</b><button onclick="this.closest('dialog').close()">关闭</button></header>
-<div id="gearInfo"></div><div id="gearState" role="status"></div><div id="gearBody"><aside id="gearSide"></aside><div id="gearGrid"></div></div><div id="gearAttrs"></div></dialog>
+<div id="gearInfo"></div><div id="gearBody"><aside id="gearSide"></aside><div id="gearRight"><div id="gearGrid"></div><div id="gearSpecials"></div><div id="gearSystems"></div></div></div><div id="gearAttrs"></div><div id="gearState" role="status"></div></dialog>
   </div>
 
   <div class="card">
@@ -1709,21 +1783,74 @@ function wallet(s){
  return '<div class="wallet"><div>钻石 '+amount(s.diamonds)+'</div><div>代金券 '+amount(s.voucherBalance)+(stale?' · 待更新':'')+'</div></div>';
 }
 let viewing=null;
+const PART_ICONS=['🪖','🦺','👖','🥾','📿','🥋','🧤','⚔️','🛡️','🥊','💍','🔰'];
+function fmtPct(v){const n=Number(v)||0;return (n/100).toFixed(2)+'%';}
+function fmtWan(v){const n=Number(v)||0;if(n>=1e8)return (n/1e8).toFixed(2)+'亿';if(n>=1e4)return (n/1e4).toFixed(1)+'万';return String(n);}
 function renderGear(session){
  const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
- byId('gearTitle').textContent=(s.roleName||it?.label||it?.account||'角色')+' · 装备预览';
- byId('gearInfo').innerHTML='<strong>Lv.'+amount(s.lv)+'　战力 '+amount(s.power)+'</strong>'+wallet(s)+
- '<div>宝箱 '+amount(s.chests)+'　至尊 '+amount(s.supremeCnt)+' / 12　日常运行 '+amount(s.dailyActiveCount)+' 项</div><div>主线　'+esc(s.taskText||'等待读取')+'</div><div>'+esc(s.statusText||'')+'</div>';
- byId('gearSide').innerHTML='<div class="crest">Lv.'+amount(s.lv)+'</div>至尊装备　'+amount(s.supremeCnt)+' / 12<progress max="12" value="'+(Number(s.supremeCnt)||0)+'"></progress>'+
-   [['试炼关卡',s.trialStage],['群雄战力',amount(s.warlordPower)],['秘宝战力',amount(s.rarityPower)],['出战魔兽',s.petMain],['战魂',s.einherjarText]].map(([k,v])=>'<div>'+k+'<b>'+esc(v||'—')+'</b></div>').join('');
- if(!session.slots)return;
- const picked=session.slots[session.index];
- byId('gearGrid').innerHTML=session.slots.map((e,i)=>{
-   const rank=!e?'#8199b0':e.quality>=10?'#ffe28c':e.quality>=7?'#ffa798':'#a8d7ff';
-   return '<button style="--rank:'+rank+'" data-slot="'+i+'" aria-pressed="'+(i===session.index)+'">'+
-    '部位 '+(i+1)+(e?' · '+(e.quality===10?'至尊':'品质 '+amount(e.quality))+'<b>'+esc(e.name)+'</b>Lv.'+amount(e.level)+' · 精炼 '+amount(e.refine):'<b>未穿戴</b>')+'</button>';
- }).join('');
- byId('gearAttrs').innerHTML=picked?'<b>'+esc(picked.name)+'</b>　'+(picked.attrs.map(([k,v])=>'<span>'+esc(k)+' '+amount(v)+'</span>').join('')||'暂无属性数据'):'该部位未穿戴';
+ const rName=s.roleName||it?.label||it?.account||'角色';
+ byId('gearTitle').textContent=rName+' · 游戏角色面板预览';
+ byId('gearInfo').innerHTML=
+   '<div class="g-role"><span class="g-lv">Lv.'+amount(s.lv)+'</span><b>'+esc(rName)+'</b><span style="color:#caa978;font-size:12px">区服 '+esc(it?.server||'—')+' · 至尊 '+amount(s.supremeCnt)+'/12</span></div>'+
+   '<div class="g-res"><span class="g-pill">📦 宝箱 '+fmtWan(s.chests)+'</span><span class="g-pill dia">💎 '+fmtWan(s.diamonds)+'</span><span class="g-pill vou">🎫 '+amount(s.voucherBalance)+'</span></div>';
+
+ // 左侧：角色战力 + 基础4属性 + 战斗6百分比属性（最高2项自动标👍青色高亮）+ 详细信息展开
+ const baseRows=(session.baseStats&&session.baseStats.length)?session.baseStats:[{name:'速度',val:0},{name:'生命',val:0},{name:'攻击',val:0},{name:'防御',val:0}];
+ const combatRows=(session.combatStats&&session.combatStats.length)?session.combatStats:[{name:'吸血',val:0},{name:'反击',val:0},{name:'连击',val:0},{name:'闪避',val:0},{name:'暴击',val:0},{name:'击晕',val:0}];
+ const top2=new Set(combatRows.slice().sort((a,b)=>b.val-a.val).slice(0,2).filter(x=>x.val>0).map(x=>x.name));
+ const extraOpen=!!session.showExtra;
+ byId('gearSide').innerHTML=
+   '<div class="g-hero-card">'+
+     '<div class="g-crest">Lv.'+amount(s.lv)+'</div>'+
+     '<div class="g-power-bar">⚔ '+amount(s.power)+'</div>'+
+   '</div>'+
+   '<div class="g-stat-box">'+
+     baseRows.map(r=>'<div class="g-stat-row"><span>'+esc(r.name)+'</span><b>'+amount(r.val)+'</b></div>').join('')+
+   '</div>'+
+   '<div class="g-stat-box">'+
+     combatRows.map(r=>{const hot=top2.has(r.name);return '<div class="g-stat-row'+(hot?' hot':'')+'"><span>'+(hot?'👍 ':'')+esc(r.name)+'</span><b>'+fmtPct(r.val)+'</b></div>';}).join('')+
+   '</div>'+
+   '<button type="button" class="g-detail-btn" id="gearExtraBtn"><span>详细信息</span><span>'+(extraOpen?'▾':'▸')+'</span></button>'+
+   (extraOpen&&session.extraStats?.length?'<div class="g-extra-stats">'+session.extraStats.map(r=>'<div>'+esc(r.name)+' <b>'+(r.type===2?fmtPct(r.val):amount(r.val))+'</b></div>').join('')+'</div>':'');
+ const eb=byId('gearExtraBtn');
+ if(eb)eb.onclick=()=>{session.showExtra=!session.showExtra;renderGear(session);};
+
+ // 右侧上：4x3 十二件主装备（按品质配色 + 部位图标 + 等级 + 精炼角标）
+ if(session.slots){
+   const picked=session.slots[session.index];
+   byId('gearGrid').innerHTML=session.slots.map((e,i)=>{
+     const q=e?e.quality:0;
+     const rank=!e?'#8a7052':q>=10?'#ffe27a':q>=8?'#ff8080':q>=7?'#ff9c66':q>=5?'#d896ff':'#7cc7ff';
+     const bg=!e?'linear-gradient(155deg,#664d36,#4a3624)':q>=10?'linear-gradient(155deg,#e09c2b,#9c4c14)':q>=8?'linear-gradient(155deg,#c93e3e,#7d1b20)':q>=7?'linear-gradient(155deg,#c96b28,#7a3710)':'linear-gradient(155deg,#4f4587,#2a2352)';
+     const qTxt=!e?'':q>=10?'至尊':q>=8?'红':'品'+q;
+     return '<button style="--rank:'+rank+';--bg:'+bg+'" data-slot="'+i+'" aria-pressed="'+(i===session.index)+'">'+
+       (e&&e.refine>0?'<span class="g-part-ref">精'+fmtWan(e.refine)+'</span>':'')+
+       (qTxt?'<span class="g-part-q">'+qTxt+'</span>':'')+
+       '<span class="g-part-ico">'+(PART_ICONS[i]||'🛡️')+'</span>'+
+       '<span class="g-part-name">'+esc(e?e.name:'未穿戴')+'</span>'+
+       '<span class="g-part-lv">'+(e?'Lv.'+amount(e.level):'空槽')+'</span>'+
+     '</button>';
+   }).join('');
+   byId('gearAttrs').innerHTML=picked
+     ?'<b>'+(PART_ICONS[session.index]||'')+' '+esc(picked.name)+'（Lv.'+amount(picked.level)+(picked.refine?' · 精炼 '+amount(picked.refine):'')+'）</b>　'+(picked.attrs.map(([k,v,t])=>'<span>'+esc(k)+' '+(t===2?fmtPct(v):amount(v))+'</span>').join('')||'暂无属性数据')
+     :'该部位未穿戴';
+ }
+ // 右侧中：4 个特殊装备槽（坐骑 / 神器 / 战鹰 / 战旗）
+ const specs=session.specials||[{icon:'🐴',label:'坐骑',name:'坐骑',lv:0},{icon:'🏺',label:'神器',name:'神器',lv:0},{icon:'🦅',label:'战鹰',name:'战鹰',lv:0},{icon:'🚩',label:'战旗',name:'战旗',lv:0}];
+ byId('gearSpecials').innerHTML=specs.map(sp=>'<div class="g-spec-tile"><div class="ico">'+sp.icon+'</div><b>'+esc(sp.label)+(sp.name&&sp.name!==sp.label?' · '+esc(sp.name):'')+'</b><small>'+(sp.lv>0?'Lv.'+amount(sp.lv):'已装配')+'</small></div>').join('');
+
+ // 右侧下：8 大养成系统圆徽（宝石 / 魔兽 / 符文 / 魂卡 / 战魂 / 群雄 / 战宠 / 秘宝）
+ const sysItems=[
+   ['💎','宝石',s.gemText||'已开启'],
+   ['👹','魔兽',s.petMain||'—'],
+   ['🪨','符文',s.runeText||'已开启'],
+   ['🃏','魂卡',s.soulText||'已开启'],
+   ['🔥','战魂',s.einherjarText||'—'],
+   ['⚔️','群雄',s.warlordPower?fmtWan(s.warlordPower):'—'],
+   ['🐾','战宠',s.minionText||s.petAssist||'—'],
+   ['🔮','秘宝',s.rarityPower?fmtWan(s.rarityPower):'—']
+ ];
+ byId('gearSystems').innerHTML=sysItems.map(([ico,name,val])=>'<div class="g-sys-item" title="'+esc(name+'：'+val)+'"><div class="g-sys-badge">'+ico+'</div><b>'+name+'</b><small>'+esc(val)+'</small></div>').join('');
 }
 async function refreshGear(session){
  if(viewing!==session)return;
@@ -1735,8 +1862,13 @@ async function refreshGear(session){
    if(data.error)throw Error(data.error);
    if(!session.slots)session.index=Math.max(0,data.slots.findIndex(Boolean));
    session.slots=data.slots;
+   session.baseStats=data.baseStats||[];
+   session.combatStats=data.combatStats||[];
+   session.extraStats=data.extraStats||[];
+   session.specials=data.specials||[];
    renderGear(session);
-   byId('gearState').textContent='装备更新于 '+new Date(data.ts).toLocaleTimeString()+' · 每 5 秒刷新 · 点击部位查看属性原值';
+   const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
+   byId('gearState').innerHTML='<span>主线：'+esc(s.taskText||'—')+' · '+esc(s.statusText||'')+'</span><span>更新于 '+new Date(data.ts).toLocaleTimeString()+' · 每 5 秒刷新 · 点击部位查明细</span>';
  }catch(e){if(viewing===session)byId('gearState').textContent=e.message+(session.slots?' · 以下为上次读取结果':'')}
  if(viewing===session)session.timer=setTimeout(()=>refreshGear(session),5000);
 }
