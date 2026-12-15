@@ -51,8 +51,19 @@
             if(String(g.actorModel.actorID)!==actor)return fail('回包时角色已切换，结果待核对',false);
             if(!reply)return fail(action+' 无有效回包，结果待核对',false);
             var hasValidPet=!!(reply.warcraft&&Number(reply.warcraft.id)&&(reply.warcraft.uid==null||Number(reply.warcraft.uid)===Number(args[0])));
+            function applyReply(){
+              var origGetSlot=typeof pm.getPetSlotByUid==='function'?pm.getPetSlotByUid:null;
+              if(origGetSlot)pm.getPetSlotByUid=function(u){return origGetSlot.call(this,u)||{slot:-1};};
+              try{done.call(pm,reply);}finally{if(origGetSlot)pm.getPetSlotByUid=origGetSlot;}
+              if(tag===11419&&Array.isArray(args[1])&&Array.isArray(pm._inBagPetList)){
+                args[1].forEach(function(muid){
+                  var idx=pm._inBagPetList.findIndex(function(x){return x&&Number(x.uid)===Number(muid);});
+                  if(idx>=0)pm._inBagPetList.splice(idx,1);
+                });
+              }
+            }
             if(isUpgradeRpc&&hasValidPet&&!reply.error&&!(reply.data&&reply.data.error)){
-              try{done.call(pm,reply);settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
+              try{applyReply();settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
               return;
             }
             if(Number(reply.result||0)!==0||reply.error||reply.data?.error){
@@ -60,7 +71,7 @@
               return fail(error,!reply.warcraft);
             }
             if(!hasValidPet)return fail('回包缺少对应魔兽，结果待核对',false);
-            try{done.call(pm,reply);settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
+            try{applyReply();settled=true;clearTimeout(timer);pending(null);resolve(reply);}catch(e){fail(e,false);}
           },function(e){fail(responseError(e),true);});
         };
         try{if(typeof pm[method]!=='function')throw new Error('当前游戏不支持 '+method);pm[method].apply(pm,args);if(!captured)fail('未捕获游戏请求，停止核对',false);}catch(e){fail(e,false);}finally{pm.Rpc=original;}

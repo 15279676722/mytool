@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 01:02:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-16 01:08:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10182,10 +10182,11 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", starWish: "海底寻宝", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     bulwarkFire: "停止自动用气",
+    starWish: "停止海底寻宝",
     chest: "停止开箱",
     artifact: "停止神器锻造",
     artifactCompose: "停止神器合成",
@@ -10425,13 +10426,139 @@
   }
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
-  STOP.eggDraw=STOP.moonDraw=false;
-  ACTIVE.eggDraw=ACTIVE.moonDraw=false;
+  STOP.eggDraw=STOP.moonDraw=STOP.starWish=false;
+  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=false;
+  async function runStarWishAuto(){
+    if(ACTIVE.starWish)return;
+    ACTIVE.starWish=true;STOP.starWish=false;refreshStatus();renderConsole();
+    try{
+      var g=window.GameGlobalYDXZ,am=g&&g.OpenBoxActivityModel;
+      var act=am&&typeof am.GetActivityDataByType==="function"?am.GetActivityDataByType(64):null;
+      if(!act)throw new Error("未找到海底寻宝活动（Type 64），请确认活动已开启");
+      // 1. 先领取所有已开奖但未领的奖励（含历史天数）
+      var sm=act.extra&&act.extra.selectedMap||{};
+      var claimed=0;
+      for(var dk in sm){
+        if(STOP.starWish)break;
+        var day=Number(dk);if(!day||!act.hasLotteryResult(day))continue;
+        var cards=act.getConfirmedCards(day)||{};
+        for(var ci in cards){
+          if(STOP.starWish)break;
+          var card=cards[ci];
+          if(card&&Number(card.status)===0){
+            act.sendClaimRewardRequest(Number(ci),day);
+            claimed++;
+            await new Promise(function(r){setTimeout(r,350);});
+          }
+        }
+      }
+      if(claimed>0)uiLog("海底寻宝：已自动领取 "+claimed+" 份历史/开奖奖励","success");
+      // 2. 自动买光所有可购礼包（先免费礼包 546400，再每日礼包 546401）
+      var shopMap=typeof act.getShopCfgMap==="function"?act.getShopCfgMap():(g.Config&&g.Config.KnightsActivityType64ShopConfig&&g.Config.KnightsActivityType64ShopConfig[act.id]||{});
+      var pkgCfg=g.Config&&g.Config.KnightsPackageConfig||{};
+      var goodsCfg=g.Config&&g.Config.KnightsShopGoodsConfig||{};
+      var entries=Object.keys(shopMap||{}).map(function(k){
+        var row=shopMap[k];if(!row)return null;
+        var sid=Number(row.shopId)||Number(k)||0;
+        var pkg=pkgCfg[sid],goods=goodsCfg[(pkg&&pkg.ShopGoodsId)||sid]||goodsCfg[sid];
+        var payId=Number(goods&&goods.payId)||0;
+        var limit=Number(row.limit)||0;
+        var bought=typeof act.getPackageBuyCount==="function"?Number(act.getPackageBuyCount(sid))||0:0;
+        var rem=limit>0?Math.max(0,limit-bought):0;
+        return {shopId:sid,goodsId:Number(goods&&goods.id)||sid,payId:payId,limit:limit,bought:bought,rem:rem};
+      }).filter(function(x){return x&&x.rem>0;}).sort(function(a,b){return (a.payId>0?1:0)-(b.payId>0?1:0);});
+      var rm=g.RechargeModel;
+      var recharge=(rm&&typeof rm.applyVoucherPayResult==="function")?rm:(rm&&rm.constructor&&typeof rm.constructor.applyVoucherPayResult==="function"?rm.constructor:null);
+      for(var ei=0;ei<entries.length&&!STOP.starWish;ei++){
+        var it=entries[ei];
+        var beforeT=Number(act.getTicketCount())||0,beforeB=Number(act.getPackageBuyCount(it.shopId))||0;
+        if(it.payId>0){
+          var user=window.UserInfo&&window.UserInfo.openId,sv=window.UserInfo&&window.UserInfo.ServerID,actor=String(g.actorModel&&g.actorModel.actorID||"");
+          if(!window.VOUCHER_API||typeof window.fetch!=="function"||!recharge||!user||!sv||!actor){
+            uiLog("海底寻宝：代金券接口未就绪，跳过付费礼包 #"+it.shopId,"warn");continue;
+          }
+          st.textContent="海底寻宝：正在买光每日礼包 ×"+it.rem+"…";
+          uiLog("海底寻宝：购买礼包 #"+it.shopId+" ×"+it.rem,"info");
+          var resp=await window.fetch(window.VOUCHER_API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"pay",key:window.VOUCHER_KEY||"",username:user,playerId:actor,payId:it.payId,count:it.rem,serverId:Number(sv)})});
+          var reply=await resp.json(),d=reply&&reply.data;
+          if(!resp.ok||!reply||!reply.ok||!d||Number(d.payId)!==it.payId||String(d.playerId)!==actor){
+            uiLog("海底寻宝：礼包 #"+it.shopId+" 购买未成功（"+String(reply&&reply.msg||"回执异常")+"）","warn");continue;
+          }
+          recharge.applyVoucherPayResult(d,it.payId,it.rem);
+          for(var wi=0;wi<40;wi++){
+            await new Promise(function(r){setTimeout(r,150);});
+            if((Number(act.getTicketCount())||0)>beforeT||(Number(act.getPackageBuyCount(it.shopId))||0)>beforeB)break;
+          }
+          uiLog("海底寻宝：礼包 #"+it.shopId+" ×"+it.rem+" 已购完（当前罗盘 "+(Number(act.getTicketCount())||0)+"）","success");
+        }else if(g.OpenBoxModel&&typeof g.OpenBoxModel.sendBuyGoods==="function"){
+          st.textContent="海底寻宝：正在领取免费礼包…";
+          g.OpenBoxModel.sendBuyGoods(it.goodsId,it.rem);
+          for(var wf=0;wf<25;wf++){
+            await new Promise(function(r){setTimeout(r,150);});
+            if((Number(act.getTicketCount())||0)>beforeT||(Number(act.getPackageBuyCount(it.shopId))||0)>beforeB)break;
+          }
+          uiLog("海底寻宝：免费礼包 #"+it.shopId+" ×"+it.rem+" 已领取（当前罗盘 "+(Number(act.getTicketCount())||0)+"）","success");
+        }
+      }
+      // 3. 随机生成不重复 8 位密码（1~5）占满 10 个方案格子
+      if(typeof act.isBeforeConfirmDeadline==="function"&&!act.isBeforeConfirmDeadline()){
+        st.textContent="海底寻宝：礼包已买光，当前已过选号截止时间";
+        uiLog(st.textContent,"warn");
+        return;
+      }
+      var targetSlots=10;
+      while(!STOP.starWish){
+        var confirmed=Number(act.getConfirmedCardCount())||0;
+        if(confirmed>=targetSlots){
+          st.textContent="海底寻宝：今日 "+confirmed+"/"+targetSlots+" 格已全部占满";
+          uiLog(st.textContent,"success");
+          break;
+        }
+        var tickets=Number(act.getTicketCount())||0;
+        if(tickets<=0){
+          st.textContent="海底寻宝：寻宝罗盘已用完（当前已占 "+confirmed+"/"+targetSlots+" 格）";
+          uiLog(st.textContent,"warn");
+          break;
+        }
+        var existing=new Set();
+        var todayCards=act.getConfirmedCards()||{};
+        for(var tk in todayCards){
+          if(todayCards[tk]&&Array.isArray(todayCards[tk].select))existing.add(todayCards[tk].select.join(","));
+        }
+        var seq=null;
+        for(var tries=0;tries<30;tries++){
+          var cand=[];
+          for(var p=0;p<8;p++)cand.push(Math.floor(Math.random()*5)+1);
+          if(!existing.has(cand.join(","))){seq=cand;break;}
+        }
+        if(!seq){seq=[];for(var p2=0;p2<8;p2++)seq.push(Math.floor(Math.random()*5)+1);}
+        st.textContent="海底寻宝：提交第 "+(confirmed+1)+"/"+targetSlots+" 格密码 ["+seq.join(",")+"]…";
+        await act.sendSelectRequest(seq);
+        var ok=false;
+        for(var ws=0;ws<30;ws++){
+          await new Promise(function(r){setTimeout(r,150);});
+          if((Number(act.getConfirmedCardCount())||0)>confirmed){ok=true;break;}
+        }
+        if(!ok){
+          uiLog("海底寻宝：第 "+(confirmed+1)+" 格提交未确认，已停止核对","warn");
+          break;
+        }
+        uiLog("海底寻宝：第 "+(confirmed+1)+"/"+targetSlots+" 格已占满，密码 ["+seq.join(",")+"]","success");
+        await new Promise(function(r){setTimeout(r,300);});
+      }
+    }catch(e){
+      st.textContent="海底寻宝出错："+(e&&e.message||e);
+      uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.starWish=false;STOP.starWish=false;refreshStatus();renderConsole();
+    }
+  }
   NAME.eggDraw="幸运扭蛋";NAME.moonDraw="月光宝盒";
   let homePanel=null;
   NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
-    {name:"活动",icon:"活",color:"#ffd67d",note:"密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
+    {name:"活动",icon:"活",color:"#ffd67d",note:"海底寻宝 · 密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
+    {name:"海底寻宝",icon:"海",color:"#68d6ff",note:"自动领历史奖 · 买光免费+每日礼包 · 随机生成不重复8位密码占满10格",buttons:[{key:"starWish",text:"一键买光礼包并随机占满10格",note:"买光免费/每日礼包 → 逐格生成1~5随机密码提交，占满10格即停"}]},
     {name:"密卷伏龙",icon:"龙",color:"#7fe0c3",note:"普通/困难/地狱30关全自动 · 按关配装(回旋镖/一阳指/旋转刀锋) · 卡箱走位与选词条",buttons:[{key:"dragonTD",text:"打开密卷伏龙全自动面板",note:"自动切换每关核心武器 · 自动走位/瞄准 · 自动选最优词条"}]},
     {name:"千里独行",icon:"车",color:"#f5cc7d",note:"安全吃子 · 道具连击 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
@@ -10663,6 +10790,7 @@
         if(item.key==="arenaAutoChess"){openArenaPvpConsole("autoChess");return;}
         if(item.key==="arenaDefenceTower"){openArenaPvpConsole("defenceTower");return;}
         if(item.key==="arenaMinionTower"){openArenaPvpConsole("minionTower");return;}
+        if(item.key==="starWish"){if(ACTIVE.starWish){STOP.starWish=true;uiLog("请求停止：海底寻宝","warn");refreshStatus();renderConsole();}else{runStarWishAuto();}return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
