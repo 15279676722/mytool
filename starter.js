@@ -2844,7 +2844,7 @@
   function createWildBossEnemyModel(g, monsterId) {
     var enemyModel = null;
     try {
-      var engine = resolveGameBinding("vE");
+      var engine = resolveGameBinding("vE") || window.CkFightLogic || window.egret?.getDefinitionByName?.("CkFightLogic");
       if (engine && typeof engine.createMonsterData === "function") {
         var data = engine.createMonsterData(monsterId);
         enemyModel = data && data.model ? data.model : (data || null);
@@ -16140,6 +16140,49 @@
     }finally{grangeAutomationState.running=false;}
   }
 
+  async function pushGladiators(g,tok){
+    const actor=g.actorModel?.actorID, fm=g.CkFightingModel;
+    const alive=()=>dailyTaskStillAlive(tok)&&actor&&g.actorModel?.actorID===actor&&window.GameGlobalYDXZ===g;
+    const stage=()=>Number(wildBossInfo(g)?.id);
+    const end=(reason,ready=false)=>({ready,note:"传奇角斗士 · "+reason});
+    if(!fm?.sendFight||!stage()||!wildBossMaxId(g))return end("挑战数据未就绪，保留扫荡次数");
+    let losses=0,last=0;
+    while(alive()){
+      for(let i=0;i<160&&alive()&&(wildBossRequestRunning||battleLayerActive());i++){
+        if(!wildBossRequestRunning)handleBattleLayers();
+        await sleep(250);
+      }
+      if(!alive())break;
+      if(wildBossRequestRunning||battleLayerActive())return end("等待战斗结束超时，保留次数");
+      const id=stage(),row=wildBossConfigOf(g,id);
+      if(id>wildBossMaxId(g))return end("已全部通关",true);
+      if(!row?.monsterId||!(id>0))return end("关卡数据异常，保留次数");
+      if(Number(row.unlockLevel)>Number(g.OpenBoxModel.getPlayerLv()))return end("第 "+id+" 关需要 "+row.unlockLevel+" 级",true);
+      if(last!==id){losses=0;last=id}
+      if(losses>=2)return end("第 "+id+" 关连续两次未通过，已通过 "+(id-1)+" 关",true);
+      const enemy=createWildBossEnemyModel(g,row.monsterId);
+      if(!enemy)return end("第 "+id+" 关怪物数据未就绪，保留次数");
+      updateDailyRowBadge("onekey_sweep_auto","挑战传奇角斗士 "+id,"#ffd27a");
+      wildBossRequestRunning=true;
+      let reply;
+      try{
+        reply=await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error("等待战斗结果超时")),45000);
+          function fail(e){clearTimeout(timer);reject(Error(responseMessage(e,"战斗请求未确认")))}
+          try{fm.sendFight(102,String(row.monsterId),enemy,0,false,r=>{clearTimeout(timer);resolve(r)},fail)}catch(e){clearTimeout(timer);reject(e)}
+        });
+      }finally{wildBossRequestRunning=false}
+      if(!alive())break;
+      if(!rpcSucceeded(reply))return end("第 "+id+" 关请求未确认，保留次数");
+      for(let i=0;i<12&&alive()&&reply.win&&stage()===id;i++)await sleep(200);
+      if(stage()>id){addLog("传奇角斗士 "+id+" 已通过","success");losses=0}
+      else if(reply.win===false||reply.win===0)losses++;
+      else return end("第 "+id+" 关进度待确认，保留次数");
+      await sleep(1800);
+    }
+    return end("已停止");
+  }
+
   var DAILY_TASK_CATALOG = [
     {id:"grange_auto_growth",group:"growth",costTag:"肥料礼包/家园材料",defaultChecked:true,
       title:"E16. 家园一轮全自动（肥料礼包/种植/施肥/升级）",
@@ -16768,24 +16811,30 @@
       costTag: "一键扫荡",
       defaultChecked: true,
       title: "E14. 一键扫荡（挑战/洞穴探宝/魂卡塔/特殊玩法/轮回对决）",
-      desc: "自动调用游戏「一键扫荡」接口（10202），扫完当前所有有剩余次数的挑战、洞穴探宝、魂卡塔、特殊玩法与轮回对决。",
+      desc: "先挑战传奇角斗士至通关、等级不足或连续两次落败，再按最高已过关卡扫荡。无扫荡次数也会推关。同步扫荡、洞穴探宝、魂卡塔、特殊玩法与轮回对决。",
       run: async function (g, tok) {
         var sm = g && g.OneKeySweepModel, ob = g && g.OpenBoxModel, cfg = (g && g.Config) || {};
         if (!sm || typeof sm.Rpc !== "function") {
           setDailyStopReason("onekey_sweep_auto", "停：一键扫荡模块未就绪", "#ffd27a");
           return;
         }
-        var totalSweeps = 0;
+        const sweepActor=g.actorModel?.actorID;
+        let push;
+        try{push=await pushGladiators(g,tok)}catch(e){push={ready:false,note:"传奇角斗士："+errorText(e)+"，保留扫荡次数"}}
+        if(!dailyTaskStillAlive(tok)||!sweepActor||window.GameGlobalYDXZ!==g||g.actorModel.actorID!==sweepActor)return;
+        addLog(push.note,push.ready?"info":"warn");
+        var totalSweeps = 0,challengeSent=false;
         for (var round = 0; round < 15 && dailyTaskStillAlive(tok); round++) {
           var params = {};
           // 1. 挑战 / 野外首领 (fieldBoss)
           try {
             var fbModel = g.OpenBoxFieldBossModel, wbCfg = cfg.KnightsWildBossConfig || {};
-            if (fbModel && typeof fbModel.getFieldBossStatu === "function") {
+            if (push.ready && !challengeSent && fbModel && typeof fbModel.getFieldBossStatu === "function") {
               var curBoss = null;
               for (var bk in wbCfg) { if (Number(fbModel.getFieldBossStatu(wbCfg[bk])) === 3) { curBoss = wbCfg[bk]; break; } }
               if (curBoss && Array.isArray(curBoss.sweepCost)) {
-                var used1 = Number(ob.getItemCountById(-11)) || 0;
+                var used1 = Number(ob.getItemCountById(-11));
+                if(!Number.isSafeInteger(used1)||used1<0)throw Error("挑战次数未同步");
                 var rem1 = curBoss.sweepCost.length - used1;
                 if (rem1 > 0) {
                   var have1 = Number(ob.getItemCountById(curBoss.sweepCostType)) || 0;
@@ -16845,18 +16894,20 @@
           updateDailyRowBadge("onekey_sweep_auto", "一键扫荡第" + (round + 1) + "次（项:" + keys.join(",") + "）", "#ffd27a");
           try {
             var rep = await gameRpc(sm, 10202, { params: params }, 15000);
+            if(!rpcSucceeded(rep))throw Error(responseMessage(rep,"扫荡未确认"));
+            if(params[1]){challengeSent=true;try{g.MessageCenter?.dispatch(36)}catch{}push.note+=" · 已提交挑战扫荡 "+params[1][0]+" 次"}
             if (params[2] && g.LairBossModel && g.LairBossModel.bossData) g.LairBossModel.bossData.counts = Math.max(0, Number(g.LairBossModel.bossData.counts || 0) - 1);
             if (params[4] && g.SpecialPlayModel && typeof g.SpecialPlayModel.updateRewardCount === "function") g.SpecialPlayModel.updateRewardCount(Number(g.SpecialPlayModel.GetRewardCount() || 0) + 1);
             try { g.ViewManager && g.ViewManager.closeEasy && g.ViewManager.closeEasy("OpenBoxCommonGetRewardWin"); } catch (e) {}
             totalSweeps++;
             addLog("一键扫荡：第 " + totalSweeps + " 次完成（类型 " + keys.join("/") + "）", "success");
           } catch (e) {
-            addLog("一键扫荡异常：" + errorText(e), "warn");
+            push.note+=" · 扫荡异常："+errorText(e);push.ready=false;addLog("一键扫荡异常：" + errorText(e), "warn");
             break;
           }
           await sleep(400);
         }
-        setDailyStopReason("onekey_sweep_auto", totalSweeps > 0 ? ("停：一键扫荡完成 ×" + totalSweeps) : "停：当前无剩余可扫荡次数", "#a8df9b");
+        setDailyStopReason("onekey_sweep_auto",push.note+" · 共扫荡 "+totalSweeps+" 轮",push.ready?"#a8df9b":"#ffd27a");
       }
     }
   ];
@@ -20884,16 +20935,8 @@
           if (!eq) continue;
           var q = Number((icMap[eq.id] && icMap[eq.id].quality) || eq.quality || 0);
           if (q >= 10) supN++;
-          var rLv = 0;
-          if (eq.refineMap && typeof eq.refineMap === "object") {
-            Object.keys(eq.refineMap).forEach(function (rk) { rLv += Number(eq.refineMap[rk] || 0); });
-            hasRef = true;
-            if (rLv < minRef) minRef = rLv;
-          } else if (Number.isFinite(Number(eq.refineLv))) {
-            rLv = Number(eq.refineLv);
-            hasRef = true;
-            if (rLv < minRef) minRef = rLv;
-          }
+          const stars=g.EquipModel?.getLvBySlot?.(pt);
+          if(Number.isSafeInteger(stars)&&stars>=0){hasRef=true;minRef=Math.min(minRef,stars)}
         }
         out.supremeCnt = supN;
         out.minRefineStar = hasRef ? minRef : 0;
@@ -21186,6 +21229,7 @@
     const actor=String(g.actorModel.actorID),server=String(window.UserInfo?.ServerID||"");
     const current=avatarSnapshot(g);
     const ids=availableAvatars(g);
+    if(action==="avatar_list"&&payload.idsOnly)return {ok:true,actor,server,current,ids};
     if(action==="avatar_list"){
       const page=Math.min(Math.max(0,Math.trunc(Number(payload.page)||0)),Math.max(0,Math.ceil(ids.length/16)-1));
       const choices=await Promise.all(ids.slice(page*16,page*16+16).map(async id=>({id,image:await avatarPreview(g,id)})));

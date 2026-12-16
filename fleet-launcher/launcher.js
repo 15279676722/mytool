@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local77',loaderVersion:'202612170206',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local78',loaderVersion:'202612170218',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1563,9 +1563,14 @@ function readEquipmentPreview(){
     const part=idx+1,e=ob.getEquipByPart(part);
     if(!e)return null;
     const row=c.KnightsItemConfig?.[e.id]||{};
+    let refineStars=null;
+    try{
+      const n=g.EquipModel?.checkRefineOpenById?.(e.id)===false?0:g.EquipModel?.getLvBySlot?.(part);
+      if(Number.isSafeInteger(n)&&n>=0)refineStars=n;
+    }catch{}
     const attrs=e.attrs||e.attr||e.attrList||e.extraAttr||[];
     return {part,name:title(row.nameCN||row.name||e.name,'装备 '+e.id),quality:Number(row.quality??e.quality),level:Number(e.lv??e.level),
-      refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):Number(e.refineLv||0),
+      refineStars,refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):Number(e.refineLv||0),
       attrs:Array.isArray(attrs)?attrs.slice(0,24).map(a=>{
         const id=a?.type??a?.id??a?.attrType;
         return [title(c.KnightsAttributeConfig?.[id]?.name,'属性 '+id),Number(a?.value??a?.val),Number(c.KnightsAttributeConfig?.[id]?.type||1)];
@@ -1691,7 +1696,9 @@ dialog section .row{margin:14px 0}
 #gearGrid .g-part-ico{font-size:20px;line-height:1}
 #gearGrid .g-part-name{font-size:12px;font-weight:900;color:#fff7d6;text-shadow:0 1px 2px #000a}
 #gearGrid .g-part-lv{background:#0009;color:#ffe699;font-size:11px;font-weight:bold;padding:1px 7px;border-radius:99px}
-#gearGrid .g-part-ref{position:absolute;top:3px;left:4px;font-size:9px;background:linear-gradient(180deg,#ff5e9c,#7c3aed);color:#fff;padding:1px 4px;border-radius:4px;font-weight:bold}
+.g-crest img{width:62px;height:62px}
+#gearGrid .g-stars{position:absolute;top:3px;left:2px;bottom:3px;display:flex;flex-direction:column;justify-content:flex-start;pointer-events:none;font-size:14px;line-height:15px;text-shadow:0 1px 2px #321}
+#gearGrid .g-part-ref{position:absolute;top:3px;left:18px;font-size:9px;background:linear-gradient(180deg,#ff5e9c,#7c3aed);color:#fff;padding:1px 4px;border-radius:4px;font-weight:bold}
 #gearGrid .g-part-q{position:absolute;top:3px;right:4px;font-size:9px;background:#0008;color:var(--rank);padding:1px 4px;border-radius:4px;font-weight:bold}
 #gearSpecials{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .g-spec-tile{background:linear-gradient(160deg,#cf4747,#8a1f24);border:2px solid #ff9d8f;border-radius:10px;padding:7px 6px;text-align:center;color:#fff4e0;box-shadow:0 3px 6px #5c3a1633}
@@ -1712,7 +1719,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v77）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v78）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1770,6 +1777,7 @@ dialog section .row{margin:14px 0}
         <button onclick="document.getElementById('configFile').click()">导入配置</button>
         <input id="configFile" type="file" accept=".json,application/json" style="display:none" onchange="importSettings(this)" />
         <span id="fleetTargetCount">当前选中 0 号</span>
+        <button disabled data-fleet-action="avatar" onclick="batchAvatars()">一键换头（随机）</button>
         <button disabled data-fleet-action="launch" class="btn-green" onclick="batchAction('launch')">上线所选</button>
         <button disabled data-fleet-action="restart" class="btn-gold" onclick="batchAction('restart')">重启所选</button>
         <button disabled data-fleet-action="start_starter" class="btn-green" onclick="batchAction('start_starter')">所选开始起号（含日常）</button>
@@ -1799,11 +1807,12 @@ dialog section .row{margin:14px 0}
       <div id="fleetOperationStatus" class="sub"></div>
       <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
     </div>
+<dialog id="avatarReport"><header><b id="avatarTotals"></b><button onclick="this.closest('dialog').close()">关闭</button></header><div id="avatarResults" style="line-height:2"></div></dialog>
 <dialog id="avatarDialog" style="width:min(500px,92vw)">
 <header><b id="avatarTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <div style="display:flex;align-items:center;gap:12px;margin:15px 0"><span id="avatarNow"></span>当前头像 <span class="sub" id="avatarNote" role="status"></span></div>
 <div id="avatarGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:9px"></div>
-<div class="row" style="margin-top:16px"><span id="avatarPages"><button id="avatarPrev">上一页</button> <span id="avatarPage"></span> <button id="avatarNext">下一页</button></span><button id="avatarApply" class="btn-green" style="margin-left:auto" disabled>确认更换</button></div>
+<div class="row" style="margin-top:16px"><span id="avatarPages"><button id="avatarPrev">上一页</button> <span id="avatarPage"></span> <button id="avatarNext">下一页</button></span><button id="avatarAll" disabled>所选账号统一换此头像</button><button id="avatarApply" class="btn-green" style="margin-left:auto" disabled>确认更换</button></div>
 </dialog>
 <dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
@@ -1940,6 +1949,62 @@ function taskCell(a){
  const d=dayView(a),online=roleOnline(a);
  return '<td><span class="badge '+(online==='在线'?'b-on':'b-off')+'">'+online+'</span></td><td><button data-progress="'+esc(a.id)+'" style="white-space:nowrap">'+(d.rows.length?d.done+' / '+d.rows.length:'无记录')+'</button><div class="sub">'+d.state+'</div></td>';
 }
+let avatarBatchBusy=false;
+async function batchAvatars(chosen){
+ const ids=checkedFleetIds();
+ if(!ids.length)return alert('请先勾选要换头像的账号');
+ if(avatarBatchBusy)return;
+ const targets=ids.map(id=>lastData.items.find(a=>a.id===id)).filter(Boolean);
+ const mode=chosen?'统一换成头像 #'+chosen:'随机更换为每个角色已解锁的其他头像';
+ if(!confirm('已选 '+targets.length+' 个账号，'+mode+'。离线、未解锁和已使用的账号会跳过。继续？'))return;
+ avatarBatchBusy=true;
+ if(avDialog.open)avDialog.close();
+ const report=byId('avatarReport'),body=byId('avatarResults');
+ body.replaceChildren();
+ report.showModal();
+ let success=0,skipped=0,failed=0;
+ const summary=()=>byId('avatarTotals').textContent='已选 '+targets.length+' · 成功 '+success+' · 跳过 '+skipped+' · 失败 '+failed;
+ summary();
+ try{
+  await Promise.all(targets.map(async it=>{
+   const line=document.createElement('div');body.appendChild(line);
+   const show=t=>{line.textContent=(it.label||it.account)+' · '+t;summary()};
+   const skip=t=>{skipped++;show('跳过 · '+t)};
+   if(roleOnline(it)!=='在线')return skip('角色离线');
+   const send=async(action,payload)=>{
+     const res=await fleetFetch('/api/instance/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:it.id,action,payload})});
+     const r=await res.json();
+     if(!r.ok)throw Error(r.reason||r.error||'游戏未确认');
+     return r;
+   };
+   try{
+    show('核对可用头像');
+    const r=await send('avatar_list',{idsOnly:true});
+    if(!Array.isArray(r.ids))throw Error('请更新起号脚本');
+    if(chosen&&!r.ids.includes(chosen))return skip('尚未解锁');
+    const pool=r.ids.filter(id=>r.current.avatarCustom||r.current.avatarId!==id);
+    if(chosen&&!pool.includes(chosen))return skip('已使用');
+    if(!pool.length)return skip('没有其他可用头像');
+    const id=chosen||pool[Math.floor(Math.random()*pool.length)];
+    const out=await send('avatar_set',{id,actor:r.actor,server:r.server,previous:r.current.avatarId,custom:r.current.avatarCustom});
+    if(out.current?.avatarId!==id)throw Error('结果待核对');
+    success++;show('已换成 #'+id);
+   }catch(e){failed++;show(e.message)}
+  }));
+ }finally{avatarBatchBusy=false;summary();refresh()}
+}
+byId('avatarAll').onclick=()=>batchAvatars(avSession?.payload?.id||avSession?.currentId);
+function gearStars(level){
+ if(!Number.isInteger(level)||level<=0)return '';
+ const colors=['#fafafa','#91ff90','#6bdfff','#ce93ff','#ffba4d','#ff615e','#fff695'];
+ const tier=Math.floor(level/5);
+ let html='';
+ for(let i=0;i<5;i++){
+  const n=tier+(i<level%5?1:0);
+  if(n)html+='<span style="color:'+colors[(n-1)%colors.length]+'">★</span>';
+ }
+ return '<span class="g-stars" title="精炼 '+level+' 星">'+html+'</span><span class="g-part-ref">'+level+'★</span>';
+}
 function avatarPic(s){
  const img=s?.avatarImage;
  if(typeof img==='string'&&img.length<40000&&/^data:image[/]png;base64,[a-zA-Z0-9+/=]+$/.test(img))return '<img width="44" height="44" style="border-radius:50%;display:block" src="'+img+'" alt="头像">';
@@ -1957,6 +2022,7 @@ async function loadAvatars(id,page){
  byId('avatarTitle').textContent=(it.snapshot?.roleName||it.label||it.account)+' · 更换头像';
  byId('avatarNow').innerHTML=avatarPic(it.snapshot);
  byId('avatarApply').disabled=true;
+ byId('avatarAll').disabled=true;
  byId('avatarGrid').replaceChildren();
  byId('avatarPages').hidden=true;
  if(!avDialog.open)avDialog.showModal();
@@ -1967,6 +2033,8 @@ async function loadAvatars(id,page){
   const r=await api('/api/instance/cmd',{id,action:'avatar_list',payload:{page}});
   if(avSession!==session||!avDialog.open)return;
   if(!r.ok||!r.choices)throw Error(r.reason||r.error||'请更新起号脚本');
+  session.currentId=r.current.avatarCustom?0:r.current.avatarId;
+  byId('avatarAll').disabled=!session.currentId;
   byId('avatarNow').innerHTML=avatarPic(r.current);
   note.textContent=r.total?'选择头像后点确认更换。':'没有读取到可用头像';
   byId('avatarPages').hidden=r.total<=16;
@@ -1983,7 +2051,7 @@ async function loadAvatars(id,page){
    btn.onclick=()=>{
     if(session.busy)return;
     if(session.btn)session.btn.style.outline='';
-    session.btn=btn;btn.style.outline='2px solid #48d7b8';
+    byId('avatarAll').disabled=false;session.btn=btn;btn.style.outline='2px solid #48d7b8';
     session.payload={id:x.id,actor:r.actor,server:r.server,previous:r.current.avatarId,custom:r.current.avatarCustom};
     note.textContent='已选头像 #'+x.id;
     byId('avatarApply').disabled=false;
@@ -2098,7 +2166,7 @@ function renderGear(session){
  const extraOpen=!!session.showExtra;
  byId('gearSide').innerHTML=
    '<div class="g-hero-card">'+
-     '<div class="g-crest">Lv.'+amount(s.lv)+'</div>'+
+     '<button class="g-crest" style="padding:0" data-avatar="'+esc(session.id)+'" title="点击更换头像">'+avatarPic(s)+'</button><button style="margin-bottom:6px" data-avatar="'+esc(session.id)+'">更换头像</button>'+
      '<div class="g-power-bar">⚔ '+amount(s.power)+'</div>'+
    '</div>'+
    '<div class="g-stat-box">'+
@@ -2121,7 +2189,7 @@ function renderGear(session){
      const bg=!e?'linear-gradient(155deg,#664d36,#4a3624)':q>=10?'linear-gradient(155deg,#e09c2b,#9c4c14)':q>=8?'linear-gradient(155deg,#c93e3e,#7d1b20)':q>=7?'linear-gradient(155deg,#c96b28,#7a3710)':'linear-gradient(155deg,#4f4587,#2a2352)';
      const qTxt=!e?'':q>=10?'至尊':q>=8?'红':'品'+q;
      return '<button style="--rank:'+rank+';--bg:'+bg+'" data-slot="'+i+'" aria-pressed="'+(i===session.index)+'">'+
-       (e&&e.refine>0?'<span class="g-part-ref">精'+fmtWan(e.refine)+'</span>':'')+
+       gearStars(e?.refineStars)+
        (qTxt?'<span class="g-part-q">'+qTxt+'</span>':'')+
        '<span class="g-part-ico">'+(PART_ICONS[i]||'🛡️')+'</span>'+
        '<span class="g-part-name">'+esc(e?e.name:'未穿戴')+'</span>'+
@@ -2129,7 +2197,7 @@ function renderGear(session){
      '</button>';
    }).join('');
    byId('gearAttrs').innerHTML=picked
-     ?'<b>'+(PART_ICONS[session.index]||'')+' '+esc(picked.name)+'（Lv.'+amount(picked.level)+(picked.refine?' · 精炼 '+amount(picked.refine):'')+'）</b>　'+(picked.attrs.map(([k,v,t])=>'<span>'+esc(k)+' '+(t===2?fmtPct(v):amount(v))+'</span>').join('')||'暂无属性数据')
+     ?'<b>'+(PART_ICONS[session.index]||'')+' '+esc(picked.name)+'（Lv.'+amount(picked.level)+(picked.refineStars==null?' · 星级未读取':' · 精炼 '+picked.refineStars+' 星')+(picked.refine?' · 精炼值 '+amount(picked.refine):'')+'）</b>　'+(picked.attrs.map(([k,v,t])=>'<span>'+esc(k)+' '+(t===2?fmtPct(v):amount(v))+'</span>').join('')||'暂无属性数据')
      :'该部位未穿戴';
  }
  // 右侧中：4 个特殊装备槽（坐骑 / 神器 / 战鹰 / 战旗）
