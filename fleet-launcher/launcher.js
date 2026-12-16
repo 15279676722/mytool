@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local78',loaderVersion:'202612170218',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local79',loaderVersion:'202612170232',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1719,7 +1719,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v78）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v79）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1996,12 +1996,18 @@ async function batchAvatars(chosen){
 byId('avatarAll').onclick=()=>batchAvatars(avSession?.payload?.id||avSession?.currentId);
 function gearStars(level){
  if(!Number.isInteger(level)||level<=0)return '';
- const colors=['#fafafa','#91ff90','#6bdfff','#ce93ff','#ffba4d','#ff615e','#fff695'];
+ const colors=['#299aff','#db51ff','#ff9225','#ff3932','#42dedb','#ffd738','#49f4fa',
+   '#89b6ff','#ba95ff','#ffad28','#ff6840','#30efde','#ffcf39',
+   '#489fff','#ac6bff','#ff9931','#ff4747','#ffdd47','#ff93ef','#8ebdff','#e2a1ff','#c8faff'];
  const tier=Math.floor(level/5);
  let html='';
  for(let i=0;i<5;i++){
   const n=tier+(i<level%5?1:0);
-  if(n)html+='<span style="color:'+colors[(n-1)%colors.length]+'">★</span>';
+  if(!n)continue;
+  const color=colors[n-1]||'#fff';
+  const gradient=n===5||n===12?'#f0eeff,#45dfff,#13c475':n===6||n===13?'#fff971,#ffdc32,#ff88b9':n>=18?'#73ffff,#ff96ff,#ffe75a':n>=8?'#fff,'+color:color+', '+color;
+  const icon=n>=20?'✧':n>=14?'☀':n>=7?'✦':'★';
+  html+='<span title="精炼第 '+n+' 档" style="background:linear-gradient(155deg,'+gradient+');background-clip:text;color:transparent;text-shadow:none;filter:drop-shadow(0 1px 1px #321)">'+icon+'</span>';
  }
  return '<span class="g-stars" title="精炼 '+level+' 星">'+html+'</span><span class="g-part-ref">'+level+'★</span>';
 }
@@ -2154,7 +2160,7 @@ function fmtWan(v){const n=Number(v)||0;if(n>=1e8)return (n/1e8).toFixed(2)+'亿
 function renderGear(session){
  const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
  const rName=s.roleName||it?.label||it?.account||'角色';
- byId('gearTitle').textContent=rName+' · 游戏角色面板预览';
+ byId('gearTitle').textContent=rName+' · 账号 '+(it?.account||'—')+' · 装备预览';
  byId('gearInfo').innerHTML=
    '<div class="g-role"><span class="g-lv">Lv.'+amount(s.lv)+'</span><b>'+esc(rName)+'</b><span style="color:#caa978;font-size:12px">区服 '+esc(it?.server||'—')+' · 至尊 '+amount(s.supremeCnt)+'/12</span></div>'+
    '<div class="g-res"><span class="g-pill">📦 宝箱 '+fmtWan(s.chests)+'</span><span class="g-pill dia">💎 '+fmtWan(s.diamonds)+'</span><span class="g-pill vou">🎫 '+amount(s.voucherBalance)+'</span></div>';

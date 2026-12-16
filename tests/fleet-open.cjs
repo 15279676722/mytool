@@ -12,8 +12,15 @@ child.stdout.on('data',async d=>{
  for(const path of ['/api/state','/api/config/export','/api/island/state'])assert.equal((await fetch(u+path)).status,401);
  for(const path of ['/api/equipment','/api/starter/update','/api/panel','/api/batch','/api/config','/api/refresh'])assert.equal((await post(path,{})).status,401);
  const body=await(await fetch(u+'/')).text();
- assert(body.includes('便携版 v78')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
+ assert(body.includes('便携版 v79')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
  const code=body.split('<script>')[1].split('</script>')[0];new Function(code);
+ const stars=Function(code.slice(code.indexOf('function gearStars('),code.indexOf('function gearStars(')+code.slice(code.indexOf('function gearStars(')).indexOf('\n}')+2)+';return gearStars')();
+ for(const [lv,top,bottom] of [[29,6,5],[30,6,6],[43,9,8],[44,9,8],[110,22,22]]){
+   const ranks=Array.from(stars(lv).matchAll(/精炼第 (\d+) 档/g),m=>Number(m[1]));
+   assert.equal(ranks.length,5);assert.equal(ranks[0],top);assert.equal(ranks[4],bottom);
+   assert.equal(ranks.reduce((a,b)=>a+b),lv);
+ }
+ assert.equal(stars(null),'');assert.equal(stars(0),'');
  const mainKey=code.match(/const fleetKey="([a-f0-9]{64})"/)?.[1];assert(!!mainKey);
  const h={'X-Fleet-Key':mainKey};
  if(process.env.CHECK_FLEET_STARTUP){
