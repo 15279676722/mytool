@@ -35,6 +35,7 @@
     chestPriorityConfig: "chestPriorityConfig",
     chestSupremeAttr: "chestSupremeAttr",
     equipRefineRecycle: "equipRefineRecycle",
+    chestExchange: "chestOpen",
     equipRefine: "equipRefine",
     equipRefineLimit: "equipRefineLimit",
     artifact: "artifactForge",
@@ -326,8 +327,8 @@
     if (!serverAllowed()) return denyServerAccess();
     return true;
   }
-  var STOP = { chess:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, giftPanel:false, equipRefine: false, redeemCodes: false };
-  var ACTIVE = { chess:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
+  var STOP = { chess:false, chestExchange:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, giftPanel:false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chess:false, chestExchange:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
   var UI_LOG_LIMIT = 80;
   var UI_LOG_RECORD_LIMIT = 2500;
   var UI_RECORD_LIMIT = 20000;
@@ -2293,9 +2294,10 @@
     } catch (e) {}
   }
 
-  async function requestEquipRefine(type) {
+  async function requestEquipRefine(type, valid) {
     var g = window.GameGlobalYDXZ;
     for (var attempt = 1; attempt <= 6; attempt++) {
+      if(valid&&!valid())throw Error("一键开箱精炼已停止");
       var reply;
       try {
         reply = await Promise.race([
@@ -2368,13 +2370,13 @@
     throw new Error("装备精炼连续限频");
   }
 
-  async function refineEquipmentOnce(type) {
+  async function refineEquipmentOnce(type, valid) {
     var g = window.GameGlobalYDXZ;
     var beforeStar = Number(g.EquipModel.getLvBySlot(type)) || 0;
     var beforeStone = Number(
       g.OpenBoxModel.getItemCountById(EQUIP_REFINE_STONE_ID)
     ) || 0;
-    var reply = await requestEquipRefine(type);
+    var reply = await requestEquipRefine(type, valid);
     if (
       !reply ||
       (reply.result !== undefined && Number(reply.result) !== 0) ||
@@ -2506,7 +2508,77 @@
     return total;
   }
 
-  async function runEquipRefine() {
+  async function runChestExchange(){
+    if(!featureAllowed("equipRefine"))return;
+    const g=window.GameGlobalYDXZ;
+    if(!g?.EquipModel)throw Error("请先进入游戏主城");
+    const alive=()=>!STOP.chestExchange && box.isConnected && __consoleAllowed() && featureState("chest").enabled && featureState("equipRefine").enabled;
+    const report=(text,level)=>{st.textContent="一键开箱："+text;uiLog(st.textContent,level||"info")};
+    function gameRpc(model,tag,data,ms){
+      return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error("一键开箱请求超时")),ms);
+        try{model.Rpc(tag,data,r=>{clearTimeout(timer);resolve(r)},()=>{clearTimeout(timer);reject(Error("一键开箱请求失败"))})}
+        catch(e){clearTimeout(timer);reject(e)}
+      });
+    }
+    const sleep=equipRefineSleep;
+    async function convertDailyChests(g, alive, report, refine) {
+      const ob=g.OpenBoxModel, actor=g.actorModel?.actorID;
+      if (!actor || !ob?.Rpc || !ob.getItemCountById) throw Error("角色或宝箱数据未就绪");
+      const valid=()=>alive() && window.GameGlobalYDXZ===g && g.actorModel?.actorID===actor && g.OpenBoxModel===ob;
+      const idle=()=>!ob.getAutoModel?.()?.isOpen;
+      const count=id=>Number(ob.getItemCountById(id));
+      if(!valid())return;
+      if(!idle())return report("游戏自动开箱正在运行，关闭后再试","warn");
+      report("查询今日可转换箱数");
+      const q=await gameRpc(ob,10154,{count:0},8000);
+      if(!valid())return;
+      if(q?.result!==0)throw Error(q?.message||"查询失败，请检查助手功能是否开放");
+      if(![q.day,q.used,q.limit,q.available].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("未读到有效额度");
+      const remaining=Math.max(0,Math.min(1000000,q.limit)-q.used);
+      if(!remaining)return report("今日额度已用完，已转 "+q.used+" 箱");
+      const stock=count(10400000), before=count(14600000);
+      if(![stock,before].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("背包数据未同步");
+      const n=Math.min(remaining,stock,q.available);
+      if(!n)return report("当前无可转换宝箱，今日剩余额度 "+remaining);
+      if(!idle())return report("游戏自动开箱已启动，跳过转换","warn");
+      report("今日已转 "+q.used+" 箱，本次转换 "+n+" 箱");
+      let receipt;
+      try{
+        receipt=await gameRpc(ob,10154,{count:n,day:q.day,used:q.used},8000);
+      }catch(e){
+        throw Error("转换未确认，不重复发送，下次先查额度");
+      }
+      if(!valid())return;
+      if(receipt?.result!==0)throw Error(receipt?.message||"转换未确认");
+      if(receipt.day!==q.day || !Number.isSafeInteger(receipt.converted) || receipt.converted<=0 || receipt.converted>n)
+        throw Error("转换回执异常，请核对今日额度");
+      const stones=receipt.supremeStones;
+      const summary="转换 "+receipt.converted+" 箱"+(Number.isSafeInteger(receipt.experience)?"，经验 +"+receipt.experience:"");
+      if(stones===0)return report(summary+"，本次无至尊神石");
+      const expected=Number.isSafeInteger(stones)&&stones>0?stones:1;
+      for(let i=0;i<=40&&valid();i++){
+        const delta=count(14600000)-before;
+        if(delta>=expected){
+          report(summary+"，至尊神石到账 +"+delta+"，开始平均精炼");
+          await refine(valid);
+          if(valid())report(summary+"，神石 +"+delta+"，剩余 "+count(14600000));
+          return;
+        }
+        await sleep(200);
+      }
+      if(valid())throw Error(summary+"，神石到账待确认，跳过本次精炼");
+    }
+    if(window.__ydChestExchange)throw Error("已有一键开箱进行中");
+    const lock=window.__ydChestExchange={};
+    try{
+      await convertDailyChests(g,alive,report,async valid=>{
+        STOP.equipRefine=false;
+        try{await runEquipRefine(valid)}finally{STOP.equipRefine=true}
+      });
+    }finally{if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
+  }
+  async function runEquipRefine(valid) {
     var g = window.GameGlobalYDXZ;
     var model = g && g.OpenBoxModel;
     if (!model || !g.EquipModel) {
@@ -2521,10 +2593,10 @@
       "一键精炼开始：最低星级优先，神石不保留",
       "info"
     );
-    if ((model.getOpenList() || []).length > 0) {
+    if (!valid && (model.getOpenList() || []).length > 0) {
       recycled = await recycleEquipmentForRefine();
     }
-    while (!STOP.equipRefine) {
+    while (!STOP.equipRefine && (!valid || valid())) {
       if (maxSteps > 0 && refined >= maxSteps) {
         uiLog("达到本次强化上限 " + maxSteps + " 次", "info");
         break;
@@ -2539,7 +2611,7 @@
       });
       if (affordable.length) {
         var row = affordable[0];
-        var result = await refineEquipmentOnce(row.part);
+        var result = await refineEquipmentOnce(row.part,valid);
         refined++;
         stonesSpent += Math.max(
           0,
@@ -10183,7 +10255,7 @@
     panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
   }
 
-  var NAME = { chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", starWish: "海底寻宝", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  var NAME = { chestExchange:"一键开箱", chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", starWish: "海底寻宝", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
   NAME.petGrowth = "魔兽定向进阶强化";
   var STOP_LABELS = {
     bulwarkFire: "停止自动用气",
@@ -10193,6 +10265,7 @@
     artifactCompose: "停止神器合成",
     norm: "停止普通骰子",
     gold: "停止黄金骰子",
+    chestExchange: "停止一键开箱",
     equipRefine: "停止一键精炼",
     redeemCodes: "停止领取兑换码"
   };
@@ -10342,7 +10415,7 @@
       uiLog("已停止上古自动用气","warn");
     }
   }
-  var FN = { bulwarkFire: runBulwarkAutoFire, chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
+  var FN = { chestExchange:runChestExchange, bulwarkFire: runBulwarkAutoFire, chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
   var bulwarkLoading=null;
   async function openBulwarkConsole(){
     if(!__consoleAllowed()||!featureAllowed("bulwark"))return;
@@ -10591,6 +10664,7 @@
       { key: "einherjarColorRefine", text: "彩星洗练", note: "主词条数值 + 1-4条词条匹配" }
     ] },
     { name: "开箱", icon: "箱", color: "#8fc6ff", note: "自动出售 · 装备择优替换 · 1~15倍", buttons: [
+      { key: "chestExchange", text: "一键开箱 · 每日100万", note: "按剩余额度将宝箱转为经验和神石，不产装备 · 到账后按精炼上限执行" },
       { key: "chest", text: "开箱50并出售", note: "批量开箱 · 自动清理" },
       { key: "chestSpeed", text: chestSpeedText(), note: "1~5x稳定 · 8/10/15x极速" },
       { key: "chestReplaceThreshold", text: chestUpgradeText(), note: "0关；1-4按优先级前N项严格提升判定" },
@@ -10930,6 +11004,8 @@
     if (!featureAllowed(kind)) return;
     if (ACTIVE[kind]) { st.textContent = NAME[kind] + " 已在运行"; return; }
     if (
+      (["chest","equipRefine","chestExchange"].includes(kind) && (ACTIVE.chestExchange||window.__ydChestExchange)) ||
+      (kind==="chestExchange" && (ACTIVE.chest||ACTIVE.equipRefine)) ||
       (kind === "equipRefine" && ACTIVE.chest) ||
       (kind === "chest" && ACTIVE.equipRefine)
     ) {
@@ -10996,7 +11072,7 @@
     for (var k in STOP) STOP[k] = true;
     var chestWasActive = ACTIVE.chest;
     for (var activeKey in ACTIVE) {
-      if (activeKey !== "chest") ACTIVE[activeKey] = false;
+      if (activeKey !== "chest" && activeKey !== "chestExchange") ACTIVE[activeKey] = false;
     }
     uiLog(
       activeBeforeStop.length

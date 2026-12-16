@@ -329,6 +329,7 @@
   }
 
   async function parallelChestStep(token) {
+    if(window.__ydChestExchange)return 300;
     if (!parallelChestEnabled()) return 1500;
     if (battleLayerActive()) return 400;
     var g = window.GameGlobalYDXZ;
@@ -4545,6 +4546,7 @@
   }
 
   function openTaskChest(task, config, force, independent) {
+    if(window.__ydChestExchange)return false;
     if (chestRequestRunning) return false;
     if (!force && !isOpenBoxTask(task, config)) return false;
     var g = window.GameGlobalYDXZ;
@@ -10303,6 +10305,8 @@
   ];
 
   async function runDailyChestAutoOpen(g, token) {
+    if(dailyConversion)await dailyConversion;
+    if(window.__ydChestExchange)return;
     var ob = g && g.OpenBoxModel;
     var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
     if (!ob) {
@@ -12588,7 +12592,77 @@
   }
 
   // E7: 精炼自动化（一键平均精炼 12 部位，消耗至尊神石 14600000，优先冲精炼共鸣阶数）
-  async function runEquipAutoRefine(g, token) {
+  async function convertDailyChests(g, alive, report, refine) {
+    const ob=g.OpenBoxModel, actor=g.actorModel?.actorID;
+    if (!actor || !ob?.Rpc || !ob.getItemCountById) throw Error("角色或宝箱数据未就绪");
+    const valid=()=>alive() && window.GameGlobalYDXZ===g && g.actorModel?.actorID===actor && g.OpenBoxModel===ob;
+    const idle=()=>!ob.getAutoModel?.()?.isOpen;
+    const count=id=>Number(ob.getItemCountById(id));
+    if(!valid())return;
+    if(!idle())return report("游戏自动开箱正在运行，关闭后再试","warn");
+    report("查询今日可转换箱数");
+    const q=await gameRpc(ob,10154,{count:0},8000);
+    if(!valid())return;
+    if(q?.result!==0)throw Error(q?.message||"查询失败，请检查助手功能是否开放");
+    if(![q.day,q.used,q.limit,q.available].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("未读到有效额度");
+    const remaining=Math.max(0,Math.min(1000000,q.limit)-q.used);
+    if(!remaining)return report("今日额度已用完，已转 "+q.used+" 箱");
+    const stock=count(10400000), before=count(14600000);
+    if(![stock,before].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("背包数据未同步");
+    const n=Math.min(remaining,stock,q.available);
+    if(!n)return report("当前无可转换宝箱，今日剩余额度 "+remaining);
+    if(!idle())return report("游戏自动开箱已启动，跳过转换","warn");
+    report("今日已转 "+q.used+" 箱，本次转换 "+n+" 箱");
+    let receipt;
+    try{
+      receipt=await gameRpc(ob,10154,{count:n,day:q.day,used:q.used},8000);
+    }catch(e){
+      throw Error("转换未确认，不重复发送，下次先查额度");
+    }
+    if(!valid())return;
+    if(receipt?.result!==0)throw Error(receipt?.message||"转换未确认");
+    if(receipt.day!==q.day || !Number.isSafeInteger(receipt.converted) || receipt.converted<=0 || receipt.converted>n)
+      throw Error("转换回执异常，请核对今日额度");
+    const stones=receipt.supremeStones;
+    const summary="转换 "+receipt.converted+" 箱"+(Number.isSafeInteger(receipt.experience)?"，经验 +"+receipt.experience:"");
+    if(stones===0)return report(summary+"，本次无至尊神石");
+    const expected=Number.isSafeInteger(stones)&&stones>0?stones:1;
+    for(let i=0;i<=40&&valid();i++){
+      const delta=count(14600000)-before;
+      if(delta>=expected){
+        report(summary+"，至尊神石到账 +"+delta+"，开始平均精炼");
+        await refine(valid);
+        if(valid())report(summary+"，神石 +"+delta+"，剩余 "+count(14600000));
+        return;
+      }
+      await sleep(200);
+    }
+    if(valid())throw Error(summary+"，神石到账待确认，跳过本次精炼");
+  }
+  let dailyConversion=null;
+  async function runDailyChestConversion(g,token){
+    if(dailyConversion)return dailyConversion;
+    const alive=()=>dailyTaskStillAlive(token);
+    const report=(msg,level)=>{
+      addLog("一键开箱："+msg,level||"info");
+      if(typeof token==="string")setDailyStopReason("daily_chest_exchange",msg,level?"#ffd27a":"#a8df9b");
+      else setStatus("一键开箱："+msg);
+    };
+    if(window.__ydChestExchange)return report("已有一键开箱正在执行","warn");
+    const lock=window.__ydChestExchange={};
+    dailyConversion=Promise.resolve().then(async()=>{
+      const busy=()=>chestRequestRunning||equipRefineState.running||dailyBatchState.runningFlags?.chest_auto_open||dailyBatchState.runningFlags?.equip_auto_refine;
+      for(let i=0;i<50&&alive()&&busy();i++)await sleep(100);
+      if(!alive())return;
+      if(busy())return report("开箱或精炼尚未结束，本轮跳过","warn");
+      return convertDailyChests(g,alive,report,valid=>runEquipAutoRefine(g,token,valid));
+    });
+    try{return await dailyConversion}finally{dailyConversion=null;if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
+  }
+
+  async function runEquipAutoRefine(g, token, valid) {
+    if (!valid && dailyConversion) await dailyConversion;
+    if (!valid && window.__ydChestExchange)return;
     var em = g && g.EquipModel;
     var ob = g && g.OpenBoxModel;
     var refCfgMap = (g && g.Config && g.Config.KnightsRefineConfig) || {};
@@ -12601,7 +12675,7 @@
     addLog("精炼自动化：当前精炼共鸣 " + startTier + " 阶，至尊神石 " + initStone + " 个，开始平均一键精炼", "info");
 
     var refined = 0;
-    for (var step = 0; step < 3000 && dailyTaskStillAlive(token); step++) {
+    for (var step = 0; step < 3000 && dailyTaskStillAlive(token) && (!valid || valid()); step++) {
       var bestPart = 0;
       var bestLv = 9999;
       var bestSum = Infinity;
@@ -16110,6 +16184,15 @@
 
     // 二、零成本领奖 & 白嫖钻石组
     {
+      id: "daily_chest_exchange",
+      group: "growth",
+      costTag: "消耗宝箱",
+      defaultChecked: true,
+      title: "E17. 一键开箱（每日最多100万箱）",
+      desc: "勾选后起号进入主城和日常开始时优先检查。直接将宝箱转换为经验和至尊神石，不产出装备。神石到账后自动平均精炼，使用背包已有神石。取消勾选可保留宝箱。",
+      run: runDailyChestConversion
+    },
+    {
       id: "claim_mails",
       group: "free",
       costTag: "免费",
@@ -16661,7 +16744,7 @@
       "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
     ];
     var preOrder = [
-      "claim_mails", "mall_daily_free", "camp_war", "guild_auto_join", "guild_inspire", "honor_road",
+      "daily_chest_exchange", "claim_mails", "mall_daily_free", "camp_war", "guild_auto_join", "guild_inspire", "honor_road",
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
@@ -19915,6 +19998,11 @@
     }
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
+    if(loadDailySelection().daily_chest_exchange){
+      try{await runDailyChestConversion(window.GameGlobalYDXZ,token)}
+      catch(e){addLog("一键开箱："+errorText(e),"warn")}
+      ensureRunning(token);
+    }
     var redeemActorId = "";
     try {
       redeemActorId = String(
