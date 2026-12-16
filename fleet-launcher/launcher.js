@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local76',loaderVersion:'202612170155',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local77',loaderVersion:'202612170206',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -483,7 +483,7 @@ class CdpClient {
 // Display only. Never restore task flags, commands or credentials into instances.
 function createRoleHistory(dir, accounts) {
   const file=path.join(dir,'fleet_role_history.json');
-  const fields=('roleName lv power warlordPower warlordCount rarityPower rarityCount petMain petAssists partnerMain partnerAssists einherjarText diamonds voucherBalance voucherBalanceUpdatedAt chests yufu superOre hpRuneLv supremeCnt minRefineStar trialStage taskText').split(' ');
+  const fields=('avatarId avatarCustom roleName lv power warlordPower warlordCount rarityPower rarityCount petMain petAssists partnerMain partnerAssists einherjarText diamonds voucherBalance voucherBalanceUpdatedAt chests yufu superOre hpRuneLv supremeCnt minRefineStar trialStage taskText').split(' ');
   const key=a=>require('node:crypto').createHash('sha256').update(JSON.stringify([a.account,a.server||''])).digest('hex');
   let rows={},timer,dirty=false;
   function pick(source) {
@@ -493,6 +493,7 @@ function createRoleHistory(dir, accounts) {
       if(typeof v==='string')item[field]=v.slice(0,400);
       else if(Number.isFinite(v))item[field]=v;
     }
+    if(typeof source.avatarImage==='string'&&source.avatarImage.length<40000&&/^data:image[/]png;base64,[a-zA-Z0-9+/=]+$/.test(source.avatarImage))item.avatarImage=source.avatarImage;
     const d=source.dailyReport;
     if(typeof d?.day==='string'&&Array.isArray(d.items)){
       item.dailyReport={day:d.day,growth:Array.isArray(d.growth)?d.growth.slice(0,10).map(t=>({
@@ -530,6 +531,7 @@ function createRoleHistory(dir, accounts) {
     if(!a||!s?.loggedIn||!(s.lv>0)||!(s.power>0))return;
     const id=key(a),prev=rows[id],info=pick(s);
     if(prev&&prev.at>s.ts)return;
+    if(!info.avatarImage&&info.avatarId&&info.avatarId===prev?.info.avatarId&&!info.avatarCustom&&prev.info.avatarImage)info.avatarImage=prev.info.avatarImage;
     if(!info.dailyReport&&prev?.info.dailyReport)info.dailyReport=prev.info.dailyReport;
     if(info.voucherBalance==null&&prev?.info.voucherBalance!=null){
       info.voucherBalance=prev.info.voucherBalance;
@@ -1377,12 +1379,15 @@ async function sendAccountCommand(accId, action, payload = {}) {
     return inst.cdp.evalJson('('+islandBenefits.toString()+')('+JSON.stringify(realAction)+')',true,1200000);
   }
   const res = await inst.cdp.evalJson(
-    (['island_snapshot','island_refresh','island_detail'].includes(realAction)?'('+installIslandReadCompat.toString()+')();':'')+'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:['island_build','island_construct','island_claim_ship'].includes(realAction)?420000:['island_refill','island_action','island_return_refill'].includes(realAction)?420000:15000
+    (['island_snapshot','island_refresh','island_detail'].includes(realAction)?'('+installIslandReadCompat.toString()+')();':'')+'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$|^avatar_(list|set)$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:['island_build','island_construct','island_claim_ship'].includes(realAction)?420000:['island_refill','island_action','island_return_refill'].includes(realAction)?420000:15000
   );
   if(action==='start_starter'&&res&&res.ok&&inst.resumeDaily){
     const snap=await inst.cdp.evalJson('window.YDStarter.getFleetSnapshot()');
     if(snap.loggedIn&&!snap.dailyRunning)await sendAccountCommand(accId,'start_daily');
     inst.resumeDaily=false;
+  }
+  if(realAction==='avatar_set'&&res?.ok&&res.current&&inst.snapshot){
+    Object.assign(inst.snapshot,res.current);roleHistory.remember(inst.acc,inst.snapshot);
   }
   if(realAction==='specialist_start' && res && res.ok && inst.acc){
     inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
@@ -1707,7 +1712,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v76）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v77）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1794,6 +1799,12 @@ dialog section .row{margin:14px 0}
       <div id="fleetOperationStatus" class="sub"></div>
       <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
     </div>
+<dialog id="avatarDialog" style="width:min(500px,92vw)">
+<header><b id="avatarTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div style="display:flex;align-items:center;gap:12px;margin:15px 0"><span id="avatarNow"></span>当前头像 <span class="sub" id="avatarNote" role="status"></span></div>
+<div id="avatarGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:9px"></div>
+<div class="row" style="margin-top:16px"><span id="avatarPages"><button id="avatarPrev">上一页</button> <span id="avatarPage"></span> <button id="avatarNext">下一页</button></span><button id="avatarApply" class="btn-green" style="margin-left:auto" disabled>确认更换</button></div>
+</dialog>
 <dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
 <div class="row"><b>筛选</b><select id="ruleKey" onchange="showRuleInput()"></select>
@@ -1929,6 +1940,74 @@ function taskCell(a){
  const d=dayView(a),online=roleOnline(a);
  return '<td><span class="badge '+(online==='在线'?'b-on':'b-off')+'">'+online+'</span></td><td><button data-progress="'+esc(a.id)+'" style="white-space:nowrap">'+(d.rows.length?d.done+' / '+d.rows.length:'无记录')+'</button><div class="sub">'+d.state+'</div></td>';
 }
+function avatarPic(s){
+ const img=s?.avatarImage;
+ if(typeof img==='string'&&img.length<40000&&/^data:image[/]png;base64,[a-zA-Z0-9+/=]+$/.test(img))return '<img width="44" height="44" style="border-radius:50%;display:block" src="'+img+'" alt="头像">';
+ return s?.avatarCustom?'平台':s?.avatarId?'#'+Number(s.avatarId):'头像';
+}
+function avatarBtn(it,s){
+ return '<button type="button" data-avatar="'+esc(it.id)+'" style="vertical-align:middle;min-width:46px;padding:3px;margin-right:5px" title="查看或更换头像">'+avatarPic(s)+'</button> ';
+}
+const avDialog=byId('avatarDialog');
+let avSession;
+async function loadAvatars(id,page){
+ const it=lastData.items.find(x=>x.id===id);
+ if(!it)return;
+ const session=avSession={id};
+ byId('avatarTitle').textContent=(it.snapshot?.roleName||it.label||it.account)+' · 更换头像';
+ byId('avatarNow').innerHTML=avatarPic(it.snapshot);
+ byId('avatarApply').disabled=true;
+ byId('avatarGrid').replaceChildren();
+ byId('avatarPages').hidden=true;
+ if(!avDialog.open)avDialog.showModal();
+ const note=byId('avatarNote');
+ if(roleOnline(it)!=='在线'){note.textContent='当前离线，显示上次记录。请先登录角色再更换。';return}
+ note.textContent='正在读取可用头像…';
+ try{
+  const r=await api('/api/instance/cmd',{id,action:'avatar_list',payload:{page}});
+  if(avSession!==session||!avDialog.open)return;
+  if(!r.ok||!r.choices)throw Error(r.reason||r.error||'请更新起号脚本');
+  byId('avatarNow').innerHTML=avatarPic(r.current);
+  note.textContent=r.total?'选择头像后点确认更换。':'没有读取到可用头像';
+  byId('avatarPages').hidden=r.total<=16;
+  byId('avatarPage').textContent=(r.page+1)+' / '+Math.ceil(r.total/16);
+  byId('avatarPrev').disabled=r.page===0;
+  byId('avatarNext').disabled=(r.page+1)*16>=r.total;
+  byId('avatarPrev').onclick=()=>loadAvatars(id,r.page-1);
+  byId('avatarNext').onclick=()=>loadAvatars(id,r.page+1);
+  for(const x of r.choices){
+   const btn=document.createElement('button');
+   const active=!r.current.avatarCustom&&x.id===r.current.avatarId;
+   btn.innerHTML=avatarPic({avatarImage:x.image,avatarId:x.id})+'<small>'+(active?'当前':'#'+Number(x.id))+'</small>';
+   btn.disabled=active;
+   btn.onclick=()=>{
+    if(session.busy)return;
+    if(session.btn)session.btn.style.outline='';
+    session.btn=btn;btn.style.outline='2px solid #48d7b8';
+    session.payload={id:x.id,actor:r.actor,server:r.server,previous:r.current.avatarId,custom:r.current.avatarCustom};
+    note.textContent='已选头像 #'+x.id;
+    byId('avatarApply').disabled=false;
+   };
+   byId('avatarGrid').appendChild(btn);
+  }
+ }catch(e){if(avSession===session)note.textContent=e.message}
+}
+byId('avatarApply').onclick=async()=>{
+ const s=avSession;
+ if(!s?.payload||s.busy)return;
+ s.busy=true;byId('avatarApply').disabled=true;byId('avatarPages').hidden=true;
+ byId('avatarNote').textContent='正在等待游戏确认…';
+ try{
+  const r=await api('/api/instance/cmd',{id:s.id,action:'avatar_set',payload:s.payload});
+  if(!r.ok)throw Error(r.reason||r.error||'未确认，请重新登录核对');
+  if(avSession===s){byId('avatarNow').innerHTML=avatarPic(r.current);byId('avatarNote').textContent='已更换头像';byId('avatarGrid').replaceChildren()}
+  await refresh();
+ }catch(e){if(avSession===s)byId('avatarNote').textContent=e.message+'，请核对后重新打开'}
+};
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-avatar]');
+ if(btn)loadAvatars(btn.dataset.avatar,0);
+});
 function renderProgress(){
  const dialog=byId('dayDialog');
  if(!dialog.open)return;
@@ -2474,7 +2553,7 @@ function renderTable(data) {
     actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> <button class="previewBtn" data-gear="'+esc(it.id)+'">预览</button></td>');
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
-    const accCell = '<td><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> <b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
+    const accCell = '<td><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
       (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 

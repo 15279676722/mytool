@@ -21126,6 +21126,88 @@
     }
   }
 
+  const avatarImages=new Map();
+  let avatarChanging=false;
+  function avatarPreview(g,id){
+    const res=window.RES,key=g?.Config?.HeadIconConfig?.[id]?.icon;
+    if(!key||!res)return "";
+    const cached=avatarImages.get(key);
+    if(cached)return cached;
+    const load=(async()=>{
+      let tex=res.getRes?.(key);
+      if(!tex&&res.getResAsync){
+        tex=await new Promise(resolve=>{
+          const timer=setTimeout(()=>resolve(null),3200);
+          function finish(x){clearTimeout(timer);resolve(x)}
+          try{res.getResAsync(key,finish,null)?.then?.(finish,()=>finish(null))}catch{finish(null)}
+        });
+      }
+      if(!tex)return "";
+      const canvas=document.createElement("canvas");
+      canvas.width=canvas.height=72;
+      const ctx=canvas.getContext("2d"),src=(tex.bitmapData||tex.$bitmapData)?.source;
+      if(src&&tex.$bitmapWidth>0&&!tex.$rotated){
+        ctx.drawImage(src,tex.$bitmapX||0,tex.$bitmapY||0,tex.$bitmapWidth,tex.$bitmapHeight,0,0,72,72);
+      }else{
+        const url=tex.toDataURL?.("image/png");
+        if(!url)return "";
+        const img=new Image();img.src=url;await img.decode();
+        ctx.drawImage(img,0,0,72,72);
+      }
+      return canvas.toDataURL("image/png");
+    })().catch(()=>"");
+    avatarImages.set(key,load);
+    load.then(image=>{
+      if(image)avatarImages.set(key,image);
+      else setTimeout(()=>avatarImages.delete(key),30000);
+    });
+    return load;
+  }
+  function avatarSnapshot(g){
+    const ob=g?.OpenBoxModel;
+    if(!ob?.info||!g.actorModel?.actorID)return {};
+    const avatarId=Number(ob.getHeadId?.()??ob.info.headid)||0;
+    const custom=Boolean(ob.info.headurl&&!ob.info.headSwitched);
+    const image=custom?"":avatarPreview(g,avatarId);
+    return {avatarId,avatarCustom:custom?1:0,avatarImage:typeof image==="string"?image:""};
+  }
+  function availableAvatars(g){
+    const settings=g.SettingModel;
+    if(!settings?.getNormalHeadIds)throw Error("头像数据尚未加载");
+    const ids=new Set(settings.getNormalHeadIds().map(Number));
+    for(const row of settings.getSpecHeadDataList?.()||[]){
+      for(const id of row.headIdList||[])ids.add(Number(id));
+    }
+    return [...ids].filter(id=>Number.isSafeInteger(id)&&id>0&&g.Config.HeadIconConfig[id]);
+  }
+  async function avatarCommand(action,payload){
+    const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel;
+    if(!ob?.info||!Number(g.actorModel?.actorID)||!islandCharacterOnline())throw Error("请先登录角色");
+    const actor=String(g.actorModel.actorID),server=String(window.UserInfo?.ServerID||"");
+    const current=avatarSnapshot(g);
+    const ids=availableAvatars(g);
+    if(action==="avatar_list"){
+      const page=Math.min(Math.max(0,Math.trunc(Number(payload.page)||0)),Math.max(0,Math.ceil(ids.length/16)-1));
+      const choices=await Promise.all(ids.slice(page*16,page*16+16).map(async id=>({id,image:await avatarPreview(g,id)})));
+      return {ok:true,actor,server,current:avatarSnapshot(g),choices,page,total:ids.length};
+    }
+    const id=Number(payload.id);
+    if(payload.actor!==actor||payload.server!==server||current.avatarId!==payload.previous||current.avatarCustom!==payload.custom)throw Error("角色或头像已变化，请重新打开");
+    if(!ids.includes(id))throw Error("该头像未解锁");
+    if(!current.avatarCustom&&id===current.avatarId)return {ok:true,current};
+    if(avatarChanging)throw Error("正在更换头像，请勿重复提交");
+    avatarChanging=true;
+    try{
+      const info=ob.info;
+      const res=await gameRpc(ob,10211,{head:String(id)},9000);
+      if(!rpcSucceeded(res))throw Error("游戏未确认更换，请重新登录核对");
+      if(window.GameGlobalYDXZ!==g||info!==ob.info||actor!==String(g.actorModel.actorID)||server!==String(window.UserInfo?.ServerID))throw Error("角色已切换，请重新核对");
+      info.headid=id;info.headurl="";info.headSwitched=true;
+      for(const event of [30,13])try{g.MessageCenter?.dispatch(event)}catch{}
+      await avatarPreview(g,id);
+      return {ok:true,current:avatarSnapshot(g)};
+    }finally{avatarChanging=false}
+  }
   function getFleetSnapshot() {
     refreshFleetVoucherBalance();
     var g = window.GameGlobalYDXZ;
@@ -21181,6 +21263,7 @@
       loggedIn:islandCharacterOnline(),islandLogin:{running:islandLoginState.running,phase:islandLoginState.phase,error:islandLoginState.error},
       islandOnly:islandOnlyMode,
       tabId: FLEET_TAB_ID,
+      ...avatarSnapshot(g),
       dailyReport: dailyReport(g),
       voucherBalance: fleetVoucherCache.balance,
       voucherBalanceUpdatedAt: fleetVoucherCache.updatedAt,
@@ -21793,6 +21876,7 @@
     if(zoneReady&&["fill_and_start","start_starter","island_login"].includes(action))return zoneReady.then(function(){if(zoneDisposed||starterGeneration!==window.__YD_STARTER_GENERATION__)return {ok:false,reason:zoneDeniedText};return executeFleetCommand(action,payload)});
     if(!['stop_starter','stop_daily','specialist_stop','island_mode','island_stop','island_login_cancel'].includes(action)&&action!=="set_recruit_caps")try{checkFleetZone(payload&&payload.server)}catch(e){return {ok:false,reason:e.message}}
     payload = payload || {};
+    if(action==="avatar_list"||action==="avatar_set")return avatarCommand(action,payload).catch(e=>({ok:false,reason:errorText(e)}));
     if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){islandLog(action+" 失败："+errorText(e));return {ok:false,reason:errorText(e)};});
     if(islandOnlyMode&&["fill_and_start","start_starter","start_daily","specialist_start"].indexOf(action)>=0)return {ok:false,reason:"纯海岛模式已开启，请先切回普通模式"};
     if(action==="set_recruit_caps"){
