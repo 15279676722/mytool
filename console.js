@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 18:20:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-16 18:25:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -24,6 +24,7 @@
     secretClaim: "secretClaim",
     secretPurchase: "secretPurchase",
     secret648Gift: "secret648Gift",
+    secretDiceSpeed: "normalDice",
     soul: "soulRefine",
     soulOneClick: "soulRefine",
     soulEvolve: "soulEvolve",
@@ -1029,6 +1030,32 @@
 
   function chestSpeedText() {
     return "开箱倍速：" + chestSpeed + "x（实际约" + chestProfile().factor + "x）";
+  }
+
+  var SECRET_DICE_SPEED_KEY = "yd_secret_dice_speed_v1";
+  var SECRET_DICE_SPEEDS = [1, 2, 3, 5, 8];
+  var SECRET_DICE_PROFILES = {
+    1: { gapMs: 100, concurrency: 1, label: "稳定100ms·单发" },
+    2: { gapMs: 50,  concurrency: 1, label: "稳快50ms·单发" },
+    3: { gapMs: 25,  concurrency: 1, label: "高速25ms·单发" },
+    5: { gapMs: 15,  concurrency: 2, label: "极速15ms·2并发" },
+    8: { gapMs: 0,   concurrency: 3, label: "狂暴0ms·3并发" }
+  };
+  var secretDiceSpeed = 2;
+  try {
+    var savedDiceSpeed = Number(window.localStorage.getItem(SECRET_DICE_SPEED_KEY));
+    if (SECRET_DICE_SPEEDS.indexOf(savedDiceSpeed) >= 0) secretDiceSpeed = savedDiceSpeed;
+  } catch (e) {}
+  function secretDiceProfile() {
+    return SECRET_DICE_PROFILES[secretDiceSpeed] || SECRET_DICE_PROFILES[2];
+  }
+  function setSecretDiceSpeed(value) {
+    if (SECRET_DICE_SPEEDS.indexOf(value) < 0) return;
+    secretDiceSpeed = value;
+    try { window.localStorage.setItem(SECRET_DICE_SPEED_KEY, String(value)); } catch (e) {}
+  }
+  function secretDiceSpeedText() {
+    return "骰子倍速：" + secretDiceSpeed + "x（" + secretDiceProfile().label + "）";
   }
 
   function saveChestUpgradeSettings() {
@@ -3550,9 +3577,9 @@
       Math.floor(secretDiamondBudget / (50 * 10))
     ),                               // 由本次钻石上限决定，每轮约500钻石
     drawCount: 10,                   // 每次抽取数量
-    gapMs: 0,                        // 极速零等待（限频自动退避）
+    gapMs: secretDiceProfile().gapMs,
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
-    maxConcurrency: 3,               // 自适应并发（限频自动降为1）
+    maxConcurrency: secretDiceProfile().concurrency,
 
     autoClaimRewards: secretClaimRewards, // 开关开启时并行领取
     autoPurchase: secretAutoPurchase, // 骰子不足时是否自动购买
@@ -3743,6 +3770,19 @@
     );
 
     console.warn(`后续请求间隔调整为${adaptiveGapMs}ms，并发降为1`);
+  }
+
+  let lastAppliedDiceSpeed = secretDiceSpeed;
+  function syncLiveDiceSpeed() {
+    if (secretDiceSpeed !== lastAppliedDiceSpeed) {
+      lastAppliedDiceSpeed = secretDiceSpeed;
+      const prof = secretDiceProfile();
+      CONFIG.gapMs = prof.gapMs;
+      CONFIG.maxConcurrency = prof.concurrency;
+      adaptiveGapMs = prof.gapMs;
+      adaptiveConcurrency = prof.concurrency;
+      consecutiveSuccess = 0;
+    }
   }
 
   function reduceGapAfterSuccess() {
@@ -4162,6 +4202,7 @@
 
   for (let i = 1; i <= CONFIG.maxRounds; ) {
     beginLoggedOperation();
+    syncLiveDiceSpeed();
 
     if (STOP.norm) {
       console.warn(`已手动停止，在第${i}轮之前`);
@@ -4268,9 +4309,9 @@
 
     maxRuns: 0,                      // 0 = 不限制，黄金骰子耗尽后停止
     goldPoint: 6,                    // 固定指定6点
-    gapMs: 0,                        // 极速零等待（限频自动退避）
+    gapMs: secretDiceProfile().gapMs,
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
-    maxConcurrency: 3,               // 自适应并发（限频自动降为1）
+    maxConcurrency: secretDiceProfile().concurrency,
 
     autoClaimRewards: secretClaimRewards, // 开关开启时自动领取
 
@@ -4455,6 +4496,19 @@
     );
 
     console.warn(`后续请求间隔调整为${adaptiveGapMs}ms，并发降为1`);
+  }
+
+  let lastAppliedDiceSpeed = secretDiceSpeed;
+  function syncLiveDiceSpeed() {
+    if (secretDiceSpeed !== lastAppliedDiceSpeed) {
+      lastAppliedDiceSpeed = secretDiceSpeed;
+      const prof = secretDiceProfile();
+      CONFIG.gapMs = prof.gapMs;
+      CONFIG.maxConcurrency = prof.concurrency;
+      adaptiveGapMs = prof.gapMs;
+      adaptiveConcurrency = prof.concurrency;
+      consecutiveSuccess = 0;
+    }
   }
 
   function reduceGapAfterSuccess() {
@@ -4712,6 +4766,7 @@
 
   for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; ) {
     beginLoggedOperation();
+    syncLiveDiceSpeed();
 
     if (STOP.gold) {
       console.warn(`已手动停止，在第${i}次之前`);
@@ -10639,6 +10694,7 @@
     { name: "秘境寻宝", icon: "宝", color: "#ffd67d", note: "普通骰子 · 黄金骰子 · 领奖 · 钻石上限", buttons: [
       { key: "norm", text: "普通骰子十连", note: "步数玩法 · 连续执行" },
       { key: "gold", text: "黄金骰子冲6点", note: "目标点数 · 自动领奖" },
+      { key: "secretDiceSpeed", get text(){return secretDiceSpeedText()}, note: "普通/黄金骰子共用 · 1~3x稳定单发 · 5/8x并发极速（运行中即时生效）" },
       { key: "secretClaim", text: secretClaimText(), note: "与普通/黄金骰子并行领取免费骰子和进度奖励" },
       { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
       { key: "secret648Gift", get text(){return secret648Label()}, note: "配置总补购上限 · 买完自动清零不再复购" }
@@ -10894,6 +10950,13 @@
           openSecretPurchasePanel();
         } else if (item.key === "secret648Gift") {
           openSecret648GiftPanel();
+        } else if (item.key === "secretDiceSpeed") {
+          var dsIdx = SECRET_DICE_SPEEDS.indexOf(secretDiceSpeed);
+          setSecretDiceSpeed(SECRET_DICE_SPEEDS[(dsIdx + 1) % SECRET_DICE_SPEEDS.length]);
+          var dsTitle = button.querySelector("div");
+          if (dsTitle) dsTitle.textContent = secretDiceSpeedText();
+          st.textContent = secretDiceSpeedText() + ((ACTIVE.norm || ACTIVE.gold) ? "，当前任务立即生效" : "");
+          uiLog("秘境" + secretDiceSpeedText(), "info");
         } else if (item.key === "artifactRetainConfig") {
           try { openArtifactRetainPanel(); } catch(e) {
             st.textContent = "神器保留设置面板出错：" + (e && e.message || e);
