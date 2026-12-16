@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local73',loaderVersion:'202612161634',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local76',loaderVersion:'202612170155',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1707,7 +1707,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v73）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v76）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1795,7 +1795,7 @@ dialog section .row{margin:14px 0}
       <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
     </div>
 <dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
-<p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
+<p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
 <div class="row"><b>筛选</b><select id="ruleKey" onchange="showRuleInput()"></select>
 <select id="ruleOp" onchange="byId('ruleEntry').hidden=['空白','有值'].includes(this.value)"></select>
 <span id="ruleEntry" onkeydown="if(event.key==='Enter')addRule()"></span><button onclick="addRule()">添加条件</button>
@@ -1845,7 +1845,8 @@ const sortableFields={
  lv:'等级',power:'总战力',diamonds:'钻石',voucherBalance:'代金券',chests:'宝箱',supremeCnt:'至尊件数',minRefineStar:'最低精炼星',yufu:'玉符',superOre:'极品矿',hpRuneLv:'血符等级',
  warlordPower:'群雄战力',warlordCount:'群雄数量',rarityPower:'秘宝战力',rarityCount:'秘宝数量',trialStage:'试炼',
  petMain:'出战魔兽',petAssists:'助战魔兽',partnerMain:'出战战宠',partnerAssists:'助战战宠',einherjarText:'战魂',state:'窗口状态',run:'运行状态',dailyActiveCount:'执行中日常数',dailyErrorCount:'异常数',lastErrorText:'异常信息',taskText:'主线进度',statusText:'执行状态',script:'脚本版本',commit:'提交版本',notice:'更新结果',source:'脚本来源',build:'运行包',cap:'上限下发状态',warlordWan:'群雄上限（万）',rarityWan:'秘宝上限（万）',time:'数据时间',
- daily_chest_exchange:'一键开箱',claim_mails:'邮件附件',mall_daily_free:'每日免费礼包',daily_turntable:'每日转盘',lucky_wheel:'幸运转盘',camp_war:'三军攻城票',guild_inspire:'联盟 BOSS 助力'
+ daily_chest_exchange:'一键开箱',claim_mails:'邮件附件',mall_daily_free:'每日免费礼包',daily_turntable:'每日转盘',lucky_wheel:'幸运转盘',camp_war:'三军攻城票',guild_inspire:'联盟 BOSS 助力',
+ "login_priv33":"登录特权","fortune_59":"招财进宝","mysterious_gift50":"神秘馈赠免费档","mall_daily_special":"每日特价","smashing_eggs39":"一锤定音签到","addup_recharge":"累充回馈","back_old2101":"回归签到","grange_auto_growth":"家园每日任务","guild_auto_join":"自动加入联盟"
 };
 const numericFields=new Set('lv power diamonds voucherBalance chests supremeCnt minRefineStar yufu superOre hpRuneLv warlordPower warlordCount rarityPower rarityCount dailyActiveCount dailyErrorCount done daily warlordWan rarityWan'.split(' '));
 const windowState={stopped:'未启动',starting:'启动中',connecting:'连接中',injecting:'注入中',injected:'已注入',online:'已连接',error:'异常'};
@@ -1887,7 +1888,7 @@ function field(a,k){
  }
  return s[k];
 }
-function taskField(k){return ['daily_chest_exchange','claim_mails','mall_daily_free','daily_turntable','lucky_wheel','camp_war','guild_inspire'].includes(k)}
+function taskField(k){return ['daily_chest_exchange','claim_mails','mall_daily_free','daily_turntable','lucky_wheel','camp_war','guild_inspire',"login_priv33","fortune_59","mysterious_gift50","mall_daily_special","smashing_eggs39","addup_recharge","back_old2101","grange_auto_growth","guild_auto_join"].includes(k)}
 const collator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 const missing=v=>v==null||v===''||Number.isNaN(v);
 const filterRules=[];

@@ -12,7 +12,7 @@ child.stdout.on('data',async d=>{
  for(const path of ['/api/state','/api/config/export','/api/island/state'])assert.equal((await fetch(u+path)).status,401);
  for(const path of ['/api/equipment','/api/starter/update','/api/panel','/api/batch','/api/config','/api/refresh'])assert.equal((await post(path,{})).status,401);
  const body=await(await fetch(u+'/')).text();
- assert(body.includes('便携版 v73')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
+ assert(body.includes('便携版 v76')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
  const code=body.split('<script>')[1].split('</script>')[0];new Function(code);
  const mainKey=code.match(/const fleetKey="([a-f0-9]{64})"/)?.[1];assert(!!mainKey);
  const h={'X-Fleet-Key':mainKey};

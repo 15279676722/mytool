@@ -20959,7 +20959,7 @@
   const dailyChecks={
     daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
     daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",guild_inspire:"联盟 BOSS 助力",
-    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", guild_auto_join:"自动加入联盟"
+    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", grange_auto_growth:"家园每日任务", guild_auto_join:"自动加入联盟"
   };
   function dailyRoleKey(g){
     return g?.actorModel?.actorID ? [window.UserInfo?.ServerID,g.actorModel.actorID].join("_") : "";
@@ -20991,9 +20991,18 @@
       var tMain=Number(recruitPowerCaps.petMainLv)||500, tAssist=Number(recruitPowerCaps.petAssistLv)||300;
       var mainP=pm&&pm.petSlot&&Number(pm.petSlot.uid)>0?pm.petSlot:null;
       var mainLv=mainP?Number(mainP.lv||0):0, mainEnh=mainP?Number(mainP.enhanceLv||0):0, mainQ=mainP&&wcMap[mainP.id]?Number(wcMap[mainP.id].quality||0):0;
-      var assists=pm&&typeof pm.getAssistPetList==="function"?(pm.getAssistPetList()||[]).filter(function(x){return x&&Number(x.uid)>0;}):[];
-      var aLvs=assists.map(function(x){return Number(x.lv||0);});
-      var petDone=(mainQ>=9&&mainEnh>=25&&mainLv>=tMain)&&aLvs.length>=3&&aLvs.every(function(lv){return lv>=tAssist;});
+      // getAssistPetList includes bag candidates. Count only equipped assist slots.
+      const active=pm?.getAssistOnPetList?.()||pm?.petAssistList||[];
+      const slots=new Map();
+      for(const item of active){
+        const uid=Number(item?.uid??item);
+        if(!(uid>0)||uid===Number(mainP?.uid)||slots.has(uid))continue;
+        const pet=typeof item==="object"?item:pm.getPetByUid?.(uid)||pm.petList?.find(p=>Number(p?.uid)===uid);
+        if(pet)slots.set(uid,Number(pet.lv||pet.level||0));
+      }
+      const aLvs=[...slots.values()].slice(0,3);
+      const achieved=aLvs.filter(lv=>lv>=tAssist).length;
+      const petDone=mainQ>=9&&mainEnh>=25&&mainLv>=tMain&&achieved===3;
       var wlWan=Number(recruitPowerCaps.warlordWan)||0, wlNow=Math.round((Number(m.warlordPower)||0)/10000);
       var rlWan=Number(recruitPowerCaps.rarityWan)||0, rlNow=Math.round((Number(m.rarityPower)||0)/10000);
       var eMode=recruitPowerCaps.einherjarMode||"red_or_color";
@@ -21007,7 +21016,7 @@
         }
       }catch(e){}
       return [
-        {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战["+(aLvs.length?aLvs.join("/"):"无")+"]/目标Lv."+tAssist},
+        {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战 "+(aLvs.length?aLvs.map(lv=>lv?"Lv."+lv:"未读取").join("、"):"未上阵或未读取")+" · 达到 Lv."+tAssist+"："+achieved+"/3"},
         {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
         {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&rlNow>=rlWan)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件）"},
         {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel}
