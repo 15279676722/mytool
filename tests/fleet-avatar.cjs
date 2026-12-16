@@ -1,6 +1,6 @@
 const fs=require('fs'),assert=require('node:assert/strict');
 const source=fs.readFileSync('starter.js','utf8');
-const g={actorModel:{actorID:12},OpenBoxModel:{info:{headid:1}},SettingModel:{getNormalHeadIds:()=>[1,2],getSpecHeadDataList:()=>[{title:'extra'},{headIdList:[2,3]}]},Config:{HeadIconConfig:{1:{icon:'a'},2:{icon:'b'},3:{icon:'c'}}}};
+const g={actorModel:{actorID:'role_12'},OpenBoxModel:{info:{headid:1}},SettingModel:{getNormalHeadIds:()=>[1,2],getSpecHeadDataList:()=>[{title:'extra'},{headIdList:[2,3]}]},Config:{HeadIconConfig:{1:{icon:'a'},2:{icon:'b'},3:{icon:'c'}}}};
 const window={GameGlobalYDXZ:g,UserInfo:{ServerID:9000},RES:{getRes:key=>({bitmapData:{source:{}},$bitmapWidth:64,$bitmapHeight:64})}};
 const document={createElement:()=>({getContext:()=>({drawImage(){}}),toDataURL:()=>'data:image/png;base64,AA=='})};
 let calls=0,success=false;

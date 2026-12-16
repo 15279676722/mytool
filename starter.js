@@ -14884,15 +14884,31 @@
     });
   }
 
-  function isTranscendentAllRedOrColor(g) {
-    var list = getTranscendentEinherjars(g);
-    if (!list.length) return false;
-    return list.some(function (hero) {
-      var attrs = hero.attrLocal || [];
-      var maxLv = Number(hero.refineMaxLevel) || 10;
-      if (attrs.length < maxLv) return false;
-      return attrs.every(function (a) { return Number(a.starLv) >= 7; }); // 7=红星, 8=彩星
-    });
+  function soulAttackTypes(g) {
+    const table=g.Config.KnightsAttributeConfig||{};
+    return new Set(Object.keys(table).filter(key=>{
+      const cfg=table[key];
+      const name=String(window.OpenBoxUtil?.ConvertLanguageToText?.(cfg.name)||translatedText(cfg.name,"")).trim();
+      return /^攻击力?(加成|百分比|[%％])$/.test(name)||(Number(cfg.type)===2&&/^攻击力?$/.test(name));
+    }));
+  }
+  function soulHasAttack(slot,types){
+    return [...(slot.mainAttrList||[]),...(slot.subAttrList||[])].some(x=>types.has(String(x.type)));
+  }
+  function soulReady(g,hero,mode) {
+    const attrs=hero?.attrLocal||[];
+    if(attrs.length<(Number(hero?.refineMaxLevel)||10))return false;
+    if(!attrs.every(x=>Number(x.starLv)>=(mode==="red_or_color"?7:8)))return false;
+    if(mode!=="all_color_atk")return true;
+    const types=soulAttackTypes(g);
+    return attrs.every(x=>soulHasAttack(x,types));
+  }
+  function soulMode(localStar){
+    const mode=recruitPowerCaps.einherjarMode;
+    return mode==="all_color_atk"?mode:mode==="all_color"||Number(localStar)===8?"all_color":"red_or_color";
+  }
+  function soulLabel(mode){
+    return mode==="all_color_atk"?"全彩星＋攻击力加成":mode==="all_color"?"全彩星":"全红/彩星";
   }
 
   async function refineEinherjarKeepRedOrColor(g, token, heroUid, minStarLv) {
@@ -14938,17 +14954,9 @@
         if (!low.length) {
           addLog("超凡战魂洗练完成：全部 " + attrs.length + " 条已达标（" + (targetStar >= 8 ? "全彩星" : "红星/彩星") + "）！", "success");
           if (eMode === "all_color_atk" && typeof em.requestRefiningReset === "function" && typeof em.getRefineResetState === "function") {
-            var attrCfg = (g.Config && g.Config.KnightsAttributeConfig) || {};
-            function isAtkBonus(entry) {
-              if (!entry) return false;
-              var ac = attrCfg[entry.type];
-              var rawName = ac ? (window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText ? window.OpenBoxUtil.ConvertLanguageToText(ac.name) : String(ac.name || "")) : "";
-              return /攻击.*(加成|百分比|%)|攻击力加成/.test(rawName);
-            }
-            function slotHasAtk(a) {
-              var all = (a.mainAttrList || []).concat(a.subAttrList || []);
-              return all.some(isAtkBonus);
-            }
+            const types=soulAttackTypes(g);
+            if(!types.size){addLog("未识别攻击力加成，暂停洗练","warn");return;}
+            const slotHasAtk=a=>a&&soulHasAttack(a,types);
             for (var si = 0; si < attrs.length && dailyTaskStillAlive(token); si++) {
               var sa = attrs[si];
               if (!sa || Number(sa.starLv) !== 8 || slotHasAtk(sa)) continue;
@@ -14973,7 +14981,18 @@
           }
           break;
         }
-        // 解锁非红/彩星属性
+        // 全红后继续冲彩仅用库存材料，避免额外花钻。
+        if(targetStar===8&&low.some(a=>Number(a.starLv)===7)){
+          const need={};
+          for(const attr of low){
+            const cost=g.Config.EinherjarRefineStarConfig?.[attr.starLv]?.[hero.quality]?.rollBackCost?.[0];
+            if(!cost||!(cost.count>0))return;
+            need[cost.id]=(need[cost.id]||0)+Number(cost.count);
+            if(!(ob.getItemCountById(cost.id)>=need[cost.id])){
+              addLog("冲彩回退材料不足，保留当前战魂","warn");return;
+            }
+          }
+        }
         var lockedLow = low.filter(function (a) { return a.isLock; });
         for (var li = 0; li < lockedLow.length && dailyTaskStillAlive(token); li++) {
           em.clickChangeRefiningLock(heroUid, lockedLow[li].serverAttrIndex);
@@ -15038,9 +15057,18 @@
       skipIfDone: false,
       packPlans: null
     }, loadDailyAdvCfg().d5 || {});
-    if (isTranscendentAllRedOrColor(g)) {
-      addLog("珍宝塔（D5）：检测到超凡战魂已全红星/彩星，按配置跳过执行", "info");
-      setDailyStopReason("pagoda_einherjar48", "停：战魂已全红/彩星(跳过)", "#a8df9b");
+    const mode=soulMode(d5Cfg.minStarLv), label=soulLabel(mode);
+    const firstSoul=()=>getTranscendentEinherjars(g)[0];
+    const reached=()=>soulReady(g,firstSoul(),mode);
+    const hadRed=soulReady(g,firstSoul(),"red_or_color");
+    if(reached()||(hadRed&&d5Cfg.skipIfDone)){
+      setDailyStopReason("pagoda_einherjar48",reached()?"已达标："+label:"按设置跳过：已全红/彩星","#a8df9b");
+      return;
+    }
+    if(hadRed){
+      await refineEinherjarKeepRedOrColor(g,token,Number(firstSoul().uid),8);
+      const done=reached();
+      setDailyStopReason("pagoda_einherjar48",(done?"已达标：":"未达标，检查材料和洗练日志：")+label,done?"#a8df9b":"#ffd27a");
       return;
     }
     var pPlans = buildPackPlans(PAGODA48_PACK_DEFS, d5Cfg.packPlans);
@@ -15060,9 +15088,9 @@
           em.einherjarInfo.wearUid = hero.uid;
           addLog("珍宝塔（D5）：超凡战魂已出战", "success");
         }
-        if (isTranscendentAllRedOrColor(g)) return true;
-        await refineEinherjarKeepRedOrColor(g, token, Number(hero.uid), 7);
-        return isTranscendentAllRedOrColor(g);
+        if (reached()) return true;
+        await refineEinherjarKeepRedOrColor(g, token, Number(hero.uid), d5Cfg.minStarLv);
+        return reached();
       }
       if (await refineOwned()) return true;
       var items = g.Config.KnightsItemConfig || {};
@@ -15105,7 +15133,7 @@
         var rewards = ((selections[box.useArg] || {}).rewards || []);
         var count = Number(ob.getItemCountById(box.id)) || 0;
         for (var n = 0; n < count && dailyTaskStillAlive(token); n++) {
-          if (isTranscendentAllRedOrColor(g)) return true;
+          if (reached()) return true;
           var trans = getTranscendentEinherjars(g).length > 0;
           var index = -1;
           if (trans) {
@@ -15141,13 +15169,13 @@
         }
       }
       var list = getTranscendentEinherjars(g);
-      if (list.length && !isTranscendentAllRedOrColor(g)) {
-        await refineEinherjarKeepRedOrColor(g, token, Number(list[0].uid), 7);
+      if (list.length && !reached()) {
+        await refineEinherjarKeepRedOrColor(g, token, Number(list[0].uid), d5Cfg.minStarLv);
       }
-      return isTranscendentAllRedOrColor(g);
+      return reached();
     }
     if (await checkPagodaSouls()) {
-      setDailyStopReason("pagoda_einherjar48", "完成：超凡战魂已全红/彩星", "#a8df9b");
+      setDailyStopReason("pagoda_einherjar48", "完成："+label, "#a8df9b");
       return;
     }
 
@@ -17630,7 +17658,8 @@
     var pPlans = buildPackPlans(PAGODA48_PACK_DEFS, cfg.packPlans);
     var html =
       "<div style='display:flex;flex-direction:column;gap:8px'>" +
-        "<label>超凡战魂洗练目标：<select id='ys_d5_star' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
+        "<b>当前目标："+soulLabel(soulMode(cfg.minStarLv))+"（总控与本地取更高要求）</b>"+
+        "<label>本地最低星级：<select id='ys_d5_star' style='margin-left:6px;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #587064'>" +
           "<option value='7'" + (Number(cfg.minStarLv) !== 8 ? " selected" : "") + ">红星及以上（红星7 / 彩星8 保留）</option>" +
           "<option value='8'" + (Number(cfg.minStarLv) === 8 ? " selected" : "") + ">全彩星（仅彩星8 保留）</option>" +
         "</select></label>" +
@@ -21054,8 +21083,7 @@
       try{
         var em=g&&g.EinherjarModel, hs=getTranscendentEinherjars(g), h0=hs&&hs[0];
         if(h0&&Array.isArray(h0.attrLocal)&&h0.attrLocal.length>=(Number(h0.refineMaxLevel)||10)){
-          var needStar=eMode==="red_or_color"?7:8;
-          eDone=h0.attrLocal.every(function(a){return Number(a.starLv)>=needStar;});
+          eDone=soulReady(g,h0,eMode);
         }
       }catch(e){}
       return [
@@ -21188,7 +21216,18 @@
       if(!tex)return "";
       const canvas=document.createElement("canvas");
       canvas.width=canvas.height=72;
-      const ctx=canvas.getContext("2d"),src=(tex.bitmapData||tex.$bitmapData)?.source;
+      const ctx=canvas.getContext("2d"),bitmap=tex.bitmapData||tex.$bitmapData;
+      let src=bitmap?.source||bitmap?.$source;
+      if(!src&&bitmap?.$resourceInfo?.url&&!tex.$rotated){
+        const info=bitmap.$resourceInfo;
+        const url=new URL(info.url,new URL(info.root||"./",document.baseURI));
+        if(/^https?:$/.test(url.protocol)){
+          const img=new Image();
+          img.crossOrigin="anonymous";
+          img.src=res.getVirtualUrl?.(url.href)||url.href;
+          try{await Promise.race([img.decode(),new Promise(r=>setTimeout(r,3000))]);if(img.naturalWidth)src=img}catch{}
+        }
+      }
       if(src&&tex.$bitmapWidth>0&&!tex.$rotated){
         ctx.drawImage(src,tex.$bitmapX||0,tex.$bitmapY||0,tex.$bitmapWidth,tex.$bitmapHeight,0,0,72,72);
       }else{
@@ -21225,13 +21264,14 @@
   }
   async function avatarCommand(action,payload){
     const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel;
-    if(!ob?.info||!Number(g.actorModel?.actorID)||!islandCharacterOnline())throw Error("请先登录角色");
+    if(!ob?.info||!g.actorModel?.actorID||String(g.actorModel.actorID)==="0"||!islandCharacterOnline())throw Error("请先登录角色");
     const actor=String(g.actorModel.actorID),server=String(window.UserInfo?.ServerID||"");
     const current=avatarSnapshot(g);
     const ids=availableAvatars(g);
     if(action==="avatar_list"&&payload.idsOnly)return {ok:true,actor,server,current,ids};
     if(action==="avatar_list"){
       const page=Math.min(Math.max(0,Math.trunc(Number(payload.page)||0)),Math.max(0,Math.ceil(ids.length/16)-1));
+      if(!current.avatarCustom)await avatarPreview(g,current.avatarId);
       const choices=await Promise.all(ids.slice(page*16,page*16+16).map(async id=>({id,image:await avatarPreview(g,id)})));
       return {ok:true,actor,server,current:avatarSnapshot(g),choices,page,total:ids.length};
     }
