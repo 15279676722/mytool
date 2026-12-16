@@ -4,7 +4,12 @@
     return Number(a.risk)-Number(b.risk)||b.hits-a.hits||Number(b.skill===8)-Number(a.skill===8)
       ||b.value-a.value||b.future-a.future||b.approach-a.approach||b.rank-a.rank;
   }
-  function plan(f,L,points,skills,sweep=false){
+  function maxOrder(a,b){
+    if(a.lastRound&&b.lastRound)return b.value-a.value||b.hits-a.hits||Number(a.risk)-Number(b.risk)||b.rank-a.rank;
+    return Number(a.risk)-Number(b.risk)||b.maxScore-a.maxScore||b.value-a.value||b.hits-a.hits||b.future-a.future||b.approach-a.approach||b.rank-a.rank;
+  }
+  function plan(f,L,points,skills,mode=false){
+    const sweep=mode===true||mode==='sweep',maxMode=mode==='max';
     const me=f.SelfChessPiece, enemies=f.EnemyChessPieces, plans=[];
     const ix=p=>L.getIndexByPos(p);
     function project(from,board,pos,hits){
@@ -22,14 +27,17 @@
       return Object.values(board).filter(e=>e&&(e.pos.x===pos.x||e.pos.y===pos.y)).map(e=>e.index);
     }
     const king=f.MoveType===2||f.MoveType===32;
-    const lastRound=Number(f.Round)>=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
+    const maxRound=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
+    const lastRound=Number(f.Round)>=maxRound;
+    const endgame=Number(f.Round)>=maxRound-15;
     const seen=new Set();
     function consider(pos,skill,hits,via,secondHits=0){
       const index=ix(pos),key=skill+'/'+via+'/'+index+'/'+hits.join(',');
       if(seen.has(key))return;
       seen.add(key);
       const sim=project(me,enemies,pos,hits),risk=threatened(sim,index);
-      const value=score(hits),boost=hits.some(i=>enemies[i].type===7)&&!(skill===8&&enemies[via]?.type===7);
+      const value=score(hits),ateKing=hits.some(i=>enemies[i]?.type===7);
+      const boost=ateKing&&!(skill===8&&enemies[via]?.type===7);
       let future=0,exits=0;
       // Future board is an estimate. Recompute after the actual enemy turn.
       if(!risk&&!lastRound){
@@ -43,21 +51,29 @@
 
         }
       }
-      if(skill===4&&!risk&&!lastRound&&typeof sim.getRamPageRoadIndexs==='function'&&typeof sim.getRampageSkillAimPos==='function'){
+      if((skill===4||maxMode)&&!risk&&!lastRound&&typeof sim.getRamPageRoadIndexs==='function'&&typeof sim.getRampageSkillAimPos==='function'){
         for(const dest of sim.getRampageSkillAimPos(index)){
           const line=sim.getRamPageRoadIndexs(index,ix(dest)).enemyIndexs;
-          if(line.length<2||score(line)<=future)continue;
+          const minLine=maxMode&&(endgame||skill===4)?1:2;
+          if(line.length<minLine||score(line)<=future)continue;
           const after=project(sim._selfChessPiece,sim._enemyChessPieces,dest,line);
           if(!threatened(after,ix(dest)))future=score(line);
         }
       }
       const rank=(skill===16&&hits.length>=2?3:0)+(risk?-100000:0)+value+future*0.58+(lastRound?0:exits?Math.min(8,exits)*0.2:-24);
+      const maxScore=(risk&&!lastRound?-100000:0)+value+(lastRound?0:future*0.8)+(boost?140:0)+(hits.length>=2?hits.length*10:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
       let approach=0;
-      if(sweep&&!risk&&!hits.length&&!future&&(skill===8||f.MoveType===8)){
-        const distances=Object.values(sim._enemyChessPieces).filter(e=>e?.pos).map(e=>Math.abs(e.pos.x-pos.x)+Math.abs(e.pos.y-pos.y));
-        if(distances.length)approach=-Math.min(...distances);
+      if((sweep||maxMode)&&!risk&&!hits.length&&!future&&(skill===8||skill===4||f.MoveType===8)){
+        const remain=Object.values(sim._enemyChessPieces).filter(e=>e?.pos);
+        if(remain.length){
+          if(maxMode){
+            approach=Math.max(...remain.map(e=>(points[e.type]||10)/(Math.abs(e.pos.x-pos.x)+Math.abs(e.pos.y-pos.y)+1)));
+          }else{
+            approach=-Math.min(...remain.map(e=>Math.abs(e.pos.x-pos.x)+Math.abs(e.pos.y-pos.y)));
+          }
+        }
       }
-      plans.push({approach,rank,risk,value,future,skill,index,via,secondHits,hits:hits.length});
+      plans.push({approach,rank,maxScore,risk,lastRound,value,future,skill,index,via,secondHits,hits:hits.length});
     }
     for(const {pos} of f.getShowTipPointData()){
       const i=ix(pos),hits=king?cross(enemies,pos):enemies[i]?[i]:[];
@@ -67,7 +83,7 @@
         for(const dest of sim.getAimPosByType(sim._selfChessPiece)){
           const n=ix(dest);
           const take=enemies[i]?.type===7?cross(sim._enemyChessPieces,dest):sim._enemyChessPieces[n]?[n]:[];
-          if(take.length||hits.length||(sweep&&Object.values(enemies).some(Boolean)))consider(dest,8,hits.concat(take),i,take.length);
+          if(take.length||hits.length||((sweep||maxMode)&&Object.values(enemies).some(Boolean)))consider(dest,8,hits.concat(take),i,take.length);
         }
       }
     }
@@ -81,12 +97,17 @@
     }
     const safeSecond=new Set(plans.filter(p=>p.skill===8&&!p.risk&&p.secondHits).map(p=>p.via));
     const safeNormal=plans.some(p=>!p.risk&&p.skill===1);
-    return plans.filter(p=>(p.skill!==4||p.future>0||!safeNormal)&&(p.skill!==8||p.secondHits||!safeSecond.has(p.via))).sort(sweep?sweepOrder:(a,b)=>b.rank-a.rank||b.value-a.value||Number(a.skill!==1)-Number(b.skill!==1)||b.hits-a.hits);
+    const filtered=plans.filter(p=>(p.skill!==4||p.future>0||!safeNormal||(maxMode&&endgame&&p.approach>0))&&(p.skill!==8||p.secondHits||!safeSecond.has(p.via)));
+    return filtered.sort(maxMode?maxOrder:sweep?sweepOrder:(a,b)=>b.rank-a.rank||b.value-a.value||Number(a.skill!==1)-Number(b.skill!==1)||b.hits-a.hits);
   }
-  function secondStep(f,L,points,main,sweep=false){
-    const legal=plan(f,L,points,false,sweep).filter(p=>!p.risk&&main.checkCanMove(p.index));
-    const captures=legal.filter(p=>!p.risk&&p.hits);
-    const pick=captures.sort(sweep?sweepOrder:(a,b)=>b.value-a.value||b.rank-a.rank)[0]||(sweep?legal.sort(sweepOrder):legal)[0];
+  function secondStep(f,L,points,main,mode=false){
+    const sweep=mode===true||mode==='sweep',maxMode=mode==='max';
+    const maxRound=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
+    const lastRound=Number(f.Round)>=maxRound;
+    const legal=plan(f,L,points,false,mode).filter(p=>(!p.risk||lastRound)&&main.checkCanMove(p.index));
+    const captures=legal.filter(p=>p.hits);
+    const sorter=maxMode?maxOrder:sweep?sweepOrder:(a,b)=>b.value-a.value||b.rank-a.rank;
+    const pick=captures.sort(sorter)[0]||legal.sort(sorter)[0];
     if(!pick)throw Error('连步第二手未找到安全落点，请手动接管');
     return {...pick,skill:8,second:true};
   }
@@ -94,18 +115,24 @@
     const wrap=document.createElement('div');
     wrap.style.cssText='line-height:2;padding:8px 2px;color:#d4e6d9';
     wrap.innerHTML='<div style="color:#ffe39d">两回合预判 · 自动结算</div>'+
-      '<div style="display:flex;gap:6px"><label style="flex:1;background:#164c41;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_strategy" checked> 高分 · 双步清场</label>'+
-      '<label style="flex:1;background:#253b43;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_save"> 省券 · 按需用道具</label></div>'+
+      '<div style="display:flex;gap:4px;flex-wrap:wrap">'+
+      '<label style="flex:1;min-width:105px;background:#4c2d16;border:1px solid #d4964c;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_max"> 极限冲分 · 道具不限</label>'+
+      '<label style="flex:1;min-width:100px;background:#164c41;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_strategy" checked> 高分 · 双步清场</label>'+
+      '<label style="flex:1;min-width:95px;background:#253b43;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_save"> 省券 · 按需用道具</label></div>'+
       '<div id="yd_strategy_note" style="font-size:13px;color:#ffda91"></div>';
     el.appendChild(wrap);
     const $=id=>wrap.querySelector('#yd_'+id),log=(t,level='info')=>{$('chess_log').textContent=t;host.log(t,level)};
+    const getMode=()=>$('max').checked?'max':$('strategy').checked?'sweep':'save';
     const explain=()=>{
-      $('strategy_note').textContent=$('strategy').checked
+      const m=getMode();
+      $('strategy_note').textContent=m==='max'
+        ?'分值与清场最大化：优先中军帅十字连招、横冲直撞穿线、随心移位卡位，第1000回合放开吃最高分。'
+        :m==='sweep'
         ?'优先安全多吃，同数优先双步，暂时吃不到也用双步靠近。耗券较快，补购需另勾选。'
         :'按本手得分和后续机会选路，同分优先普通走法。';
     };
-    try{if(localStorage.getItem('yd_chess_strategy')==='save')$('save').checked=true}catch{}
-    $('save').onchange=$('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',$('strategy').checked?'sweep':'save')}catch{}};
+    try{const savedM=localStorage.getItem('yd_chess_strategy');if(savedM==='save')$('save').checked=true;else if(savedM==='max')$('max').checked=true;}catch{}
+    $('max').onchange=$('save').onchange=$('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',getMode())}catch{}};
     explain();
     function retry(){
       const button=document.createElement('button');
@@ -128,6 +155,7 @@
     wrap.insertAdjacentHTML('beforeend',
       '<label>本次局数 <input id="yd_rounds" type="number" value="1" min="1" style="width:60px"> </label><br>'+
       '<label><input type="checkbox" id="yd_diamond"> 免费用完后允许每局 '+B.gameCost.count+' 钻</label><br>'+
+      '<label><input type="checkbox" id="yd_revive"> 遇死局自动复活（优先复活道具/月卡免广，其次 '+((B.riseCost&&B.riseCost.count)||200)+' 钻）</label><br>'+
       '<label><input type="checkbox" checked id="yd_skills"> 使用背包技能道具</label><br>'+
       '<label><input type="checkbox" id="yd_buy"> 缺道具按需补购 · 代金券不限额，可能用尽余额</label>'+
       '<div id="yd_packs" hidden>只补勾选档位，每次一份。先用低档，648 优先于 328<br></div>'+
@@ -142,6 +170,8 @@
       $('packs').appendChild(label);
     }
     $('buy').onchange=()=>{$('packs').hidden=!$('buy').checked};
+    try{if(localStorage.getItem('yd_chess_revive')==='1')$('revive').checked=true;}catch{}
+    $('revive').onchange=()=>{try{localStorage.setItem('yd_chess_revive',$('revive').checked?'1':'0')}catch{}};
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     const view=name=>{const vm=w.ViewManager.ins(),t=w['ChessPuzzle'+name+'Panel'];return vm.isShow(t)&&vm.getView(t)};
     const count=id=>Number(g.OpenBoxModel.getItemCountById(id));
@@ -149,8 +179,8 @@
     $('play').onclick=async()=>{
       if(busy){cancel=true;return}
       if(!host.ready())return log("上一轮正在结束，请稍后再试");
-      const sweep=$('strategy').checked;
-      const rounds=Number($('rounds').value),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked;
+      const mode=getMode(),sweep=mode==='sweep',maxMode=mode==='max';
+      const rounds=Number($('rounds').value),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked,autoRevive=$('revive').checked;
       const allowed=packs.filter(x=>x.input.checked).sort((a,b)=>a.cost-b.cost);
       const small=allowed.findIndex(x=>x.cost===328),large=allowed.findIndex(x=>x.cost===648);
       if(small>=0&&large>=0)allowed.splice(small,0,allowed.splice(large,1)[0]);
@@ -224,7 +254,7 @@
         localStorage.removeItem(receipt);return;
       }
       busy=true;cancel=false;host.start();
-      log((!skills?'普通走法':sweep?'高分 · 双步清场':'省券 · 按需用道具')+' · 计划 '+rounds+' 局 · '+(diamond?'允许钻石开局':'仅免费开局')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
+      log((!skills?'普通走法':maxMode?'极限冲分 · 道具不限':sweep?'高分 · 双步清场':'省券 · 按需用道具')+' · 计划 '+rounds+' 局 · '+(diamond?'允许钻石开局':'仅免费开局')+(autoRevive?' · 允许自动复活':'')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
       $('play').textContent='停止跑分';wrap.querySelectorAll('input,select').forEach(x=>x.disabled=true);
       let last='',at=Date.now(),second=null,entered=false;
       try{
@@ -246,6 +276,19 @@
             if(!entered&&last!=='start'&&last!=='rev')throw Error('请先处理当前复活选择');
             if(last==='rev')continue;
             last='rev';at=Date.now();
+            if(rev.buttonGroup.visible&&autoRevive){
+              const canItem=rev._type===1&&count(B.riseId)>0;
+              const canDiamond=rev._type!==1&&B.riseCost&&count(B.riseCost.id)>=B.riseCost.count;
+              const canSuperAd=!!(rev.adBtn&&rev.adBtn.visible&&typeof g.OpenBoxModel?.getMonthCardSuperDay==='function'&&g.OpenBoxModel.getMonthCardSuperDay()>0);
+              if(rev.reviveBtn&&rev.reviveBtn.visible&&(canItem||canDiamond)){
+                log('触发复活兜底（'+(canItem?'复活道具':'钻石 '+B.riseCost.count)+'），继续本局冲分');
+                rev._onClick({currentTarget:rev.reviveBtn});continue;
+              }
+              if(canSuperAd){
+                log('触发复活兜底（月卡免广复活），继续本局冲分');
+                rev._onClick({currentTarget:rev.adBtn});continue;
+              }
+            }
             rev._onClick({currentTarget:rev.buttonGroup.visible?rev.quitBtn:rev.closeBtn});continue;
           }
           if(!main){
@@ -281,15 +324,16 @@
           let move;
           if(second!==null){
             if(![8,32].includes(f.MoveType)||f.TwoStepMoveDatas?.length!==1)throw Error('连步状态未确认');
-            move=secondStep(f,L,points,main,sweep);
+            move=secondStep(f,L,points,main,mode);
             second=null;
           }else{
             if(![1,2].includes(f.MoveType))throw Error('请取消当前手动技能后再开始');
-            const plans=plan(f,L,points,canSkill,sweep),checked=new Set();
+            const plans=plan(f,L,points,canSkill,mode),checked=new Set();
+            const isLastRound=Number(f.Round)>=Number(B.round||1000);
             // Prefer owned items for equally valuable routes.
-            if(!sweep)plans.sort((a,b)=>b.rank-a.rank || b.value-a.value || Number(a.skill!==1)-Number(b.skill!==1) || Number(a.skill!==1&&!L.getChessItemCountById(items[a.skill]))-Number(b.skill!==1&&!L.getChessItemCountById(items[b.skill])));
+            if(mode==='save')plans.sort((a,b)=>b.rank-a.rank || b.value-a.value || Number(a.skill!==1)-Number(b.skill!==1) || Number(a.skill!==1&&!L.getChessItemCountById(items[a.skill]))-Number(b.skill!==1&&!L.getChessItemCountById(items[b.skill])));
             for(const p of plans){
-              if(p.risk)continue;
+              if(p.risk&&!(maxMode&&isLastRound))continue;
               if(p.skill===1){move=p;break}
               if(checked.has(p.skill))continue;
               checked.add(p.skill);
