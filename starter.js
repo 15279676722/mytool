@@ -9314,7 +9314,8 @@
       spun++;
       await sleep(450);
     }
-    if (spun > 0) addLog("160级幸运转盘：已全部转完（共 " + spun + " 次）", "success");
+    const remaining=act.getLastTimes?.();
+    if(Number.isInteger(remaining)&&remaining>=0)return {done:remaining===0,note:"剩余 "+remaining+" 次"};
   }
 
   // A0: 自动一键领取全部邮件
@@ -9342,6 +9343,7 @@
     if(!ready) return addLog("自动领邮件：邮箱未同步","warn");
     const left=[...sent].filter(k=>pending.has(k)).length;
     addLog(sent.size?"自动领邮件：已确认 "+(sent.size-left)+" 封，待确认 "+left+" 封":"自动领邮件：暂无可领附件",left?"warn":"info");
+    return {done:pending.size===0,note:pending.size?"待领取 "+pending.size+" 封":"当前无待领取附件"};
   }
 
   function campShopRows(g) {
@@ -9562,6 +9564,7 @@
         await sleep(700);
       }
       addLog("三军：本轮结束，余票 "+tickets());
+      return {done:tickets()===0,note:"剩余 "+tickets()+" 票"};
     }finally{
       try{if(!manual && alive() && campSettings(g).meritIds?.length)await exchangeCampMerit(g,alive);}finally{campBusy=false;}
     }
@@ -12605,6 +12608,7 @@
     if(!valid())return;
     if(q?.result!==0)throw Error(q?.message||"查询失败，请检查助手功能是否开放");
     if(![q.day,q.used,q.limit,q.available].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("未读到有效额度");
+    report.quota?.(q.used,q.limit);
     const remaining=Math.max(0,Math.min(1000000,q.limit)-q.used);
     if(!remaining)return report("今日额度已用完，已转 "+q.used+" 箱");
     const stock=count(10400000), before=count(14600000);
@@ -12623,6 +12627,7 @@
     if(receipt?.result!==0)throw Error(receipt?.message||"转换未确认");
     if(receipt.day!==q.day || !Number.isSafeInteger(receipt.converted) || receipt.converted<=0 || receipt.converted>n)
       throw Error("转换回执异常，请核对今日额度");
+    report.quota?.(q.used+receipt.converted,q.limit);
     const stones=receipt.supremeStones;
     const summary="转换 "+receipt.converted+" 箱"+(Number.isSafeInteger(receipt.experience)?"，经验 +"+receipt.experience:"");
     if(stones===0)return report(summary+"，本次无至尊神石");
@@ -12648,6 +12653,8 @@
       if(typeof token==="string")setDailyStopReason("daily_chest_exchange",msg,level?"#ffd27a":"#a8df9b");
       else setStatus("一键开箱："+msg);
     };
+    let quota;
+    report.quota=(used,limit)=>{if(limit>0)quota={done:used>=limit,note:used+"/"+limit+" 箱"}};
     if(window.__ydChestExchange)return report("已有一键开箱正在执行","warn");
     const lock=window.__ydChestExchange={};
     dailyConversion=Promise.resolve().then(async()=>{
@@ -12655,7 +12662,8 @@
       for(let i=0;i<50&&alive()&&busy();i++)await sleep(100);
       if(!alive())return;
       if(busy())return report("开箱或精炼尚未结束，本轮跳过","warn");
-      return convertDailyChests(g,alive,report,valid=>runEquipAutoRefine(g,token,valid));
+      await convertDailyChests(g,alive,report,valid=>runEquipAutoRefine(g,token,valid));
+      return quota;
     });
     try{return await dailyConversion}finally{dailyConversion=null;if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
   }
@@ -14259,6 +14267,9 @@
       spun++;
     }
     addLog("每日转盘：本轮共抽完 " + spun + " 次", spun > 0 ? "success" : "info");
+    const latest=ob._dailyTurntableData||ob.dailyTurntableData;
+    const records=latest?._recordList||latest?.recordList;
+    if(Array.isArray(records))return {done:records.length>=9&&!latest.resultReward,note:records.length+"/9 次"+(latest.resultReward?"，奖励待领取":"")};
   }
 
   // A5: 神秘馈赠 (Type 50 免费 + 付费全链买光)
@@ -15846,6 +15857,7 @@
       const summary="普通 "+counts[0]+"/"+limits[0]+"，高级 "+counts[1]+"/"+limits[1];
       if(issues.length)throw Error(summary+" · "+issues.join("，"));
       finish(summary);
+      return {done:counts[0]>=limits[0]&&counts[1]>=limits[1],note:summary};
     }finally{guildBossBusy=false;}
   }
 
@@ -16042,7 +16054,7 @@
         var ob = g.OpenBoxModel, cfg = g.Config || {};
         var shop = (cfg.KnightsShopConfig || {})[41];
         if (!ob || !shop || !Array.isArray(shop.goods)) throw new Error("每日礼包数据未就绪");
-        var ids = Array.from(new Set(shop.goods.map(Number)));
+        var ids = Array.from(new Set(shop.goods.map(Number))), checked=0, remaining=0, failed=false;
         for (var i = 0; i < ids.length && dailyTaskStillAlive(tok); i++) {
           var gid = ids[i], row = (cfg.KnightsShopGoodsConfig || {})[gid];
           if (!gid || !row || Number(row.timesForFree || 0) < 0) continue;
@@ -16057,14 +16069,19 @@
             if (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid)) continue;
             var bought = Number(ob.getBuyItemCount(gid) || 0);
             var left = Number(row.limit || 1) - bought;
-            if (!Number.isSafeInteger(left) || bought < 0) continue;
+            if (!Number.isSafeInteger(left) || bought < 0){failed=true;continue;}
+            checked++;
             while (left-- > 0 && dailyTaskStillAlive(tok)) {
               await ob.sendBuyGoods(gid, 1);
               addLog("每日礼包：已请求免费领取 #" + gid);
               await sleep(250);
             }
-          } catch (err) { addLog("每日礼包免费领取 #" + gid + "：" + err.message, "warn"); }
+            const after=Number(ob.getBuyItemCount(gid));
+            if(!Number.isFinite(after))failed=true;
+            else remaining+=Math.max(0,Number(row.limit||1)-after);
+          } catch (err) { failed=true;addLog("每日礼包免费领取 #" + gid + "：" + err.message, "warn"); }
         }
+        if(checked&&!failed)return {done:remaining===0,note:"剩余 "+remaining+" 份"};
       }
     },
     {
@@ -16199,14 +16216,14 @@
       defaultChecked: true,
       title: "A0. 自动一键领取全部邮件",
       desc: "自动领取邮箱中所有带附件的未领邮件（月卡/周基金/兑换码等奖励）。",
-      run: async function (g, tok) { await claimAllMails(g, tok); }
+      run: async function (g, tok) { return claimAllMails(g, tok); }
     },
     {
       id:"camp_war",group:"voucher",costTag:"代金券",configBtn:"camp",
       title:"三军攻城与功勋商店",
       desc:"有可达城池时购买三军日礼包（30＋68券），只攻城，用完可用票后按顺序兑换。取消勾选不执行。",
       smartDefault:function(){return campSettings(window.GameGlobalYDXZ).campEnabled;},
-      run:async function(g,tok){await runCampStartup(g,tok,null,true);}
+      run:async function(g,tok){return runCampStartup(g,tok,null,true);}
     },
     {
       id: "addup_recharge",
@@ -16233,7 +16250,7 @@
       defaultChecked: true,
       title: "A3. 幸运转盘全部转完（Type 45）",
       desc: "检测幸运转盘剩余累充次数，在钻石足够时自动把剩余次数全部抽完。",
-      run: async function (g, tok) { await runLuckyTurntableAll(g, tok); }
+      run: async function (g, tok) { return runLuckyTurntableAll(g, tok); }
     },
     {
       id: "daily_turntable",
@@ -16242,7 +16259,7 @@
       defaultChecked: true,
       title: "A4. 每日转盘（1~9抽）",
       desc: "自动抽完每日转盘剩余次数并自动领取转盘奖励（有高级月卡自动双倍领奖）。",
-      run: async function (g, tok) { await runDailyTurntable(g, tok); }
+      run: async function (g, tok) { return runDailyTurntable(g, tok); }
     },
     {
       id: "mysterious_gift50",
@@ -16814,7 +16831,7 @@
       updateDailyRowBadge(taskItem.id, "执行中...", "#ffd27a");
       addLog("【" + labelTag + "】" + taskItem.title);
       try {
-        await taskItem.run(g, tok);
+        await trackedDaily(taskItem.id,g,tok,(game,t)=>taskItem.run(game,t));
         if(dailyBatchState.owner!==batchOwner)return;
         var sr = dailyBatchState.stopReasons[taskItem.id];
         if (!dailyTaskStillAlive(tok)) {
@@ -19999,7 +20016,7 @@
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
     if(loadDailySelection().daily_chest_exchange){
-      try{await runDailyChestConversion(window.GameGlobalYDXZ,token)}
+      try{await trackedDaily("daily_chest_exchange",window.GameGlobalYDXZ,token,runDailyChestConversion)}
       catch(e){addLog("一键开箱："+errorText(e),"warn")}
       ensureRunning(token);
     }
@@ -20043,7 +20060,7 @@
     }
     for(const [label,task] of [["邮件",claimAllMails]]){
       ensureRunning(token);
-      try{await task(window.GameGlobalYDXZ,token);}catch(e){addLog(label+"："+errorText(e),"warn");}
+      try{await trackedDaily("claim_mails",window.GameGlobalYDXZ,token,task);}catch(e){addLog(label+"："+errorText(e),"warn");}
     }
     ensureRunning(token);
     triggerChestGrowthAsync(token, "兑换码领取后");
@@ -20674,6 +20691,67 @@
     fleetVoucherCache.version++;fleetVoucherCache.balance=value;fleetVoucherCache.updatedAt=Date.now();fleetVoucherCache.nextAt=Date.now()+15000;
   }
 
+  // 仅记录可验证的每日结果，不改变日常任务是否执行。
+  const dailyChecks={
+    daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
+    daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",guild_inspire:"联盟 BOSS 助力"
+  };
+  function dailyRoleKey(g){
+    return g?.actorModel?.actorID ? [window.UserInfo?.ServerID,g.actorModel.actorID].join("_") : "";
+  }
+  function dailyDate(){
+    return new Date(Date.now()+28800000).toISOString().slice(0,10);
+  }
+  let dailyLedger={};
+  function roleLedger(g){
+    const role=dailyRoleKey(g),day=dailyDate();
+    if(!role)return null;
+    if(dailyLedger.role!==role||dailyLedger.day!==day){
+      dailyLedger={role,day,entries:{}};
+      try{
+        const old=JSON.parse(window.localStorage.getItem("yd_daily_results_"+role));
+        if(old?.day===day&&old.role===role&&old.entries){
+          for(const id of Object.keys(dailyChecks)){
+            const r=old.entries[id];
+            if(r)dailyLedger.entries[id]=r.state==="执行中"?{...r,state:"待确认",note:"上次执行中断"}:r;
+          }
+        }
+      }catch{}
+    }
+    return dailyLedger;
+  }
+  function dailyReport(g){
+    try{
+      const book=roleLedger(g);
+      if(!book)return null;
+      const sel=loadDailySelection();
+      return {day:book.day,items:Object.keys(dailyChecks).filter(id=>sel[id]||book.entries[id]).map(id=>
+        ({id,name:dailyChecks[id],state:"未执行",...book.entries[id]}))};
+    }catch{return null}
+  }
+  async function trackedDaily(id,g,tok,run){
+    if(!dailyChecks[id])return run(g,tok);
+    const book=roleLedger(g);
+    if(!book)return run(g,tok);
+    const prev=book.entries[id];
+    function stamp(state,note){
+      if(book!==dailyLedger||book.day!==dailyDate()||book.role!==dailyRoleKey(g))return;
+      book.entries[id]={state,note:String(note||"").slice(0,100),at:Date.now()};
+      try{window.localStorage.setItem("yd_daily_results_"+book.role,JSON.stringify(book))}catch{}
+    }
+    stamp("执行中","");
+    try{
+      const result=await run(g,tok);
+      if(!dailyTaskStillAlive(tok)){stamp("未完成","已停止");return}
+      if(result?.done!=null)stamp(result.done?"已完成":"未完成",result.note);
+      else if(prev?.state==="已完成")stamp("已完成",prev.note);
+      else stamp("待确认",result?.note||dailyBatchState.stopReasons?.[id]?.text||"未取得有效结果");
+      return result;
+    }catch(e){
+      stamp("异常",errorText(e));throw e;
+    }
+  }
+
   function getFleetSnapshot() {
     refreshFleetVoucherBalance();
     var g = window.GameGlobalYDXZ;
@@ -20729,6 +20807,7 @@
       loggedIn:islandCharacterOnline(),islandLogin:{running:islandLoginState.running,phase:islandLoginState.phase,error:islandLoginState.error},
       islandOnly:islandOnlyMode,
       tabId: FLEET_TAB_ID,
+      dailyReport: dailyReport(g),
       voucherBalance: fleetVoucherCache.balance,
       voucherBalanceUpdatedAt: fleetVoucherCache.updatedAt,
       meritGoods: campShopRows(g),

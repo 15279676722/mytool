@@ -6,7 +6,7 @@ function section(s,a,b){
   return s.slice(i,j);
 }
 const common=section(starter,'async function convertDailyChests','let dailyConversion');
-assert.equal(common.replace(/\s/g,''),section(consoleSrc,'async function convertDailyChests','if(window.__ydChestExchange)').replace(/\s/g,''));
+assert.equal(common.replace(/report\.quota.*?;/g,'').replace(/\s/g,''),section(consoleSrc,'async function convertDailyChests','if(window.__ydChestExchange)').replace(/\s/g,''));
 assert.match(starter,/id: "daily_chest_exchange",\s+group: "growth",\s+costTag: "消耗宝箱",\s+defaultChecked: true/);
 assert.match(starter,/"daily_chest_exchange", "claim_mails"/);
 assert.match(consoleSrc,/chestExchange: "chestOpen"/);
@@ -36,7 +36,7 @@ function setup(opt={}){
 }
 (async()=>{
  for(const [opt,n] of [[{},880000],[{stock:10},10],[{quote:{limit:2000000,available:1500000}},880000],[{quote:{available:4}},4],[{delayed:true},880000]]){
-   const a=setup(opt);await Promise.all([a.run(),a.run()]);
+   const a=setup(opt);const [result]=await Promise.all([a.run(),a.run()]);assert.equal(result.note,(120000+n)+'/'+(opt.quote?.limit||1000000)+' 箱');
    assert.deepEqual(a.calls,[{count:0},{count:n,day:25,used:120000}]);
    assert.equal(a.refined(),1);assert(!a.window.__ydChestExchange);
  }
