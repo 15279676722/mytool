@@ -1936,32 +1936,9 @@ function renderProgress(){
  const d=dayView(a);
  byId('dayTitle').textContent=(a.label||a.account)+' · 今日完成 '+d.done+'/'+d.rows.length;
  const gRows=Array.isArray(a.snapshot?.dailyReport?.growth)?a.snapshot.dailyReport.growth:[];
- const rc=lastData.config?.recruitCaps||{};
- const gEdit='<div style="margin:6px 0 10px;padding:10px;background:#102234;border:1px solid #35587a;border-radius:8px">'+
-   '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#ffd885">养成目标进度（实时可调）</b><button type="button" class="btn-green" style="padding:3px 10px;font-size:12px" onclick="quickSaveGoals()">保存并下发目标</button></div>'+
-   '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:8px">'+
-   '<label>主魔兽Lv<input id="qdPetMain" type="number" min="1" max="1000" value="'+(rc.petMainLv||500)+'" style="width:62px;margin-left:3px"></label>'+
-   '<label>助战Lv<input id="qdPetAssist" type="number" min="1" max="1000" value="'+(rc.petAssistLv||300)+'" style="width:62px;margin-left:3px"></label>'+
-   '<label>群雄万<input id="qdWarlord" type="number" min="0" step="100" value="'+(rc.warlordWan||0)+'" style="width:68px;margin-left:3px"></label>'+
-   '<label>秘宝万<input id="qdRarity" type="number" min="0" step="100" value="'+(rc.rarityWan||0)+'" style="width:68px;margin-left:3px"></label>'+
-   '<label>战魂<select id="qdEinherjar" style="margin-left:3px"><option value="red_or_color"'+((rc.einherjarMode||'red_or_color')==='red_or_color'?' selected':'')+'>全红/彩</option><option value="all_color"'+(rc.einherjarMode==='all_color'?' selected':'')+'>全彩</option><option value="all_color_atk"'+(rc.einherjarMode==='all_color_atk'?' selected':'')+'>全彩+攻击加成</option></select></label>'+
-   '</div>'+
-   (gRows.length?gRows.map(t=>'<div style="padding:6px 0;border-top:1px solid #28425e"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已达标'?'b-on':'b-run')+'">'+esc(t.state)+'</span><div style="margin-top:2px;color:#cfe2f5;font-size:12px">'+esc(t.note)+'</div></div>').join(''):'<div style="color:#88a6c4;font-size:12px">等待账号上报养成进度（重注新版起号脚本后自动显示）</div>')+
-   '</div>';
- const activeId=document.activeElement&&document.activeElement.id;
- if(!['qdPetMain','qdPetAssist','qdWarlord','qdRarity','qdEinherjar'].includes(activeId)){
-   byId('dayList').innerHTML=gEdit+(d.rows.map(t=>'<div style="padding:10px 0;border-top:1px solid #39506a"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已完成'?'b-on':t.state==='异常'?'b-err':'b-run')+'">'+esc(t.state)+'</span>　'+(t.at?new Date(t.at).toLocaleTimeString():'')+'<div style="margin-top:4px">'+esc(t.note)+'</div></div>').join('')||'今日暂无记录。请确认已登录新版起号脚本并勾选每日任务。');
- }
-}
-async function quickSaveGoals(){
- const saved=await api('/api/config',{recruitCaps:{
-   warlordWan:Number(byId('qdWarlord')?.value)||0,
-   rarityWan:Number(byId('qdRarity')?.value)||0,
-   petMainLv:Number(byId('qdPetMain')?.value)||500,
-   petAssistLv:Number(byId('qdPetAssist')?.value)||300,
-   einherjarMode:byId('qdEinherjar')?.value||'red_or_color'
- }});
- if(!saved.error){alert('已保存并实时下发到所有在线账号！');refresh();}
+ const gBlock=gRows.length?('<div style="margin:6px 0 10px;padding:10px;background:#102234;border:1px solid #35587a;border-radius:8px"><div style="margin-bottom:4px"><b style="color:#ffd885">养成目标进度</b> <span style="color:#88a6c4;font-size:11px">（目标可在「⚙ 设置 → 游戏设置」调整）</span></div>'+
+   gRows.map(t=>'<div style="padding:6px 0;border-top:1px solid #28425e"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已达标'?'b-on':'b-run')+'">'+esc(t.state)+'</span><div style="margin-top:2px;color:#cfe2f5;font-size:12px">'+esc(t.note)+'</div></div>').join('')+'</div>'):'';
+ byId('dayList').innerHTML=gBlock+(d.rows.map(t=>'<div style="padding:10px 0;border-top:1px solid #39506a"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已完成'?'b-on':t.state==='异常'?'b-err':'b-run')+'">'+esc(t.state)+'</span>　'+(t.at?new Date(t.at).toLocaleTimeString():'')+'<div style="margin-top:4px">'+esc(t.note)+'</div></div>').join('')||'今日暂无记录。请确认已登录新版起号脚本并勾选每日任务。');
 }
 byId('tbody').addEventListener('click',e=>{
  const btn=e.target.closest('[data-progress]');if(!btn)return;
