@@ -4,7 +4,11 @@ const g={actorModel:{actorID:'role_12'},OpenBoxModel:{info:{headid:1}},SettingMo
 const window={GameGlobalYDXZ:g,UserInfo:{ServerID:9000},RES:{getRes:key=>({bitmapData:{source:{}},$bitmapWidth:64,$bitmapHeight:64})}};
 const document={createElement:()=>({getContext:()=>({drawImage(){}}),toDataURL:()=>'data:image/png;base64,AA=='})};
 let calls=0,success=false;
-const command=Function('window','document','islandCharacterOnline','gameRpc','rpcSucceeded',source.slice(source.indexOf('  const avatarImages='),source.indexOf('  function getFleetSnapshot()'))+';return avatarCommand')(window,document,()=>true,async(m,tag,p)=>{assert.equal(tag,10211);assert.equal(p.head,'3');calls++;return success},Boolean);
+g.OpenBoxModel.sendSwitchHeadId=function(id){
+ assert.equal(id,3);calls++;
+ if(success){this.info.headid=id;this.info.headurl='';this.info.headSwitched=true}
+};
+const command=Function('window','document','islandCharacterOnline',source.slice(source.indexOf('  const avatarImages='),source.indexOf('  function getFleetSnapshot()'))+';return avatarCommand')(window,document,()=>true);
 (async()=>{
  const list=await command('avatar_list',{});
  assert.deepEqual(list.choices.map(a=>a.id),[1,2,3]);assert(list.current.avatarImage);
@@ -12,9 +16,9 @@ const command=Function('window','document','islandCharacterOnline','gameRpc','rp
  await assert.rejects(change({...p,id:4}),/未解锁/);
  await assert.rejects(change({...p,actor:'13'}),/变化/);
  assert.equal(calls,0);
- await assert.rejects(change(p),/未确认/);assert.equal(g.OpenBoxModel.info.headid,1);
+ await assert.rejects(change(p),/当前头像未更新/);assert.equal(g.OpenBoxModel.info.headid,1);
  success=true;
  const first=change(p);await assert.rejects(change(p),/重复/);
- assert.equal((await first).current.avatarId,3);assert.equal(calls,2);
+ const result=await first;assert(result.submitted);assert.equal(result.current.avatarId,3);assert.equal(calls,2);
  console.log('PASS avatar preview, unlocked, identity, refusal, duplicate and success');
 })();

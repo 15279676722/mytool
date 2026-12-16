@@ -21276,20 +21276,21 @@
       return {ok:true,actor,server,current:avatarSnapshot(g),choices,page,total:ids.length};
     }
     const id=Number(payload.id);
+    if(avatarChanging)throw Error("正在更换头像，请勿重复提交");
     if(payload.actor!==actor||payload.server!==server||current.avatarId!==payload.previous||current.avatarCustom!==payload.custom)throw Error("角色或头像已变化，请重新打开");
     if(!ids.includes(id))throw Error("该头像未解锁");
     if(!current.avatarCustom&&id===current.avatarId)return {ok:true,current};
-    if(avatarChanging)throw Error("正在更换头像，请勿重复提交");
     avatarChanging=true;
     try{
       const info=ob.info;
-      const res=await gameRpc(ob,10211,{head:String(id)},9000);
-      if(!rpcSucceeded(res))throw Error("游戏未确认更换，请重新登录核对");
-      if(window.GameGlobalYDXZ!==g||info!==ob.info||actor!==String(g.actorModel.actorID)||server!==String(window.UserInfo?.ServerID))throw Error("角色已切换，请重新核对");
-      info.headid=id;info.headurl="";info.headSwitched=true;
-      for(const event of [30,13])try{g.MessageCenter?.dispatch(event)}catch{}
+      // 原生换头像同步更新角色并单向提交，不等待 10211 回调。
+      if(typeof ob.sendSwitchHeadId!=="function")throw Error("游戏换头像功能尚未就绪");
+      ob.sendSwitchHeadId(id);
       await avatarPreview(g,id);
-      return {ok:true,current:avatarSnapshot(g)};
+      if(window.GameGlobalYDXZ!==g||info!==ob.info||actor!==String(g.actorModel.actorID)||server!==String(window.UserInfo?.ServerID||""))throw Error("角色已切换，请重新核对");
+      const updated=avatarSnapshot(g);
+      if(updated.avatarId!==id||updated.avatarCustom)throw Error("已提交，当前头像未更新，请重新登录核对");
+      return {ok:true,submitted:true,current:updated};
     }finally{avatarChanging=false}
   }
   function getFleetSnapshot() {
