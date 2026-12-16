@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 18:14:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-16 18:20:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -3550,8 +3550,9 @@
       Math.floor(secretDiamondBudget / (50 * 10))
     ),                               // 由本次钻石上限决定，每轮约500钻石
     drawCount: 10,                   // 每次抽取数量
-    gapMs: 100,                      // 正常请求间隔
+    gapMs: 0,                        // 极速零等待（限频自动退避）
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
+    maxConcurrency: 3,               // 自适应并发（限频自动降为1）
 
     autoClaimRewards: secretClaimRewards, // 开关开启时并行领取
     autoPurchase: secretAutoPurchase, // 骰子不足时是否自动购买
@@ -3633,6 +3634,7 @@
   let spentDiamonds = 0;
   let purchasedDice = 0;
   let adaptiveGapMs = CONFIG.gapMs;
+  let adaptiveConcurrency = CONFIG.maxConcurrency;
   let consecutiveSuccess = 0;
   let rateLimitCount = 0;
 
@@ -3733,23 +3735,29 @@
   }
 
   function increaseGapAfterLimit() {
+    consecutiveSuccess = 0;
+    adaptiveConcurrency = 1;
     adaptiveGapMs = Math.min(
       CONFIG.maxAdaptiveGapMs,
-      adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25))
+      Math.max(40, adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25)))
     );
 
-    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms`);
+    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms，并发降为1`);
   }
 
   function reduceGapAfterSuccess() {
     consecutiveSuccess++;
 
-    if (consecutiveSuccess >= 50) {
+    if (consecutiveSuccess >= 30) {
       consecutiveSuccess = 0;
-      adaptiveGapMs = Math.max(
-        CONFIG.gapMs,
-        adaptiveGapMs - 10
-      );
+      if (adaptiveGapMs > CONFIG.gapMs) {
+        adaptiveGapMs = Math.max(
+          CONFIG.gapMs,
+          adaptiveGapMs - 10
+        );
+      } else if (adaptiveConcurrency < CONFIG.maxConcurrency) {
+        adaptiveConcurrency++;
+      }
     }
   }
 
@@ -4152,7 +4160,7 @@
   closePopups();
   await claimAllAvailableRewards();
 
-  for (let i = 1; i <= CONFIG.maxRounds; i++) {
+  for (let i = 1; i <= CONFIG.maxRounds; ) {
     beginLoggedOperation();
 
     if (STOP.norm) {
@@ -4180,7 +4188,7 @@
         break;
       }
 
-      await sleep(300);
+      await sleep(150);
 
       currentDice =
         Number(G.OpenBoxModel.getItemCountById(costItem.id)) || 0;
@@ -4191,64 +4199,50 @@
       }
     }
 
+    const remainRounds = CONFIG.maxRounds - i + 1;
+    const affordable = Math.max(1, Math.floor(currentDice / required));
+    const batch = Math.max(1, Math.min(adaptiveConcurrency, remainRounds, affordable));
+
     try {
-      const reply = await sendActivityRequest(
-        0,
-        CONFIG.drawCount,
-        "普通十连",
-        true
-      );
+      const replies = batch === 1
+        ? [await sendActivityRequest(0, CONFIG.drawCount, "普通十连", true)]
+        : await Promise.all(Array.from({ length: batch }, () => sendActivityRequest(0, CONFIG.drawCount, "普通十连", false)));
 
-      reduceGapAfterSuccess();
-
-      if (
-        i === 1 ||
-        i % CONFIG.logEvery === 0 ||
-        adaptiveGapMs !== CONFIG.gapMs
-      ) {
-        console.log(
-          `第${i}/${CONFIG.maxRounds}次十连`,
-          {
-            result: reply?.result,
-            message: reply?.message,
-            当前间隔: `${adaptiveGapMs}ms`,
-            累计限频: rateLimitCount
-          }
-        );
+      let failedReply = null, okCount = 0;
+      for (const reply of replies) {
+        if (!reply || reply.result !== 0) failedReply = reply;
+        else { okCount++; reduceGapAfterSuccess(); }
       }
 
-      if (!reply || reply.result !== 0) {
-        addUiMetric(
-          "error",
-          1,
-          `普通十连第${i}次失败：` + getErrorMessage(reply),
-          "error"
-        );
-        console.error("十连失败，停止:", reply);
+      if (okCount > 0) {
+        i += okCount;
+        addUiMetric("normalDraw", okCount, `普通十连完成第 ${i - 1} 次（并发×${batch}）`, "success");
+      }
+
+      if (i <= batch + 1 || (i - 1) % CONFIG.logEvery < batch || adaptiveGapMs !== CONFIG.gapMs) {
+        console.log(`第${i - 1}/${CONFIG.maxRounds}次十连`, { 本批并发: batch, 当前间隔: `${adaptiveGapMs}ms`, 累计限频: rateLimitCount });
+      }
+
+      if (failedReply) {
+        addUiMetric("error", 1, `普通十连第${i}次失败：` + getErrorMessage(failedReply), "error");
+        console.error("十连失败，停止:", failedReply);
         break;
       }
 
-      addUiMetric(
-        "normalDraw",
-        1,
-        `普通十连完成第 ${i} 次`,
-        "success"
-      );
-      closePopups();
-      await claimAllAvailableRewards();
+      if ((i - 1) % 5 < batch) closePopups();
+      activity = getActivity() || activity;
+      if (CONFIG.autoClaimRewards && !ACTIVE.claim && (activity.getFirstUnclaimedBoxStep() <= Number(activity.getStep()) || (i - 1) % 20 < batch)) {
+        await claimAllAvailableRewards();
+      }
     } catch (error) {
-      addUiMetric(
-        "error",
-        1,
-        `普通十连第${i}次异常：` + getErrorMessage(error),
-        "error"
-      );
+      addUiMetric("error", 1, `普通十连第${i}次异常：` + getErrorMessage(error), "error");
       console.error(`第${i}次十连异常，停止:`, error);
       break;
     }
 
-    await sleep(adaptiveGapMs);
+    if (adaptiveGapMs > 0) await sleep(adaptiveGapMs);
   }
+  closePopups();
 
   const latest = getActivity();
 
@@ -4274,8 +4268,9 @@
 
     maxRuns: 0,                      // 0 = 不限制，黄金骰子耗尽后停止
     goldPoint: 6,                    // 固定指定6点
-    gapMs: 100,                      // 正常请求间隔
+    gapMs: 0,                        // 极速零等待（限频自动退避）
     maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
+    maxConcurrency: 3,               // 自适应并发（限频自动降为1）
 
     autoClaimRewards: secretClaimRewards, // 开关开启时自动领取
 
@@ -4286,7 +4281,7 @@
     // 日志采样间隔：
     // 1 = 每次操作都打印
     // 100 = 每100次操作打印一次
-    logEvery: 1
+    logEvery: 20
   };
   // ===================================================
 
@@ -4351,6 +4346,7 @@
   }
 
   let adaptiveGapMs = CONFIG.gapMs;
+  let adaptiveConcurrency = CONFIG.maxConcurrency;
   let consecutiveSuccess = 0;
   let rateLimitCount = 0;
 
@@ -4451,23 +4447,29 @@
   }
 
   function increaseGapAfterLimit() {
+    consecutiveSuccess = 0;
+    adaptiveConcurrency = 1;
     adaptiveGapMs = Math.min(
       CONFIG.maxAdaptiveGapMs,
-      adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25))
+      Math.max(40, adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25)))
     );
 
-    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms`);
+    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms，并发降为1`);
   }
 
   function reduceGapAfterSuccess() {
     consecutiveSuccess++;
 
-    if (consecutiveSuccess >= 50) {
+    if (consecutiveSuccess >= 30) {
       consecutiveSuccess = 0;
-      adaptiveGapMs = Math.max(
-        CONFIG.gapMs,
-        adaptiveGapMs - 10
-      );
+      if (adaptiveGapMs > CONFIG.gapMs) {
+        adaptiveGapMs = Math.max(
+          CONFIG.gapMs,
+          adaptiveGapMs - 10
+        );
+      } else if (adaptiveConcurrency < CONFIG.maxConcurrency) {
+        adaptiveConcurrency++;
+      }
     }
   }
 
@@ -4708,7 +4710,7 @@
   closePopups();
   if (!ACTIVE.claim) await claimMilestoneRewards();
 
-  for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; i++) {
+  for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; ) {
     beginLoggedOperation();
 
     if (STOP.gold) {
@@ -4727,7 +4729,7 @@
     }
 
     const consumePerUse = Number(goldItem.count) || 1;
-    const goldCount =
+    let goldCount =
       Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
 
     if (goldCount < consumePerUse && !await refillSecret648("gold",activity,goldItem.id,consumePerUse)) {
@@ -4737,66 +4739,52 @@
       );
       break;
     }
+    goldCount = Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
+
+    const remainRuns = CONFIG.maxRuns > 0 ? (CONFIG.maxRuns - i + 1) : 999999;
+    const affordable = Math.max(1, Math.floor(goldCount / consumePerUse));
+    const batch = Math.max(1, Math.min(adaptiveConcurrency, remainRuns, affordable));
 
     try {
-      const reply = await sendActivityRequest(
-        1,
-        CONFIG.goldPoint,
-        "黄金骰子",
-        true
-      );
+      const replies = batch === 1
+        ? [await sendActivityRequest(1, CONFIG.goldPoint, "黄金骰子", true)]
+        : await Promise.all(Array.from({ length: batch }, () => sendActivityRequest(1, CONFIG.goldPoint, "黄金骰子", false)));
 
-      reduceGapAfterSuccess();
-
-      if (
-        i === 1 ||
-        i % CONFIG.logEvery === 0 ||
-        adaptiveGapMs !== CONFIG.gapMs
-      ) {
-        console.log(
-          `第${i}次黄金骰子（不限次数）：` +
-          `${CONFIG.goldPoint}点`,
-          {
-            result: reply?.result,
-            message: reply?.message,
-            当前间隔: `${adaptiveGapMs}ms`,
-            累计限频: rateLimitCount
-          }
-        );
+      let failedReply = null, okCount = 0;
+      for (const reply of replies) {
+        if (!reply || reply.result !== 0) failedReply = reply;
+        else { okCount++; reduceGapAfterSuccess(); }
       }
 
-      if (!reply || reply.result !== 0) {
-        addUiMetric(
-          "error",
-          1,
-          `黄金骰子第${i}次失败：` + getErrorMessage(reply),
-          "error"
-        );
-        console.error("黄金骰子请求失败，停止:", reply);
+      if (okCount > 0) {
+        i += okCount;
+        addUiMetric("goldDraw", okCount, `黄金骰子完成第 ${i - 1} 次（并发×${batch}）`, "success");
+      }
+
+      if (i <= batch + 1 || (i - 1) % CONFIG.logEvery < batch || adaptiveGapMs !== CONFIG.gapMs) {
+        console.log(`第${i - 1}次黄金骰子（不限次数）：${CONFIG.goldPoint}点`, { 本批并发: batch, 当前间隔: `${adaptiveGapMs}ms`, 累计限频: rateLimitCount });
+      }
+
+      if (failedReply) {
+        addUiMetric("error", 1, `黄金骰子第${i}次失败：` + getErrorMessage(failedReply), "error");
+        console.error("黄金骰子请求失败，停止:", failedReply);
         break;
       }
 
-      addUiMetric(
-        "goldDraw",
-        1,
-        `黄金骰子完成第 ${i} 次`,
-        "success"
-      );
-      closePopups();
-      if (!ACTIVE.claim) await claimMilestoneRewards();
+      if ((i - 1) % 6 < batch) closePopups();
+      activity = getActivity() || activity;
+      if (CONFIG.autoClaimRewards && !ACTIVE.claim && activity.getFirstUnclaimedBoxStep() <= Number(activity.getStep())) {
+        await claimMilestoneRewards();
+      }
     } catch (error) {
-      addUiMetric(
-        "error",
-        1,
-        `黄金骰子第${i}次异常：` + getErrorMessage(error),
-        "error"
-      );
+      addUiMetric("error", 1, `黄金骰子第${i}次异常：` + getErrorMessage(error), "error");
       console.error(`第${i}次黄金骰子异常，停止:`, error);
       break;
     }
 
-    await sleep(adaptiveGapMs);
+    if (adaptiveGapMs > 0) await sleep(adaptiveGapMs);
   }
+  closePopups();
 
   const latest = getActivity();
   const finalGoldItem = latest?.getBaseConfig()?.optionalItem;
