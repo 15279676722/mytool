@@ -7747,7 +7747,7 @@
     });
     if (Object.keys(families).length < 4) return false;
     // 3只助战魔兽未全部达到300级前，不视为买蛋/买包目标达成（继续买蛋开经验精灵喂养助战）
-    return monsterAssistsGoalReached(g, 300);
+    return monsterAssistsGoalReached(g, Number(recruitPowerCaps.petAssistLv) || 300);
   }
   function monsterPurchaseDenied(g, payId, label) {
     var config = g && g.Config || {}, id = Number(payId), pay = (config.PayItemsConfig || {})[id] || {};
@@ -8142,7 +8142,7 @@
   // ===== 高级配置持久化（C1/C2/C3/D6/D7/D9 优先级与勾选、D1/D3 跑前策略） =====
   var DAILY_ADV_CFG_KEY = "yd_starter_daily_adv_cfg_v2";
 
-  var USER_DAILY_DEFAULT_PRESET = {"selection":{"mall_cards":true,"mall_suit48":true,"mall_huankai49":false,"mall_daily_free":true,"mall_daily_chest":true,"mall_pet_ore":true,"mall_warlord43":true,"mall_relic47":true,"mall_einherjar42":false,"mall_soulcard44":false,"mall_partner45":false,"login_priv33":true,"mall_daily_special":true,"mall_growth":true,"mall_privileges":true,"guild_auto_join":true,"claim_mails":true,"addup_recharge":true,"fortune_59":true,"lucky_wheel":true,"daily_turntable":true,"mysterious_gift50":true,"back_new2001":true,"back_old2101":true,"claim_all_acts":true,"honor_road":true,"guild_inspire":true,"camp_war":true,"custom_gifts":true,"weekfund_huankai":true,"limited_huankai":true,"huankai_upgrade":true,"bounty_shop":true,"secret_shop":true,"limit_exchange40":true,"discount_shop_buy":true,"secret_roll":true,"classic_treasury8011":true,"smashing_eggs39":true,"pagoda_einherjar48":true,"gashapon52":true,"knife54":true,"magic55":true,"moonbox57":true,"grange_auto_growth":true,"soulcard_auto_growth":true,"artifact_daily_once":true,"daily_chest_exchange":true,"onekey_sweep_auto":true,"gem_auto_upgrade":true,"pet_auto_enhance":true,"warlord_auto_recruit":true,"warlord_auto_train":true,"rarity_auto_recruit":true,"rarity_auto_train":true,"equip_auto_refine":true,"backpack_auto_open":true,"trial_tower_climb":true,"four_slots_auto":true,"rune_auto_draw":true,"partner_pig_auto":true,"chest_auto_open":true},"advCfg":{"c1":{"order":[12,10,11,3,4,5,7,8,1,2,6,9,13,14,15,16,17,18,19,20,21,22,23],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":true,"17":true,"18":true,"19":true,"20":true,"21":true,"22":true,"23":true}},"c2":{"order":[3600024,3600025,3600026,3600002,3600001,3600005,3600003,3600004,3600006,3600007,3600008,3600009,3600010,3600011,3600012,3600013,3600014,3600015,3600016,3600017,3600018,3600019,3600020,3600021,3600022,3600023,3600027,3600028,3600029,3600030],"enabled":{"3600001":true,"3600002":true,"3600003":true,"3600004":true,"3600005":true,"3600006":true,"3600007":true,"3600008":true,"3600009":true,"3600010":true,"3600011":true,"3600012":true,"3600013":true,"3600014":true,"3600015":true,"3600016":true,"3600017":true,"3600018":true,"3600019":true,"3600020":true,"3600021":true,"3600022":true,"3600023":true,"3600024":true,"3600025":true,"3600026":true,"3600027":true,"3600028":true,"3600029":true,"3600030":true}},"c3":{"16640":{"order":[6,10,3,5,4,7,1,2,8,9],"enabled":{"1":false,"2":false,"3":true,"4":false,"5":false,"6":true,"7":false,"8":false,"9":false,"10":true}},"34040":{"order":[1,2,3,4,15,16,21,14,10,8,9,5,6,7,11,12,13,17,18,19,20],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":true,"17":false,"18":false,"19":false,"20":false,"21":true}}},"d6":{"order":["11","1","2","3","4","5","6","7","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27"],"enabled":{"1":false,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"11":true,"12":false,"13":false,"14":false,"15":false,"16":false,"17":true,"18":false,"19":false,"20":false,"21":false,"22":false,"23":false,"24":false,"25":false,"26":false,"27":false}},"d7":{"order":[],"enabled":{}},"d9":{"order":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27","28","29","30","31","33","34","35","36","37","38","39","40","41","42","43","44","45","46","47","48","49","50","51","52","53","54","55","56","57","58","59","60"],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":false,"17":false,"18":false,"19":false,"20":false,"21":false,"22":true,"23":false,"24":false,"25":false,"26":false,"27":false,"28":false,"29":false,"30":true,"31":true,"33":true,"34":true,"35":true,"36":true,"37":true,"38":true,"39":true,"40":true,"41":true,"42":true,"43":true,"44":true,"45":true,"46":true,"47":true,"48":true,"49":true,"50":true,"51":true,"52":true,"53":true,"54":true,"55":true,"56":true,"57":true,"58":true,"59":true,"60":false}},"d1":{"mode":"both","maxDiamond":500000,"max648":100,"claimRewards":true,"autoClearShop":true,"stopOnShopCleared":true},"d3":{"useDiamond":true,"maxDiamond":500000,"autoClearShop":true,"stopOnShopCleared":true},"b1":{"order":[10400000,15500002,301000003,301000002,10700000,10800000,10900000,11700000,11000000,11000001,11900000,12300000,14200000,14500000,14600000,14900000,15500001,30100002,30100001,40102004,30100003,30100004,30100005,30300002,40102005,99000003,99000004,99000011,99000012,99000013,99000021,99000022,99000023,99000042],"enabled":{"10400000":true,"10700000":true,"10800000":true,"10900000":true,"11000000":true,"11000001":true,"11700000":true,"11900000":true,"12300000":true,"14200000":true,"14500000":true,"14600000":true,"14900000":true,"15500001":true,"15500002":true,"30100001":true,"30100002":true,"30100003":true,"30100004":true,"30100005":true,"30300002":true,"40102004":true,"40102005":true,"99000003":true,"99000004":true,"99000011":true,"99000012":true,"99000013":true,"99000021":true,"99000022":true,"99000023":true,"99000042":true,"301000002":true,"301000003":true}},"e2":{"targetUid":0,"feedUid":0,"useSuperOre":true,"autoBacktrack":true,"maxLv":25,"hatchRedEgg":true,"hatchAllEggs":true,"buyDiamondEgg":true,"maxDiamondEgg":300000,"buyPackEgg":true,"packEggBatch":10,"maxPackEggBatches":10,"mergeExpSpirits":true,"autoComposeAndShard":true,"autoAwake":true,"autoSkillRefine":true,"stopFourBrilliant25":true,"buyEnhanceOrePack":true,"orePackPlans":{"400043":{"enabled":true,"batch":1,"maxTimes":30},"400044":{"enabled":true,"batch":1,"maxTimes":30}},"packPlans":{"608061":{"enabled":true,"batch":99,"maxTimes":30},"608062":{"enabled":true,"batch":99,"maxTimes":30},"608063":{"enabled":true,"batch":10,"maxTimes":1},"608064":{"enabled":true,"batch":10,"maxTimes":1},"608065":{"enabled":true,"batch":10,"maxTimes":1},"608066":{"enabled":true,"batch":10,"maxTimes":10}}},"e3":{"minQuality":7,"allowDiamond":true,"maxDiamond":500000,"buyLimitPack":true,"packBatch":10,"maxPackBatches":10,"useCampSelectBox":true,"priorityHeroes":["吕布","司马懿","周瑜","诸葛亮"],"packPlans":{"400034":{"enabled":true,"batch":5,"maxTimes":1},"400035":{"enabled":true,"batch":5,"maxTimes":1},"400036":{"enabled":true,"batch":5,"maxTimes":1},"423005":{"enabled":false,"batch":10,"maxTimes":1},"611061":{"enabled":true,"batch":99,"maxTimes":1},"611062":{"enabled":true,"batch":99,"maxTimes":1},"611063":{"enabled":true,"batch":10,"maxTimes":1},"611064":{"enabled":true,"batch":10,"maxTimes":1},"611065":{"enabled":true,"batch":10,"maxTimes":1},"611066":{"enabled":true,"batch":10,"maxTimes":10}}},"e4":{"autoGashaponYufu":true,"gashapon648Batch":10,"gashapon648MaxBatches":5},"e5":{"poolId":101,"minQuality":7,"allowDiamond":true,"maxDiamond":500000,"buyLimitPack":true,"packBatch":5,"maxPackBatches":5,"packPlans":{"546021":{"enabled":true,"batch":5,"maxTimes":2},"546022":{"enabled":true,"batch":5,"maxTimes":5},"546023":{"enabled":true,"batch":5,"maxTimes":5}}},"e8":{"openRandomBags":true,"craftShards":true,"openPetRandomBags":true,"openSoulRandomBags":true,"openCosmeticSelect":true,"cosmeticFallback":"egg","openArtifactSelect":true,"openSoulSelect":false,"dualChoicePref":"warlord","petSelectPref":"pet"},"e10":{"horse":true,"elfin":true,"wing":true,"mythic":true},"d5":{"buyPack":true,"minStarLv":7,"skipIfDone":false,"packPlans":null},"e12":{"buyFruitPack":true,"trainAssistsTo31":true,"packPlans":null},"e13":{"speed":15,"minQuality":8,"requireHigherPower":true,"attrFilterEnabled":false,"attrIds":[],"attrMatchMode":"any","matchAction":"wear","recycleMode":0,"maxOpenCount":0,"stopPlayerLv":0}}};
+  var USER_DAILY_DEFAULT_PRESET = {"selection":{"mall_cards":true,"mall_suit48":true,"mall_huankai49":false,"mall_daily_free":true,"mall_daily_chest":true,"mall_pet_ore":true,"mall_warlord43":true,"mall_relic47":true,"mall_einherjar42":false,"mall_soulcard44":false,"mall_partner45":false,"login_priv33":true,"mall_daily_special":true,"mall_growth":true,"mall_privileges":true,"guild_auto_join":true,"claim_mails":true,"addup_recharge":true,"fortune_59":true,"lucky_wheel":true,"daily_turntable":true,"mysterious_gift50":true,"back_new2001":true,"back_old2101":true,"claim_all_acts":true,"honor_road":true,"guild_inspire":true,"camp_war":true,"custom_gifts":true,"weekfund_huankai":true,"limited_huankai":true,"huankai_upgrade":true,"bounty_shop":true,"secret_shop":true,"limit_exchange40":true,"discount_shop_buy":true,"secret_roll":true,"classic_treasury8011":true,"smashing_eggs39":true,"pagoda_einherjar48":true,"gashapon52":true,"knife54":true,"magic55":true,"moonbox57":true,"grange_auto_growth":false,"soulcard_auto_growth":true,"artifact_daily_once":true,"daily_chest_exchange":true,"onekey_sweep_auto":true,"gem_auto_upgrade":true,"pet_auto_enhance":true,"warlord_auto_recruit":true,"warlord_auto_train":true,"rarity_auto_recruit":true,"rarity_auto_train":true,"equip_auto_refine":true,"backpack_auto_open":true,"trial_tower_climb":true,"four_slots_auto":true,"rune_auto_draw":true,"partner_pig_auto":true,"chest_auto_open":true},"advCfg":{"c1":{"order":[12,10,11,3,4,5,7,8,1,2,6,9,13,14,15,16,17,18,19,20,21,22,23],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":true,"17":true,"18":true,"19":true,"20":true,"21":true,"22":true,"23":true}},"c2":{"order":[3600024,3600025,3600026,3600002,3600001,3600005,3600003,3600004,3600006,3600007,3600008,3600009,3600010,3600011,3600012,3600013,3600014,3600015,3600016,3600017,3600018,3600019,3600020,3600021,3600022,3600023,3600027,3600028,3600029,3600030],"enabled":{"3600001":true,"3600002":true,"3600003":true,"3600004":true,"3600005":true,"3600006":true,"3600007":true,"3600008":true,"3600009":true,"3600010":true,"3600011":true,"3600012":true,"3600013":true,"3600014":true,"3600015":true,"3600016":true,"3600017":true,"3600018":true,"3600019":true,"3600020":true,"3600021":true,"3600022":true,"3600023":true,"3600024":true,"3600025":true,"3600026":true,"3600027":true,"3600028":true,"3600029":true,"3600030":true}},"c3":{"16640":{"order":[6,10,3,5,4,7,1,2,8,9],"enabled":{"1":false,"2":false,"3":true,"4":false,"5":false,"6":true,"7":false,"8":false,"9":false,"10":true}},"34040":{"order":[1,2,3,4,15,16,21,14,10,8,9,5,6,7,11,12,13,17,18,19,20],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":true,"17":false,"18":false,"19":false,"20":false,"21":true}}},"d6":{"order":["11","1","2","3","4","5","6","7","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27"],"enabled":{"1":false,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"11":true,"12":false,"13":false,"14":false,"15":false,"16":false,"17":true,"18":false,"19":false,"20":false,"21":false,"22":false,"23":false,"24":false,"25":false,"26":false,"27":false}},"d7":{"order":[],"enabled":{}},"d9":{"order":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27","28","29","30","31","33","34","35","36","37","38","39","40","41","42","43","44","45","46","47","48","49","50","51","52","53","54","55","56","57","58","59","60"],"enabled":{"1":true,"2":true,"3":true,"4":true,"5":true,"6":true,"7":true,"8":true,"9":true,"10":true,"11":true,"12":true,"13":true,"14":true,"15":true,"16":false,"17":false,"18":false,"19":false,"20":false,"21":false,"22":true,"23":false,"24":false,"25":false,"26":false,"27":false,"28":false,"29":false,"30":true,"31":true,"33":true,"34":true,"35":true,"36":true,"37":true,"38":true,"39":true,"40":true,"41":true,"42":true,"43":true,"44":true,"45":true,"46":true,"47":true,"48":true,"49":true,"50":true,"51":true,"52":true,"53":true,"54":true,"55":true,"56":true,"57":true,"58":true,"59":true,"60":false}},"d1":{"mode":"both","maxDiamond":500000,"max648":100,"claimRewards":true,"autoClearShop":true,"stopOnShopCleared":true},"d3":{"useDiamond":true,"maxDiamond":500000,"autoClearShop":true,"stopOnShopCleared":true},"b1":{"order":[10400000,15500002,301000003,301000002,10700000,10800000,10900000,11700000,11000000,11000001,11900000,12300000,14200000,14500000,14600000,14900000,15500001,30100002,30100001,40102004,30100003,30100004,30100005,30300002,40102005,99000003,99000004,99000011,99000012,99000013,99000021,99000022,99000023,99000042],"enabled":{"10400000":true,"10700000":true,"10800000":true,"10900000":true,"11000000":true,"11000001":true,"11700000":true,"11900000":true,"12300000":true,"14200000":true,"14500000":true,"14600000":true,"14900000":true,"15500001":true,"15500002":true,"30100001":true,"30100002":true,"30100003":true,"30100004":true,"30100005":true,"30300002":true,"40102004":true,"40102005":true,"99000003":true,"99000004":true,"99000011":true,"99000012":true,"99000013":true,"99000021":true,"99000022":true,"99000023":true,"99000042":true,"301000002":true,"301000003":true}},"e2":{"targetUid":0,"feedUid":0,"useSuperOre":true,"autoBacktrack":true,"maxLv":25,"hatchRedEgg":true,"hatchAllEggs":true,"buyDiamondEgg":true,"maxDiamondEgg":300000,"buyPackEgg":true,"packEggBatch":10,"maxPackEggBatches":10,"mergeExpSpirits":true,"autoComposeAndShard":true,"autoAwake":true,"autoSkillRefine":true,"stopFourBrilliant25":true,"buyEnhanceOrePack":true,"orePackPlans":{"400043":{"enabled":true,"batch":1,"maxTimes":30},"400044":{"enabled":true,"batch":1,"maxTimes":30}},"packPlans":{"608061":{"enabled":true,"batch":99,"maxTimes":30},"608062":{"enabled":true,"batch":99,"maxTimes":30},"608063":{"enabled":true,"batch":10,"maxTimes":1},"608064":{"enabled":true,"batch":10,"maxTimes":1},"608065":{"enabled":true,"batch":10,"maxTimes":1},"608066":{"enabled":true,"batch":10,"maxTimes":10}}},"e3":{"minQuality":7,"allowDiamond":true,"maxDiamond":500000,"buyLimitPack":true,"packBatch":10,"maxPackBatches":10,"useCampSelectBox":true,"priorityHeroes":["吕布","司马懿","周瑜","诸葛亮"],"packPlans":{"400034":{"enabled":true,"batch":5,"maxTimes":1},"400035":{"enabled":true,"batch":5,"maxTimes":1},"400036":{"enabled":true,"batch":5,"maxTimes":1},"423005":{"enabled":false,"batch":10,"maxTimes":1},"611061":{"enabled":true,"batch":99,"maxTimes":1},"611062":{"enabled":true,"batch":99,"maxTimes":1},"611063":{"enabled":true,"batch":10,"maxTimes":1},"611064":{"enabled":true,"batch":10,"maxTimes":1},"611065":{"enabled":true,"batch":10,"maxTimes":1},"611066":{"enabled":true,"batch":10,"maxTimes":10}}},"e4":{"autoGashaponYufu":true,"gashapon648Batch":10,"gashapon648MaxBatches":5},"e5":{"poolId":101,"minQuality":7,"allowDiamond":true,"maxDiamond":500000,"buyLimitPack":true,"packBatch":5,"maxPackBatches":5,"packPlans":{"546021":{"enabled":true,"batch":5,"maxTimes":2},"546022":{"enabled":true,"batch":5,"maxTimes":5},"546023":{"enabled":true,"batch":5,"maxTimes":5}}},"e8":{"openRandomBags":true,"craftShards":true,"openPetRandomBags":true,"openSoulRandomBags":true,"openCosmeticSelect":true,"cosmeticFallback":"egg","openArtifactSelect":true,"openSoulSelect":false,"dualChoicePref":"warlord","petSelectPref":"pet"},"e10":{"horse":true,"elfin":true,"wing":true,"mythic":true},"d5":{"buyPack":true,"minStarLv":7,"skipIfDone":false,"packPlans":null},"e12":{"buyFruitPack":true,"trainAssistsTo31":true,"packPlans":null},"e13":{"speed":15,"minQuality":8,"requireHigherPower":true,"attrFilterEnabled":false,"attrIds":[],"attrMatchMode":"any","matchAction":"wear","recycleMode":0,"maxOpenCount":0,"stopPlayerLv":0}}};
   function getDefaultDailyAdvCfg() {
     var def = {
       c1: {
@@ -10623,13 +10623,19 @@
       });
       var list=Object.keys(byType).map(function(k){return byType[k];});
       var has4=list.length>=4, enhanceDone=list.filter(function(p){return Number(p.enhanceLv||0)>=25;}).length>=4;
-      var assistsDone=monsterAssistsGoalReached(g,300);
-      // ready：四种璀璨齐且3只助战均达300级才停买蛋；done：且全部+25才彻底停止魔兽养成
-      return {ready:has4&&assistsDone, has4:has4, enhanceDone:enhanceDone, assistsDone:assistsDone, done:enhanceDone&&assistsDone, count:list.length};
+      var targetMainLv=Number(recruitPowerCaps.petMainLv)||500;
+      var targetAssistLv=Number(recruitPowerCaps.petAssistLv)||300;
+      var mainPet=pm.petSlot&&Number(pm.petSlot.uid)>0?pm.petSlot:null;
+      var mainWc=mainPet&&wcMap[mainPet.id];
+      var mainDone=!!(mainPet&&mainWc&&Number(mainWc.quality)>=9&&Number(mainPet.enhanceLv||0)>=25&&Number(mainPet.lv||0)>=targetMainLv);
+      var assistsDone=monsterAssistsGoalReached(g,targetAssistLv);
+      // ready：四种璀璨齐 + 主魔兽达目标级 + 3只助战均达目标级才停买蛋；done：且全部+25才彻底停止魔兽养成
+      return {ready:has4&&mainDone&&assistsDone, has4:has4, enhanceDone:enhanceDone, mainDone:mainDone, assistsDone:assistsDone, done:enhanceDone&&mainDone&&assistsDone, count:list.length, targetMainLv:targetMainLv, targetAssistLv:targetAssistLv};
     }
     function stopForFourBrilliant() {
-      if(cfg.stopFourBrilliant25===false||!fourBrilliantGoal().done)return false;
-      var text="四种璀璨已+25且3只助战均达300级，停止强化和购买；本轮开蛋 "+hatchedTotal+"，合成 "+composed+"，喂养 "+totalFed+" 次";
+      var fg=fourBrilliantGoal();
+      if(cfg.stopFourBrilliant25===false||!fg.done)return false;
+      var text="四种璀璨已+25、主魔兽达"+fg.targetMainLv+"级且3只助战均达"+fg.targetAssistLv+"级，停止强化和购买；本轮开蛋 "+hatchedTotal+"，合成 "+composed+"，喂养 "+totalFed+" 次";
       addLog("魔兽："+text,"success");setDailyStopReason("pet_auto_enhance",text,"#a8df9b");return true;
     }
 
@@ -11198,6 +11204,40 @@
 
         // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
         if (fourBrilliantGoal().ready) break;
+        // 若钻石 > 100万且魔兽尚未达标：先跑循环秘境消耗钻石至 < 100万，再继续买蛋
+        var curDiaBeforeEgg = Number(ob.getItemCountById(10300000)) || 0;
+        if (curDiaBeforeEgg > 1000000 && !(dailyBatchState.runningFlags && dailyBatchState.runningFlags["secret_roll"])) {
+          var act36 = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType ? g.OpenBoxActivityModel.GetActivityDataByType(36) : null;
+          if (act36 && typeof act36.getBaseConfig === "function") {
+            addLog("魔兽养成：当前钻石 " + curDiaBeforeEgg + " > 100万，先跑循环秘境把钻石消耗到 100万以下再继续买蛋", "info");
+            updateDailyRowBadge("pet_auto_enhance", "钻石>100万，先跑秘境耗钻", "#9fd8ff");
+            var b36 = act36.getBaseConfig(), cost36 = b36 && b36.cost, shop36 = b36 && b36.shop;
+            var goods36 = g.Config && g.Config.KnightsShopGoodsConfig && g.Config.KnightsShopGoodsConfig[shop36];
+            var unit36 = Number(goods36 && goods36.costCount && goods36.costCount[0]) || 0;
+            for (var dr = 0; dr < 1500 && dailyTaskStillAlive(token); dr++) {
+              var nowDia = Number(ob.getItemCountById(10300000)) || 0;
+              if (nowDia <= 1000000) { addLog("魔兽联动秘境：钻石已降至 " + nowDia + "（≤100万），返回继续买魔兽蛋", "success"); break; }
+              var haveDice = cost36 ? (Number(ob.getItemCountById(cost36.id)) || 0) : 0;
+              if (haveDice < 10) {
+                if (!(unit36 > 0 && shop36 > 0)) break;
+                var buyN = Math.min(200, Math.floor((nowDia - 950000) / unit36));
+                if (buyN < 10) buyN = Math.min(50, Math.floor(nowDia / unit36));
+                if (buyN <= 0) break;
+                try { await gameRpc(ob, 10020, { index: shop36, count: buyN }, 12000); await sleep(150); } catch (e) { break; }
+                haveDice = Number(ob.getItemCountById(cost36.id)) || 0;
+                if (haveDice < 10) break;
+              }
+              try {
+                await sendActivityRewardAsync(g.OpenBoxActivityModel, act36.id, 0, 10, 0);
+                try { g.ViewManager && g.ViewManager.closeEasy && g.ViewManager.closeEasy("OpenBoxCommonGetRewardWin"); } catch (e) {}
+                await sleep(60);
+              } catch (e) {
+                if (/action_rate_limited/i.test(errorText(e))) { await sleep(1200); continue; }
+                break;
+              }
+            }
+          }
+        }
         if (cfg.buyPackEgg && !petPackDisabled) {
           var actInfoPet = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
           var actListPet = (actInfoPet && Array.isArray(actInfoPet.activity_limitpackage)) ? actInfoPet.activity_limitpackage : [];
@@ -11660,8 +11700,8 @@
     return 0;
   }
 
-  var recruitPowerCaps = {warlordWan:0,rarityWan:0};
-  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);}catch(e){}
+  var recruitPowerCaps = {warlordWan:0,rarityWan:0,petMainLv:500,petAssistLv:300,einherjarMode:"red_or_color"};
+  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);if(Number(savedCaps.petMainLv)>0)recruitPowerCaps.petMainLv=Math.min(1000,Math.max(1,Number(savedCaps.petMainLv)));if(Number(savedCaps.petAssistLv)>0)recruitPowerCaps.petAssistLv=Math.min(1000,Math.max(1,Number(savedCaps.petAssistLv)));if(["red_or_color","all_color","all_color_atk"].indexOf(savedCaps.einherjarMode)>=0)recruitPowerCaps.einherjarMode=savedCaps.einherjarMode;}catch(e){}
   function recruitCapReached(g,type,stage) {
     var wan=Number(recruitPowerCaps[type+"Wan"])||0;
     if(wan<=0)return false;
@@ -14248,16 +14288,56 @@
         await sleep(300);
       }
     } catch (e) {}
-    var drawn = 0;
-    for (var i = 0; i < 30 && dailyTaskStillAlive(token); i++) {
+    var drawn = 0, boughtPacks = 0;
+    var ob = g.OpenBoxModel;
+    var pkgCfg = (g.Config && g.Config.KnightsPackageConfig) || {};
+    var goodsCfg = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    async function tryBuyFortunePack() {
+      var shopMap = typeof act.getPackageConfig === "function" ? act.getPackageConfig() : (g.Config && g.Config.KnightsActivityType59ShopConfig && g.Config.KnightsActivityType59ShopConfig[act.id]);
+      if (!shopMap) return false;
+      var cands = Object.keys(shopMap).map(function (k) {
+        var row = shopMap[k]; if (!row) return null;
+        var sid = Number(row.shopId || k) || 0;
+        var limit = Number(row.limit) || 0;
+        var bought = typeof act.getPackageBuyCount === "function" ? Number(act.getPackageBuyCount(sid)) || 0 : 0;
+        var rem = limit > 0 ? Math.max(0, limit - bought) : 0;
+        if (limit > 0 && rem <= 0) return null;
+        var pkg = pkgCfg[sid], goods = goodsCfg[(pkg && pkg.ShopGoodsId) || sid] || goodsCfg[sid];
+        var payId = Number(goods && goods.payId) || 0;
+        var cash = Number((g.Config.PayItemsConfig && g.Config.PayItemsConfig[payId] && g.Config.PayItemsConfig[payId].cash) || 0);
+        return { shopId: sid, goodsId: Number(goods && goods.id) || sid, payId: payId, cash: cash, rem: rem || 1 };
+      }).filter(Boolean).sort(function (a, b) { return (a.payId > 0 ? 1 : 0) - (b.payId > 0 ? 1 : 0) || a.cash - b.cash; });
+      for (var ci = 0; ci < cands.length; ci++) {
+        var c = cands[ci];
+        if (c.payId > 0) {
+          var res = await voucherPayOnce(c.payId, 1, "招财进宝礼包#" + c.shopId);
+          if (res && res.ok) { boughtPacks++; await sleep(450); return true; }
+        } else if (ob && typeof ob.sendBuyGoods === "function") {
+          ob.sendBuyGoods(c.goodsId, 1);
+          boughtPacks++;
+          await sleep(450);
+          return true;
+        }
+      }
+      return false;
+    }
+    for (var i = 0; i < 40 && dailyTaskStillAlive(token); i++) {
+      var curTurn = typeof act.getCurTurn === "function" ? Number(act.getCurTurn()) : 0;
+      var maxTurn = typeof act.getMaxTurn === "function" ? Number(act.getMaxTurn()) : 0;
+      if (maxTurn > 0 && curTurn > maxTurn) break;
       var canDraw = false;
       try { canDraw = typeof act.checkCanDrawRedPoint === "function" && !!act.checkCanDrawRedPoint(); } catch (e) {}
-      if (!canDraw) break;
+      if (!canDraw) {
+        var bought = await tryBuyFortunePack();
+        if (!bought) break;
+        try { canDraw = typeof act.checkCanDrawRedPoint === "function" && !!act.checkCanDrawRedPoint(); } catch (e) {}
+        if (!canDraw) break;
+      }
       await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, 0, 0);
       drawn++;
       await sleep(350);
     }
-    addLog("招财进宝：本轮共摇奖 " + drawn + " 次", drawn > 0 ? "success" : "info");
+    addLog("招财进宝：本轮共摇奖 " + drawn + " 次" + (boughtPacks > 0 ? ("，补购礼包 ×" + boughtPacks) : ""), drawn > 0 ? "success" : "info");
   }
 
   // A4: 每日转盘 (Rolling)
@@ -14819,7 +14899,8 @@
     var em = g && g.EinherjarModel;
     var ob = g && g.OpenBoxModel;
     if (!em || !ob || typeof em.getHero !== "function") return;
-    var targetStar = Number(minStarLv) === 8 ? 8 : 7;
+    var eMode = recruitPowerCaps.einherjarMode || "red_or_color";
+    var targetStar = (eMode === "all_color" || eMode === "all_color_atk" || Number(minStarLv) === 8) ? 8 : 7;
     function isAllowed(attr) { return Number(attr && attr.starLv) >= targetStar; } // 红星7 / 彩星8
     function hasCost(cost) {
       return !!cost && Number(cost.id) > 0 && Number(cost.count) > 0 && (Number(ob.getItemCountById(cost.id)) || 0) >= Number(cost.count);
@@ -14855,7 +14936,41 @@
       if (attrs.length >= maxLv) {
         var low = attrs.filter(function (a) { return !isAllowed(a); });
         if (!low.length) {
-          addLog("超凡战魂洗练完成：全部 " + attrs.length + " 条已为红星/彩星！", "success");
+          addLog("超凡战魂洗练完成：全部 " + attrs.length + " 条已达标（" + (targetStar >= 8 ? "全彩星" : "红星/彩星") + "）！", "success");
+          if (eMode === "all_color_atk" && typeof em.requestRefiningReset === "function" && typeof em.getRefineResetState === "function") {
+            var attrCfg = (g.Config && g.Config.KnightsAttributeConfig) || {};
+            function isAtkBonus(entry) {
+              if (!entry) return false;
+              var ac = attrCfg[entry.type];
+              var rawName = ac ? (window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText ? window.OpenBoxUtil.ConvertLanguageToText(ac.name) : String(ac.name || "")) : "";
+              return /攻击.*(加成|百分比|%)|攻击力加成/.test(rawName);
+            }
+            function slotHasAtk(a) {
+              var all = (a.mainAttrList || []).concat(a.subAttrList || []);
+              return all.some(isAtkBonus);
+            }
+            for (var si = 0; si < attrs.length && dailyTaskStillAlive(token); si++) {
+              var sa = attrs[si];
+              if (!sa || Number(sa.starLv) !== 8 || slotHasAtk(sa)) continue;
+              for (var rr = 0; rr < 200 && dailyTaskStillAlive(token); rr++) {
+                var stReset = em.getRefineResetState(heroUid, sa.serverAttrIndex);
+                if (!stReset || !hasCost(stReset.cost)) break;
+                if (slotHasAtk(stReset.attr)) break;
+                var fp = typeof em.refineResetFingerprint === "function" ? em.refineResetFingerprint(stReset.attr) : "";
+                var rRes = await Promise.race([
+                  new Promise(function (resolve) { em.requestRefiningReset(heroUid, sa.serverAttrIndex, fp, resolve); }),
+                  new Promise(function (resolve) { setTimeout(function () { resolve({ result: 1 }); }, 12000); })
+                ]);
+                if (rRes && rRes.result !== undefined && Number(rRes.result) !== 0) break;
+                await sleep(140);
+                var afterSt = em.getRefineResetState(heroUid, sa.serverAttrIndex);
+                if (afterSt && afterSt.attr && slotHasAtk(afterSt.attr)) {
+                  addLog("彩星洗练：槽位 #" + (sa.serverAttrIndex + 1) + " 已洗出攻击力加成！", "success");
+                  break;
+                }
+              }
+            }
+          }
           break;
         }
         // 解锁非红/彩星属性
@@ -20844,7 +20959,7 @@
   const dailyChecks={
     daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
     daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",guild_inspire:"联盟 BOSS 助力",
-    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", grange_auto_growth:"家园每日任务", guild_auto_join:"自动加入联盟"
+    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", guild_auto_join:"自动加入联盟"
   };
   function dailyRoleKey(g){
     return g?.actorModel?.actorID ? [window.UserInfo?.ServerID,g.actorModel.actorID].join("_") : "";
@@ -20870,12 +20985,41 @@
     }
     return dailyLedger;
   }
+  function buildGrowthProgress(g){
+    try{
+      var m=collectAccountDetailedMetrics(g), pm=g&&g.PetModel, wcMap=(g&&g.Config&&g.Config.KnightsWarcraftConfig)||{};
+      var tMain=Number(recruitPowerCaps.petMainLv)||500, tAssist=Number(recruitPowerCaps.petAssistLv)||300;
+      var mainP=pm&&pm.petSlot&&Number(pm.petSlot.uid)>0?pm.petSlot:null;
+      var mainLv=mainP?Number(mainP.lv||0):0, mainEnh=mainP?Number(mainP.enhanceLv||0):0, mainQ=mainP&&wcMap[mainP.id]?Number(wcMap[mainP.id].quality||0):0;
+      var assists=pm&&typeof pm.getAssistPetList==="function"?(pm.getAssistPetList()||[]).filter(function(x){return x&&Number(x.uid)>0;}):[];
+      var aLvs=assists.map(function(x){return Number(x.lv||0);});
+      var petDone=(mainQ>=9&&mainEnh>=25&&mainLv>=tMain)&&aLvs.length>=3&&aLvs.every(function(lv){return lv>=tAssist;});
+      var wlWan=Number(recruitPowerCaps.warlordWan)||0, wlNow=Math.round((Number(m.warlordPower)||0)/10000);
+      var rlWan=Number(recruitPowerCaps.rarityWan)||0, rlNow=Math.round((Number(m.rarityPower)||0)/10000);
+      var eMode=recruitPowerCaps.einherjarMode||"red_or_color";
+      var eModeLabel=eMode==="all_color_atk"?"全彩+攻击加成":eMode==="all_color"?"全彩保留":"全红/彩保留";
+      var eDone=false;
+      try{
+        var em=g&&g.EinherjarModel, hs=getTranscendentEinherjars(g), h0=hs&&hs[0];
+        if(h0&&Array.isArray(h0.attrLocal)&&h0.attrLocal.length>=(Number(h0.refineMaxLevel)||10)){
+          var needStar=eMode==="red_or_color"?7:8;
+          eDone=h0.attrLocal.every(function(a){return Number(a.starLv)>=needStar;});
+        }
+      }catch(e){}
+      return [
+        {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战["+(aLvs.length?aLvs.join("/"):"无")+"]/目标Lv."+tAssist},
+        {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
+        {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&rlNow>=rlWan)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件）"},
+        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel}
+      ];
+    }catch(e){return [];}
+  }
   function dailyReport(g){
     try{
       const book=roleLedger(g);
       if(!book)return null;
       const sel=loadDailySelection();
-      return {day:book.day,items:Object.keys(dailyChecks).filter(id=>sel[id]||book.entries[id]).map(id=>
+      return {day:book.day,growth:buildGrowthProgress(g),items:Object.keys(dailyChecks).filter(id=>sel[id]||book.entries[id]).map(id=>
         ({id,name:dailyChecks[id],state:"未执行",...book.entries[id]}))};
     }catch{return null}
   }
@@ -21643,9 +21787,9 @@
     if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){islandLog(action+" 失败："+errorText(e));return {ok:false,reason:errorText(e)};});
     if(islandOnlyMode&&["fill_and_start","start_starter","start_daily","specialist_start"].indexOf(action)>=0)return {ok:false,reason:"纯海岛模式已开启，请先切回普通模式"};
     if(action==="set_recruit_caps"){
-      recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0))};
+      recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
       try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
-      addLog("总控台已设置招募战力上限：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万，秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万","info");return {ok:true};
+      addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");return {ok:true};
     }
     if(action==="specialist_info") {try{return specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}}
     if(action==="specialist_stop"){specialistState.cancelled=true;specialistState.token++;specialistState.message="已请求停止，等待当前操作结束";return {ok:true};}

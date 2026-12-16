@@ -495,7 +495,10 @@ function createRoleHistory(dir, accounts) {
     }
     const d=source.dailyReport;
     if(typeof d?.day==='string'&&Array.isArray(d.items)){
-      item.dailyReport={day:d.day,items:d.items.slice(0,40).map(t=>({
+      item.dailyReport={day:d.day,growth:Array.isArray(d.growth)?d.growth.slice(0,10).map(t=>({
+        id:String(t.id).slice(0,48),name:String(t.name).slice(0,60),
+        state:String(t.state||'').slice(0,16),note:String(t.note||'').slice(0,140)
+      })):[],items:d.items.slice(0,40).map(t=>({
         id:String(t.id).slice(0,48),name:String(t.name).slice(0,60),
         state:t.state==='执行中'?'待确认':String(t.state).slice(0,16),
         at:Number(t.at)||0,note:String(t.note||'').slice(0,100)
@@ -1325,7 +1328,7 @@ async function focusAccountWindow(accId) {
 }
 
 function normalizeRecruitCaps(value) {
-  return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0))};
+  return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(value&&value.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(value&&value.petAssistLv)||300)),einherjarMode:['red_or_color','all_color','all_color_atk'].includes(value&&value.einherjarMode)?value.einherjarMode:'red_or_color'};
 }
 async function syncRecruitCaps(inst) {
   if(!inst.cdp||!inst.cdp.connected)return;
@@ -1714,7 +1717,11 @@ dialog section .row{margin:14px 0}
       <label style="margin-top:16px"><input id="autoStartOnLaunch" type="checkbox" /> 启动窗口后自动起号（角色或主线目标达160级、主线完成时自动执行勾选的日常）</label>
 <div class="row">      <label>群雄战力上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
       <label>秘宝战力上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
-      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给；单次提升可能略超目标</span></div>
+      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给</span></div>
+<div class="row">      <label>主魔兽目标等级<input id="petMainLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
+      <label>助战魔兽目标等级<input id="petAssistLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
+      <label>战魂洗练目标<select id="einherjarMode"><option value="red_or_color">全红或彩保留</option><option value="all_color">全彩保留</option><option value="all_color_atk">全彩+每条带攻击加成</option></select></label>
+      <span style="color:#88a6c4;font-size:11px">保存后实时下发所有在线账号；魔兽未达标且钻&gt;100万时自动先跑循环秘境</span></div>
 <h3>游戏连接</h3>    <div class="row">
       <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
       <label style="flex:1;min-width:260px">脚本加载器 URL：<input id="loaderUrl" style="width:100%;margin-top:4px" /></label>
@@ -1928,7 +1935,33 @@ function renderProgress(){
  if(!a)return dialog.close();
  const d=dayView(a);
  byId('dayTitle').textContent=(a.label||a.account)+' · 今日完成 '+d.done+'/'+d.rows.length;
- byId('dayList').innerHTML=d.rows.map(t=>'<div style="padding:10px 0;border-top:1px solid #39506a"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已完成'?'b-on':t.state==='异常'?'b-err':'b-run')+'">'+esc(t.state)+'</span>　'+(t.at?new Date(t.at).toLocaleTimeString():'')+'<div style="margin-top:4px">'+esc(t.note)+'</div></div>').join('')||'今日暂无记录。请确认已登录新版起号脚本并勾选每日任务。';
+ const gRows=Array.isArray(a.snapshot?.dailyReport?.growth)?a.snapshot.dailyReport.growth:[];
+ const rc=lastData.config?.recruitCaps||{};
+ const gEdit='<div style="margin:6px 0 10px;padding:10px;background:#102234;border:1px solid #35587a;border-radius:8px">'+
+   '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#ffd885">养成目标进度（实时可调）</b><button type="button" class="btn-green" style="padding:3px 10px;font-size:12px" onclick="quickSaveGoals()">保存并下发目标</button></div>'+
+   '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:8px">'+
+   '<label>主魔兽Lv<input id="qdPetMain" type="number" min="1" max="1000" value="'+(rc.petMainLv||500)+'" style="width:62px;margin-left:3px"></label>'+
+   '<label>助战Lv<input id="qdPetAssist" type="number" min="1" max="1000" value="'+(rc.petAssistLv||300)+'" style="width:62px;margin-left:3px"></label>'+
+   '<label>群雄万<input id="qdWarlord" type="number" min="0" step="100" value="'+(rc.warlordWan||0)+'" style="width:68px;margin-left:3px"></label>'+
+   '<label>秘宝万<input id="qdRarity" type="number" min="0" step="100" value="'+(rc.rarityWan||0)+'" style="width:68px;margin-left:3px"></label>'+
+   '<label>战魂<select id="qdEinherjar" style="margin-left:3px"><option value="red_or_color"'+((rc.einherjarMode||'red_or_color')==='red_or_color'?' selected':'')+'>全红/彩</option><option value="all_color"'+(rc.einherjarMode==='all_color'?' selected':'')+'>全彩</option><option value="all_color_atk"'+(rc.einherjarMode==='all_color_atk'?' selected':'')+'>全彩+攻击加成</option></select></label>'+
+   '</div>'+
+   (gRows.length?gRows.map(t=>'<div style="padding:6px 0;border-top:1px solid #28425e"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已达标'?'b-on':'b-run')+'">'+esc(t.state)+'</span><div style="margin-top:2px;color:#cfe2f5;font-size:12px">'+esc(t.note)+'</div></div>').join(''):'<div style="color:#88a6c4;font-size:12px">等待账号上报养成进度（重注新版起号脚本后自动显示）</div>')+
+   '</div>';
+ const activeId=document.activeElement&&document.activeElement.id;
+ if(!['qdPetMain','qdPetAssist','qdWarlord','qdRarity','qdEinherjar'].includes(activeId)){
+   byId('dayList').innerHTML=gEdit+(d.rows.map(t=>'<div style="padding:10px 0;border-top:1px solid #39506a"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已完成'?'b-on':t.state==='异常'?'b-err':'b-run')+'">'+esc(t.state)+'</span>　'+(t.at?new Date(t.at).toLocaleTimeString():'')+'<div style="margin-top:4px">'+esc(t.note)+'</div></div>').join('')||'今日暂无记录。请确认已登录新版起号脚本并勾选每日任务。');
+ }
+}
+async function quickSaveGoals(){
+ const saved=await api('/api/config',{recruitCaps:{
+   warlordWan:Number(byId('qdWarlord')?.value)||0,
+   rarityWan:Number(byId('qdRarity')?.value)||0,
+   petMainLv:Number(byId('qdPetMain')?.value)||500,
+   petAssistLv:Number(byId('qdPetAssist')?.value)||300,
+   einherjarMode:byId('qdEinherjar')?.value||'red_or_color'
+ }});
+ if(!saved.error){alert('已保存并实时下发到所有在线账号！');refresh();}
 }
 byId('tbody').addEventListener('click',e=>{
  const btn=e.target.closest('[data-progress]');if(!btn)return;
@@ -2223,7 +2256,7 @@ async function saveGlobal() {
     autoRestartEnabled: document.getElementById('autoRestartEnabled').checked,
     autoRestartMinutes: Math.max(1, Math.min(1440, Number(document.getElementById('autoRestartMinutes').value) || 60)),
     autoRestartScope:document.getElementById('autoRestartScope').value,autoRestartBatchIds:[...fleetDraftBatchIds],
-    recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0},
+    recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0,petMainLv:Number(document.getElementById('petMainLv').value)||500,petAssistLv:Number(document.getElementById('petAssistLv').value)||300,einherjarMode:document.getElementById('einherjarMode').value||'red_or_color'},
     tabMode:document.getElementById('tabMode').value==='tabs',perfMode: document.getElementById('perfMode').value || 'standard'
   });
   if(!saved.error){fleetRestartDirty=false;byId('prefs').close()}refresh();
@@ -2372,6 +2405,9 @@ async function refresh() {
     if(!fleetRestartDirty)document.getElementById('autoRestartMinutes').value = data.config.autoRestartMinutes || 60;
     document.getElementById('warlordCapWan').value = (data.config.recruitCaps||{}).warlordWan||0;
     document.getElementById('rarityCapWan').value = (data.config.recruitCaps||{}).rarityWan||0;
+    document.getElementById('petMainLv').value = (data.config.recruitCaps||{}).petMainLv||500;
+    document.getElementById('petAssistLv').value = (data.config.recruitCaps||{}).petAssistLv||300;
+    document.getElementById('einherjarMode').value = (data.config.recruitCaps||{}).einherjarMode||'red_or_color';
     document.getElementById('tabMode').value=data.config.tabMode?'tabs':'windows';const pm = document.getElementById('perfMode');
     if (pm) pm.value = data.config.perfMode || 'standard';
   }
@@ -3480,7 +3516,7 @@ async function startServer() {
         if(b.islandLoginConcurrency!=null)config.islandLoginConcurrency=Math.max(1,Math.min(5,Math.floor(Number(b.islandLoginConcurrency)||3)));
         if (b.autoRestartMinutes != null) config.autoRestartMinutes = Math.max(1, Math.min(1440, Number(b.autoRestartMinutes) || 60));
         if(typeof b.tabMode==='boolean')config.tabMode=b.tabMode; if (b.perfMode && PERF_MODES[b.perfMode]) config.perfMode = b.perfMode;
-        if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps({...config.recruitCaps,warlordWan:b.recruitCaps.warlordWan,rarityWan:b.recruitCaps.rarityWan});
+        if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps({...config.recruitCaps,...b.recruitCaps});
         await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i)));
         rescheduleAutoRestart();
         saveConfig(config);
