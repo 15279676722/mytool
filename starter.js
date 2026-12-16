@@ -14235,41 +14235,41 @@
 
   // A4: 每日转盘 (Rolling)
   async function runDailyTurntable(g, token) {
-    var ob = g.OpenBoxModel;
-    if (!ob || typeof ob.sendStartRotateDailyTurntable !== "function") return;
-    var dt = ob._dailyTurntableData || ob.dailyTurntableData;
-    if (!dt) {
-      addLog("每日转盘：当前数据未初始化");
-      return;
+    const ob=g.OpenBoxModel, data=()=>ob?.dailyTurntableData||ob?._dailyTurntableData;
+    const ready=()=>{const d=data();return d&&d.IsInit?.()!==false&&Array.isArray(d._recordList||d.recordList)};
+    const count=()=>{const d=data();return (d?._recordList||d?.recordList)?.length};
+    const alive=()=>dailyTaskStillAlive(token);
+    async function until(check){
+      for(let i=0;i<60&&alive();i++){if(check())return true;await sleep(150)}
+      return alive()&&check();
     }
-    var spun = 0;
-    var isSuper = false;
-    try { isSuper = typeof ob.getMonthCardSuperDay === "function" && Number(ob.getMonthCardSuperDay()) > 0; } catch (e) {}
-    for (var i = 0; i < 9 && dailyTaskStillAlive(token); i++) {
-      if (dt.resultReward && typeof ob.sendGetDailyTurntableReward === "function") {
-        try { ob.sendGetDailyTurntableReward(isSuper ? 1 : 0); } catch (e) {}
-        await sleep(350);
-      }
-      var recLen = Array.isArray(dt._recordList) ? dt._recordList.length : (Array.isArray(dt.recordList) ? dt.recordList.length : spun);
-      if (recLen >= 9) break;
-      var beforeLen = recLen;
-      try {
-        // 第1次优先不耗钻，其余按钻石抽取（有高级月卡也可免广告）
-        ob.sendStartRotateDailyTurntable(recLen > 0 && !isSuper);
-      } catch (e) { break; }
-      await sleep(450);
-      if (dt.resultReward && typeof ob.sendGetDailyTurntableReward === "function") {
-        try { ob.sendGetDailyTurntableReward(isSuper ? 1 : 0); } catch (e) {}
-        await sleep(350);
-      }
-      var afterLen = Array.isArray(dt._recordList) ? dt._recordList.length : (Array.isArray(dt.recordList) ? dt.recordList.length : beforeLen + 1);
-      if (afterLen <= beforeLen) break;
-      spun++;
+    function result(reason,done=false){
+      const note=(ready()?count()+"/9 次 · ":"")+reason;
+      addLog("每日转盘："+note,done?"success":"warn");
+      return {done,note};
     }
-    addLog("每日转盘：本轮共抽完 " + spun + " 次", spun > 0 ? "success" : "info");
-    const latest=ob._dailyTurntableData||ob.dailyTurntableData;
-    const records=latest?._recordList||latest?.recordList;
-    if(Array.isArray(records))return {done:records.length>=9&&!latest.resultReward,note:records.length+"/9 次"+(latest.resultReward?"，奖励待领取":"")};
+    if(!ob?.sendStartRotateDailyTurntable||!await until(ready))return result("转盘数据未就绪",null);
+    for(let i=0;i<=9&&alive();i++){
+      if(data().resultReward){
+        if(!ob.sendGetDailyTurntableReward)return result("领奖接口未就绪");
+        ob.sendGetDailyTurntableReward(Number(ob.getMonthCardSuperDay?.())>0?1:0);
+        if(!await until(()=>ready()&&!data().resultReward))return result("领奖未确认，暂停以免重复请求");
+      }
+      const n=count();
+      if(n>=9)return result("奖励已结清",true);
+      if(!alive()||i===9)break;
+      const cost=Number(data().GetRotateCost?.());
+      if(n>0){
+        if(!Number.isFinite(cost)||cost<0)return result("第 "+(n+1)+" 抽费用未读取");
+        const diamonds=Number(ob.getItemCountById?.(10300000));
+        if(!Number.isFinite(diamonds))return result("钻石余额未读取");
+        if(diamonds<cost)return result("钻石不足，需要 "+cost+"，余额 "+diamonds);
+      }
+      // 高级月卡影响首抽和领奖，后续抽取仍走游戏的钻石选项。
+      ob.sendStartRotateDailyTurntable(n>0);
+      if(!await until(()=>ready()&&count()>n))return result("第 "+(n+1)+" 抽未确认，未重复发送");
+    }
+    return result("本轮已停止");
   }
 
   // A5: 神秘馈赠 (Type 50 免费 + 付费全链买光)
@@ -15799,7 +15799,12 @@
     const role=g.actorModel?.actorID,guild=()=>g.OpenBoxGuildModel?.guildinfo?.summary?.id,id=guild(),end=b?.endTime;
     function finish(text){setDailyStopReason("guild_inspire",text,"#a8df9b");addLog("联盟BOSS："+text);}
     if(!role||!id||!g.OpenBoxGuildModel.isJoinGuild())return finish("未加入联盟");
-    if(!b||!base||b.stage!==1||!(end>grangeAutomationNow()))return finish("当前不在备战期");
+    if(!b||!base||!Number.isInteger(b.stage)||end==null||!Number.isFinite(Number(end)))return finish("备战数据未同步");
+    if(b.stage===1&&!Number.isFinite(grangeAutomationNow()))return finish("备战时间未同步");
+    if(b.stage!==1||!(end>grangeAutomationNow())){
+      const note="当前不在备战期，本次无需助力";
+      finish(note);return {done:true,note};
+    }
     if(!b.isCanJoin())return finish("本期已绑定其他联盟");
     if(guildBossBusy)return finish("已有鼓舞任务在执行");
     const active=()=>dailyTaskStillAlive(tok)&&role===g.actorModel.actorID&&guild()===id&&b.isCanJoin()&&b.stage===1&&b.endTime===end&&end>grangeAutomationNow();
@@ -16054,34 +16059,39 @@
         var ob = g.OpenBoxModel, cfg = g.Config || {};
         var shop = (cfg.KnightsShopConfig || {})[41];
         if (!ob || !shop || !Array.isArray(shop.goods)) throw new Error("每日礼包数据未就绪");
-        var ids = Array.from(new Set(shop.goods.map(Number))), checked=0, remaining=0, failed=false;
-        for (var i = 0; i < ids.length && dailyTaskStillAlive(tok); i++) {
-          var gid = ids[i], row = (cfg.KnightsShopGoodsConfig || {})[gid];
-          if (!gid || !row || Number(row.timesForFree || 0) < 0) continue;
-          if (row.payId && Number(row.payId) !== 0) {
-            var pay = (cfg.PayItemsConfig || {})[row.payId];
-            if (!pay || pay.cash == null || Number(pay.cash) !== 0) continue;
-          }
-          if ([row.costId, row.costCount].some(function (v) {
-            return v != null && (Array.isArray(v) ? v.some(function (n) { return Number(n) !== 0; }) : Number(v) !== 0);
-          })) continue;
-          try {
-            if (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid)) continue;
-            var bought = Number(ob.getBuyItemCount(gid) || 0);
-            var left = Number(row.limit || 1) - bought;
-            if (!Number.isSafeInteger(left) || bought < 0){failed=true;continue;}
-            checked++;
-            while (left-- > 0 && dailyTaskStillAlive(tok)) {
-              await ob.sendBuyGoods(gid, 1);
-              addLog("每日礼包：已请求免费领取 #" + gid);
-              await sleep(250);
-            }
-            const after=Number(ob.getBuyItemCount(gid));
-            if(!Number.isFinite(after))failed=true;
-            else remaining+=Math.max(0,Number(row.limit||1)-after);
-          } catch (err) { failed=true;addLog("每日礼包免费领取 #" + gid + "：" + err.message, "warn"); }
+        const pending=[],blocked=[],rows=cfg.KnightsShopGoodsConfig||{};
+        let checked=0,claimed=0;
+        const finish=(done,note)=>{addLog("每日免费礼包："+note,done?"success":"warn");return {done,note}};
+        if(!ob.info?.rechargeinfo?.records)return finish(null,"商城领取记录未同步");
+        for(const gid of new Set(shop.goods.map(Number))){
+          const row=rows[gid];
+          if(!gid||!row){blocked.push("商品配置缺失 #"+gid);continue}
+          // timesForFree=-1 仅表示没有累计赠送。只走零成本、无支付档位的原生领取接口。
+          if(Number(row.payId??0)!==0||[row.costId,row.costCount].flat().some(v=>v!=null&&Number(v)!==0))continue;
+          if(gid!==400011&&ob.isOpenGoods&&!ob.isOpenGoods(gid))continue;
+          const limit=Number(row.limit??1),before=Number(ob.getBuyItemCount(gid));
+          if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(limit)||limit<1){blocked.push("限购数据异常 #"+gid);continue}
+          checked++;
+          if(before>=limit)continue;
+          if(gid===400011&&!(Number(ob.getBoxOpenCount?.())>=100)){blocked.push("需累计开箱 100 次");continue}
+          if(!(Number(ob.getMonthCardSuperDay?.())>0)){blocked.push("需高级月卡或手动观看广告");continue}
+          pending.push({gid,before,limit});
         }
-        if(checked&&!failed)return {done:remaining===0,note:"剩余 "+remaining+" 份"};
+        if(!checked)return finish(null,blocked[0]||"每日礼包未找到零成本免费档");
+        if(pending.length){
+          if(!dailyTaskStillAlive(tok))return finish(false,"已停止");
+          if(!ob.sendBuyItemsRequest)return finish(null,"一键领取接口未就绪");
+          ob.sendBuyItemsRequest(pending.map(x=>x.gid),pending.map(()=>1));
+          for(let i=0;i<60&&dailyTaskStillAlive(tok)&&pending.some(x=>!(ob.getBuyItemCount(x.gid)>x.before));i++)await sleep(150);
+          for(const x of pending){
+            const now=Number(ob.getBuyItemCount(x.gid));
+            if(!(now>x.before))return finish(null,"免费档 #"+x.gid+" 领取未确认，未重发");
+            claimed++;
+            if(now<x.limit)blocked.push("免费档 #"+x.gid+" 剩 "+(x.limit-now)+" 份");
+          }
+        }
+        if(blocked.length)return finish(false,blocked.join("；"));
+        return finish(true,claimed?"本次已领取 "+claimed+" 档":"今日已领取全部免费档");
       }
     },
     {
@@ -16258,7 +16268,7 @@
       costTag: "少量钻石",
       defaultChecked: true,
       title: "A4. 每日转盘（1~9抽）",
-      desc: "自动抽完每日转盘剩余次数并自动领取转盘奖励（有高级月卡自动双倍领奖）。",
+      desc: "首抽走免费选项，第 2～9 抽消耗钻石，按游戏价格逐次核对余额。高级月卡自动双倍领奖。",
       run: async function (g, tok) { return runDailyTurntable(g, tok); }
     },
     {
