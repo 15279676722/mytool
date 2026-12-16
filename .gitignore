@@ -2,3 +2,7 @@
 feature_control.js
 .idea/
 build/node_modules/
+
+# 本机账号展示记录
+fleet_role_history.json
+fleet_role_history.json.*.tmp

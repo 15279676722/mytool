@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local68',loaderVersion:'202612152035',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local72',loaderVersion:'202612161511',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -480,7 +480,83 @@ class CdpClient {
   }
 }
 
+// Display only. Never restore task flags, commands or credentials into instances.
+function createRoleHistory(dir, accounts) {
+  const file=path.join(dir,'fleet_role_history.json');
+  const fields=('roleName lv power warlordPower warlordCount rarityPower rarityCount petMain petAssists partnerMain partnerAssists einherjarText diamonds voucherBalance voucherBalanceUpdatedAt chests yufu superOre hpRuneLv supremeCnt minRefineStar trialStage taskText').split(' ');
+  const key=a=>require('node:crypto').createHash('sha256').update(JSON.stringify([a.account,a.server||''])).digest('hex');
+  let rows={},timer,dirty=false;
+  function pick(source) {
+    const item={};
+    for(const field of fields){
+      const v=source[field];
+      if(typeof v==='string')item[field]=v.slice(0,400);
+      else if(Number.isFinite(v))item[field]=v;
+    }
+    return item;
+  }
+  try{
+    const data=JSON.parse(fs.readFileSync(file,'utf8'));
+    for(const a of accounts){
+      const id=key(a),r=data[id];
+      if(r?.info?.lv>0 && Number.isFinite(r.at))rows[id]={at:r.at,info:pick(r.info),gear:r.gear};
+    }
+  }catch(e){if(e.code!=='ENOENT')console.warn('无法读取本机角色记录',e.message)}
+  function flush(){
+    clearTimeout(timer);timer=null;
+    if(!dirty)return;
+    try{
+      const tmp=file+'.'+process.pid+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify(rows),'utf8');
+      fs.renameSync(tmp,file);dirty=false;
+    }catch(e){console.warn('保存本机角色记录失败',e.message)}
+  }
+  function schedule(){
+    dirty=true;
+    if(!timer)timer=setTimeout(flush,10000).unref();
+  }
+  function remember(a,s){
+    if(!a||!s?.loggedIn||!(s.lv>0)||!(s.power>0))return;
+    const id=key(a),prev=rows[id],info=pick(s);
+    if(prev&&prev.at>s.ts)return;
+    if(info.voucherBalance==null&&prev?.info.voucherBalance!=null){
+      info.voucherBalance=prev.info.voucherBalance;
+      info.voucherBalanceUpdatedAt=prev.info.voucherBalanceUpdatedAt;
+    }
+    rows[id]={info,at:Number.isFinite(s.ts)?s.ts:Date.now(),gear:prev?.gear};
+    schedule();
+  }
+  function display(a,inst){
+    const s=inst?.snapshot,r=rows[key(a)];
+    const connected=!!inst?.cdp?.connected;
+    if(connected&&s?.loggedIn&&s.lv>0&&s.power>0&&(!s.ts||Date.now()-s.ts<30000)){
+      if(s.voucherBalance==null&&r?.info.voucherBalance!=null)return {...s,voucherBalance:r.info.voucherBalance,voucherBalanceUpdatedAt:r.info.voucherBalanceUpdatedAt};
+      return s;
+    }
+    if(!r)return connected?s:null;
+    return {...r.info,historyAt:r.at,loggedIn:false};
+  }
+  function prune(accounts){
+    const keep=new Set(accounts.map(key));
+    for(const k of Object.keys(rows))if(!keep.has(k)){delete rows[k];dirty=true}
+    flush();
+  }
+  function gear(a,value){
+    const entry=a&&rows[key(a)];
+    if(!entry)return;
+    if(value?.slots?.length===12&&value.slots.some(Boolean)){
+      const {slots,baseStats,combatStats,extraStats,specials,ts}=value;
+      entry.gear={slots,baseStats,combatStats,extraStats,specials,ts};
+      schedule();
+    }
+    return entry.gear;
+  }
+  return {remember,display,flush,prune,gear};
+}
+
 let config = loadConfig();
+const roleHistory=createRoleHistory(BASE_DIR,config.accounts);
+process.on('exit',roleHistory.flush);
 const instances = new Map(); // id -> { id, acc, port, proc, cdp, state, lastMsg, snapshot, logs }
 let nextAutoRestartAt = !config.islandOnly && config.autoRestartEnabled ? Date.now() + Math.max(1, Number(config.autoRestartMinutes) || 60) * 60000 : 0;
 let restartAllInProgress = false;
@@ -1054,6 +1130,7 @@ async function stopAccountWindow(accId, options = {}) {
   const acc = config.accounts.find((a) => a.id === accId);
   const inst = instances.get(accId);
   // Browser exit can detach the socket before Browser.close resolves.
+  roleHistory.flush();
   const original=inst?.cdp;
   function releaseOriginal(){
     if(inst?.cdp!==original||!original)return;
@@ -1345,7 +1422,7 @@ async function tryReconnectAccount(acc) {
     addInstLog(inst, '已自动重连运行中的浏览器窗口（CDP端口 ' + acc.lastPort + '）');
     try {
       const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
-      if (snap && typeof snap === 'object') inst.snapshot = snap;
+      if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
     } catch (e) {}
     return true;
   } catch (e) {
@@ -1404,7 +1481,7 @@ async function reconnectExistingWindowsImpl() {
           addInstLog(inst, '已自动重连共享内核中的隔离窗口（端口 ' + config.sharedCdpPort + '）');
           try {
             const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
-            if (snap && typeof snap === 'object') inst.snapshot = snap;
+            if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
           } catch (e) {}
           return true;
         }
@@ -1427,9 +1504,12 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
     if (!inst.cdp || !inst.cdp.connected) continue;
     jobs.push((async () => {
       try {
+        const source=inst.cdp;
         await syncRecruitCaps(inst);
-        const snap = await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{scriptInfo:'+readPageScript+'})) : null');
+        const snap = await source.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{scriptInfo:'+readPageScript+'})) : null');
+        if(inst.cdp!==source||instances.get(inst.id)!==inst)return;
         inst.scriptInfo=snap?.scriptInfo||null;
+        roleHistory.remember(inst.acc,snap);
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
@@ -1615,7 +1695,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v71）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v72）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <dialog id="prefs">
@@ -1778,7 +1858,7 @@ function pageRows(items){
 }
 function amount(v){return v!=null&&Number.isFinite(Number(v))?Number(v).toLocaleString('zh-CN'):'—'}
 function wallet(s){
- if(s.loggedIn===false)return '<div class="wallet">余额待登录</div>';
+ if(s.loggedIn===false&&!s.historyAt)return '<div class="wallet">余额待登录</div>';
  const stale=s.voucherBalanceUpdatedAt&&Date.now()-s.voucherBalanceUpdatedAt>60000;
  return '<div class="wallet"><div>钻石 '+amount(s.diamonds)+'</div><div>代金券 '+amount(s.voucherBalance)+(stale?' · 待更新':'')+'</div></div>';
 }
@@ -1868,9 +1948,13 @@ async function refreshGear(session){
    session.specials=data.specials||[];
    renderGear(session);
    const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
+   if(data.historical){
+     byId('gearState').textContent='上次预览 '+new Date(data.ts).toLocaleString()+' · 上次主线 '+(s.taskText||'—');
+     return;
+   }
    byId('gearState').innerHTML='<span>主线：'+esc(s.taskText||'—')+' · '+esc(s.statusText||'')+'</span><span>更新于 '+new Date(data.ts).toLocaleTimeString()+' · 每 5 秒刷新 · 点击部位查明细</span>';
  }catch(e){if(viewing===session)byId('gearState').textContent=e.message+(session.slots?' · 以下为上次读取结果':'')}
- if(viewing===session)session.timer=setTimeout(()=>refreshGear(session),5000);
+ if(viewing===session&&!lastData.items.find(a=>a.id===session.id)?.snapshot?.historyAt&&lastData.items.some(a=>a.id===session.id&&a.windowRunning))session.timer=setTimeout(()=>refreshGear(session),5000);
 }
 byId('gearView').onclose=()=>{clearTimeout(viewing?.timer);viewing=null};
 byId('gearGrid').onclick=e=>{const b=e.target.closest('[data-slot]');if(b&&viewing){viewing.index=Number(b.dataset.slot);renderGear(viewing)}};
@@ -2222,8 +2306,8 @@ function renderTable(data) {
     const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
     const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
     const meta=it.scriptInfo,notice=data.scriptUpdate.results[it.id];
-    const scriptLine='<div style="font-size:11px;color:#83dacc;overflow-wrap:anywhere">'+(meta?'脚本 '+esc(meta.source)+' '+esc(meta.version||'版本未知')+(meta.build?'<br>运行包 '+esc(meta.build):'')+(meta.commit?' · '+esc(meta.commit.slice(0,8)):''):it.windowRunning?'脚本待识别':'')+(notice&&it.windowRunning?'<br>'+esc(notice):'')+'</div>';
-    const capText='<div style="font-size:11px;color:#9fb5c8">战力上限：'+(capSynced?'已下发':'待下发，请重注')+' · 群雄'+(cap.warlordWan||'不限')+' / 秘宝'+(cap.rarityWan||'不限')+'万</div>';
+    const scriptLine=s.historyAt?'<div style="font-size:11px;color:#f5c883">上次记录 · '+new Date(s.historyAt).toLocaleString('zh-CN',{hour12:false})+'</div>':'<div style="font-size:11px;color:#83dacc;overflow-wrap:anywhere">'+(meta?'脚本 '+esc(meta.source)+' '+esc(meta.version||'版本未知')+(meta.build?'<br>运行包 '+esc(meta.build):'')+(meta.commit?' · '+esc(meta.commit.slice(0,8)):''):it.windowRunning?'脚本待识别':'')+(notice&&it.windowRunning?'<br>'+esc(notice):'')+'</div>';
+    const capText=s.historyAt?'':'<div style="font-size:11px;color:#9fb5c8">战力上限：'+(capSynced?'已下发':'待下发，请重注')+' · 群雄'+(cap.warlordWan||'不限')+' / 秘宝'+(cap.rarityWan||'不限')+'万</div>';
     const pwr = fmtPower(s.power);
     const wPwr = fmtPower(s.warlordPower);
     const rPwr = fmtPower(s.rarityPower);
@@ -2255,7 +2339,7 @@ function renderTable(data) {
       return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
         accCell +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
-          '<div>Lv.' + (s.lv || 0) + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
+          '<div>Lv.' + (s.lv || '—') + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
           '<div style="color:#a8df9b">至尊 ' + (s.supremeCnt || 0) + '/12' + (s.minRefineStar > 0 ? ' · 精炼≥' + s.minRefineStar + '★' : '') + '</div>' +
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
@@ -2286,7 +2370,7 @@ function renderTable(data) {
 
     return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
       accCell +
-      '<td style="white-space:nowrap"><div>Lv.' + (s.lv || 0) + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
+      '<td style="white-space:nowrap"><div>Lv.' + (s.lv || '—') + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
       '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
         '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
         '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' +
@@ -3189,16 +3273,21 @@ async function startServer() {
         const policy=await loadZones();for(const a of next.accounts)accountZone(a.server,policy);
         if(fs.existsSync(CONFIG_PATH))fs.copyFileSync(CONFIG_PATH,CONFIG_PATH+'.backup-'+Date.now()+'.json');
         fs.writeFileSync(CONFIG_PATH,JSON.stringify(next,null,2),'utf8');
-        config=next;instances.clear();targetOwners.clear();rescheduleAutoRestart();
+        config=next;roleHistory.prune(config.accounts);instances.clear();targetOwners.clear();rescheduleAutoRestart();
         return sendJson({ok:true,accounts:config.accounts.length});
       }
       if(req.method==='POST'&&req.url==='/api/equipment'){
         const {id}=await readJsonBody(req);
         const inst=instances.get(id),cdp=inst?.cdp;
-        if(!cdp?.connected)return sendJson({error:'账号未连接，请先上线'},409);
+        const acc=config.accounts.find(a=>a.id===id);
+        if(!cdp?.connected||!inst.snapshot?.loggedIn){
+          const saved=roleHistory.gear(acc);
+          return saved?sendJson({...saved,historical:true}):sendJson({error:'暂无装备记录，上线后打开预览即可保存'},409);
+        }
         await checkZone(inst.acc,cdp,true);
         const result=await cdp.evalJson('('+readEquipmentPreview.toString()+')()',false,5000);
         if(instances.get(id)?.cdp!==cdp)return sendJson({error:'账号连接已变化，请重新预览'},409);
+        roleHistory.gear(acc,result);
         return sendJson(result||{error:'暂未读到装备'});
       }
       if (req.method === 'POST' && req.url === '/api/refresh') {
@@ -3208,6 +3297,7 @@ async function startServer() {
       if (req.method === 'GET' && req.url === '/api/state') {
         const items = config.accounts.map((a) => {
           const inst = instances.get(a.id);
+          const shown=roleHistory.display(a,inst);
           return {
             id: a.id,
             account: a.account,
@@ -3218,7 +3308,7 @@ async function startServer() {
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
             scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',
-            snapshot: inst ? (config.islandOnly?Object.assign({},inst.snapshot,{recentLogs:(islandCache.get(a.id)||{}).logs||[],taskText:'纯海岛模式：其他任务已请求停止',statusText:'纯海岛模式'}):inst.snapshot) : null,
+            snapshot: config.islandOnly?Object.assign({},shown,{recentLogs:(islandCache.get(a.id)||{}).logs||[],taskText:'纯海岛模式：其他任务已请求停止',statusText:'纯海岛模式'}):shown,
             logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
           };
         });
@@ -3290,6 +3380,7 @@ async function startServer() {
         for(const batch of config.restartBatches||[])batch.accountIds=batch.accountIds.filter(id=>id!==b.id);
         instances.delete(b.id);
         config.accounts = config.accounts.filter((a) => a.id !== b.id);
+        roleHistory.prune(config.accounts);
         saveConfig(config);
         return sendJson({ ok: true });
       }

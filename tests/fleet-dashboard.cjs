@@ -8,6 +8,8 @@ const tmp=fs.mkdtempSync(path.join(require('os').tmpdir(),'fleet70-'));
 const html=getDashboardHtml('k');
 new Function(html.split('<script>')[1].split('</script>')[0]);
 const data={config:{restartBatches:[],fleetLite:true},scriptUpdate:{results:{}},items:Array.from({length:23},(_,i)=>({id:'id'+i,account:'a'+i,state:'online',snapshot:{lv:2,taskText:'主线测试',diamonds:0,voucherBalance:500,power:i+1}}))};
+Object.assign(data.items[22],{state:'stopped'});
+Object.assign(data.items[22].snapshot,{historyAt:Date.now(),loggedIn:false,running:false});
 const page=html.replace('<script>',`<script>
 window.onerror=(e,u,l)=>document.title=e+' '+l;
 window.onunhandledrejection=e=>document.title=e.reason.stack;
@@ -20,6 +22,7 @@ byId('fleetAll').click();byId('nextPage').click();byId('tbody').querySelector('i
 ok(checkedFleetIds().length===11,'selected '+checkedFleetIds().length);
 byId('powerOrder').value='-1';setPage(1);
 ok(byId('tbody').querySelector('input').dataset.fleetAccount==='id22','power');
+ok(byId('tbody').rows[0].textContent.includes('上次记录')&&byId('tbody').rows[0].textContent.includes('代金券 500'),'history');
 ok(byId('tbody').textContent.includes('钻石 0'),'balance');
 byId('openPrefs').click();byId('deskTab').click();
 ok(byId('prefs').open&&!byId('deskPrefs').hidden,'settings');
