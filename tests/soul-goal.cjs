@@ -16,3 +16,12 @@ const {run,ready}=Function('recruitPowerCaps','window','loadDailyAdvCfg','setDai
  hero.attrLocal[0].mainAttrList[0].type=103;await run(g);assert.equal(attempts,2);
  console.log('PASS D5 goals, skip, flat vs percent attack');
 })();
+
+const plan=Function('GOLD_ITEM_ID','DIAMOND_ITEM_ID',s.slice(s.indexOf('  class SoulRollbackStop'),s.indexOf('  async function refineEinherjarKeep'))+';return soulRollbackPlan')(10100000,10300000);
+const price=n=>({8:{rollBackCost:[{id:10100000,count:n*1000}],rollBackDiamondCost:[{id:10300000,count:n}]}});
+const back=(gold,dia)=>plan({7:price(36),6:price(32)},8,[7,7,6].map((starLv,i)=>({starLv,serverAttrIndex:i*2})),gold,dia);
+assert.deepEqual(back(68000,36),{map:{0:0,2:1,4:0},goldUsed:68000,diamondUsed:36});
+assert.equal(back(10597,104).diamondUsed,104);
+assert.equal(back(104000,0).diamondUsed,0);
+assert.throws(()=>back(68000,35),/需 36 钻/);
+console.log('PASS D5 gold first, mixed payment, diamond fallback and insufficient funds');

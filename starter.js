@@ -14911,6 +14911,27 @@
     return mode==="all_color_atk"?"全彩星＋攻击力加成":mode==="all_color"?"全彩星":"全红/彩星";
   }
 
+  class SoulRollbackStop extends Error {}
+  function soulRollbackPlan(table,quality,attrs,gold,diamonds){
+    const map={};
+    let goldUsed=0,diamondUsed=0;
+    for(const a of attrs){
+      const row=table?.[a.starLv]?.[quality],normal=row?.rollBackCost?.[0],alt=row?.rollBackDiamondCost?.[0];
+      const index=a.serverAttrIndex;
+      if(!Number.isSafeInteger(index)||index<0||index in map||Number(normal?.id)!==GOLD_ITEM_ID||!(normal.count>0))
+        throw new SoulRollbackStop("回退配置或槽位异常");
+      if(gold>=goldUsed+Number(normal.count)){
+        goldUsed+=Number(normal.count);map[index]=0;
+      }else{
+        if(Number(alt?.id)!==DIAMOND_ITEM_ID||!(alt.count>0))throw new SoulRollbackStop("未读取到钻石回退价格");
+        diamondUsed+=Number(alt.count);map[index]=1;
+      }
+    }
+    if(!(diamonds>=diamondUsed)&&diamondUsed>0)
+      throw new SoulRollbackStop("回退金币不足，需 "+diamondUsed+" 钻，当前 "+diamonds+" 钻");
+    return {map,goldUsed,diamondUsed};
+  }
+
   async function refineEinherjarKeepRedOrColor(g, token, heroUid, minStarLv) {
     var em = g && g.EinherjarModel;
     var ob = g && g.OpenBoxModel;
@@ -14924,15 +14945,9 @@
     function getRefCost(hero) {
       try { return g.Config.EinherjarRefineConfig[(hero.attrLocal || []).length][hero.quality].refineCost[0]; } catch (e) { return null; }
     }
-    function buildBackMap(hero, attrs) {
-      var map = {};
-      attrs.forEach(function (attr) {
-        var cfg = g.Config.EinherjarRefineStarConfig && g.Config.EinherjarRefineStarConfig[attr.starLv] &&
-          g.Config.EinherjarRefineStarConfig[attr.starLv][hero.quality];
-        var normalCost = cfg && cfg.rollBackCost && cfg.rollBackCost[0];
-        map[attr.serverAttrIndex] = hasCost(normalCost) ? 0 : 1;
-      });
-      return map;
+    function planBack(hero,attrs){
+      return soulRollbackPlan(g.Config.EinherjarRefineStarConfig,hero.quality,attrs,
+        Number(ob.getItemCountById(GOLD_ITEM_ID)),Number(ob.getItemCountById(DIAMOND_ITEM_ID)));
     }
     async function waitCond(fn, ms) {
       var end = Date.now() + (ms || 4000);
@@ -14981,18 +14996,7 @@
           }
           break;
         }
-        // 全红后继续冲彩仅用库存材料，避免额外花钻。
-        if(targetStar===8&&low.some(a=>Number(a.starLv)===7)){
-          const need={};
-          for(const attr of low){
-            const cost=g.Config.EinherjarRefineStarConfig?.[attr.starLv]?.[hero.quality]?.rollBackCost?.[0];
-            if(!cost||!(cost.count>0))return;
-            need[cost.id]=(need[cost.id]||0)+Number(cost.count);
-            if(!(ob.getItemCountById(cost.id)>=need[cost.id])){
-              addLog("冲彩回退材料不足，保留当前战魂","warn");return;
-            }
-          }
-        }
+        planBack(hero,low); // 解锁前先核对整批费用，解锁后按最新余额重新计算。
         var lockedLow = low.filter(function (a) { return a.isLock; });
         for (var li = 0; li < lockedLow.length && dailyTaskStillAlive(token); li++) {
           em.clickChangeRefiningLock(heroUid, lockedLow[li].serverAttrIndex);
@@ -15005,12 +15009,15 @@
         low = (hero.attrLocal || []).filter(function (a) { return !isAllowed(a) && !a.isLock; });
         if (!low.length) break;
         var beforeBack = hero.attrLocal.length;
-        em.requestBackRefining(heroUid, buildBackMap(hero, low));
+        if(!dailyTaskStillAlive(token))return;
+        const plan=planBack(hero,low);
+        addLog("战魂回退 "+low.length+" 条，预计 "+plan.goldUsed+" 金币、"+plan.diamondUsed+" 钻","info");
+        em.requestBackRefining(heroUid,plan.map);
         var backed = await waitCond(function () {
           var next = em.getHero(heroUid);
           return next && next.attrLocal.length < beforeBack;
         }, 6000);
-        if (!backed) break;
+        if (!backed) throw new SoulRollbackStop("战魂回退未确认，请核对余额与槽位");
         continue;
       }
       var cost = getRefCost(hero);
@@ -16666,7 +16673,14 @@
       configBtn: "d5",
       title: "D5. 珍宝塔（Type 48，领免费令+买珍宝礼包+合超凡+洗星）",
       desc: "点击右侧「⚙ 配置」可配珍宝礼包1~6（450001~450006）单次份数与次数、以及洗练目标（红/彩星或全彩星）；自动爬塔领积分奖→优先补战魂图鉴→剩余包准备6死神合超凡→洗星。",
-      run: async function (g, tok) { await runPagoda48AndEinherjar(g, tok); }
+      run: async function (g, tok) {
+        try { await runPagoda48AndEinherjar(g, tok); }
+        catch(e){
+          if(!(e instanceof SoulRollbackStop))throw e;
+          addLog("珍宝塔（D5）："+e.message,"warn");
+          setDailyStopReason("pagoda_einherjar48","停："+e.message,"#ffd27a");
+        }
+      }
     },
     {
       id: "gashapon52",
