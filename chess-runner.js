@@ -1,5 +1,10 @@
 (function(w){
-  function plan(f,L,points,skills){
+  // Only use projected points to break ties after confirmed capture opportunities.
+  function sweepOrder(a,b){
+    return Number(a.risk)-Number(b.risk)||b.hits-a.hits||Number(b.skill===8)-Number(a.skill===8)
+      ||b.value-a.value||b.future-a.future||b.approach-a.approach||b.rank-a.rank;
+  }
+  function plan(f,L,points,skills,sweep=false){
     const me=f.SelfChessPiece, enemies=f.EnemyChessPieces, plans=[];
     const ix=p=>L.getIndexByPos(p);
     function project(from,board,pos,hits){
@@ -47,7 +52,12 @@
         }
       }
       const rank=(skill===16&&hits.length>=2?3:0)+(risk?-100000:0)+value+future*0.58+(lastRound?0:exits?Math.min(8,exits)*0.2:-24);
-      plans.push({rank,risk,value,future,skill,index,via,secondHits,hits:hits.length});
+      let approach=0;
+      if(sweep&&!risk&&!hits.length&&!future&&(skill===8||f.MoveType===8)){
+        const distances=Object.values(sim._enemyChessPieces).filter(e=>e?.pos).map(e=>Math.abs(e.pos.x-pos.x)+Math.abs(e.pos.y-pos.y));
+        if(distances.length)approach=-Math.min(...distances);
+      }
+      plans.push({approach,rank,risk,value,future,skill,index,via,secondHits,hits:hits.length});
     }
     for(const {pos} of f.getShowTipPointData()){
       const i=ix(pos),hits=king?cross(enemies,pos):enemies[i]?[i]:[];
@@ -57,7 +67,7 @@
         for(const dest of sim.getAimPosByType(sim._selfChessPiece)){
           const n=ix(dest);
           const take=enemies[i]?.type===7?cross(sim._enemyChessPieces,dest):sim._enemyChessPieces[n]?[n]:[];
-          if(take.length||hits.length)consider(dest,8,hits.concat(take),i,take.length);
+          if(take.length||hits.length||(sweep&&Object.values(enemies).some(Boolean)))consider(dest,8,hits.concat(take),i,take.length);
         }
       }
     }
@@ -71,12 +81,12 @@
     }
     const safeSecond=new Set(plans.filter(p=>p.skill===8&&!p.risk&&p.secondHits).map(p=>p.via));
     const safeNormal=plans.some(p=>!p.risk&&p.skill===1);
-    return plans.filter(p=>(p.skill!==4||p.future>0||!safeNormal)&&(p.skill!==8||p.secondHits||!safeSecond.has(p.via))).sort((a,b)=>b.rank-a.rank||b.value-a.value||Number(a.skill!==1)-Number(b.skill!==1)||b.hits-a.hits);
+    return plans.filter(p=>(p.skill!==4||p.future>0||!safeNormal)&&(p.skill!==8||p.secondHits||!safeSecond.has(p.via))).sort(sweep?sweepOrder:(a,b)=>b.rank-a.rank||b.value-a.value||Number(a.skill!==1)-Number(b.skill!==1)||b.hits-a.hits);
   }
-  function secondStep(f,L,points,main){
-    const legal=plan(f,L,points,false).filter(p=>!p.risk&&main.checkCanMove(p.index));
+  function secondStep(f,L,points,main,sweep=false){
+    const legal=plan(f,L,points,false,sweep).filter(p=>!p.risk&&main.checkCanMove(p.index));
     const captures=legal.filter(p=>!p.risk&&p.hits);
-    const pick=captures.sort((a,b)=>b.value-a.value||b.rank-a.rank)[0]||legal[0];
+    const pick=captures.sort(sweep?sweepOrder:(a,b)=>b.value-a.value||b.rank-a.rank)[0]||(sweep?legal.sort(sweepOrder):legal)[0];
     if(!pick)throw Error('连步第二手未找到安全落点，请手动接管');
     return {...pick,skill:8,second:true};
   }
@@ -92,7 +102,9 @@
     const left=x=>Math.max(0,Number(act.getGiftPackLimit(x.id))-Number(act.getGiftPackBuyCount(x.id)));
     const wrap=document.createElement('div');
     wrap.style.cssText='line-height:2;padding:8px 2px;color:#d4e6d9';
-    wrap.innerHTML='<div style="color:#ffe39d">单局冲高分 · 两回合预判 · 自动结算</div>'+
+    wrap.innerHTML='<div style="color:#ffe39d">两回合预判 · 自动结算</div>'+
+      '<label>走法 <select id="yd_strategy" style="background:#19352c;color:white;padding:5px"><option value="sweep">高分 · 双步清场</option><option value="save">省券 · 按需用道具</option></select></label>'+
+      '<div id="yd_strategy_note" style="font-size:13px;color:#ffda91"></div>'+
       '<label>本次局数 <input id="yd_rounds" type="number" value="1" min="1" style="width:60px"> </label><br>'+
       '<label><input type="checkbox" id="yd_diamond"> 免费用完后允许每局 '+B.gameCost.count+' 钻</label><br>'+
       '<label><input type="checkbox" checked id="yd_skills"> 使用背包技能道具</label><br>'+
@@ -103,6 +115,14 @@
       '<div id="yd_chess_log" style="color:#a7dbef;line-height:1.6;margin-top:8px">活动首页自动续局，无进度则开新局。棋局中可直接接管。返回控制台菜单仍继续跑分。默认不购买、不复活。</div>';
     el.appendChild(wrap);
     const $=id=>wrap.querySelector('#yd_'+id),log=(t,level='info')=>{$('chess_log').textContent=t;host.log(t,level)};
+    const explain=()=>{
+      $('strategy_note').textContent=$('strategy').value==='sweep'
+        ?'优先安全多吃，同数优先双步，暂时吃不到也用双步靠近。耗券较快，补购需另勾选。'
+        :'按本手得分和后续机会选路，同分优先普通走法。';
+    };
+    try{if(localStorage.getItem('yd_chess_strategy')==='save')$('strategy').value='save'}catch{}
+    $('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',$('strategy').value)}catch{}};
+    explain();
     for(const x of packs){
       const label=document.createElement('label');label.style.display='block';
       const input=document.createElement('input');input.type='checkbox';x.input=input;
@@ -118,6 +138,7 @@
     $('play').onclick=async()=>{
       if(busy){cancel=true;return}
       if(!host.ready())return log("上一轮正在结束，请稍后再试");
+      const sweep=$('strategy').value==='sweep';
       const rounds=Number($('rounds').value),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked;
       const allowed=packs.filter(x=>x.input.checked).sort((a,b)=>a.cost-b.cost);
       const small=allowed.findIndex(x=>x.cost===328),large=allowed.findIndex(x=>x.cost===648);
@@ -192,8 +213,8 @@
         localStorage.removeItem(receipt);return;
       }
       busy=true;cancel=false;host.start();
-      log('计划 '+rounds+' 局 · '+(diamond?'允许钻石开局':'仅免费开局')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
-      $('play').textContent='停止跑分';wrap.querySelectorAll('input').forEach(x=>x.disabled=true);
+      log((!skills?'普通走法':sweep?'高分 · 双步清场':'省券 · 按需用道具')+' · 计划 '+rounds+' 局 · '+(diamond?'允许钻石开局':'仅免费开局')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
+      $('play').textContent='停止跑分';wrap.querySelectorAll('input,select').forEach(x=>x.disabled=true);
       let last='',at=Date.now(),second=null,entered=false;
       try{
         while(alive()&&done<rounds){
@@ -249,13 +270,13 @@
           let move;
           if(second!==null){
             if(![8,32].includes(f.MoveType)||f.TwoStepMoveDatas?.length!==1)throw Error('连步状态未确认');
-            move=secondStep(f,L,points,main);
+            move=secondStep(f,L,points,main,sweep);
             second=null;
           }else{
             if(![1,2].includes(f.MoveType))throw Error('请取消当前手动技能后再开始');
-            const plans=plan(f,L,points,canSkill),checked=new Set();
+            const plans=plan(f,L,points,canSkill,sweep),checked=new Set();
             // Prefer owned items for equally valuable routes.
-            plans.sort((a,b)=>b.rank-a.rank || b.value-a.value || Number(a.skill!==1)-Number(b.skill!==1) || Number(a.skill!==1&&!L.getChessItemCountById(items[a.skill]))-Number(b.skill!==1&&!L.getChessItemCountById(items[b.skill])));
+            if(!sweep)plans.sort((a,b)=>b.rank-a.rank || b.value-a.value || Number(a.skill!==1)-Number(b.skill!==1) || Number(a.skill!==1&&!L.getChessItemCountById(items[a.skill]))-Number(b.skill!==1&&!L.getChessItemCountById(items[b.skill])));
             for(const p of plans){
               if(p.risk)continue;
               if(p.skill===1){move=p;break}
@@ -289,7 +310,7 @@
         }
         if(done<rounds)log('已停止，结算 '+done+' 局，消耗 '+spent+' 券');
       }catch(e){log('停止 · '+e.message+' · 已用 '+spent+' 券','error')}
-      finally{busy=false;host.stop();$('play').textContent='开始跑分';wrap.querySelectorAll('input').forEach(x=>x.disabled=false)}
+      finally{busy=false;host.stop();$('play').textContent='开始跑分';wrap.querySelectorAll('input,select').forEach(x=>x.disabled=false)}
     };
   }
   w.YDChessRunner={mount,plan,secondStep};

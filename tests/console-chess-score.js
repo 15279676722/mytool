@@ -36,3 +36,23 @@ line.getAnyWhereAimPos=()=>[{pos:pos(8)}];
 assert.equal(plan(line,L,points,true)[0].skill,4);
 console.log('second capture, retreat, multi-hit and proactive teleport OK');
 assert.throws(()=>secondStep(choices,L,points,{checkCanMove:i=>i===1}),/安全落点/);
+
+const endgame={...line,Round:1000,getAnyWhereAimPos:()=>[],getRampageAimPos:()=>[],
+ EnemyChessPieces:{1:piece(1,1),9:piece(9,1),8:piece(8,7)},
+ getShowTipPointData:()=>[1,8].map(i=>({pos:pos(i)})),
+ getAimPosByType:p=>p.side===1&&p.index===1?[pos(9)]:[]};
+const sweep=()=>plan(endgame,L,points,true,true)[0];
+assert.equal(plan(endgame,L,points,true)[0].index,8);
+assert.equal(sweep().via,1);
+assert.equal(sweep().hits,2);
+endgame.EnemyChessPieces={1:piece(1,1)};
+assert.equal(plan(endgame,L,points,true)[0].skill,1);
+assert.equal(sweep().skill,8);
+endgame.EnemyChessPieces={63:piece(63,1)};
+endgame.getAimPosByType=p=>p.side===1&&p.index===1?[pos(9),pos(33)]:[];
+assert.equal(sweep().index,33);
+assert.equal(sweep().skill,8);
+endgame.getAimPosByType=p=>p.side===2?[pos(33)]:p.index===1?[pos(9),pos(33)]:[];
+assert.equal(sweep().index,9);
+assert.equal(plan(endgame,L,points,false,true)[0].skill,1);
+console.log('sweep vs saving, reposition, unsafe landing, skills off OK');
