@@ -13888,7 +13888,7 @@
         if (unchangedWing >= 3) { wingStop = "战旗连续3次无变化，已停止重试"; break; }
         updateDailyRowBadge("four_slots_auto","战旗提升 ×"+wUp+" · "+p.rank+"阶"+p.lv+"级","#ffd27a");
         if (wUp % 100 === 0) addLog("四部位[战旗]：已提升 ×" + wUp + "，当前 " + p.rank + "阶" + p.lv + "级，经验 " + p.exp + "/100", "info");
-        await sleep(Math.max(0, 80 - (Date.now() - sentAt)));
+        await sleep(Math.max(0, 30 - (Date.now() - sentAt)));
       }
       // 3b. 战旗一键赋能（直接调用 10033 sendKnightUpgradeTopAllWing，一次赋能全部6槽位，80ms高速循环耗尽众神之血 11000001）
       var topCfg = (g.Config && g.Config.KnightsWingsTopLevelUpConfig) || {};
@@ -13930,7 +13930,7 @@
             }
             break;
           }
-          await sleep(Math.max(0, 80 - (Date.now() - empAt)));
+          await sleep(Math.max(0, 30 - (Date.now() - empAt)));
           var afterSnap = (Number(ob.getItemCountById(11000001)) || 0) + ":" + (Array.isArray(wm.topLevels) ? wm.topLevels.join(",") : "");
           unchangedTop = prevSnap === afterSnap ? unchangedTop + 1 : 0;
           if (unchangedTop >= 3) break;
