@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 01:20:00";
+  window.__YD_RUNTIME_BUILD__=window.__YD_RUNTIME_BUILD__||"本地调试";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10631,7 +10631,7 @@
     {name:"活动",icon:"活",color:"#ffd67d",note:"海底寻宝 · 密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
     {name:"海底寻宝",icon:"海",color:"#68d6ff",note:"自动领历史奖 · 买光免费+每日礼包 · 随机生成不重复8位密码把罗盘全部用完",buttons:[{key:"starWish",text:"一键买光礼包并随机填满全部方案",note:"买光免费/每日礼包 → 逐格生成1~5随机密码提交，直到全部寻宝罗盘用完"}]},
     {name:"密卷伏龙",icon:"龙",color:"#7fe0c3",note:"普通/困难/地狱30关全自动 · 按关配装(回旋镖/一阳指/旋转刀锋) · 卡箱走位与选词条",buttons:[{key:"dragonTD",text:"打开密卷伏龙全自动面板",note:"自动切换每关核心武器 · 自动走位/瞄准 · 自动选最优词条"}]},
-    {name:"千里独行",icon:"车",color:"#f5cc7d",note:"安全吃子 · 道具连击 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
+    {name:"千里独行",icon:"车",color:"#f5cc7d",note:"高分双步 · 省券走法 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
     {name:"幸运扭蛋",icon:"蛋",color:"#7ce6b8",note:"自动开扭蛋宝箱 · 最多三连 · 保底单抽",draw:52,buttons:[]},
     {name:"月光宝盒",icon:"月",color:"#c6a8ff",note:"优先十连 · 候选领第1项 · 自动兑换",draw:57,buttons:[]}

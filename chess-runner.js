@@ -91,20 +91,41 @@
     return {...pick,skill:8,second:true};
   }
   function mount(el,host){
-    const g=w.GameGlobalYDXZ,C=g.Config,B=C.ChessBaseConfig,L=w.ChessPuzzleLogic;
-    const act=w.ChessPuzzleActiviyData?.Data(),server=g.ChessPuzzleServerModel;
-    if(!act||!server||!L){el.textContent='请先打开千里独行活动';return}
-    const items={4:B.anyWhere,8:B.twoStep,16:B.rampage},names={1:'普通',4:'随心移位',8:'连步奇袭',16:'横冲直撞'};
-    const packs=act.getGiftPackIds().map(id=>{
-      const p=C.KnightsPackageConfig[id],pay=C.PayItemsConfig[C.KnightsShopGoodsConfig[p.ShopGoodsId].payId];
-      return {id,p,pay,cost:Number(pay.cash)};
-    }).filter(x=>/^千里独行礼包/.test(x.pay.nameCN)&&x.cost>0);
-    const left=x=>Math.max(0,Number(act.getGiftPackLimit(x.id))-Number(act.getGiftPackBuyCount(x.id)));
     const wrap=document.createElement('div');
     wrap.style.cssText='line-height:2;padding:8px 2px;color:#d4e6d9';
     wrap.innerHTML='<div style="color:#ffe39d">两回合预判 · 自动结算</div>'+
-      '<label>走法 <select id="yd_strategy" style="background:#19352c;color:white;padding:5px"><option value="sweep">高分 · 双步清场</option><option value="save">省券 · 按需用道具</option></select></label>'+
-      '<div id="yd_strategy_note" style="font-size:13px;color:#ffda91"></div>'+
+      '<div style="display:flex;gap:6px"><label style="flex:1;background:#164c41;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_strategy" checked> 高分 · 双步清场</label>'+
+      '<label style="flex:1;background:#253b43;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_save"> 省券 · 按需用道具</label></div>'+
+      '<div id="yd_strategy_note" style="font-size:13px;color:#ffda91"></div>';
+    el.appendChild(wrap);
+    const $=id=>wrap.querySelector('#yd_'+id),log=(t,level='info')=>{$('chess_log').textContent=t;host.log(t,level)};
+    const explain=()=>{
+      $('strategy_note').textContent=$('strategy').checked
+        ?'优先安全多吃，同数优先双步，暂时吃不到也用双步靠近。耗券较快，补购需另勾选。'
+        :'按本手得分和后续机会选路，同分优先普通走法。';
+    };
+    try{if(localStorage.getItem('yd_chess_strategy')==='save')$('save').checked=true}catch{}
+    $('save').onchange=$('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',$('strategy').checked?'sweep':'save')}catch{}};
+    explain();
+    function retry(){
+      const button=document.createElement('button');
+      button.textContent='请先打开千里独行活动，点此重新读取';
+      button.onclick=()=>{wrap.remove();mount(el,host)};
+      wrap.appendChild(button);
+    }
+    const g=w.GameGlobalYDXZ,C=g?.Config,B=C?.ChessBaseConfig,L=w.ChessPuzzleLogic;
+    let act;
+    try{act=w.ChessPuzzleActiviyData?.Data?.()}catch{return retry()}
+    const server=g?.ChessPuzzleServerModel;
+    if(!act?.getGiftPackIds||!server||!L||!B?.gameCost)return retry();
+    const items={4:B.anyWhere,8:B.twoStep,16:B.rampage},names={1:'普通',4:'随心移位',8:'连步奇袭',16:'横冲直撞'};
+    const packs=act.getGiftPackIds().map(id=>{
+      const p=C.KnightsPackageConfig?.[id],pay=C.PayItemsConfig?.[C.KnightsShopGoodsConfig?.[p?.ShopGoodsId]?.payId];
+      if(!p||!pay)return null;
+      return {id,p,pay,cost:Number(pay.cash)};
+    }).filter(x=>x&&/^千里独行礼包/.test(x.pay.nameCN)&&x.cost>0);
+    const left=x=>Math.max(0,Number(act.getGiftPackLimit(x.id))-Number(act.getGiftPackBuyCount(x.id)));
+    wrap.insertAdjacentHTML('beforeend',
       '<label>本次局数 <input id="yd_rounds" type="number" value="1" min="1" style="width:60px"> </label><br>'+
       '<label><input type="checkbox" id="yd_diamond"> 免费用完后允许每局 '+B.gameCost.count+' 钻</label><br>'+
       '<label><input type="checkbox" checked id="yd_skills"> 使用背包技能道具</label><br>'+
@@ -112,17 +133,7 @@
       '<div id="yd_packs" hidden>只补勾选档位，每次一份。先用低档，648 优先于 328<br></div>'+
       '<button id="yd_play" style="width:100%;padding:9px;background:#166048;color:white;border:1px solid #72bc98;border-radius:7px">开始跑分</button>'+
       '<div id="yd_usage" style="color:#f3d78d;font-size:12px"></div>'+
-      '<div id="yd_chess_log" style="color:#a7dbef;line-height:1.6;margin-top:8px">活动首页自动续局，无进度则开新局。棋局中可直接接管。返回控制台菜单仍继续跑分。默认不购买、不复活。</div>';
-    el.appendChild(wrap);
-    const $=id=>wrap.querySelector('#yd_'+id),log=(t,level='info')=>{$('chess_log').textContent=t;host.log(t,level)};
-    const explain=()=>{
-      $('strategy_note').textContent=$('strategy').value==='sweep'
-        ?'优先安全多吃，同数优先双步，暂时吃不到也用双步靠近。耗券较快，补购需另勾选。'
-        :'按本手得分和后续机会选路，同分优先普通走法。';
-    };
-    try{if(localStorage.getItem('yd_chess_strategy')==='save')$('strategy').value='save'}catch{}
-    $('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',$('strategy').value)}catch{}};
-    explain();
+      '<div id="yd_chess_log" style="color:#a7dbef;line-height:1.6;margin-top:8px">活动首页自动续局，无进度则开新局。棋局中可直接接管。返回控制台菜单仍继续跑分。默认不购买、不复活。</div>');
     for(const x of packs){
       const label=document.createElement('label');label.style.display='block';
       const input=document.createElement('input');input.type='checkbox';x.input=input;
@@ -138,7 +149,7 @@
     $('play').onclick=async()=>{
       if(busy){cancel=true;return}
       if(!host.ready())return log("上一轮正在结束，请稍后再试");
-      const sweep=$('strategy').value==='sweep';
+      const sweep=$('strategy').checked;
       const rounds=Number($('rounds').value),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked;
       const allowed=packs.filter(x=>x.input.checked).sort((a,b)=>a.cost-b.cost);
       const small=allowed.findIndex(x=>x.cost===328),large=allowed.findIndex(x=>x.cost===648);
