@@ -11242,13 +11242,29 @@
           }
         }
 
-        // 开背包里的红蛋 / 蓝蛋 / 绿蛋
+        // 开背包里的红蛋 / 蓝蛋 / 绿蛋（走原生 Rpc 11400 确认回包 + 限频自动重试）
         var eggId = pickEggToHatch();
         if (eggId && typeof pm.sendWarcraftSummonRequest === "function") {
-          try {
-            const beforeEgg=Number(ob.getItemCountById(eggId));
-            pm.sendWarcraftSummonRequest(eggId);
-            await waitPetChange(()=>Number(ob.getItemCountById(eggId))<beforeEgg,"开蛋");
+          var hatchedOk = false, lastEggErr = "";
+          for (var eAtt = 1; eAtt <= 3 && dailyTaskStillAlive(token); eAtt++) {
+            try {
+              await artifactDailyNative(pm, "sendWarcraftSummonRequest", [eggId], 11400, { timeoutMs: 12000 });
+              hatchedOk = true;
+              break;
+            } catch (e) {
+              lastEggErr = errorText(e);
+              if (/action_rate_limited/i.test(lastEggErr)) {
+                await sleep(1500);
+                continue;
+              }
+              if (eAtt < 3 && /超时|timeout|未确认/i.test(lastEggErr)) {
+                await sleep(800);
+                continue;
+              }
+              break;
+            }
+          }
+          if (hatchedOk) {
             hatchedTotal++;
             if (eggId === 301000003) hatchedRed++;
             if (hatchedTotal === 1 || hatchedTotal % 20 === 0) {
@@ -11256,9 +11272,9 @@
             }
             await sleep(120);
             continue;
-          } catch (e) {
-            eggPipeStop = "开蛋异常:" + errorText(e);
-            addLog("魔兽步骤2[开蛋] 异常：" + errorText(e), "warn");
+          } else {
+            eggPipeStop = "开蛋失败:" + lastEggErr;
+            addLog("魔兽步骤2[开蛋] 失败：" + lastEggErr, "warn");
             break;
           }
         }
