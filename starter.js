@@ -11262,29 +11262,41 @@
               break;
             } catch (e) {
               lastEggErr = errorText(e);
-              if (/warcraft_capacity_full/i.test(lastEggErr) && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendDecompose === "function") {
-                var allPool = (Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []).concat(Array.isArray(pm.petList) ? pm.petList : []);
-                var seenD = {};
-                var toDecomp = allPool.filter(function (p) {
-                  if (!p || !p.uid || seenD[p.uid]) return false;
-                  seenD[p.uid] = true;
-                  var wc = wcMap[p.id];
-                  if (!wc || Number(wc.type) !== 1 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
-                  if (p.lock || Number(p.uid) <= 0) return false;
-                  if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-                  if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-                  if (isTrained(p)) return false;
-                  return true;
-                }).sort(function (a, b) {
-                  return (b.inBag ? 1 : 0) - (a.inBag ? 1 : 0) || (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0);
-                }).slice(0, 5);
-                if (toDecomp.length) {
-                  try {
-                    pm.sendDecompose(toDecomp.map(function (p) { return Number(p.uid); }));
-                    addLog("魔兽步骤2[总容量已满]：服务端返回 warcraft_capacity_full，自动分解多余未培养魔兽 ×" + toDecomp.length + " 腾出总容量继续开蛋", "info");
-                    await sleep(450);
-                    continue;
-                  } catch (de) {}
+              if (/warcraft_capacity_full/i.test(lastEggErr) && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendWarcraftCompRequest === "function") {
+                var feedAssist = (typeof pm.getAssistPetList === "function" ? (pm.getAssistPetList() || []) : [])
+                  .filter(function (x) { return x && Number(x.uid) > 0 && Number(x.lv || 0) < (Number(recruitPowerCaps.petAssistLv) || 300); })
+                  .sort(function (a, b) { return Number(a.lv || 0) - Number(b.lv || 0); })[0];
+                if (feedAssist) {
+                  var allPool = (Array.isArray(pm.petList) ? pm.petList : []).concat(Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []);
+                  var seenD = {};
+                  var toFeed = allPool.filter(function (p) {
+                    if (!p || !p.uid || seenD[p.uid]) return false;
+                    seenD[p.uid] = true;
+                    var wc = wcMap[p.id];
+                    if (!wc || Number(wc.type) !== 1 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
+                    if (p.lock || Number(p.uid) <= 0) return false;
+                    if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+                    if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+                    if (isTrained(p)) return false;
+                    return true;
+                  }).sort(function (a, b) {
+                    return (a.inBag ? 1 : 0) - (b.inBag ? 1 : 0) || (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0);
+                  }).slice(0, 5);
+                  if (toFeed.length) {
+                    var fedCnt = 0;
+                    for (var fi = 0; fi < toFeed.length && dailyTaskStillAlive(token); fi++) {
+                      try {
+                        pm.sendWarcraftCompRequest(Number(feedAssist.uid), Number(toFeed[fi].uid), false);
+                        fedCnt++;
+                        await sleep(160);
+                      } catch (de) {}
+                    }
+                    if (fedCnt > 0) {
+                      addLog("魔兽步骤2[总容量已满]：服务端返回 warcraft_capacity_full，已将多余未培养魔兽 ×" + fedCnt + " 直接喂给助战腾出总容量", "info");
+                      await sleep(250);
+                      continue;
+                    }
+                  }
                 }
               }
               if (/action_rate_limited/i.test(lastEggErr)) {
