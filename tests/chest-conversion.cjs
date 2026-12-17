@@ -6,9 +6,10 @@ function section(s,a,b){
   return s.slice(i,j);
 }
 const common=section(starter,'async function convertDailyChests','let dailyConversion');
-assert.equal(common.replace(/report\.quota.*?;/g,'').replace(/\s/g,''),section(consoleSrc,'async function convertDailyChests','if(window.__ydChestExchange)').replace(/\s/g,''));
+// The independent starter keeps its original conversion. Exercise both hosts against the same quote.
+assert.match(consoleSrc,/singleConsole\.run\("chestExchange"/);
 assert.match(starter,/id: "daily_chest_exchange",\s+group: "growth",\s+costTag: "消耗宝箱",\s+defaultChecked: true/);
-assert.match(starter,/"daily_chest_exchange", "claim_mails"/);
+assert.match(starter,/var preOrder = \[\s*"daily_chest_exchange",\s*(?:"onekey_sweep_auto",\s*)?"claim_mails"/);
 assert.match(consoleSrc,/chestExchange: "chestOpen"/);
 const source=section(starter,'async function convertDailyChests','async function runEquipAutoRefine');
 function setup(opt={}){
@@ -49,9 +50,18 @@ function setup(opt={}){
  const b=setup({receipt:{supremeStones:0}});await b.run();assert.equal(b.refined(),0);
  const c=setup();
  c.ob.Rpc=(tag,d,ok)=>c.rpc(c.ob,tag,d).then(ok);
- const panel=section(consoleSrc,'async function runChestExchange()', 'async function runEquipRefine(');
- await Function('window','STOP','box','featureAllowed','featureState','__consoleAllowed','equipRefineSleep','st','uiLog','runEquipRefine',
-   panel+';return runChestExchange()')(c.window,{}, {isConnected:true},()=>true,()=>({enabled:true}),()=>true,async()=>{},{},()=>{},c.refine);
- assert.equal(c.refined(),1);assert(!c.window.__ydChestExchange);
+ const panel=section(consoleSrc,'const consoleCore = window.YDConsoleCore;', 'async function runEquipRefine(');
+ c.window.YDConsoleCore=require('../shared/console-core.js');
+ c.window.UserInfo={ServerID:9000};
+ c.g.EquipModel={Rpc(){throw Error("no eligible slots")},getLvBySlot:()=>0,checkRefineOpenById:()=>false};
+ c.g.Config={KnightsRefineConfig:{}};
+ c.ob.getEquipByPart=()=>null;
+ const logs=[];
+ await Function('window','STOP','box','featureAllowed','featureControl','serverAllowed','__consoleAllowed','equipRefineMaxSteps','st','uiLog',
+   panel+';return runChestExchange()')(c.window,{}, {isConnected:true},()=>true,()=>({enabled:true,features:{chestOpen:true,equipRefine:true}}),()=>true,()=>true,0,{},x=>logs.push(x));
+ assert.deepEqual(c.calls,[{count:0},{count:880000,day:25,used:120000}]);
+ assert(logs.some(t=>t.includes('神石到账')));
+ assert(logs.some(t=>t.includes('没有可继续精炼')));
+ assert(!c.window.__ydChestExchange);
  console.log('PASS daily chest conversion and console controls');
 })();
