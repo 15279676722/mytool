@@ -9431,11 +9431,13 @@
     return id && String(id)!=="0"?"yd_camp_role_"+id:"";
   }
   function campSettings(g){
+    const defaultChests=()=>campShopRows(g).filter(r=>/宝箱/.test(r.name)).map(r=>r.id);
     try{
       const key=campKey(g),local=key&&JSON.parse(window.localStorage.getItem(key));
-      if(local)return local;
+      if(local)return {...local,meritIds:(local.meritIds&&local.meritIds.length)?local.meritIds:defaultChests()};
     }catch(_){}
-    return {campEnabled:recruitPowerCaps.campEnabled===true,meritIds:recruitPowerCaps.meritIds||[]};
+    const globalIds=recruitPowerCaps.meritIds||[];
+    return {campEnabled:recruitPowerCaps.campEnabled===true,meritIds:globalIds.length?globalIds:defaultChests()};
   }
   function bindCampPanel(root){
     const box=root.querySelector("#ys_camp"),body=box.querySelector("div");
@@ -16178,10 +16180,19 @@
     if(![0,1].every(i=>Number.isInteger(limits?.[i])&&limits[i]>=0&&limits[i]<=10))throw Error("鼓舞上限变化，请核对");
     async function inspire(type){
       const costs=type?base.exInspireCost:base.inspireCost;
+      let boughtGold=false;
       while(active()&&counts[type]<limits[type]){
         const cost=costs?.[counts[type]]||costs?.[costs.length-1];
         if(!cost||!(cost.count>0)||(type?cost.id!==19000001||cost.count!==1:!((cost.id===10100000&&cost.count<=100000)||(cost.id===10300000&&cost.count<=120))))throw Error("鼓舞消耗配置变化");
-        if(!(inventory(cost.id)>=cost.count)){issues.push(({10100000:"金币",10300000:"钻石",19000001:"精英令旗"})[cost.id]+"不足");break;}
+        if(!(inventory(cost.id)>=cost.count)){
+          if(cost.id===10100000&&!boughtGold){
+            boughtGold=true;
+            addLog("联盟BOSS：金币不足，尝试用钻石购买金币补充鼓舞","info");
+            await buyResourceWithDiamondBudget(GOLD_ITEM_ID, GOLD_PURCHASE_DIAMOND_BUDGET, "金币", tok);
+            await sleep(300);
+          }
+          if(!(inventory(cost.id)>=cost.count)){issues.push(({10100000:"金币",10300000:"钻石",19000001:"精英令旗"})[cost.id]+"不足");break;}
+        }
         const r=await gameRpc(b,14100,{type,guildId:id},12000);
         if(!rpcSucceeded(r)){issues.push(responseMessage(r,"鼓舞未成功"));break;}
         if(!active())return;
