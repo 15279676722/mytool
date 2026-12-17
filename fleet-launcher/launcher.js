@@ -638,12 +638,12 @@ const hostOS=require('os'),recoveries=new Map();
 let previousCPU=null,hostHealth={cpu:null,fleetCpu:null,fleetMem:0};
 let fleetSampleBusy=false,prevFleetProcCpu=null,lastFleetSampleAt=0;
 function sampleFleetProcesses(){
-  if(fleetSampleBusy||Date.now()-lastFleetSampleAt<10000)return;
+  if(fleetSampleBusy||Date.now()-lastFleetSampleAt<15000)return;
   fleetSampleBusy=true;lastFleetSampleAt=Date.now();
   const selfPid=process.pid,selfRss=process.memoryUsage().rss;
   const profKey=String(PROFILES_DIR||'').replace(/\\/g,'\\\\').replace(/'/g,"''");
-  const ps=`$p=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*${profKey}*' -or $_.CommandLine -like '*fleet_profiles*' -or $_.CommandLine -like '*shared_profile*' }; $m=0; $c=0; foreach($x in $p){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 }; "$m|$c"`;
-  require('child_process').execFile('powershell',['-NoProfile','-Command',ps],{timeout:6000,windowsHide:true},(err,stdout)=>{
+  const ps=`$all=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue; $ids=@{}; foreach($x in $all){ if($x.CommandLine -like '*${profKey}*' -or $x.CommandLine -like '*fleet_profiles*' -or $x.CommandLine -like '*shared_profile*'){$ids[$x.ProcessId]=$true} }; for($k=0;$k -lt 3;$k++){ foreach($x in $all){ if($ids.ContainsKey($x.ParentProcessId)){$ids[$x.ProcessId]=$true} } }; $m=0; $c=0; foreach($x in $all){ if($ids.ContainsKey($x.ProcessId)){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 } }; "$m|$c"`;
+  require('child_process').execFile('powershell',['-NoProfile','-Command',ps],{timeout:8000,windowsHide:true},(err,stdout)=>{
     fleetSampleBusy=false;
     if(err)return;
     const parts=String(stdout||'').trim().split('|');
@@ -841,12 +841,12 @@ function startFleetOperation(action,ids,reason,options={}){
           }
           if(action!=='launch'&&(!options.includeOffline||accountWindowRunning(row.id))){row.status='关闭中';await stopAccountWindow(row.id);if(action==='restart')await sleep(1500);}
           if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
-          // CPU 水位保护：若当前整机 CPU >= 82%，错峰等待回落后再启下一个号（最多等 15 秒）
-          if(hostHealth.cpu!=null&&hostHealth.cpu>=82){
-            const cpuWaitEnd=Date.now()+15000;
-            while(!job.cancelled&&!row.cancelled&&Date.now()<cpuWaitEnd&&hostHealth.cpu>=82){
+          // CPU 水位保护：若当前整机 CPU >= 75%，错峰等待回落后再启下一个号（最多等 30 秒）
+          if(hostHealth.cpu!=null&&hostHealth.cpu>=75){
+            const cpuWaitEnd=Date.now()+30000;
+            while(!job.cancelled&&!row.cancelled&&Date.now()<cpuWaitEnd&&hostHealth.cpu>=75){
               row.status='等待CPU回落('+hostHealth.cpu+'%)';
-              await sleep(1500);
+              await sleep(2000);
             }
           }
           if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
@@ -855,7 +855,9 @@ function startFleetOperation(action,ids,reason,options={}){
         }catch(e){row.status='失败';row.message=e.message;}
         finally{row.endedAt=Date.now();}
         if(!job.cancelled&&row!==job.rows[job.rows.length-1]){
-          const delay=Math.max(1800,Number(config.launchIntervalMs)||2000);
+          const openCnt=Array.from(instances.values()).filter(x=>x&&x.state==='online').length;
+          const baseDelay=openCnt>=15?3000:2000;
+          const delay=Math.max(baseDelay,Number(config.launchIntervalMs)||baseDelay);
           await sleep(delay);
           if(action==='launch' && getActivePerfMode().sharedBrowser && config.sharedCdpPort){
             const deadline=Date.now()+3000;
@@ -1116,20 +1118,28 @@ async function injectConnectedAccount(inst,cdp,autoStart){
   inst.state = 'online';
   addInstLog(inst, '脚本注入成功！后台保活已激活');
 
-  // 若当前处于省内存降帧模式，应用 Egret 帧率上限（显著降 CPU/GPU/显存占用）
+  // 若当前处于省内存降帧模式，应用 rAF + Egret 双重降帧并静默页面日志（显著降 CPU/GPU/显存占用）
   if (inst.targetFps > 0) {
+    const effFps = inst.targetFps <= 5 ? 3 : inst.targetFps;
     const fpsScript =
       '(function(fps){' +
         'window.__YD_PERF_FPS__=fps;' +
+        'window.__YD_SILENT_LOG__=true;' +
+        'try{var noop=function(){};console.log=noop;console.info=noop;console.debug=noop;console.warn=noop;}catch(e){}' +
+        'if(!window.__YD_RAF_THROTTLED__){' +
+          'window.__YD_RAF_THROTTLED__=true;' +
+          'var interval=Math.max(33,Math.round(1000/Math.max(1,fps)));' +
+          'window.requestAnimationFrame=function(cb){return setTimeout(function(){try{cb(performance.now());}catch(e){}},interval);};' +
+          'window.cancelAnimationFrame=function(id){clearTimeout(id);};' +
+        '}' +
         'function applyFps(){try{' +
           'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){egret.MainContext.instance.stage.frameRate=fps;}' +
           'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(fps);}' +
         '}catch(e){}}' +
         'applyFps();' +
-        'if(!window.__YD_PERF_FPS_TIMER__){window.__YD_PERF_FPS_TIMER__=setInterval(applyFps,8000);}' +
-      '})(' + Number(inst.targetFps) + ')';
+        'if(!window.__YD_PERF_FPS_TIMER__){window.__YD_PERF_FPS_TIMER__=setInterval(applyFps,15000);}' +
+      '})(' + Number(effFps) + ')';
     cdp.evalJson(fpsScript).catch(() => {});
-    addInstLog(inst, '已启用性能模式降帧：' + inst.targetFps + ' FPS');
   }
 
   await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("island_mode",'+JSON.stringify({enabled:!!config.islandOnly})+')',true);
@@ -1944,7 +1954,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v88）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v89）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
