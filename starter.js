@@ -28,6 +28,11 @@
   var startButton = null;
   var fleetLite = window.__YD_FLEET_LITE__===true;
   var lastLiteError="";
+  var fleetPulse={at:0,timeouts:0};
+  function recordFleetEvent(text,level){
+    if(/超时|timed? ?out/i.test(String(text)))fleetPulse.timeouts++;
+    else if(level==="success")fleetPulse.at=Date.now();
+  }
   var logEl = null;
   var progressEl = null;
   var secretPassword = "";
@@ -746,6 +751,7 @@
   }
 
   function addLog(text, level) {
+    recordFleetEvent(text,level);
     if(fleetLite){
       if(level==="error"){
         lastLiteError=String(text||"").slice(0,300);
@@ -897,6 +903,7 @@
   }
 
   function addParallelLog(kind, text, level) {
+    if(!fleetLite||level!=="error")recordFleetEvent(text,level);
     if(fleetLite){if(level==="error")addLog(text,level);return;}
     if (!parallelLogs[kind]) kind = "chest";
     if(!parallelLogPanel)ensureParallelLogPanel();
@@ -17003,6 +17010,7 @@
 
   function updateDailyRowBadge(id, text, color) {
     if(specialistState&&specialistState.running&&specialistState.cfg)specialistState.message=text;
+    if(dailyBatchState.statusMap[id]?.text!==text&&!/等待|超时|重试|失败/.test(text))fleetPulse.at=Date.now();
     dailyBatchState.statusMap[id] = { text: text, color: color, updatedAt: Date.now() };
     if (!dailyBatchState.panel) return;
     paintBadge(id,text,color);
@@ -21402,6 +21410,7 @@
       workerOk: !!bgKeepAlive.workerOk,
       statusText: statusTxt,
       taskText: mainTaskTxt || (activeDailyNames.length ? ("日常并行中(" + activeDailyNames.length + "项)") : ""),
+      fleetPulse:{...fleetPulse},
       recentLogs: recent,
       ts: Date.now()
     };

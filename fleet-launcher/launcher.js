@@ -287,7 +287,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local79',loaderVersion:'202612170232',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local80',loaderVersion:'202612171453',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -632,6 +632,48 @@ async function runCheckedFleetAction({action,ids}){
   const count=status=>results.filter(x=>x===status).length;
   return {ok:true,message:(action==='start_starter'?'起号':'停止')+'已确认 '+count('ok')+' 号 · 离线跳过 '+count('offline')+' 号 · 未确认 '+count('failed')+' 号'};
 }
+// Fleet health: sample once per host, independently of dashboard tabs.
+const hostOS=require('os'),recoveries=new Map();
+let previousCPU=null,hostHealth={cpu:null};
+function sampleHost(){
+  const tick=hostOS.cpus().reduce((a,c)=>{
+    a.idle+=c.times.idle;a.total+=Object.values(c.times).reduce((x,y)=>x+y,0);return a;
+  },{idle:0,total:0});
+  const total=hostOS.totalmem(),free=hostOS.freemem();
+  const cpu=previousCPU&&tick.total>previousCPU.total?Math.round(100*(1-(tick.idle-previousCPU.idle)/(tick.total-previousCPU.total))):null;
+  previousCPU=tick;hostHealth={cpu,total,free,ram:Math.round(100*(1-free/total))};
+}
+function observeProgress(inst,p,now){
+  const active=!!(p.running||p.dailyRunning||p.specialist?.running);
+  const key=JSON.stringify([p.tabId,p.roleName,p.lv,p.power,p.taskText,p.dailyActiveCount,p.fleetPulse?.at]);
+  const old=inst.health;
+  inst.health={key,seen:now,active,changed:!old||now-old.seen>60000||old.key!==key||old.active!==active?now:old.changed,
+    timeouts:p.fleetPulse?.timeouts??null};
+}
+function healthFor(inst,now){
+  const h=inst?.health;if(!h)return null;
+  const stale=now-h.seen>60000,minutes=Math.floor((now-h.changed)/60000);
+  return {seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,stale,
+    stuck:!stale&&h.active&&minutes>=15,active:h.active,restarted:recoveries.get(inst.id)||0};
+}
+function canRecover(inst,now,ownJob=false){
+  const p=inst?.snapshot,h=healthFor(inst,now);
+  return config.recoverStalled===true&&config.autoStartOnLaunch&&!config.islandOnly&&!scriptUpdate.running&&(ownJob||!restartAllInProgress)&&
+    h?.stuck&&h.timeouts!==null&&(!h.restarted||now-h.restarted>=3600000)&&inst.state==='online'&&inst.cdp?.connected&&
+    p?.loggedIn&&p.running&&!p.specialist?.running&&!p.islandOnly&& !/起号完成|主线已完成/.test(p.statusText||'')&&accountTrainingActive(inst.id);
+}
+function checkRecovery(){
+  const now=Date.now();
+  for(const inst of instances.values()){
+    if(!canRecover(inst,now))continue;
+    const changed=inst.health.changed;
+    startFleetOperation('restart',[inst.id],'连续15分钟未检测到进展',{
+      activeOnly:true,guard:()=>inst===instances.get(inst.id)&&inst.health.changed===changed&&canRecover(inst,Date.now(),true)
+    });break;
+  }
+}
+sampleHost();
+setInterval(()=>{sampleHost();try{checkRecovery()}catch(e){console.warn('性能监控',e.message)}},5000).unref();
 function startFleetOperation(action,ids,reason,options={}){
   if(!['restart','launch','close'].includes(action))throw new Error('批次操作无效');
   if(config.islandOnly&&action!=='close')throw new Error('纯海岛模式中请使用海岛上线；练号重启请先恢复普通模式');
@@ -663,6 +705,10 @@ function startFleetOperation(action,ids,reason,options={}){
           row.startedAt=Date.now();
           await checkZone(config.accounts.find(a=>a.id===row.id));
           if(job.cancelled||row.cancelled)continue;
+          if(options.guard){
+            if(!options.guard()){row.status='已跳过';continue;}
+            recoveries.set(row.id,Date.now());
+          }
           if(action!=='launch'&&(!options.includeOffline||accountWindowRunning(row.id))){row.status='关闭中';await stopAccountWindow(row.id);if(action==='restart')await sleep(1500);}
           if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
           row.status='启动中';if(!accountWindowRunning(row.id))await launchAccount(row.id);
@@ -1529,6 +1575,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
         roleHistory.remember(inst.acc,snap);
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
+          observeProgress(inst,snap,Date.now());
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
           if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady&&!snap.running&&!snap.dailyRunning&&!(snap.specialist&&snap.specialist.running)){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok){islandCache.set(inst.id,sea);if(sea.moveInfo&&sea.stage===2&&inst.cdp&&inst.cdp.connected){inst.cdp.evalJson('window.YDStarter&&Number(window.YDStarter.islandModeVersion)>=17&&window.YDStarter.executeFleetCommand("island_auto_speed_tick",{})').catch(()=>{});}}}
           if (inst.state !== 'online') inst.state = 'online';
@@ -1719,9 +1766,15 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v79）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v80）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
+<details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
+<summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
+<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled"> 起号连续 15 分钟无进展时自动重启该账号（每号每小时最多一次）</label>
+<div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
+<div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
+</details>
 <dialog id="prefs">
 <header><b>⚙ 设置</b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <div class="row"><button id="gameTab" onclick="showPrefs(true)">游戏设置</button><button id="deskTab" onclick="showPrefs(false)">控制台设置</button></div>
@@ -2516,8 +2569,28 @@ async function updateOpenTabs(){
   try{await api('/api/starter/update',{});await refresh();}
   catch(e){document.getElementById('scriptProgress').textContent=e.message;btn.disabled=false;}
 }
+byId('recoverStalled').onchange=async function(){
+ this.disabled=true;
+ try{await api('/api/recovery',{enabled:this.checked})}finally{this.disabled=false;refresh()}
+};
+function renderHealth(data){
+ const h=data.hostHealth||{},gb=n=>(n/1073741824).toFixed(1),clock=n=>n?new Date(n).toLocaleTimeString():'—';
+ const rows=data.items.filter(x=>x.windowRunning);
+ const risk=x=>!!(x.health?.stuck||x.health?.stale||x.state==='error');
+ const bad=rows.filter(risk).length;
+ const el=byId('hostSummary');
+ el.textContent='CPU '+(h.cpu==null?'采样中':h.cpu+'%')+'　内存 '+h.ram+'%（可用 '+gb(h.free)+' / '+gb(h.total)+' GB）　窗口 '+rows.length+'　异常 '+bad;
+ el.style.color=bad||h.cpu>=85||h.ram>=85?'#ef8756':'';
+ if(!byId('recoverStalled').disabled)byId('recoverStalled').checked=data.config.recoverStalled===true;
+ byId('healthRows').innerHTML=rows.sort((a,b)=>Number(risk(b))-Number(risk(a))).map(x=>{
+   const m=x.health;
+   const label=x.state==='error'?'窗口异常':!m?'等待采样':m.stale?'超过 1 分钟未采样':m.stuck?m.minutes+' 分钟无进展':m.active?'执行中':'空闲';
+   return '<tr style="background:'+(risk(x)?'#853131;color:white':'transparent')+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
+ }).join('');
+}
 async function refresh() {
   const data = await api('/api/state');
+  renderHealth(data);
   const u=data.scriptUpdate;
   const updateButton=document.getElementById('scriptUpdateBtn');
   updateButton.disabled=!!(u.running||u.checking);
@@ -2632,7 +2705,7 @@ function renderTable(data) {
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 
     if (detailMode) {
-      return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
+      return '<tr style="background:' + ((it.health?.stuck||it.health?.stale) ? '#762d32' : selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
         accCell + taskCell(it) +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
           '<div>Lv.' + (s.lv || '—') + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
@@ -2664,7 +2737,7 @@ function renderTable(data) {
       '</tr>';
     }
 
-    return '<tr style="background:' + (selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
+    return '<tr style="background:' + ((it.health?.stuck||it.health?.stale) ? '#762d32' : selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
       accCell + taskCell(it) +
       '<td style="white-space:nowrap"><div>Lv.' + (s.lv || '—') + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
       '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
@@ -3586,6 +3659,11 @@ async function startServer() {
         roleHistory.gear(acc,result);
         return sendJson(result||{error:'暂未读到装备'});
       }
+      if(req.method==='POST'&&req.url==='/api/recovery'){
+        const b=await readJsonBody(req);
+        config.recoverStalled=b.enabled===true;saveConfig(config);
+        return sendJson({ok:true});
+      }
       if (req.method === 'POST' && req.url === '/api/refresh') {
         await pollAllSnapshotsNow(true);
         return sendJson({ ok: true });
@@ -3601,6 +3679,7 @@ async function startServer() {
             islandGroup: a.islandGroup || '',
             server: a.server,
             invite: a.invite,
+            health:accountWindowRunning(a.id)?healthFor(inst,Date.now()):null,
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
             scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',
@@ -3608,7 +3687,7 @@ async function startServer() {
             logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
           };
         });
-        return sendJson({ config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation });
+        return sendJson({ hostHealth, config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation });
       }
       if(req.method==='POST'&&req.url==='/api/account-batches'){
         const b=await readJsonBody(req);config.restartBatches=config.restartBatches||[];
