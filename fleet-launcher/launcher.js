@@ -288,7 +288,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local81',loaderVersion:'202612171456',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local82',loaderVersion:'202612171503',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1767,7 +1767,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v81）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v82）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2640,6 +2640,15 @@ async function refresh() {
   renderTable(data);
 }
 
+function liveProgress(it,s){
+ const tasks=it.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
+ let title=s.taskText||s.statusText||it.lastMsg||'-';
+ if(tasks.length&&!s.specialist?.running&&!title.startsWith('#')){
+   title=(title.startsWith('主线已完成')?'主线已完成 · ':'')+'当前执行 '+tasks.length+' 项';
+ }
+ return '<div style="color:#ffe6a8;white-space:normal;overflow-wrap:anywhere" title="'+esc(s.lastErrorText||title)+'">'+esc(title)+'</div>'+
+ tasks.map(t=>'<div style="white-space:normal;overflow-wrap:anywhere;line-height:1.55;font-size:12px"><b>'+esc(t.title)+'</b> '+esc(t.detail||'')+'</div>').join('');
+}
 function renderTable(data) {
   function fmtPower(n) {
     n = Number(n) || 0;
@@ -2732,7 +2741,7 @@ function renderTable(data) {
         '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
           '<div style="color:#ffb8d8">' + esc(s.einherjarText || '-') + '</div>' +
           '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + (s.dailyErrorCount > 0 ? ' <span class="badge b-err">异常' + s.dailyErrorCount + '</span>' : '') + '</div>' +
-          scriptLine + '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8" title="' + esc(s.lastErrorText || s.taskText || s.statusText) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
+          scriptLine + liveProgress(it,s) +
         '</td>' +
         actBtns +
       '</tr>';
@@ -2756,7 +2765,7 @@ function renderTable(data) {
       '<td style="white-space:nowrap;font-size:11px;color:#ffb8d8">' + esc(s.einherjarText || '-') + '</td>' +
       '<td style="max-width:200px">' +
         '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' + scriptLine + capText +
-        '<div style="margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8;font-size:11px" title="' + esc(s.taskText || s.statusText || it.lastMsg) + '">' + esc(s.taskText || s.statusText || it.lastMsg || '-') + '</div>' +
+        liveProgress(it,s) +
       '</td>' +
       actBtns +
     '</tr>';

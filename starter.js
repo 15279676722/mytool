@@ -21315,6 +21315,19 @@
       return {ok:true,submitted:true,current:updated};
     }finally{avatarChanging=false}
   }
+  function fleetLiveTasks(state,chest,metrics){
+    const rows=[];
+    for(const r of state.executionRecords||[]){
+      if(!r.started||r.ended||!state.runningFlags?.[r.id])continue;
+      let detail=String(state.statusMap?.[r.id]?.text||"").trim();
+      if(/^执行中[.…]*$/.test(detail))detail="";
+      if(r.id==="pagoda_einherjar48"&&metrics.einherjarText)detail=[metrics.einherjarText,detail].filter(Boolean).join(" · ");
+      rows.push({title:r.title,detail:detail.slice(0,100)});
+    }
+    if(chest)rows.push({title:"自动开箱",detail:"本轮 "+chest.opened+" 次"});
+    return rows;
+  }
+
   function getFleetSnapshot() {
     refreshFleetVoucherBalance();
     var g = window.GameGlobalYDXZ;
@@ -21406,6 +21419,7 @@
       running: !!running,
       dailyRunning: !!(dailyBatchState && dailyBatchState.running),
       dailyActiveCount: activeDailyNames.length,
+      liveTasks:fleetLiveTasks(dailyBatchState,parallelChestEnabled()&&(parallelChest.independent||running&&parallelChest.runToken===runToken)?parallelChest:null,metrics),
       hidden: !!document.hidden,
       keepAlive: !!bgKeepAlive.enabled,
       workerOk: !!bgKeepAlive.workerOk,

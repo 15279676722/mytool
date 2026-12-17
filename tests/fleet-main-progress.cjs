@@ -13,3 +13,9 @@ assert.equal(label(20,20),'主线已完成');
 assert.equal(label(10,20),'#7006');
 assert.equal(label(20,10),'#7006');
 console.log('PASS main progress');
+
+const live=Function(s.slice(s.indexOf('  function fleetLiveTasks('),s.indexOf('  function getFleetSnapshot()'))+';return fleetLiveTasks')();
+const state={executionRecords:['done','wait','current','stop'].map(id=>({id,title:id,started:id!=='wait',ended:id==='done'})),runningFlags:{done:true,wait:true,current:true},statusMap:{current:{text:'已抽3次'}}};
+assert.deepEqual(live(state,{opened:12},{}),[{title:'current',detail:'已抽3次'},{title:'自动开箱',detail:'本轮 12 次'}]);
+state.runningFlags.current=false;
+assert.deepEqual(live(state,null,{}),[]);
