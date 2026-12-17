@@ -635,26 +635,50 @@ async function runCheckedFleetAction({action,ids}){
 }
 // Fleet health: sample once per host, independently of dashboard tabs.
 const hostOS=require('os'),recoveries=new Map();
-let previousCPU=null,hostHealth={cpu:null};
+let previousCPU=null,hostHealth={cpu:null,fleetCpu:null,fleetMem:0};
+let fleetSampleBusy=false,prevFleetProcCpu=null,lastFleetSampleAt=0;
+function sampleFleetProcesses(){
+  if(fleetSampleBusy||Date.now()-lastFleetSampleAt<10000)return;
+  fleetSampleBusy=true;lastFleetSampleAt=Date.now();
+  const selfPid=process.pid,selfRss=process.memoryUsage().rss;
+  const profKey=String(PROFILES_DIR||'').replace(/\\/g,'\\\\').replace(/'/g,"''");
+  const ps=`$p=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*${profKey}*' -or $_.CommandLine -like '*fleet_profiles*' -or $_.CommandLine -like '*shared_profile*' }; $m=0; $c=0; foreach($x in $p){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 }; "$m|$c"`;
+  require('child_process').execFile('powershell',['-NoProfile','-Command',ps],{timeout:6000,windowsHide:true},(err,stdout)=>{
+    fleetSampleBusy=false;
+    if(err)return;
+    const parts=String(stdout||'').trim().split('|');
+    const bMem=Number(parts[0])||0,bCpuSec=Number(parts[1])||0;
+    const selfCpu=process.cpuUsage(),selfCpuSec=(selfCpu.user+selfCpu.system)/1e6;
+    const totalCpuSec=bCpuSec+selfCpuSec,now=Date.now(),cores=Math.max(1,hostOS.cpus().length);
+    let fCpu=hostHealth.fleetCpu;
+    if(prevFleetProcCpu&&now>prevFleetProcCpu.at){
+      const dSec=totalCpuSec-prevFleetProcCpu.sec,dWall=(now-prevFleetProcCpu.at)/1000;
+      if(dSec>=0&&dWall>0.5)fCpu=Math.min(100,Math.round((dSec/(dWall*cores))*100));
+    }
+    prevFleetProcCpu={sec:totalCpuSec,at:now};
+    hostHealth={...hostHealth,fleetMem:Math.round(bMem+selfRss),fleetCpu:fCpu};
+  });
+}
 function sampleHost(){
   const tick=hostOS.cpus().reduce((a,c)=>{
     a.idle+=c.times.idle;a.total+=Object.values(c.times).reduce((x,y)=>x+y,0);return a;
   },{idle:0,total:0});
   const total=hostOS.totalmem(),free=hostOS.freemem();
   const cpu=previousCPU&&tick.total>previousCPU.total?Math.round(100*(1-(tick.idle-previousCPU.idle)/(tick.total-previousCPU.total))):null;
-  previousCPU=tick;hostHealth={cpu,total,free,ram:Math.round(100*(1-free/total))};
+  previousCPU=tick;hostHealth={...hostHealth,cpu,total,free,ram:Math.round(100*(1-free/total))};
+  sampleFleetProcesses();
 }
 function observeProgress(inst,p,now){
   const active=!!(p.running||p.dailyRunning||p.specialist?.running);
   const key=JSON.stringify([p.tabId,p.roleName,p.lv,p.power,p.taskText,p.dailyActiveCount,p.fleetPulse?.at]);
   const old=inst.health;
   inst.health={key,seen:now,active,changed:!old||now-old.seen>60000||old.key!==key||old.active!==active?now:old.changed,
-    timeouts:p.fleetPulse?.timeouts??null};
+    timeouts:p.fleetPulse?.timeouts??null,memMB:Number(p.jsHeapMB)||old?.memMB||0};
 }
 function healthFor(inst,now){
   const h=inst?.health;if(!h)return null;
   const stale=now-h.seen>60000,minutes=Math.floor((now-h.changed)/60000);
-  return {seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,stale,
+  return {seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,memMB:h.memMB||0,stale,
     stuck:!stale&&h.active&&minutes>=15,active:h.active,restarted:recoveries.get(inst.id)||0};
 }
 function canRecover(inst,now,ownJob=false){
@@ -817,13 +841,22 @@ function startFleetOperation(action,ids,reason,options={}){
           }
           if(action!=='launch'&&(!options.includeOffline||accountWindowRunning(row.id))){row.status='关闭中';await stopAccountWindow(row.id);if(action==='restart')await sleep(1500);}
           if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
+          // CPU 水位保护：若当前整机 CPU >= 82%，错峰等待回落后再启下一个号（最多等 15 秒）
+          if(hostHealth.cpu!=null&&hostHealth.cpu>=82){
+            const cpuWaitEnd=Date.now()+15000;
+            while(!job.cancelled&&!row.cancelled&&Date.now()<cpuWaitEnd&&hostHealth.cpu>=82){
+              row.status='等待CPU回落('+hostHealth.cpu+'%)';
+              await sleep(1500);
+            }
+          }
+          if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
           row.status='启动中';if(!accountWindowRunning(row.id))await launchAccount(row.id);
           row.status='已提交启动';row.message='按全局自动起号设置执行';
         }catch(e){row.status='失败';row.message=e.message;}
         finally{row.endedAt=Date.now();}
         if(!job.cancelled&&row!==job.rows[job.rows.length-1]){
-          const delay=Number(config.launchIntervalMs)||2500;
-          await sleep(action==='launch' && delay===2500 ? 600 : Math.max(600,delay));
+          const delay=Math.max(1800,Number(config.launchIntervalMs)||2000);
+          await sleep(delay);
           if(action==='launch' && getActivePerfMode().sharedBrowser && config.sharedCdpPort){
             const deadline=Date.now()+3000;
             while(!job.cancelled && Date.now()<deadline && !await isCdpPortAlive(config.sharedCdpPort))await sleep(150);
@@ -1713,7 +1746,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
       try {
         const source=inst.cdp;
         await syncRecruitCaps(inst);
-        const snap = await source.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{scriptInfo:'+readPageScript+'})) : null');
+        const snap = await source.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{jsHeapMB:Math.round(((performance.memory&&performance.memory.usedJSHeapSize)||0)/1048576),scriptInfo:'+readPageScript+'})) : null');
         if(inst.cdp!==source||instances.get(inst.id)!==inst)return;
         inst.scriptInfo=snap?.scriptInfo||null;
         roleHistory.remember(inst.acc,snap);
@@ -1911,14 +1944,14 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v87）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v88）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
 <summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
 <label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 网络异常持续 30 秒自动重连并续跑，每次最多 2 个号。起号连续 15 分钟无进展自动重启（每号每小时最多一次，修改即生效）</label>
 <div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
-<div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
+<div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>单窗JS内存</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
 </details>
 <dialog id="prefs">
 <header><b>⚙ 设置</b><button onclick="this.closest('dialog').close()">关闭</button></header>
@@ -2726,13 +2759,16 @@ function renderHealth(data){
  const risk=x=>!!(x.health?.stuck||x.health?.stale||x.state==='error');
  const bad=rows.filter(risk).length;
  const el=byId('hostSummary');
- el.textContent='CPU '+(h.cpu==null?'采样中':h.cpu+'%')+'　内存 '+h.ram+'%（可用 '+gb(h.free)+' / '+gb(h.total)+' GB）　窗口 '+rows.length+'　异常 '+bad;
+ const fleetMemStr=h.fleetMem>0?(gb(h.fleetMem)+' GB'):'采样中';
+ const fleetCpuStr=h.fleetCpu==null?'采样中':(h.fleetCpu+'%');
+ el.textContent='整机 CPU '+(h.cpu==null?'采样中':h.cpu+'%')+' · 内存 '+h.ram+'%（已用 '+gb((h.total||0)-(h.free||0))+' / '+gb(h.total)+' GB）　｜　起号占用 CPU '+fleetCpuStr+' · 内存 '+fleetMemStr+'　｜　窗口 '+rows.length+' · 异常 '+bad;
  el.style.color=bad||h.cpu>=85||h.ram>=85?'#ef8756':'';
  if(!byId('recoverStalled').disabled)byId('recoverStalled').checked=data.config.recoverStalled===true;
  byId('healthRows').innerHTML=rows.sort((a,b)=>Number(risk(b))-Number(risk(a))).map(x=>{
    const m=x.health;
    const label=x.state==='error'?'窗口异常':!m?'等待采样':m.stale?'超过 1 分钟未采样':m.stuck?m.minutes+' 分钟无进展':m.active?'执行中':'空闲';
-   return '<tr style="background:'+(risk(x)?'#853131;color:white':'transparent')+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
+   const memStr=m&&m.memMB>0?(m.memMB+' MB'):'—';
+   return '<tr style="background:'+(risk(x)?'#853131;color:white':'transparent')+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+memStr+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
  }).join('');
 }
 async function refresh() {
