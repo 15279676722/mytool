@@ -9358,26 +9358,29 @@
 
   async function exchangeCampMerit(g,alive) {
     const bj=new Date(Date.now()+28800000), wd=bj.getUTCDay(), hr=bj.getUTCHours();
-    if(wd>=1 && wd<=4 && hr<21){addLog("功勋：周一至周四晚21:00结算后再兑换，当前暂不兑换");return;}
+    if(wd>=1 && wd<=4 && hr<21){addLog("功勋：周一至周四晚21:00结算后再兑换，当前暂不兑换");return "功勋：待晚21:00结算后兑换";}
     const ob=g.OpenBoxModel, currency=g.Config.KnightsCampWarBaseConfig.rewardItem;
-    if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return;
+    if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return "功勋商店未开放";
     const rows=campShopRows(g);
+    const exchanged=[];
     for(const id of campSettings(g).meritIds||[]){
-      if(!alive())return;
+      if(!alive())break;
       const row=rows.find(v=>v.id===id);
-      if(!row)return addLog("功勋：商品 #"+id+" 不可用，保留余额","warn");
+      if(!row){addLog("功勋：商品 #"+id+" 不可用，跳过","warn");continue;}
       const bought=Number(ob.getBuyItemCount(id)||0), left=row.limit-bought;
       if(left<=0)continue;
       const balance=Number(ob.getItemCountById(currency)||0);
       const count=Math.min(left,Math.floor(balance/row.price));
-      if(!(count>0))return addLog("功勋："+balance+" 不足以兑换 "+row.name+"，保留至下次");
+      if(!(count>0))continue;
       const result=await gameRpc(ob,10020,{index:id,count},15000);
       if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
       if(Number(ob.getBuyItemCount(id)||0)===bought)ob.recordGoodsId(id,count);
+      exchanged.push(row.name+"×"+count);
       addLog("功勋兑换："+row.name+" ×"+count);
       for(let i=0;i<20 && alive() && ob.getItemCountById(currency)>balance-count*row.price;i++)await sleep(150);
-      if(count<left || ob.getItemCountById(currency)>balance-count*row.price)return addLog("功勋：保留余额，下次继续核对 "+row.name);
     }
+    const leftMerit=Number(ob.getItemCountById(currency)||0);
+    return exchanged.length ? ("功勋兑换："+exchanged.join("、")+"（余 "+leftMerit+"）") : ("功勋余 "+leftMerit+"（已花完/无可兑）");
   }
 
   let campRuneBusy=false;
@@ -9566,9 +9569,13 @@
         await sleep(700);
       }
       addLog("三军：本轮结束，余票 "+tickets());
-      return {done:tickets()===0,note:"剩余 "+tickets()+" 票"};
+      let meritNote="";
+      if(!manual && alive() && campSettings(g).meritIds?.length){
+        try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}
+      }
+      return {done:tickets()===0,note:"剩余 "+tickets()+" 票"+(meritNote?" · "+meritNote:"")};
     }finally{
-      try{if(!manual && alive() && campSettings(g).meritIds?.length)await exchangeCampMerit(g,alive);}finally{campBusy=false;}
+      campBusy=false;
     }
   }
 
@@ -21288,7 +21295,7 @@
   const dailyChecks={
     daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
     daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",guild_inspire:"联盟 BOSS 助力",
-    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", grange_auto_growth:"家园每日任务", guild_auto_join:"自动加入联盟"
+    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", guild_auto_join:"自动加入联盟"
   };
   function dailyRoleKey(g){
     return g?.actorModel?.actorID ? [window.UserInfo?.ServerID,g.actorModel.actorID].join("_") : "";
