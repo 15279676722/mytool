@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-16 18:25:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 00:50:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -930,10 +930,8 @@
   var CHEST_SPEED_KEY = "yd_chest_speed";
   var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
   var EQUIP_REFINE_KEY = "yd_equip_refine_v1";
-  var EQUIP_REFINE_STONE_ID = 14600000;
   var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
-  var EQUIP_REFINE_LIMITS = [50, 100, 500, 1000, 0];
-  var EQUIP_REFINE_REQUEST_GAP_MS = 350;
+  var EQUIP_REFINE_LIMITS = window.YDConsoleCore.LIMITS;
   var CHEST_PRIORITY_ATTRS = [
     { type: 1, label: "速度" },
     { type: 2, label: "生命" },
@@ -948,28 +946,6 @@
   var redeemLastResult = null;
   var equipRefineRecycleMode = "auto";
   var equipRefineMaxSteps = 0;
-  var equipRefineAdaptiveGapMs = EQUIP_REFINE_REQUEST_GAP_MS;
-  var REDEEM_CODES = [
-    { code: "JQYD111", label: "幻凯" },
-    { code: "JQYD222", label: "幻凯" },
-    { code: "JQYD333", label: "经验+钻石" },
-    { code: "JQYD444", label: "宝箱+加速劵+符文碎片" },
-    { code: "JQYD555", label: "钻石+战役挑战卡+驯兽鞭+4级宝石选择+史诗级魔兽蛋" },
-    { code: "JQYD666", label: "幻凯" },
-    { code: "JQYD777", label: "完美群雄随机包+传说炼魂果+高级寻宝令+完美魂卡随机包" },
-    { code: "JQYD888", label: "魔能矿+极品魔能矿+回溯石+保级花" },
-    { code: "JQYD999", label: "金币" },
-    { code: "JQYD123", label: "称号+幻凯+头像框（限时福利码）不朽嘴圣" },
-    { code: "JQYD124", label: "经验+宝箱+魂核+传说炼魂果+完美卡牌选择箱+高级寻宝令" },
-    { code: "JQYD125", label: "传说炼魂果+高级寻宝令+保级花" },
-    { code: "JQYD126", label: "经验+宝箱+魂核+传说炼魂果+高级寻宝令" },
-    { code: "JQYD127", label: "钻石" },
-    { code: "JQYDBCMM", label: "代金劵300万" },
-    { code: "JQYDBCM1", label: "至尊神石" },
-    { code: "JXLBM121", label: "代金卷" },
-    { code: "JQYD129", label: "跃动主宰（永久动态称号）" },
-    { code: "JQYD131", label: "多倍挑战" }
-  ];
   try {
     var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
     if (CHEST_SPEEDS.indexOf(savedChestSpeed) >= 0) chestSpeed = savedChestSpeed;
@@ -1101,8 +1077,7 @@
   }
 
   function equipRefineLimitText() {
-    return "本次强化上限：" +
-      (equipRefineMaxSteps ? equipRefineMaxSteps + "次" : "全部");
+    return "本次精炼上限：" + window.YDConsoleCore.limitText(equipRefineMaxSteps);
   }
 
   function cycleEquipRefineRecycleMode() {
@@ -2229,653 +2204,47 @@
 
   }
 
-  function equipPartName(part) {
-    var names = window.OpenBoxConst &&
-      window.OpenBoxConst.partChineseName;
-    return names && names[part] || ("部位" + part);
-  }
-
-  function getEquipmentRefinePlan() {
-    var g = window.GameGlobalYDXZ;
-    var model = g && g.OpenBoxModel;
-    var equipModel = g && g.EquipModel;
-    var cfg = g && g.Config;
-    if (!model || !equipModel || !cfg) {
-      throw new Error("装备数据尚未加载");
+  const consoleCore = window.YDConsoleCore;
+  const singleConsole = consoleCore.forGame(window, {
+    allowed: key => {
+      const control = featureControl();
+      return box.isConnected && serverAllowed() && control && control.enabled === true &&
+        control.features && control.features[key] === true;
+    },
+    sellBatch: () => chestSellBatchSize(20),
+    metric: (...args) => addUiMetric(...args),
+    log: (message, level) => {
+      st.textContent = message;
+      uiLog(message,level || "info");
     }
-    var refineTierKeys = Object.keys(
-      cfg.KnightsRefineConfig || {}
-    ).map(Number).filter(Number.isFinite).sort(function(a, b) {
-      return a - b;
-    });
-    var maxStar = refineTierKeys.length
-      ? refineTierKeys[refineTierKeys.length - 1]
-      : 0;
-    var stones = Number(
-      model.getItemCountById(EQUIP_REFINE_STONE_ID)
-    ) || 0;
-    var rows = [];
-    for (var part = 1; part <= 12; part++) {
-      var equip = model.getEquipByPart(part);
-      if (!equip) continue;
-      var itemCfg = cfg.KnightsItemConfig[equip.id] || {};
-      var eligible = false;
-      try {
-        eligible = !!equipModel.checkRefineOpenById(equip.id);
-      } catch (e) {}
-      var star = 0;
-      try {
-        star = Number(equipModel.getLvBySlot(part)) || 0;
-      } catch (e) {}
-      var tier = cfg.KnightsRefineConfig[star] || {};
-      var costs = (tier.cost || []).filter(function(cost) {
-        return cost && Number(cost.id) > 0 && Number(cost.count) > 0;
-      });
-      var row = {
-        part: part,
-        name: equipPartName(part),
-        uid: Number(equip.uid) || 0,
-        itemId: Number(equip.id) || 0,
-        quality: Number(itemCfg.quality) || 0,
-        star: star,
-        maxStar: maxStar,
-        eligible: eligible,
-        costs: costs,
-        affordable: false,
-        maxed: !eligible || !costs.length
-      };
-      if (eligible && costs.length) {
-        row.affordable = costs.every(function(cost) {
-          return (Number(model.getItemCountById(cost.id)) || 0) >=
-            Number(cost.count);
-        });
-      }
-      rows.push(row);
-    }
-    return {
-      stones: stones,
-      maxStar: maxStar,
-      rows: rows,
-      candidates: rows.filter(function(row) {
-        return !row.maxed;
-      }).sort(function(a, b) {
-        return a.star - b.star || a.part - b.part;
-      })
-    };
-  }
-
-  function equipRefineSleep(ms) {
-    return new Promise(function(resolve) {
-      setTimeout(resolve, ms);
-    });
-  }
-
-  function closeEquipRefinePopups() {
-    try {
-      if (window.ViewManager && window.ViewManager.closeEasy) {
-        [
-          "OpenBoxGetEquipLayer",
-          "OpenBoxRewardLayer",
-          "CommonRewardLayer"
-        ].forEach(function(name) {
-          try { window.ViewManager.closeEasy(name); } catch (e) {}
-        });
-      }
-    } catch (e) {}
-  }
-
-  async function requestEquipRefine(type, valid) {
-    var g = window.GameGlobalYDXZ;
-    for (var attempt = 1; attempt <= 6; attempt++) {
-      if(valid&&!valid())throw Error("一键开箱精炼已停止");
-      var reply;
-      try {
-        reply = await Promise.race([
-          new Promise(function(resolve, reject) {
-            g.EquipModel.Rpc(
-              10009,
-              { type: Number(type) },
-              resolve,
-              reject
-            );
-          }),
-          new Promise(function(_, reject) {
-            setTimeout(function() {
-              reject(new Error("精炼请求超时"));
-            }, 12000);
-          })
-        ]);
-      } catch (error) {
-        if (String(getErrorMessage(error)).indexOf("action_rate_limited") < 0) {
-          throw error;
-        }
-        reply = { error: "action_rate_limited" };
-      }
-      if (
-        reply &&
-        String(reply.error || reply.message || "").indexOf(
-          "action_rate_limited"
-        ) >= 0
-      ) {
-        equipRefineAdaptiveGapMs = Math.min(
-          1500,
-          Math.max(
-            EQUIP_REFINE_REQUEST_GAP_MS,
-            equipRefineAdaptiveGapMs + 120
-          )
-        );
-        var waitMs = Math.min(
-          60000,
-          Math.max(
-            equipRefineAdaptiveGapMs,
-            Number(reply.retryAfterMs) ||
-            Number(reply.data && reply.data.retryAfterMs) ||
-            EQUIP_REFINE_REQUEST_GAP_MS * Math.pow(2, attempt - 1)
-          )
-        );
-        addUiMetric(
-          "rateLimit",
-          1,
-          "装备精炼限频，后续间隔调整为" +
-            equipRefineAdaptiveGapMs + "ms" +
-            (
-              reply && (
-                Number(reply.retryAfterMs) ||
-                Number(reply.data && reply.data.retryAfterMs)
-              )
-                ? "（服务器冷却" +
-                  (
-                    Number(reply.retryAfterMs) ||
-                    Number(reply.data && reply.data.retryAfterMs)
-                  ) + "ms）"
-                : "（本地退避）"
-            ),
-          "warn"
-        );
-        await equipRefineSleep(waitMs);
-        continue;
-      }
-      return reply;
-    }
-    throw new Error("装备精炼连续限频");
-  }
-
-  async function refineEquipmentOnce(type, valid) {
-    var g = window.GameGlobalYDXZ;
-    var beforeStar = Number(g.EquipModel.getLvBySlot(type)) || 0;
-    var beforeStone = Number(
-      g.OpenBoxModel.getItemCountById(EQUIP_REFINE_STONE_ID)
-    ) || 0;
-    var reply = await requestEquipRefine(type, valid);
-    if (
-      !reply ||
-      (reply.result !== undefined && Number(reply.result) !== 0) ||
-      !reply.slot
-    ) {
-      throw new Error("精炼结果未确认，已停止以避免重复扣除");
-    }
-    if (typeof g.OpenBoxModel.updateEquipByPart === "function") {
-      g.OpenBoxModel.updateEquipByPart(type, reply.slot);
-    }
-    try {
-      g.MessageCenter.ins().dispatch(25);
-    } catch (e) {}
-    var end = Date.now() + 5000;
-    while (Date.now() < end && !STOP.equipRefine) {
-      var star = Number(g.EquipModel.getLvBySlot(type)) || 0;
-      var stones = Number(
-        g.OpenBoxModel.getItemCountById(EQUIP_REFINE_STONE_ID)
-      ) || 0;
-      if (star > beforeStar || stones < beforeStone) {
-        return {
-          starBefore: beforeStar,
-          starAfter: star,
-          stoneBefore: beforeStone,
-          stoneAfter: stones
-        };
-      }
-      await equipRefineSleep(120);
-    }
-    throw new Error("精炼状态未变化，请手动核对；不会自动重发");
-  }
-
-  function equipmentRecycleType(model) {
-    if (equipRefineRecycleMode === "sell") return 0;
-    var ready = false;
-    try {
-      ready = model.isSystemOpen(8, false) &&
-        !model.checkElfResolutionTimeLimit() &&
-        Number(model.getSurplusElfResolutionCount()) > 0;
-    } catch (e) {}
-    if (equipRefineRecycleMode === "decompose" && !ready) {
-      throw new Error("分解未解锁或今日分解额度已满");
-    }
-    return ready ? 1 : 0;
-  }
-
-  async function recycleEquipmentForRefine() {
-    var g = window.GameGlobalYDXZ;
-    var model = g.OpenBoxModel;
-    var total = 0;
-    while (!STOP.equipRefine) {
-      var list = (model.getOpenList() || []).filter(function(item) {
-        return item && Number.isFinite(Number(item.uid));
-      });
-      if (!list.length) return total;
-      if (list.some(function(item) {
-        try {
-          return window.EquipmentCraft &&
-            window.EquipmentCraft.protectedEquip &&
-            window.EquipmentCraft.protectedEquip(item);
-        } catch (e) {
-          return false;
-        }
-      })) {
-        throw new Error("存在洗炼/强化保护装备，请先手动核对");
-      }
-      var type = equipmentRecycleType(model);
-      var limit = chestSellBatchSize(20);
-      if (type === 1) {
-        try {
-          limit = Math.min(
-            limit,
-            20,
-            Number(model.getSurplusElfResolutionCount()) || 0
-          );
-        } catch (e) {
-          limit = Math.min(limit, 20);
-        }
-      }
-      if (limit <= 0) return total;
-      var uids = list.slice(0, limit).map(function(item) {
-        return Number(item.uid);
-      });
-      var reply = await Promise.race([
-        new Promise(function(resolve, reject) {
-          model.Rpc(
-            10002,
-            { uids: uids, type: type, decomposes: [] },
-            resolve,
-            reject
-          );
-        }),
-        new Promise(function(_, reject) {
-          setTimeout(function() {
-            reject(new Error("装备回收请求超时"));
-          }, 12000);
-        })
-      ]);
-      if (
-        !reply ||
-        Number(reply.result) !== 0 ||
-        !Array.isArray(reply.uids) ||
-        !reply.uids.length
-      ) {
-        throw new Error(
-          (type === 1 ? "分解" : "出售") + "装备结果未确认"
-        );
-      }
-      var confirmed = new Set(reply.uids.map(Number));
-      var open = model.getOpenList();
-      for (var i = open.length - 1; i >= 0; i--) {
-        if (confirmed.has(Number(open[i].uid))) open.splice(i, 1);
-      }
-      try {
-        g.MessageCenter.ins().dispatch(23, type, reply.items || []);
-        g.MessageCenter.ins().dispatch(16);
-        g.MessageCenter.ins().dispatch(18);
-      } catch (e) {}
-      total += reply.uids.length;
-      addUiMetric(
-        "chestSell",
-        reply.uids.length,
-        (type === 1 ? "分解装备 " : "出售装备 ") +
-          reply.uids.length + " 件",
-        "success"
-      );
-      await equipRefineSleep(chestDelay(60));
-    }
-    return total;
-  }
-
+  });
   async function runChestExchange(){
-    if(!featureAllowed("equipRefine"))return;
-    const g=window.GameGlobalYDXZ;
-    if(!g?.EquipModel)throw Error("请先进入游戏主城");
-    const alive=()=>!STOP.chestExchange && box.isConnected && __consoleAllowed() && featureState("chest").enabled && featureState("equipRefine").enabled;
-    const report=(text,level)=>{st.textContent="一键开箱："+text;uiLog(st.textContent,level||"info")};
-    function gameRpc(model,tag,data,ms){
-      return new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>reject(Error("一键开箱请求超时")),ms);
-        try{model.Rpc(tag,data,r=>{clearTimeout(timer);resolve(r)},()=>{clearTimeout(timer);reject(Error("一键开箱请求失败"))})}
-        catch(e){clearTimeout(timer);reject(e)}
+    if (!featureAllowed("equipRefine")) return;
+    if (window.__ydChestExchange) throw Error("已有一键开箱进行中");
+    const lock = window.__ydChestExchange = {};
+    try {
+      return await singleConsole.run("chestExchange", {
+        active: () => !STOP.chestExchange && __consoleAllowed(),
+        limit: equipRefineMaxSteps
       });
+    } finally {
+      if (window.__ydChestExchange === lock) delete window.__ydChestExchange;
     }
-    const sleep=equipRefineSleep;
-    async function convertDailyChests(g, alive, report, refine) {
-      const ob=g.OpenBoxModel, actor=g.actorModel?.actorID;
-      if (!actor || !ob?.Rpc || !ob.getItemCountById) throw Error("角色或宝箱数据未就绪");
-      const valid=()=>alive() && window.GameGlobalYDXZ===g && g.actorModel?.actorID===actor && g.OpenBoxModel===ob;
-      const idle=()=>!ob.getAutoModel?.()?.isOpen;
-      const count=id=>Number(ob.getItemCountById(id));
-      if(!valid())return;
-      if(!idle())return report("游戏自动开箱正在运行，关闭后再试","warn");
-      report("查询今日可转换箱数");
-      const q=await gameRpc(ob,10154,{count:0},8000);
-      if(!valid())return;
-      if(q?.result!==0)throw Error(q?.message||"查询失败，请检查助手功能是否开放");
-      if(![q.day,q.used,q.limit,q.available].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("未读到有效额度");
-      const remaining=Math.max(0,Math.min(1000000,q.limit)-q.used);
-      if(!remaining)return report("今日额度已用完，已转 "+q.used+" 箱");
-      const stock=count(10400000), before=count(14600000);
-      if(![stock,before].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error("背包数据未同步");
-      const n=Math.min(remaining,stock,q.available);
-      if(!n)return report("当前无可转换宝箱，今日剩余额度 "+remaining);
-      if(!idle())return report("游戏自动开箱已启动，跳过转换","warn");
-      report("今日已转 "+q.used+" 箱，本次转换 "+n+" 箱");
-      let receipt;
-      try{
-        receipt=await gameRpc(ob,10154,{count:n,day:q.day,used:q.used},8000);
-      }catch(e){
-        throw Error("转换未确认，不重复发送，下次先查额度");
-      }
-      if(!valid())return;
-      if(receipt?.result!==0)throw Error(receipt?.message||"转换未确认");
-      if(receipt.day!==q.day || !Number.isSafeInteger(receipt.converted) || receipt.converted<=0 || receipt.converted>n)
-        throw Error("转换回执异常，请核对今日额度");
-      const stones=receipt.supremeStones;
-      const summary="转换 "+receipt.converted+" 箱"+(Number.isSafeInteger(receipt.experience)?"，经验 +"+receipt.experience:"");
-      if(stones===0)return report(summary+"，本次无至尊神石");
-      const expected=Number.isSafeInteger(stones)&&stones>0?stones:1;
-      for(let i=0;i<=40&&valid();i++){
-        const delta=count(14600000)-before;
-        if(delta>=expected){
-          report(summary+"，至尊神石到账 +"+delta+"，开始平均精炼");
-          await refine(valid);
-          if(valid())report(summary+"，神石 +"+delta+"，剩余 "+count(14600000));
-          return;
-        }
-        await sleep(200);
-      }
-      if(valid())throw Error(summary+"，神石到账待确认，跳过本次精炼");
-    }
-    if(window.__ydChestExchange)throw Error("已有一键开箱进行中");
-    const lock=window.__ydChestExchange={};
-    try{
-      await convertDailyChests(g,alive,report,async valid=>{
-        STOP.equipRefine=false;
-        try{await runEquipRefine(valid)}finally{STOP.equipRefine=true}
-      });
-    }finally{if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
   }
-  async function runEquipRefine(valid) {
-    var g = window.GameGlobalYDXZ;
-    var model = g && g.OpenBoxModel;
-    if (!model || !g.EquipModel) {
-      throw new Error("装备数据尚未加载");
-    }
-    var refined = 0;
-    var stonesSpent = 0;
-    var recycled = 0;
-    var maxSteps = Number(equipRefineMaxSteps) || 0;
+  async function runEquipRefine() {
     equipRefineLastResult = null;
-    uiLog(
-      "一键精炼开始：最低星级优先，神石不保留",
-      "info"
-    );
-    if (!valid && (model.getOpenList() || []).length > 0) {
-      recycled = await recycleEquipmentForRefine();
-    }
-    while (!STOP.equipRefine && (!valid || valid())) {
-      if (maxSteps > 0 && refined >= maxSteps) {
-        uiLog("达到本次强化上限 " + maxSteps + " 次", "info");
-        break;
-      }
-      var plan = getEquipmentRefinePlan();
-      if (!plan.candidates.length) {
-        uiLog("没有可继续精炼的已穿戴装备", "warn");
-        break;
-      }
-      var affordable = plan.candidates.filter(function(row) {
-        return row.affordable;
-      });
-      if (affordable.length) {
-        var row = affordable[0];
-        var result = await refineEquipmentOnce(row.part,valid);
-        refined++;
-        stonesSpent += Math.max(
-          0,
-          result.stoneBefore - result.stoneAfter
-        );
-        addUiMetric(
-          "equipRefine",
-          1,
-          row.name + " 精炼 " + result.starBefore + "→" +
-            (result.starAfter || result.starBefore),
-          "success"
-        );
-        if (refined % 10 === 0 || maxSteps > 0) {
-          uiLog(
-            "装备精炼 " + refined + " 次，最低星级优先",
-            "info"
-          );
-        }
-        await equipRefineSleep(equipRefineAdaptiveGapMs);
-        continue;
-      }
-      var otherMissing = false;
-      plan.candidates[0].costs.forEach(function(cost) {
-        if (
-          Number(cost.id) !== EQUIP_REFINE_STONE_ID &&
-          (Number(model.getItemCountById(cost.id)) || 0) <
-            Number(cost.count)
-        ) {
-          otherMissing = true;
-        }
-      });
-      if (otherMissing) {
-        uiLog("精炼缺少至尊神石以外的材料，停止", "warn");
-        break;
-      }
-      uiLog(
-        "至尊神石不足，剩余 " + plan.stones,
-        "warn"
-      );
-      break;
-    }
-    var finalPlan = getEquipmentRefinePlan();
-    equipRefineLastResult = {
-      refined,
-      recycled,
-      stonesSpent,
-      stonesLeft: finalPlan.stones
-    };
-    uiLog(
-      "装备精炼结束：精炼 " + refined + " 次 · 回收 " +
-      recycled + " 件 · 消耗神石 " +
-      stonesSpent + " · 剩余 " + finalPlan.stones,
-      "success"
-    );
-    st.textContent =
-      "精炼结束：精炼" + refined + "次 · 神石剩余" +
-      finalPlan.stones;
+    equipRefineLastResult = await singleConsole.run("equipRefine", {
+      active: () => !STOP.equipRefine && __consoleAllowed(),
+      recycle: equipRefineRecycleMode, limit: equipRefineMaxSteps
+    });
     renderStopSummary("一键精炼汇总");
   }
-
-  function redeemCodeResultText(result) {
-    var messageIds = {
-      1: 888102010048,
-      2: 888102010049,
-      3: 888102010054
-    };
-    try {
-      if (window.CC && window.CC.ConvertLanguageToText) {
-        var translated = window.CC.ConvertLanguageToText(messageIds[result]);
-        if (translated && String(translated) !== String(messageIds[result])) {
-          return String(translated);
-        }
-      }
-    } catch (e) {}
-    if (result === 2) return "该兑换码已经领取过";
-    if (result === 3) return "兑换码已失效或已过期";
-    return "兑换码无效或当前不可用";
-  }
-
-  function rewardSummaryText(rewards) {
-    return (rewards || []).map(function(reward) {
-      var cfg = window.GameGlobalYDXZ &&
-        window.GameGlobalYDXZ.Config.KnightsItemConfig[reward.id];
-      var name = "道具" + reward.id;
-      try {
-        if (cfg) {
-          name = window.OpenBoxUtil.ConvertLanguageToText(cfg.name);
-        }
-      } catch (e) {}
-      return name + "×" + (reward.count || reward.num || 0);
-    }).join("、");
-  }
-
-  async function requestRedeemCode(code) {
-    var g = window.GameGlobalYDXZ;
-    if (!g || !g.FuliModel || typeof g.FuliModel.Rpc !== "function") {
-      throw new Error("兑换码接口尚未加载");
-    }
-    for (var attempt = 1; attempt <= 6; attempt++) {
-      var reply;
-      try {
-        reply = await Promise.race([
-          new Promise(function(resolve, reject) {
-            g.FuliModel.Rpc(
-              10080,
-              { redeemcode: code },
-              resolve,
-              reject
-            );
-          }),
-          new Promise(function(_, reject) {
-            setTimeout(function() {
-              reject(new Error("兑换码请求超时"));
-            }, 12000);
-          })
-        ]);
-      } catch (error) {
-        if (
-          String(getErrorMessage(error)).indexOf("action_rate_limited") < 0
-        ) {
-          throw error;
-        }
-        reply = { error: "action_rate_limited" };
-      }
-      if (
-        reply &&
-        String(reply.error || reply.message || "").indexOf(
-          "action_rate_limited"
-        ) >= 0
-      ) {
-        var waitMs = Math.min(
-          60000,
-          Math.max(
-            1000,
-            Number(reply.retryAfterMs) ||
-            Number(reply.data && reply.data.retryAfterMs) ||
-            1000 * Math.pow(2, attempt - 1)
-          )
-        );
-        addUiMetric("rateLimit", 1, "兑换码领取限频", "warn");
-        await equipRefineSleep(waitMs);
-        continue;
-      }
-      return reply;
-    }
-    throw new Error("兑换码领取连续限频");
-  }
-
   async function runRedeemCodes() {
-    var g = window.GameGlobalYDXZ;
-    var success = 0;
-    var failed = 0;
     redeemLastResult = null;
-    uiLog("开始按顺序领取 " + REDEEM_CODES.length + " 个兑换码", "info");
-    for (var i = 0; i < REDEEM_CODES.length && !STOP.redeemCodes; i++) {
-      var item = REDEEM_CODES[i];
-      st.textContent =
-        "兑换码 " + (i + 1) + "/" + REDEEM_CODES.length +
-        "：" + item.code;
-      var reply;
-      try {
-        reply = await requestRedeemCode(item.code);
-      } catch (error) {
-        failed++;
-        uiLog(
-          item.code + "（" + item.label + "）请求失败：" +
-          getErrorMessage(error),
-          "error",
-          "error"
-        );
-        await equipRefineSleep(900);
-        continue;
-      }
-      if (reply && Number(reply.result) === 0) {
-        success++;
-        var rewards = rewardSummaryText(reply.rewards);
-        var voucher = Number(reply.voucherAmount) || 0;
-        if (voucher > 0) {
-          rewards += (rewards ? "、" : "") + "代金券×" + voucher;
-          try {
-            g.MessageCenter.ins().dispatch(
-              "VOUCHER_BALANCE_UPDATE",
-              { force: true }
-            );
-          } catch (e) {}
-        }
-        addUiMetric(
-          "redeemCode",
-          1,
-          item.code + " 领取成功" +
-            (rewards ? "：" + rewards : ""),
-          "success"
-        );
-        uiLog(
-          item.code + "（" + item.label + "）领取成功" +
-            (rewards ? "：" + rewards : ""),
-          "success"
-        );
-      } else {
-        failed++;
-        var resultCode = reply ? Number(reply.result) : -1;
-        var reason = resultCode >= 1 && resultCode <= 3
-          ? redeemCodeResultText(resultCode)
-          : String(
-              reply && (reply.message || reply.error) ||
-              "服务器未返回有效结果"
-            );
-        uiLog(
-          item.code + "（" + item.label + "）：" + reason,
-          resultCode === 2 ? "warn" : "error",
-          resultCode === 2 ? "normal" : "error"
-        );
-        if (resultCode !== 2) {
-          addUiMetric(
-            "error",
-            1,
-            item.code + " 兑换失败：" + reason,
-            "error"
-          );
-        }
-      }
-      await equipRefineSleep(900);
-    }
-    uiLog(
-      "兑换码领取结束：成功 " + success + " 个，失败/已领取 " +
-      failed + " 个",
-      "success"
-    );
-    redeemLastResult = { success, failed };
-    st.textContent =
-      "兑换码领取结束：成功" + success +
-      "个，失败/已领取" + failed + "个";
+    redeemLastResult = await singleConsole.run("redeemCodes", {
+      active: () => !STOP.redeemCodes && __consoleAllowed()
+    });
   }
-
   var ARTIFACT_RETAIN_KEY = "yd_console_artifact_retain_v1";
   var ARTIFACT_QUALITY_LABELS = {
     3: "精良的及以上（蓝 · 品质3）",
@@ -10552,114 +9921,10 @@
   STOP_LABELS.spellUpgrade="停止法术升级";
 
   function analyzeSpellNeeds(){
-    var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel,wm=g&&g.WarlordModel,cfg=g&&g.Config||{};
-    if(!ob||!wm||typeof wm.getWarlordList!=="function")throw new Error("群雄/背包模块未就绪，请先进入游戏");
-    var itemsCfg=cfg.KnightsItemConfig||{},selCfg=cfg.KnightsUseItemSelectConfig||{};
-    function txt(v,fb){try{return (window.CommonUtils&&CommonUtils.ConvertLanguageToText&&CommonUtils.ConvertLanguageToText(v))||(cfg.KnightsLangConfig&&cfg.KnightsLangConfig[v])||String(v||fb||"");}catch(e){return String(fb||"");}}
-    var randomPacks=[],purplePacks=[],bluePacks=[];
-    var purpleOptByFrag={},blueOptByFrag={};
-    Object.keys(itemsCfg).forEach(function(k){
-      var it=itemsCfg[k];if(!it)return;
-      var nm=txt(it.name,"");
-      if(!/法术/.test(nm)||!/包|箱|袋|卡/.test(nm))return;
-      var cnt=Number(ob.getItemCountById(it.id))||0;
-      if(Number(it.useType)===5){
-        var sRow=selCfg[it.useArg];
-        var opts=Array.isArray(sRow&&(sRow.rewards||sRow.items||sRow.selects))?(sRow.rewards||sRow.items||sRow.selects):[];
-        var has3=opts.some(function(o){return Number(o&&o.count)>=3;});
-        var packInfo={id:Number(it.id),name:nm,count:cnt,opts:opts};
-        if(has3||/卡牌选择包/.test(nm)){
-          purplePacks.push(packInfo);
-          opts.forEach(function(o,idx){
-            var fid=Number(o&&(o.id||o.itemId));if(!fid)return;
-            if(!purpleOptByFrag[fid])purpleOptByFrag[fid]={packId:packInfo.id,idx:idx,give:Number(o.count)||1};
-          });
-        }else if(/精良/.test(nm)||opts.length){
-          bluePacks.push(packInfo);
-          opts.forEach(function(o,idx){
-            var fid=Number(o&&(o.id||o.itemId));if(!fid)return;
-            if(!blueOptByFrag[fid])blueOptByFrag[fid]={packId:packInfo.id,idx:idx,give:Number(o.count)||1};
-          });
-        }
-      }else if(Number(it.useType)>0&&/随机|包|箱|袋/.test(nm)){
-        randomPacks.push({id:Number(it.id),name:nm,count:cnt});
-      }
-    });
-    function fragIdOf(c){
-      var list=[].concat(c.activateCost||[]);
-      var sk=Object.keys(c.starUpCost||{});if(sk.length)list=list.concat(c.starUpCost[sk[0]]||[]);
-      var lk=Object.keys(c.levelUpCost||{});if(lk.length)list=list.concat(c.levelUpCost[lk[0]]||[]);
-      for(var i=0;i<list.length;i++){var id=Number(list[i]&&list[i].id);if(id>0&&(purpleOptByFrag[id]||blueOptByFrag[id]))return id;}
-      for(var j=0;j<list.length;j++){var id2=Number(list[j]&&list[j].id);if(id2>0&&id2!==101&&id2!==102&&id2!==15500002)return id2;}
-      return 0;
-    }
-    function costFor(map,lv,fid){
-      var keys=Object.keys(map||{}).map(Number).filter(function(n){return !isNaN(n);}).sort(function(a,b){return a-b;});
-      for(var i=0;i<keys.length;i++){
-        if(keys[i]>=lv){
-          var arr=map[keys[i]]||[];
-          for(var j=0;j<arr.length;j++)if(Number(arr[j].id)===fid)return Number(arr[j].count)||0;
-          return 0;
-        }
-      }
-      return 0;
-    }
-    var spells=[];
-    (wm.getWarlordList()||[]).forEach(function(w){
-      var c=w&&(w.Config||w.config);if(!c)return;
-      var fid=fragIdOf(c);
-      var isSpell=Number(c.type)===3||!!(fid&&(purpleOptByFrag[fid]||blueOptByFrag[fid]));
-      if(!isSpell||!fid)return;
-      var isBlue=!!blueOptByFrag[fid]||(purpleOptByFrag[fid]&&purpleOptByFrag[fid].give>=3);
-      var actNeed=0;
-      if(!(Number(w.uid)>0)&&Array.isArray(c.activateCost)){
-        c.activateCost.forEach(function(x){if(Number(x.id)===fid)actNeed+=Number(x.count)||0;});
-      }
-      var curLv=Number(w.uid)>0?(Number(w.lv||w.level)||0):0;
-      var curStar=Number(w.uid)>0?(Number(w.star)||0):0;
-      var lvKeys=Object.keys(c.levelUpCost||{}).map(Number).filter(function(n){return !isNaN(n);});
-      var stKeys=Object.keys(c.starUpCost||{}).map(Number).filter(function(n){return !isNaN(n);});
-      var maxLv=lvKeys.length?Math.max.apply(null,lvKeys):curLv;
-      var maxStar=stKeys.length?Math.max.apply(null,stKeys):curStar;
-      var lvNeed=0;for(var l=curLv;l<maxLv;l++)lvNeed+=costFor(c.levelUpCost,l,fid);
-      var stNeed=0;for(var s=curStar;s<maxStar;s++)stNeed+=costFor(c.starUpCost,s,fid);
-      var have=Number(ob.getItemCountById(fid))||0;
-      var totalReq=actNeed+lvNeed+stNeed;
-      var need=Math.max(0,totalReq-have);
-      spells.push({w:w,id:w.id,name:txt(c.name,"#"+w.id),fid:fid,isBlue:isBlue,curLv:curLv,maxLv:maxLv,curStar:curStar,maxStar:maxStar,have:have,need:need});
-    });
-    var haveRandom=randomPacks.reduce(function(s,p){return s+p.count;},0);
-    var havePurple=purplePacks.reduce(function(s,p){return s+p.count;},0);
-    var haveBlue=bluePacks.reduce(function(s,p){return s+p.count;},0);
-    var needPurple=0,needBlue=0,blueRem=0,blueTriples=0;
-    spells.forEach(function(sp){
-      if(sp.need<=0)return;
-      if(sp.isBlue){needBlue+=sp.need;blueRem+=sp.need%3;blueTriples+=Math.floor(sp.need/3);}
-      else{needPurple+=sp.need;}
-    });
-    var remBlueAfterBluePack=Math.max(0,needBlue-haveBlue);
-    var purpleForBlue=0;
-    if(remBlueAfterBluePack>0){
-      var bLeft=haveBlue;
-      var modUsed=Math.min(bLeft,blueRem);bLeft-=modUsed;
-      var modLeft=blueRem-modUsed;
-      var triNeed=Math.max(0,blueTriples-Math.floor(bLeft/3));
-      purpleForBlue=triNeed+Math.ceil(modLeft/3);
-    }
-    var reqPurple=needPurple+purpleForBlue;
-    var enough=havePurple>=reqPurple;
-    var missingPurple=Math.max(0,reqPurple-havePurple);
-    return {spells:spells,randomPacks:randomPacks,purplePacks:purplePacks,bluePacks:bluePacks,purpleOptByFrag:purpleOptByFrag,blueOptByFrag:blueOptByFrag,haveRandom:haveRandom,havePurple:havePurple,haveBlue:haveBlue,needPurple:needPurple,needBlue:needBlue,reqPurple:reqPurple,enough:enough,missingPurple:missingPurple};
+    return consoleCore.analyzeSpellNeeds(window.GameGlobalYDXZ, v =>
+      window.CommonUtils && window.CommonUtils.ConvertLanguageToText(v));
   }
-
-  function spellSummaryText(rep){
-    var unmax=rep.spells.filter(function(s){return s.need>0;});
-    if(!unmax.length)return "全部 "+rep.spells.length+" 个法术已满级满星！";
-    var head="法术缺口（共 "+unmax.length+"/"+rep.spells.length+" 未满）：稀有缺 "+rep.needPurple+" 张，精良缺 "+rep.needBlue+" 张｜背包：随机包 "+rep.haveRandom+"，紫包 "+rep.havePurple+"，蓝包 "+rep.haveBlue+"｜";
-    if(rep.enough)return head+"✅ 足够全部拉满！";
-    return head+"❌ 暂不够拉满，还差约 "+rep.missingPurple+" 个紫包（法术卡牌选择包）";
-  }
-
+  function spellSummaryText(rep){ return consoleCore.spellSummaryText(rep); }
   async function runSpellUpgradeAuto(mode){
     if(ACTIVE.spellUpgrade)return;
     ACTIVE.spellUpgrade=true;STOP.spellUpgrade=false;refreshStatus();renderConsole();
@@ -10667,7 +9932,7 @@
     try{
       var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel,wm=g&&g.WarlordModel;
       if(mode==="check"){
-        var rep0=analyzeSpellNeeds();
+        var rep0=await singleConsole.run("spellCheck", {active:()=>!STOP.spellUpgrade});
         var msg0=spellSummaryText(rep0);
         st.textContent=msg0;uiLog(msg0,rep0.enough?"success":"warn");
         rep0.spells.filter(function(s){return s.need>0;}).slice(0,25).forEach(function(s){
@@ -10713,35 +9978,10 @@
       }
       // 3. 开自选包（严格不超每个法术的 need）
       if(rep.enough){
-        for(var pi=0;pi<unmax.length&&!STOP.spellUpgrade;pi++){
-          var sp=unmax[pi];if(sp.isBlue||sp.need<=0)continue;
-          var opt=rep.purpleOptByFrag[sp.fid];if(!opt)continue;
-          await openSelectPack(opt.packId,opt.idx,sp.need,sp.name);
-        }
-        var bSpells=unmax.filter(function(s){return s.isBlue&&s.need>0;});
-        for(var bi=0;bi<bSpells.length&&!STOP.spellUpgrade;bi++){
-          var bs=bSpells[bi],remNeed=bs.need;
-          var pOpt=rep.purpleOptByFrag[bs.fid],bOpt=rep.blueOptByFrag[bs.fid];
-          var bAvail=bOpt?(Number(ob.getItemCountById(bOpt.packId))||0):0;
-          if(bOpt&&bAvail>0&&remNeed%3>0){
-            var useMod=Math.min(bAvail,remNeed%3);
-            await openSelectPack(bOpt.packId,bOpt.idx,useMod,bs.name);
-            remNeed-=useMod;bAvail-=useMod;
-          }
-          if(pOpt&&remNeed>=3){
-            var pAvail=Number(ob.getItemCountById(pOpt.packId))||0;
-            var useP=Math.min(pAvail,Math.floor(remNeed/3));
-            if(useP>0){await openSelectPack(pOpt.packId,pOpt.idx,useP,bs.name);remNeed-=useP*3;}
-          }
-          if(bOpt&&remNeed>0){
-            var bAvail2=Number(ob.getItemCountById(bOpt.packId))||0;
-            var useB=Math.min(bAvail2,remNeed);
-            if(useB>0){await openSelectPack(bOpt.packId,bOpt.idx,useB,bs.name);remNeed-=useB;}
-          }
-          if(pOpt&&remNeed>0){
-            var pAvail2=Number(ob.getItemCountById(pOpt.packId))||0;
-            if(pAvail2>0){await openSelectPack(pOpt.packId,pOpt.idx,1,bs.name);remNeed=0;}
-          }
+        for(const step of rep.plan){
+          if(STOP.spellUpgrade)break;
+          if(Number(ob.getItemCountById(step.packId)) < step.count) throw Error("自选包库存已变化，请重新检测");
+          await openSelectPack(step.packId, step.idx, step.count, step.name);
         }
       }else{
         for(var round=0;round<200&&!STOP.spellUpgrade;round++){
@@ -11316,6 +10556,7 @@
     if (!__consoleAllowed()) return;
     if (!featureAllowed(kind)) return;
     if (ACTIVE[kind]) { st.textContent = NAME[kind] + " 已在运行"; return; }
+    if (singleConsole.busy(kind)) { st.textContent = "已有操作仍在等待回包，请稍后再试"; return; }
     if (
       (["chest","equipRefine","chestExchange"].includes(kind) && (ACTIVE.chestExchange||window.__ydChestExchange)) ||
       (kind==="chestExchange" && (ACTIVE.chest||ACTIVE.equipRefine)) ||
@@ -11354,8 +10595,9 @@
       }
       if (kind === "redeemCodes" && redeemLastResult) {
         st.textContent =
-          "兑换码领取结束：成功" + redeemLastResult.success +
-          "个，失败/已领取" + redeemLastResult.failed + "个";
+          "兑换码成功 " + redeemLastResult.success + "，已领 " + redeemLastResult.used +
+          "，过期 " + redeemLastResult.expired + "，失败 " +
+          (redeemLastResult.failed - redeemLastResult.used - redeemLastResult.expired);
       }
       if (!Object.keys(ACTIVE).some(function (key) { return ACTIVE[key]; })) {
         renderStopSummary("任务结束汇总");
@@ -11385,7 +10627,7 @@
     for (var k in STOP) STOP[k] = true;
     var chestWasActive = ACTIVE.chest;
     for (var activeKey in ACTIVE) {
-      if (activeKey !== "chest" && activeKey !== "chestExchange") ACTIVE[activeKey] = false;
+      if (!["chest","chestExchange","equipRefine","redeemCodes"].includes(activeKey)) ACTIVE[activeKey] = false;
     }
     uiLog(
       activeBeforeStop.length

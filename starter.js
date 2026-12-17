@@ -9375,7 +9375,7 @@
         const bought=Number(ob.getBuyItemCount(id)||0), left=row.limit-bought;
         if(left<=0)break;
         const balance=Number(ob.getItemCountById(currency)||0);
-        const count=Math.min(left,Math.floor(balance/row.price),999);
+        const count=Math.min(left,Math.floor(balance/row.price),99999);
         if(!(count>0))break;
         const result=await gameRpc(ob,10020,{index:id,count},15000);
         if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
