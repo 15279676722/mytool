@@ -9515,16 +9515,16 @@
     try{
       await refresh();
       if(!alive())return;
+      let meritNote="";
+      if(!manual){
+        try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}
+      }
       if(!m.checkSeasonOpen()||!m.isFighting()){
         addLog("三军：未入阵营或非战斗期");
-        let meritNote="";
-        if(!manual){try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}}
         return {done:true,note:"非战斗期"+(meritNote?" · "+meritNote:"")};
       }
       if(!siegeTargets(g).length){
         addLog("三军：暂无可攻城池，不购买礼包");
-        let meritNote="";
-        if(!manual){try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}}
         return {done:true,note:"暂无可攻城池"+(meritNote?" · "+meritNote:"")};
       }
       try{await prepareCampRune(g,alive,true);}catch(e){addLog("三军：符文处理异常，沿用当前符文 "+errorText(e),"warn");}
@@ -9585,9 +9585,8 @@
         await sleep(700);
       }
       addLog("三军：本轮结束，余票 "+tickets());
-      let meritNote="";
       if(!manual && alive()){
-        try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}
+        try{const m2=await exchangeCampMerit(g,alive)||"";if(m2)meritNote=m2;}catch(e){meritNote="功勋兑换异常："+errorText(e);}
       }
       return {done:tickets()===0,note:"剩余 "+tickets()+" 票"+(meritNote?" · "+meritNote:"")};
     }finally{

@@ -383,16 +383,15 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
     'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/' + commit + '/starter.protected.js'
   ];
   let protectedCode = '';
-  for (const pu of (startup?[pkgUrls[1],pkgUrls[0]]:pkgUrls)) {
-    try {
-      const txt = await fetchText(pu, startup?8000:12000);
-      if (txt && txt.length > 50000) {
-        if((movingProject||verifyUpdate)&&(!txt.includes('checkFleetZone')||!txt.includes('getFleetSnapshot')||!txt.includes('executeFleetCommand')))throw Error('运行包缺少区服校验或控制接口');
-        new (require('node:vm').Script)(txt);
-        protectedCode = txt; break;
-      }
-    } catch (e) { lastErr = e; }
-  }
+  try {
+    protectedCode = await Promise.any((startup?[pkgUrls[0],pkgUrls[1],pkgUrls[2]]:pkgUrls).map(async (pu) => {
+      const txt = await fetchText(pu, startup?6000:8000);
+      if (!txt || txt.length <= 50000) throw Error('包体不完整');
+      if((movingProject||verifyUpdate)&&(!txt.includes('checkFleetZone')||!txt.includes('getFleetSnapshot')||!txt.includes('executeFleetCommand')))throw Error('运行包缺少区服校验或控制接口');
+      new (require('node:vm').Script)(txt);
+      return txt;
+    }));
+  } catch (e) { lastErr = (e && e.errors && e.errors[0]) || e; }
   if (!protectedCode) throw lastErr || new Error('无法拉取 starter.protected.js');
   if(cachedBundle?.protectedCode&&Number(cachedBundle.loaderVersion)>Number(loaderVersion))return cachedBundle;
   cachedBundle = { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt: Date.now() };
@@ -2054,7 +2053,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v97）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v98）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
