@@ -9514,8 +9514,19 @@
     }
     try{
       await refresh();
-      if(!alive()||!m.checkSeasonOpen()||!m.isFighting())return addLog("三军：未入阵营或非战斗期");
-      if(!siegeTargets(g).length)return addLog("三军：暂无可攻城池，不购买礼包");
+      if(!alive())return;
+      if(!m.checkSeasonOpen()||!m.isFighting()){
+        addLog("三军：未入阵营或非战斗期");
+        let meritNote="";
+        if(!manual){try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}}
+        return {done:true,note:"非战斗期"+(meritNote?" · "+meritNote:"")};
+      }
+      if(!siegeTargets(g).length){
+        addLog("三军：暂无可攻城池，不购买礼包");
+        let meritNote="";
+        if(!manual){try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}}
+        return {done:true,note:"暂无可攻城池"+(meritNote?" · "+meritNote:"")};
+      }
       try{await prepareCampRune(g,alive,true);}catch(e){addLog("三军：符文处理异常，沿用当前符文 "+errorText(e),"warn");}
       if(!manual&&!ob.info?.rechargeinfo?.records)addLog("三军：购买记录未同步，仅使用现有票","warn");
       if(!manual&&ob.info?.rechargeinfo?.records)
