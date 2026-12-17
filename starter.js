@@ -10538,12 +10538,12 @@
   function growthPetRefineHits(skills) {
     return new Set((skills || []).filter(function(s) { return !!GROWTH_PET_REFINE_TARGETS[Number(s.id)]; }).map(function(s) { return Number(s.id); })).size;
   }
-  async function runGrowthPetSkillRefine(g, alive, log) {
+  async function runGrowthPetSkillRefine(g, alive, log, maxAttempts) {
     var pm = g.PetModel, uid = Number(pm && pm.petSlot && pm.petSlot.uid);
     if (!uid) throw new Error("没有出战魔兽");
     var pet = pm.getPetByUid(uid);
     if (!pet || !Array.isArray(pet.passiveSkillList)) throw new Error("出战魔兽技能数据未就绪");
-    var page = Number(pet.passiveIndex || 0), attempts = 0;
+    var page = Number(pet.passiveIndex || 0), attempts = 0, limit = Math.max(1, Number(maxAttempts) || 100);
     var signature = function(list) { return JSON.stringify(list || []); };
     var current = signature(pet.passiveSkillList);
     function checkedPet() {
@@ -10568,7 +10568,7 @@
     }
     if(growthPetRefineHits(pet.passiveSkillList)===4) { log("当前技能已命中4/4，无需洗练");return; }
     log("开始洗练出战魔兽；金币模式，命中任意3种替换并继续，4种齐全即停");
-    while(alive()) {
+    while(alive() && attempts < limit) {
       pet=checkedPet();
       var preview=pet.refiningSkillList||[];
       if(growthPetRefineHits(preview)>=3) {
@@ -10590,10 +10590,15 @@
       var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
       if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
       attempts++;
-      log("洗练第"+attempts+"次 · 目标命中"+growthPetRefineHits(w.refiningSkillList)+"/4");
+      var curHits = growthPetRefineHits(w.refiningSkillList);
+      if (attempts === 1 || attempts % 5 === 0) {
+        updateDailyRowBadge("pet_auto_enhance", "出战技能洗练 " + attempts + "/" + limit + " · 命中" + curHits + "/4", "#ffd27a");
+      }
+      log("洗练第"+attempts+"/"+limit+"次 · 目标命中"+curHits+"/4");
       await sleep(350);
     }
-    log("已停止；未替换未达标的技能");
+    if (attempts >= limit) log("本轮金币洗练已达上限 " + limit + " 次，暂止不阻塞后续养成");
+    else log("已停止；未替换未达标的技能");
   }
   async function runPetAutoEnhance(g, token) {
     var pm = g && g.PetModel;
@@ -11371,9 +11376,9 @@
 
     async function runPetSkillAndSwallow(battleUid, tag) {
       if (!(battleUid > 0)) return;
-      if(cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
+      if(tag!=="强化前"&&cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
         updateDailyRowBadge("pet_auto_enhance","出战技能洗练（"+tag+"）","#ffd27a");
-        await runGrowthPetSkillRefine(g,function(){return dailyTaskStillAlive(token);},function(text){addLog("魔兽技能洗练["+tag+"]："+text,"info");});
+        await runGrowthPetSkillRefine(g,function(){return dailyTaskStillAlive(token);},function(text){addLog("魔兽技能洗练["+tag+"]："+text,"info");},100);
       }
       if(!dailyTaskStillAlive(token))return;
       // 5. 魔晶对出战魔兽技能进阶（Rpc 11413）
