@@ -10783,8 +10783,9 @@
         var wc = bp && wcMap[bp.id];
         if (!wc || bp.lock || Number(bp.uid) <= 0) continue;
         var isExp = Number(wc.type) === 2;
+        var has4B = fourBrilliantGoal().has4;
         var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
-          (Number(wc.quality) < 8 || (Number(wc.quality) === 8 && Number(wc.star) === 0));
+          (Number(wc.quality) < 8 || (!has4B && Number(wc.quality) === 8 && Number(wc.star) === 0));
         if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
         var emptyIdx = findFirstEmptyPetSlot();
         if (emptyIdx < 0) break;
@@ -11138,10 +11139,10 @@
 
         // 2d. 检查空格：先从魔兽仓库取出可用魔兽/经验精灵，再开超凡碎片 / 超凡箱 / 开橙蛋蓝蛋绿蛋
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendDecompose === "function") {
+        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendWarcraftPutBagRequest === "function") {
           var excessPets = (pm.petList || []).filter(function (p) {
             var wc = p && wcMap[p.id];
-            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
+            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 7 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
             if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
             if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
             if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
@@ -11149,15 +11150,19 @@
             return true;
           }).slice(0, 6);
           if (excessPets.length) {
-            try {
-              var decompUids = excessPets.map(function (p) { return Number(p.uid); });
-              pm.sendDecompose(decompUids);
-              addLog("魔兽步骤2[4璀璨清狗粮腾位]：已拥有4璀璨且格子已满，分解多余未培养魔兽 ×" + decompUids.length + " 腾位继续开蛋喂助战", "info");
-              await sleep(450);
+            var baggedCnt = 0;
+            for (var bi = 0; bi < excessPets.length && dailyTaskStillAlive(token); bi++) {
+              try {
+                pm.sendWarcraftPutBagRequest(Number(excessPets[bi].uid), true);
+                baggedCnt++;
+                await sleep(160);
+              } catch (e) { break; }
+            }
+            if (baggedCnt > 0) {
+              addLog("魔兽步骤2[4璀璨入背包腾位]：已拥有4璀璨且格子已满，将多余完美/超凡魔兽 ×" + baggedCnt + " 存入魔兽背包腾位继续开蛋喂助战", "info");
+              await sleep(250);
               emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
               if (emptySlots > 0) continue;
-            } catch (e) {
-              addLog("魔兽步骤2[清狗粮腾位] 异常：" + errorText(e), "warn");
             }
           }
         }
