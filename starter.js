@@ -8248,10 +8248,10 @@
         hatchRedEgg: true,
         hatchAllEggs: true,
         buyDiamondEgg: true,
-        maxDiamondEgg: 300000,
+        maxDiamondEgg: 0,
         buyPackEgg: true,
         packEggBatch: 10,
-        maxPackEggBatches: 10,
+        maxPackEggBatches: 0,
         mergeExpSpirits: true,
         autoComposeAndShard: true,
         autoAwake: true,
@@ -9362,8 +9362,11 @@
     const ob=g.OpenBoxModel, currency=g.Config.KnightsCampWarBaseConfig.rewardItem;
     if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return "功勋商店未开放";
     const rows=campShopRows(g);
+    const chestIds=rows.filter(r=>/宝箱/.test(r.name)).map(r=>r.id);
+    const configured=campSettings(g).meritIds||[];
+    const targetIds=configured.length ? [...new Set([...chestIds.filter(id=>configured.includes(id)),...configured])] : chestIds;
     const exchanged=[];
-    for(const id of campSettings(g).meritIds||[]){
+    for(const id of targetIds){
       if(!alive())break;
       const row=rows.find(v=>v.id===id);
       if(!row){addLog("功勋：商品 #"+id+" 不可用，跳过","warn");continue;}
@@ -9570,7 +9573,7 @@
       }
       addLog("三军：本轮结束，余票 "+tickets());
       let meritNote="";
-      if(!manual && alive() && campSettings(g).meritIds?.length){
+      if(!manual && alive()){
         try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}
       }
       return {done:tickets()===0,note:"剩余 "+tickets()+" 票"+(meritNote?" · "+meritNote:"")};
@@ -10684,8 +10687,8 @@
     var cfg = Object.assign({
       targetUid: 0, feedUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
       hatchRedEgg: true, hatchAllEggs: true,
-      buyDiamondEgg: false, maxDiamondEgg: 300000,
-      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
+      buyDiamondEgg: false, maxDiamondEgg: 0,
+      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 0,
       mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true, stopFourBrilliant25: true
     }, loadDailyAdvCfg().e2 || {});
 
@@ -11117,7 +11120,7 @@
       var hatchedRed = 0;
       var composed = 0;
       var diaSpentEgg = 0;
-      var maxDiaEgg = Math.max(0, Number(cfg.maxDiamondEgg) || 0);
+      var maxDiaEgg = (Number(cfg.maxDiamondEgg) || 0) > 0 ? Number(cfg.maxDiamondEgg) : 999999999;
       var packPlans = getPetPackPlans(cfg);
       var packUsedMap = {};
       var packFailedMap = {};
@@ -11466,7 +11469,7 @@
           }
         }
         var needPetGoal = !fourBrilliantGoal().ready;
-        var effMaxDiaEgg = needPetGoal ? 999999999 : maxDiaEgg;
+        var effMaxDiaEgg = 999999999;
         if (cfg.buyDiamondEgg && diaSpentEgg < effMaxDiaEgg) {
           var eggPrice = 150;
           var haveDia = Number(ob.getItemCountById(10300000)) || 0;
@@ -17647,8 +17650,8 @@
     var cfg = Object.assign({
       targetUid: 0, feedUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
       hatchRedEgg: true, hatchAllEggs: true,
-      buyDiamondEgg: false, maxDiamondEgg: 300000,
-      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 10,
+      buyDiamondEgg: false, maxDiamondEgg: 0,
+      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 0,
       mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true, stopFourBrilliant25: true
     }, loadDailyAdvCfg().e2 || {});
     var petList = (pm && Array.isArray(pm.petList)) ? pm.petList : [];
