@@ -12,7 +12,7 @@ child.stdout.on('data',async d=>{
  for(const path of ['/api/state','/api/config/export','/api/island/state'])assert.equal((await fetch(u+path)).status,401);
  for(const path of ['/api/equipment','/api/starter/update','/api/panel','/api/batch','/api/config','/api/refresh'])assert.equal((await post(path,{})).status,401);
  const body=await(await fetch(u+'/')).text();
- assert(body.includes('便携版 v80')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
+ assert(body.includes('便携版 v81')&&!body.includes('锁定总控台')&&!body.includes('输入访问密码'));
  const code=body.split('<script>')[1].split('</script>')[0];new Function(code);
  const stars=Function(code.slice(code.indexOf('function gearStars('),code.indexOf('function gearStars(')+code.slice(code.indexOf('function gearStars(')).indexOf('\n}')+2)+';return gearStars')();
  for(const [lv,top,bottom] of [[29,6,5],[30,6,6],[43,9,8],[44,9,8],[110,22,22]]){
@@ -23,6 +23,13 @@ child.stdout.on('data',async d=>{
  assert.equal(stars(null),'');assert.equal(stars(0),'');
  const mainKey=code.match(/const fleetKey="([a-f0-9]{64})"/)?.[1];assert(!!mainKey);
  const h={'X-Fleet-Key':mainKey};
+ const recovery=async()=> (await(await fetch(u+'/api/state',{headers:h})).json()).config.recoverStalled;
+ assert.equal(await recovery(),true);
+ for(const enabled of [false,true]){
+   const response=await fetch(u+'/api/recovery',{method:'POST',headers:{...h,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+   assert.equal(response.status,200);assert.equal(await recovery(),enabled);
+ }
+ console.log('PASS recovery default and live toggle');
  if(process.env.CHECK_FLEET_STARTUP){
    let state;
    do{

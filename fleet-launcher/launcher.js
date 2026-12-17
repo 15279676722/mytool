@@ -62,6 +62,7 @@ function loadConfig() {
     loaderUrl: DEFAULT_LOADER_URLS[0],
     browserPath: detectBrowserPath(),
     autoStartOnLaunch: true,
+    recoverStalled: true,
     fleetLite: true,
     islandOnly: false,
     launchIntervalMs: 2500,
@@ -287,7 +288,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local80',loaderVersion:'202612171453',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local81',loaderVersion:'202612171456',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1766,12 +1767,12 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v80）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v81）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
 <summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
-<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled"> 起号连续 15 分钟无进展时自动重启该账号（每号每小时最多一次）</label>
+<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 起号连续 15 分钟无进展时自动重启该账号（每号每小时最多一次，勾选后自动保存，每 5 秒检查）</label>
 <div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
 <div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
 </details>
