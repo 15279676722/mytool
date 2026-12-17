@@ -2054,7 +2054,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v95）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v96）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2758,7 +2758,7 @@ function exportAccountsOnly() {
   const list = (lastData && lastData.config && lastData.config.accounts) || [];
   if (!list.length) return alert('当前没有可导出的账号');
   const lines = list.map(a => [a.account || '', a.password || '', a.server || '', a.invite || '', a.label || ''].join(','));
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  const blob = new Blob([lines.join('\\r\\n')], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const el = document.createElement('a');
   el.href = url;
@@ -2772,12 +2772,12 @@ async function importAccountsFile(input) {
   if (!file) return;
   try {
     const text = await file.text();
-    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const lines = text.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
     const existing = new Set(((lastData && lastData.config && lastData.config.accounts) || []).map(a => String(a.account || '').trim()));
     const accounts = [];
     let skipped = 0;
     for (const line of lines) {
-      const parts = line.split(/[\t,，]+/).map(s => s.trim());
+      const parts = line.split(/[\\t,，]+/).map(s => s.trim());
       if (!parts[0] || parts[0] === '账号') continue;
       if (existing.has(parts[0])) { skipped++; continue; }
       existing.add(parts[0]);
