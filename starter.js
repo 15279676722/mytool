@@ -11287,10 +11287,12 @@
             }
           }
         }
-        if (cfg.buyDiamondEgg && diaSpentEgg < maxDiaEgg) {
+        var needPetGoal = !fourBrilliantGoal().ready;
+        var effMaxDiaEgg = needPetGoal ? 999999999 : maxDiaEgg;
+        if (cfg.buyDiamondEgg && diaSpentEgg < effMaxDiaEgg) {
           var eggPrice = 150;
           var haveDia = Number(ob.getItemCountById(10300000)) || 0;
-          var canAfford = Math.floor(Math.min(haveDia, maxDiaEgg - diaSpentEgg) / eggPrice);
+          var canAfford = Math.floor(Math.min(haveDia, effMaxDiaEgg - diaSpentEgg) / eggPrice);
           var buyCnt = Math.min(canAfford, 200);
           if (buyCnt > 0) {
             addLog("魔兽步骤2[钻石买蛋]：购买蓝蛋(301000002) ×" + buyCnt + "（耗钻 " + (buyCnt * eggPrice) + "）", "success");
@@ -22076,7 +22078,31 @@
       }
       recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),fastChest:payload.fastChest===true,einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
       try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
-      addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");return {ok:true};
+      addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");
+      // 若魔兽目标已调高且当前未达标、魔兽任务已结束，则自动拉起魔兽养成续跑
+      try {
+        var gCap = window.GameGlobalYDXZ, pmCap = gCap && gCap.PetModel;
+        if (gCap && pmCap && !islandOnlyMode && !(specialistState && specialistState.running)) {
+          var mainP = pmCap.petSlot && Number(pmCap.petSlot.uid) > 0 ? pmCap.petSlot : null;
+          var mainOk = !!(mainP && Number(mainP.lv || 0) >= Number(recruitPowerCaps.petMainLv || 500));
+          var assistOk = monsterAssistsGoalReached(gCap, Number(recruitPowerCaps.petAssistLv || 300));
+          var petRunning = !!(dailyBatchState && dailyBatchState.runningFlags && dailyBatchState.runningFlags["pet_auto_enhance"]);
+          if ((!mainOk || !assistOk) && !petRunning) {
+            if (dailyBatchState && dailyBatchState.running) {
+              var curTok = "daily:" + dailyBatchState.token;
+              dailyBatchState.runningFlags["pet_auto_enhance"] = true;
+              addLog("总控台更新魔兽目标（主" + recruitPowerCaps.petMainLv + "/助" + recruitPowerCaps.petAssistLv + "），自动拉起魔兽养成继续执行", "info");
+              runPetAutoEnhance(gCap, curTok).catch(function (e) { addLog("魔兽续跑异常：" + errorText(e), "warn"); }).finally(function () {
+                if (dailyBatchState && dailyBatchState.runningFlags) delete dailyBatchState.runningFlags["pet_auto_enhance"];
+              });
+            } else {
+              addLog("总控台更新魔兽目标（主" + recruitPowerCaps.petMainLv + "/助" + recruitPowerCaps.petAssistLv + "），自动启动魔兽养成", "info");
+              runSelectedDailyTasks(["pet_auto_enhance"]);
+            }
+          }
+        }
+      } catch (e) {}
+      return {ok:true};
     }
     if(action==="specialist_info") {try{return specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}}
     if(action==="specialist_stop"){specialistState.cancelled=true;specialistState.token++;specialistState.message="已请求停止，等待当前操作结束";return {ok:true};}
