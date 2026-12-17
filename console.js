@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 00:50:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 00:58:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10165,13 +10165,15 @@
   let homePanel=null;
   NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
+    {name:"群雄",icon:"群",color:"#c9a8ff",note:"法术一键升级",activities:[
+      {name:"法术一键升级",icon:"术",color:"#c9a8ff",note:"先开随机法术包 → 精确算齐21个法术激活/升星/升级缺口（严格不超开）",buttons:[
+        {key:"spellCheck",text:"检测法术缺口（不开包）",note:"只读计算当前稀有/精良法术缺口与差多少自选包，不消耗任何道具"},
+        {key:"spellUpgrade",text:"一键满级（不够则留自选包）",note:"先开随机包；够全拉满才按缺口精确开自选包并拉满，不够则保留自选包"},
+        {key:"spellUpgradeAvg",text:"确认开完自选包并平均升级",note:"开光随机包与自选包，按星级/等级从低到高平均升级（单法术绝不超上限）"}
+      ]}
+    ]},
     {name:"活动",icon:"活",color:"#ffd67d",note:"海底寻宝 · 密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
     {name:"海底寻宝",icon:"海",color:"#68d6ff",note:"自动领历史奖 · 买光免费+每日礼包 · 随机生成不重复8位密码把罗盘全部用完",buttons:[{key:"starWish",text:"一键买光礼包并随机填满全部方案",note:"买光免费/每日礼包 → 逐格生成1~5随机密码提交，直到全部寻宝罗盘用完"}]},
-    {name:"法术一键升级",icon:"术",color:"#c9a8ff",note:"先开随机法术包 → 精确算齐21个法术激活/升星/升级缺口（严格不超开）",buttons:[
-      {key:"spellCheck",text:"检测法术缺口（不开包）",note:"只读计算当前稀有/精良法术缺口与差多少自选包，不消耗任何道具"},
-      {key:"spellUpgrade",text:"一键满级（不够则留自选包）",note:"先开随机包；够全拉满才按缺口精确开自选包并拉满，不够则保留自选包"},
-      {key:"spellUpgradeAvg",text:"确认开完自选包并平均升级",note:"开光随机包与自选包，按星级/等级从低到高平均升级（单法术绝不超上限）"}
-    ]},
     {name:"密卷伏龙",icon:"龙",color:"#7fe0c3",note:"普通/困难/地狱30关全自动 · 按关配装(回旋镖/一阳指/旋转刀锋) · 卡箱走位与选词条",buttons:[{key:"dragonTD",text:"打开密卷伏龙全自动面板",note:"自动切换每关核心武器 · 自动走位/瞄准 · 自动选最优词条"}]},
     {name:"千里独行",icon:"车",color:"#f5cc7d",note:"高分双步 · 省券走法 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
