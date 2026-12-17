@@ -641,8 +641,9 @@ function sampleFleetProcesses(){
   if(fleetSampleBusy||Date.now()-lastFleetSampleAt<15000)return;
   fleetSampleBusy=true;lastFleetSampleAt=Date.now();
   const selfPid=process.pid,selfRss=process.memoryUsage().rss;
-  const profKey=String(PROFILES_DIR||'').replace(/\\/g,'\\\\').replace(/'/g,"''");
-  const ps=`$all=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue; $ids=@{}; foreach($x in $all){ if($x.CommandLine -like '*${profKey}*' -or $x.CommandLine -like '*fleet_profiles*' -or $x.CommandLine -like '*shared_profile*'){$ids[$x.ProcessId]=$true} }; for($k=0;$k -lt 3;$k++){ foreach($x in $all){ if($ids.ContainsKey($x.ParentProcessId)){$ids[$x.ProcessId]=$true} } }; $m=0; $c=0; foreach($x in $all){ if($ids.ContainsKey($x.ProcessId)){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 } }; "$m|$c"`;
+  const profKey=String(PROFILES_DIR||'').replace(/'/g,"''");
+  const sharedKey=String(SHARED_PROFILES_DIR||'').replace(/'/g,"''");
+  const ps=`$all=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue; $ids=@{}; foreach($x in $all){ if($x.CommandLine -like '*${profKey}*' -or $x.CommandLine -like '*${sharedKey}*' -or $x.CommandLine -like '*profiles_shared*'){$ids[$x.ProcessId]=$true} }; for($k=0;$k -lt 3;$k++){ foreach($x in $all){ if($ids.ContainsKey($x.ParentProcessId)){$ids[$x.ProcessId]=$true} } }; $m=0; $c=0; foreach($x in $all){ if($ids.ContainsKey($x.ProcessId)){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 } }; "$m|$c"`;
   require('child_process').execFile('powershell',['-NoProfile','-Command',ps],{timeout:8000,windowsHide:true},(err,stdout)=>{
     fleetSampleBusy=false;
     if(err)return;
@@ -1135,6 +1136,12 @@ async function injectConnectedAccount(inst,cdp,autoStart){
         'function applyFps(){try{' +
           'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){egret.MainContext.instance.stage.frameRate=fps;}' +
           'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(fps);}' +
+          'var tk=window.egret&&egret.sys&&egret.sys.$ticker;' +
+          'if(tk&&typeof tk.update==="function"&&!tk.__ydThrottled){' +
+            'tk.__ydThrottled=true;' +
+            'var origU=tk.update.bind(tk),lastT=0,gap=Math.max(33,Math.round(1000/Math.max(1,fps)));' +
+            'tk.update=function(force){var now=performance.now();if(!force&&now-lastT<gap)return;lastT=now;return origU(force);};' +
+          '}' +
         '}catch(e){}}' +
         'applyFps();' +
         'if(!window.__YD_PERF_FPS_TIMER__){window.__YD_PERF_FPS_TIMER__=setInterval(applyFps,15000);}' +
@@ -1954,7 +1961,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v89）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v90）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
