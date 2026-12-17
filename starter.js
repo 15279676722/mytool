@@ -17095,6 +17095,54 @@
     }
   }
 
+  // Session-only journal. Never persist credentials or replay an uncertain purchase.
+  var reconnectKey="yd_fleet_resume_v1",resumeMain=false,resumedToken=-1;
+  function readResume(){
+    try{
+      const rec=JSON.parse(window.sessionStorage.getItem(reconnectKey)||"null");
+      const role=dailyRoleKey(window.GameGlobalYDXZ);
+      if(role&&rec?.role===role&&rec.day===dailyDate()&&Array.isArray(rec.pending)&&Array.isArray(rec.inflight))return rec;
+    }catch{}
+    return null;
+  }
+  function saveResume(update){
+    try{
+      const role=dailyRoleKey(window.GameGlobalYDXZ);
+      if(!role||!reconnectKey)return;
+      const rec=readResume()||{role,day:dailyDate(),main:false,daily:false,handled:false,pending:[],inflight:[]};
+      Object.assign(rec,update);
+      if(!rec.main&&!rec.daily)window.sessionStorage.removeItem(reconnectKey);
+      else window.sessionStorage.setItem(reconnectKey,JSON.stringify(rec));
+    }catch{}
+  }
+  function rememberQueue(){
+    if(!dailyBatchState.running||specialistState?.running)return;
+    const left=dailyBatchState.executionRecords.filter(r=>!r.ended);
+    saveResume({daily:true,handled:true,pending:left.filter(r=>!r.started).map(r=>r.id),inflight:left.filter(r=>r.started).map(r=>r.id)});
+  }
+  function reconnectTasks(){
+    const rec=readResume(),g=window.GameGlobalYDXZ;
+    if(!rec||!alreadyInGame()||islandOnlyMode||specialistState?.running||runSettling||running||dailyBatchState.running)
+      return {ok:true,skipped:true};
+    const entries=roleLedger(g)?.entries||{};
+    const safe=new Set(["claim_mails","mall_daily_free","daily_chest_exchange","onekey_sweep_auto","login_priv33","mysterious_gift50"]);
+    const review=rec.inflight.filter(id=>!safe.has(id)&&entries[id]?.state!=="已完成");
+    const ids=[...new Set([...rec.pending,...rec.inflight.filter(id=>safe.has(id))])]
+      .filter(id=>!review.includes(id)&&entries[id]?.state!=="已完成");
+    if(rec.main){
+      if(!panel)openPanel();
+      if(!startButton)return {ok:false,reason:"起号面板未就绪"};
+      resumeMain=true;
+      try{startButton.click()}finally{resumeMain=false}
+      if(!running)return {ok:false,reason:"起号未启动"};
+    }
+    if(rec.daily&&ids.length)runSelectedDailyTasks(ids);
+    else saveResume({daily:false,pending:[],inflight:[]});
+    const message="重连续跑："+(rec.main?"继续主线，":"")+"日常 "+(rec.daily?ids.length:0)+" 项"+(review.length?"，中断待核对："+review.join("、"):"");
+    addLog(message,review.length?"warn":"info");
+    return {ok:true,message};
+  }
+
   async function runSelectedDailyTasks(selectedIds, externalToken) {
     try{checkFleetZone()}catch(e){addLog(zoneDeniedText,"warn");return}
     if(islandOnlyMode)return;
@@ -17180,6 +17228,7 @@
     trackQueue(midQueue, 2, 0, "兑换/开箱顺序");
     growthQueues.forEach(function(q, i) { trackQueue(q, 3, i, "养成并行#" + (i + 1)); });
     trackQueue(finalQueue, 4, 0, "收尾");
+    rememberQueue();
     renderDailyExecutionGraph();
     addLog("批量日常任务开始：共勾选 " + totalCount + " 项（前置 " + preQueue.length + " → 并发大活动 " + parQueue.length +
       " → 兑换/开箱 " + midQueue.length + " → 并发养成 " + growthCount + "（" + growthQueues.length + "路并行）→ 收尾 " + finalQueue.length + "）", "success");
@@ -17187,6 +17236,7 @@
     async function execOne(taskItem, labelTag) {
       var record = dailyBatchState.executionRecords.find(function(r) { return r.id === taskItem.id && !r.started; });
       if (record) record.started = Date.now();
+      rememberQueue();
       renderDailyExecutionGraph();
       dailyBatchState.currentTask = taskItem.title.split("（")[0];
       dailyBatchState.stopReasons = dailyBatchState.stopReasons || {};
@@ -17216,6 +17266,7 @@
         dailyBatchState.runningFlags[taskItem.id] = false;
         if (record) {
           record.ended = Date.now();
+          rememberQueue();
           record.outcome = (dailyBatchState.statusMap[taskItem.id] || {}).text || "已结束";
           if (dailyTaskStillAlive(tok) && !/异常/.test(record.outcome)) {
             dailyBatchState.durationHistory[record.id] = record.ended - record.started;
@@ -17269,6 +17320,7 @@
       dailyBatchState.executionFinished = true;
       renderDailyExecutionGraph();
       if (useOwnToken) {
+        saveResume({daily:false,handled:true,pending:[],inflight:[]});
         dailyBatchState.running = false;
         refreshDailyRunButton();
       }
@@ -18378,6 +18430,7 @@
     renderDailyLiveBox();
     box.querySelector("#ys_daily_run").onclick = function () {
       if (dailyBatchState.running) {
+        saveResume({daily:false,handled:true,pending:[],inflight:[]});
         dailyBatchState.running = false;
         dailyBatchState.token += 1;
         refreshDailyRunButton();
@@ -18391,7 +18444,7 @@
   }
 
   function triggerLv160MilestoneFlow(token, forceRun, task, config) {
-    if (lv160State.running || dailyBatchState.running) return;
+    if (token===resumedToken || lv160State.running || dailyBatchState.running) return;
     var g = window.GameGlobalYDXZ;
     var ob = g && g.OpenBoxModel;
     if (!ob || typeof ob.getPlayerLv !== "function") return;
@@ -20429,6 +20482,7 @@
       try{await trackedDaily("claim_mails",window.GameGlobalYDXZ,token,task);}catch(e){addLog(label+"："+errorText(e),"warn");}
     }
     ensureRunning(token);
+    saveResume({main:true,handled:dailyBatchState.running});
     triggerChestGrowthAsync(token, "兑换码领取后");
     autoStartMythicParallelIfPossible("启动探测");
     startParallelChestLoop(token);
@@ -20666,6 +20720,7 @@
           return;
         }
         stopReason = "用户点击停止";
+        saveResume({main:false});
         runToken++;
         running = false;
         setStatus("正在停止，请稍候...", "warn");
@@ -20695,7 +20750,15 @@
       startButton.style.borderColor = "#e07368";
       var hadError = false;
       try {
-        await runStarterWithThemeRetry(token);
+        if(resumeMain){
+          const prior=readResume();
+          resumedToken=prior?.handled||prior?.daily?token:-1;
+          startParallelChestLoop(token);
+          startParallelWarlordLoop(token);
+          const result=await runMainTaskAutomation(token);
+          if(result.complete)setStatus("主线已完成，重连后继续并行任务","success");
+          while(result.complete&&running&&token===runToken&&parallelChestEnabled())await sleep(1000);
+        }else await runStarterWithThemeRetry(token);
       } catch (error) {
         hadError = true;
         if (error && error.code === "STARTER_STOPPED") {
@@ -20708,6 +20771,7 @@
           if(!fleetLite)window.console.error("[YDStarter]", error);
         }
       } finally {
+        if(token===runToken)saveResume({main:false});
         if (token === runToken) runToken++;
         running = false;
         runSettling = false;
@@ -20722,6 +20786,7 @@
 
     panel.querySelector("#ys_close").onclick = function () {
       stopReason = "面板已关闭";
+        saveResume({main:false});
       runToken++;
       running = false;
       stopParallelChestLoop();
@@ -21484,6 +21549,7 @@
     try{
       phase("等待该账号旧任务退出");
       // 主线与日常均先停，防止同一账号同时使用资源。等待原请求与支付队列完成。
+      saveResume({main:false,daily:false});
       if(running){running=false;runToken++;}
       dailyBatchState.running=false;dailyBatchState.token++;
       var until=Date.now()+120000;
@@ -21531,6 +21597,7 @@
     else{document.documentElement.removeAttribute("data-yd-island-only");var toggle=document.getElementById("yd_starter_toggle");if(toggle)toggle.style.display="";}
   }
   function setIslandOnlyMode(enabled){
+    if(enabled)saveResume({main:false,daily:false});
     islandOnlyMode=!!enabled;try{window.localStorage.setItem("yd_island_only",enabled?"1":"0");}catch(e){}
     if(enabled){running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
       stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();if(discountShop.enabled)stopDiscountShop("纯海岛模式");
@@ -21999,6 +22066,7 @@
     if(zoneReady&&["fill_and_start","start_starter","island_login"].includes(action))return zoneReady.then(function(){if(zoneDisposed||starterGeneration!==window.__YD_STARTER_GENERATION__)return {ok:false,reason:zoneDeniedText};return executeFleetCommand(action,payload)});
     if(!['stop_starter','stop_daily','specialist_stop','island_mode','island_stop','island_login_cancel'].includes(action)&&action!=="set_recruit_caps")try{checkFleetZone(payload&&payload.server)}catch(e){return {ok:false,reason:e.message}}
     payload = payload || {};
+    if(action==="resume_connected")return reconnectTasks();
     if(action==="avatar_list"||action==="avatar_set")return avatarCommand(action,payload).catch(e=>({ok:false,reason:errorText(e)}));
     if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){islandLog(action+" 失败："+errorText(e));return {ok:false,reason:errorText(e)};});
     if(islandOnlyMode&&["fill_and_start","start_starter","start_daily","specialist_start"].indexOf(action)>=0)return {ok:false,reason:"纯海岛模式已开启，请先切回普通模式"};
@@ -22060,6 +22128,7 @@
     if (action === "stop_starter") {
       if (running) {
         stopReason = "总控台远程停止";
+        saveResume({main:false});
         runToken++;
         running = false;
         setStatus("总控台已停止起号", "warn");
@@ -22079,6 +22148,7 @@
     }
     if (action === "stop_daily") {
       if (dailyBatchState.running) {
+        saveResume({daily:false,handled:true,pending:[],inflight:[]});
         dailyBatchState.running = false;
         dailyBatchState.token += 1;
         addLog("总控台远程指令：停止日常任务批量执行", "warn");

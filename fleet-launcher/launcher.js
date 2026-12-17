@@ -288,7 +288,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local82',loaderVersion:'202612171503',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local83',loaderVersion:'202612171527',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -927,6 +927,9 @@ async function attachAndInject(inst, autoStart) {
   await sleep(600);
 
 
+  return injectConnectedAccount(inst,cdp,autoStart);
+}
+async function injectConnectedAccount(inst,cdp,autoStart){
   const restoreAccount = config.accounts.find(a => a.id === inst.id);
   if (restoreAccount && restoreAccount.restoreStarterStorage) {
     await cdp.evalJson('(function(values){Object.keys(values).forEach(function(k){localStorage.setItem(k,values[k]);});})(' + JSON.stringify(portableStorage(restoreAccount.starterStorage)) + ')');
@@ -1444,6 +1447,32 @@ async function sendAccountCommand(accId, action, payload = {}) {
 }
 
 // 启动或点刷新时，自动尝试重连之前打开、尚未关闭的隔离浏览器窗口（按账号记录的 lastPort）
+async function resumeConnected(inst,cdp){
+  const current=()=>instances.get(inst.id)===inst&&inst.cdp===cdp&&cdp.connected&&!config.islandOnly&&!scriptUpdate.running;
+  if(!current())return;
+  try{
+    const state=await cdp.evalJson('(()=>{try{return sessionStorage.getItem("yd_fleet_resume_v1") ? (window.YDStarter?"ready":"missing") : ""}catch{return ""}})()');
+    if(!state||!current())return;
+    for(let attempt=0;attempt<30;attempt++){
+      if(!current())return;
+      if(await cdp.evalJson('!!(window.GameGlobalYDXZ?.actorModel?.actorID && window.GameGlobalYDXZ?.OpenBoxModel?.info?.taskinfo)'))break;
+      if(attempt===29)throw Error('角色尚未登录，保留续跑记录');
+      await sleep(1000);
+    }
+    if(!current())return;
+    if(state==='missing'&&!await cdp.evalJson('!!window.YDStarter')){
+      await checkZone(inst.acc,cdp,true);
+      if(!current())return;
+      await injectConnectedAccount(inst,cdp,false);
+    }
+    if(!current())return;
+    await syncRecruitCaps(inst);
+    if(!current())return;
+    const r=await sendAccountCommand(inst.id,'resume_connected');
+    if(r?.message)addInstLog(inst,r.message);
+    else if(!r?.ok)addInstLog(inst,'未续跑：'+(r?.reason||'请更新脚本'));
+  }catch(e){addInstLog(inst,'重连续跑暂停：'+e.message)}
+}
 async function tryReconnectAccount(acc) {
   if (!acc || !acc.lastPort) return false;
   const cur = instances.get(acc.id);
@@ -1484,6 +1513,7 @@ async function tryReconnectAccount(acc) {
     }
     if(config.islandOnly)await sendAccountCommand(acc.id,'island_mode',{enabled:true});
     addInstLog(inst, '已自动重连运行中的浏览器窗口（CDP端口 ' + acc.lastPort + '）');
+          await resumeConnected(inst,cdp);
     try {
       const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
       if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
@@ -1543,6 +1573,7 @@ async function reconnectExistingWindowsImpl() {
           inst.state = 'online';
           instances.set(a.id, inst);
           addInstLog(inst, '已自动重连共享内核中的隔离窗口（端口 ' + config.sharedCdpPort + '）');
+          await resumeConnected(inst,cdp);
           try {
             const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
             if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
@@ -1767,7 +1798,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v82）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v83）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
