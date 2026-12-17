@@ -11153,7 +11153,7 @@
             var baggedCnt = 0;
             for (var bi = 0; bi < excessPets.length && dailyTaskStillAlive(token); bi++) {
               try {
-                pm.sendWarcraftPutBagRequest(Number(excessPets[bi].uid), true);
+                pm.sendWarcraftPutBagRequest(Number(excessPets[bi].uid), true, -2);
                 baggedCnt++;
                 await sleep(160);
               } catch (e) { break; }
@@ -22124,20 +22124,28 @@
             var assistOk = monsterAssistsGoalReached(gCap, Number(recruitPowerCaps.petAssistLv || 300));
             if (!mainOk || !assistOk) toResume.push({ id: "pet_auto_enhance", name: "魔兽养成", fn: runPetAutoEnhance });
           }
-          // 2. 群雄目标调高或改为不限
-          var wlRaised = (recruitPowerCaps.warlordWan === 0 && prevCaps.warlordWan > 0) || (recruitPowerCaps.warlordWan > (prevCaps.warlordWan || 0));
-          if (wlRaised && !recruitCapReached(gCap, "warlord")) {
+          // 2. 群雄未达上限则自动拉起续跑
+          if (!recruitCapReached(gCap, "warlord")) {
             if (selCap["warlord_auto_recruit"] !== false && !isTaskRunning("warlord_auto_recruit")) toResume.push({ id: "warlord_auto_recruit", name: "群雄招募", fn: runWarlordAutoRecruit });
             if (selCap["warlord_auto_train"] !== false && !isTaskRunning("warlord_auto_train")) toResume.push({ id: "warlord_auto_train", name: "群雄培养", fn: runWarlordAutoTrain });
           }
-          // 3. 秘宝目标调高或改为不限
-          var rlRaised = (recruitPowerCaps.rarityWan === 0 && prevCaps.rarityWan > 0) || (recruitPowerCaps.rarityWan > (prevCaps.rarityWan || 0));
-          if (rlRaised && !recruitCapReached(gCap, "rarity")) {
+          // 3. 秘宝未达上限则自动拉起续跑
+          if (!recruitCapReached(gCap, "rarity")) {
             if (selCap["rarity_auto_recruit"] !== false && !isTaskRunning("rarity_auto_recruit")) toResume.push({ id: "rarity_auto_recruit", name: "秘宝招募", fn: runRarityAutoRecruit });
             if (selCap["rarity_auto_train"] !== false && !isTaskRunning("rarity_auto_train")) toResume.push({ id: "rarity_auto_train", name: "秘宝培养", fn: runRarityAutoTrain });
           }
-          // 4. 战魂洗练模式切换（如切到全彩或全彩+攻击加成）
-          if (recruitPowerCaps.einherjarMode !== prevCaps.einherjarMode && selCap["pagoda_einherjar48"] !== false && !isTaskRunning("pagoda_einherjar48")) {
+          // 4. 战魂未达当前洗练目标则自动拉起续跑
+          var eModeNeed = recruitPowerCaps.einherjarMode || "red_or_color";
+          var eNeedStar = eModeNeed === "red_or_color" ? 7 : 8;
+          var eDoneNow = false;
+          try {
+            var hsCap = getTranscendentEinherjars(gCap), hCap0 = hsCap && hsCap[0];
+            if (hCap0 && Array.isArray(hCap0.attrLocal) && hCap0.attrLocal.length >= (Number(hCap0.refineMaxLevel) || 10)) {
+              eDoneNow = hCap0.attrLocal.every(function (a) { return Number(a.starLv) >= eNeedStar; });
+              if (eDoneNow && eModeNeed === "all_color_atk") eDoneNow = false;
+            }
+          } catch (e) {}
+          if ((recruitPowerCaps.einherjarMode !== prevCaps.einherjarMode || !eDoneNow) && selCap["pagoda_einherjar48"] !== false && !isTaskRunning("pagoda_einherjar48")) {
             toResume.push({ id: "pagoda_einherjar48", name: "战魂洗练", fn: runPagoda48AndEinherjar });
           }
           if (toResume.length) {
