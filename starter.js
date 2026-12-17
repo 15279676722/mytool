@@ -11138,6 +11138,29 @@
 
         // 2d. 检查空格：先从魔兽仓库取出可用魔兽/经验精灵，再开超凡碎片 / 超凡箱 / 开橙蛋蓝蛋绿蛋
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendDecompose === "function") {
+          var excessPets = (pm.petList || []).filter(function (p) {
+            var wc = p && wcMap[p.id];
+            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
+            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+            if (isTrained(p)) return false;
+            return true;
+          }).slice(0, 6);
+          if (excessPets.length) {
+            try {
+              var decompUids = excessPets.map(function (p) { return Number(p.uid); });
+              pm.sendDecompose(decompUids);
+              addLog("魔兽步骤2[4璀璨清狗粮腾位]：已拥有4璀璨且格子已满，分解多余未培养魔兽 ×" + decompUids.length + " 腾位继续开蛋喂助战", "info");
+              await sleep(450);
+              emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+              if (emptySlots > 0) continue;
+            } catch (e) {
+              addLog("魔兽步骤2[清狗粮腾位] 异常：" + errorText(e), "warn");
+            }
+          }
+        }
         if (emptySlots <= 0) {
           addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
           break;
@@ -11681,9 +11704,10 @@
     var finalLimit = getPetLevelLimit(g, finalPet);
     var finalEnhance = Number(finalPet && finalPet.enhanceLv || 0);
     var finalLevel = Number(finalPet && finalPet.lv || 0);
-    var petGoalDone = finalEnhance >= maxLv && finalLevel >= finalLimit;
+    var fgEnd = fourBrilliantGoal();
+    var petGoalDone = finalEnhance >= maxLv && finalLevel >= finalLimit && fgEnd.assistsDone;
     setDailyStopReason("pet_auto_enhance", "停：等级 " + finalLevel + "/" + finalLimit + "，强化 +" + finalEnhance + "/" + maxLv +
-      (petGoalDone ? "（已达目标）" : "；" + (enhanceStop || "本轮结束，目标未完成")) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
+      (petGoalDone ? "（已达目标）" : (!fgEnd.assistsDone ? "（助战未达" + fgEnd.targetAssistLv + "级）" : "；" + (enhanceStop || "本轮结束，目标未完成"))) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
       petGoalDone ? "#a8df9b" : "#ffd27a");
   }
 

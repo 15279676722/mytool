@@ -1488,10 +1488,10 @@ async function focusAccountWindow(accId) {
 function normalizeRecruitCaps(value) {
   return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(value&&value.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(value&&value.petAssistLv)||300)),fastChest:value?.fastChest===true,einherjarMode:['red_or_color','all_color','all_color_atk'].includes(value&&value.einherjarMode)?value.einherjarMode:'red_or_color'};
 }
-async function syncRecruitCaps(inst) {
+async function syncRecruitCaps(inst, force = false) {
   if(!inst.cdp||!inst.cdp.connected)return;
   const caps=normalizeRecruitCaps(config.recruitCaps),signature=JSON.stringify(caps);
-  if(inst.recruitCapsSignature===signature)return;
+  if(!force&&inst.recruitCapsSignature===signature)return;
   const reply=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("set_recruit_caps",'+signature+')');
   if(reply&&reply.ok)inst.recruitCapsSignature=signature;
 }
@@ -1911,7 +1911,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v86）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v87）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -3904,7 +3904,7 @@ async function startServer() {
         if (b.autoRestartMinutes != null) config.autoRestartMinutes = Math.max(1, Math.min(1440, Number(b.autoRestartMinutes) || 60));
         if(typeof b.tabMode==='boolean')config.tabMode=b.tabMode; if (b.perfMode && PERF_MODES[b.perfMode]) config.perfMode = b.perfMode;
         if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps({...config.recruitCaps,...b.recruitCaps});
-        await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i)));
+        await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i, true)));
         rescheduleAutoRestart();
         saveConfig(config);
         return sendJson({ ok: true });
