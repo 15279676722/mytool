@@ -633,15 +633,23 @@ async function switchRotationBatch(idx) {
   }
 }
 
+function accountDailyAllDone(id) {
+  const inst = instances.get(id);
+  const d = inst && inst.snapshot && inst.snapshot.dailyReport;
+  const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  const rows = d && d.day === today && Array.isArray(d.items) ? d.items : [];
+  return rows.length > 0 && rows.every(t => t && t.state === '已完成');
+}
+
 async function tickBatchRotation() {
   if (!batchRotation.running || batchRotation.switching || fleetOperation.running || scriptUpdate.running || config.islandOnly) return;
   const now = Date.now();
   let shouldSwitch = batchRotation.nextSwitchAt > 0 && now >= batchRotation.nextSwitchAt;
   if (!shouldSwitch && batchRotation.switchOnIdle && batchRotation.startedAt > 0 && now - batchRotation.startedAt >= 180000) {
     const ids = accountsInBatches([batchRotation.currentBatchId]);
-    if (ids.length > 0 && ids.every(id => accountWindowRunning(id) && !accountTrainingActive(id))) {
+    if (ids.length > 0 && ids.every(id => accountWindowRunning(id) && (accountDailyAllDone(id) || !accountTrainingActive(id)))) {
       shouldSwitch = true;
-      batchRotation.status = '当前批次【' + batchRotation.currentBatchName + '】已全部空闲，提前切换下一批';
+      batchRotation.status = '当前批次【' + batchRotation.currentBatchName + '】今日任务已全部完成/空闲，提前切换下一批';
     }
   }
   if (shouldSwitch) {
@@ -2046,7 +2054,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v92）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v93）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2142,7 +2150,7 @@ dialog section .row{margin:14px 0}
       <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px dashed #35526e;align-items:center">
         <strong style="color:#ffd97d">按批次自动轮转练号</strong>
         <label style="font-size:12px">每批时长(分钟) <input id="rotMinutes" type="number" min="5" max="1440" value="60" style="width:68px"></label>
-        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox"> 本批全部空闲提前切下一批</label>
+        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox" checked> 本批今日任务全部完成/空闲时提前切下一批</label>
         <button class="btn-green" onclick="startBatchRotation()">启动选中批次轮转</button>
         <button class="btn-gold" onclick="nextBatchRotation()">立即切下一批</button>
         <button class="btn-red" onclick="stopBatchRotation()">停止轮转</button>
