@@ -10783,24 +10783,31 @@
       var bagList = Array.isArray(pm._inBagPetList) ? pm._inBagPetList.slice() : [];
       if (!bagList.length) return 0;
       var pulled = 0;
-      for (var i = 0; i < bagList.length && dailyTaskStillAlive(token); i++) {
-        var bp = bagList[i];
-        var wc = bp && wcMap[bp.id];
-        if (!wc || bp.lock || Number(bp.uid) <= 0) continue;
-        var isExp = Number(wc.type) === 2;
-        var has4B = fourBrilliantGoal().has4;
-        var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
-          (Number(wc.quality) < 8 || (!has4B && Number(wc.quality) === 8 && Number(wc.star) === 0));
-        if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
-        var emptyIdx = findFirstEmptyPetSlot();
-        if (emptyIdx < 0) break;
-        try {
-          pm.sendWarcraftPutBagRequest(bp.uid, false, emptyIdx);
-          pulled++;
-          totalPulledFromBag++;
-          await sleep(140);
-        } catch (e) { break; }
-      }
+        // 优先取出经验精灵和超凡以下(quality < 8)的魔兽回场上喂养/合成，直到背包只剩超凡及以上魔兽
+        bagList.sort(function (a, b) {
+          var wa = a && wcMap[a.id], wb = b && wcMap[b.id];
+          var ea = wa && Number(wa.type) === 2 ? 0 : 1;
+          var eb = wb && Number(wb.type) === 2 ? 0 : 1;
+          return ea - eb || (Number(wa && wa.quality || 0) - Number(wb && wb.quality || 0));
+        });
+        for (var i = 0; i < bagList.length && dailyTaskStillAlive(token); i++) {
+          var bp = bagList[i];
+          var wc = bp && wcMap[bp.id];
+          if (!wc || bp.lock || Number(bp.uid) <= 0) continue;
+          var isExp = Number(wc.type) === 2;
+          var has4B = fourBrilliantGoal().has4;
+          var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
+            (Number(wc.quality) < 8 || (!has4B && Number(wc.quality) === 8 && Number(wc.star) === 0));
+          if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
+          var emptyIdx = findFirstEmptyPetSlot();
+          if (emptyIdx < 0) break;
+          try {
+            pm.sendWarcraftPutBagRequest(bp.uid, false, emptyIdx);
+            pulled++;
+            totalPulledFromBag++;
+            await sleep(150);
+          } catch (e) { break; }
+        }
       return pulled;
     }
 
@@ -11242,7 +11249,9 @@
           }
         }
 
-        // 开背包里的红蛋 / 蓝蛋 / 绿蛋（走原生 Rpc 11400 确认回包 + 限频自动重试）
+        // 开背包里的红蛋 / 蓝蛋 / 绿蛋（必须先确认背包已无超凡以下/经验精灵，且场上仍有空位）
+        emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        if (emptySlots <= 0) continue;
         var eggId = pickEggToHatch();
         if (eggId && typeof pm.sendWarcraftSummonRequest === "function") {
           var hatchedOk = false, lastEggErr = "";
