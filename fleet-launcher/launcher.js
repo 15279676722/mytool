@@ -2054,7 +2054,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v93）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v94）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2149,8 +2149,8 @@ dialog section .row{margin:14px 0}
       <div class="row" style="margin-top:10px"><button class="btn-gold" onclick="runFleetBatch('restart')">重启选中批次</button><button class="btn-green" onclick="runFleetBatch('launch')">启动选中批次</button><button class="btn-red" onclick="runFleetBatch('close')">关闭选中批次</button><button onclick="cancelFleetOperation()">取消后续操作</button></div>
       <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px dashed #35526e;align-items:center">
         <strong style="color:#ffd97d">按批次自动轮转练号</strong>
-        <label style="font-size:12px">每批时长(分钟) <input id="rotMinutes" type="number" min="5" max="1440" value="60" style="width:68px"></label>
-        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox" checked> 本批今日任务全部完成/空闲时提前切下一批</label>
+        <label style="font-size:12px">每批时长(分钟) <input id="rotMinutes" type="number" min="1" max="1440" value="60" onchange="updateBatchRotationCfg()" style="width:68px"></label>
+        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox" checked onchange="updateBatchRotationCfg()"> 本批今日任务全部完成/空闲时提前切下一批</label>
         <button class="btn-green" onclick="startBatchRotation()">启动选中批次轮转</button>
         <button class="btn-gold" onclick="nextBatchRotation()">立即切下一批</button>
         <button class="btn-red" onclick="stopBatchRotation()">停止轮转</button>
@@ -2853,7 +2853,8 @@ function selectAllFleetAccounts(checked){if(!checked){fleetSelectedAccounts.clea
 async function saveFleetBatch(id){const name=id?undefined:document.getElementById('fleetBatchName').value.trim();if(!checkedFleetIds().length)return alert('请先勾选账号');if(!id&&!name)return alert('请输入批次名称');const r=await api('/api/account-batches',{id,name,accountIds:checkedFleetIds()});if(!r.error)document.getElementById('fleetBatchName').value='';refresh();}
 async function runFleetSelection(action,id){const ids=id?[id]:checkedFleetIds();if(!ids.length)return alert('请先勾选账号');const r=await api('/api/fleet-operation',{action,selection:{kind:'accounts',ids}});if(r.message)alert(r.message);refresh();}
 async function runFleetBatch(action){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先选择批次');const r=await api('/api/fleet-operation',{action,batchIds,selection:{kind:'batches',batchIds}});if(r.message)alert(r.message);refresh();}
-async function startBatchRotation(){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先在上方勾选至少 1 个练号批次');const minutesPerBatch=Math.max(5,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;const r=await api('/api/rotation/start',{batchIds,minutesPerBatch,switchOnIdle});if(r&&r.error)return alert(r.error);refresh();}
+async function startBatchRotation(){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先在上方勾选至少 1 个练号批次');const minutesPerBatch=Math.max(1,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;const r=await api('/api/rotation/start',{batchIds,minutesPerBatch,switchOnIdle});if(r&&r.error)return alert(r.error);refresh();}
+async function updateBatchRotationCfg(){const minutesPerBatch=Math.max(1,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;await api('/api/rotation/update',{minutesPerBatch,switchOnIdle});refresh();}
 async function stopBatchRotation(){await api('/api/rotation/stop',{});refresh();}
 async function nextBatchRotation(){const r=await api('/api/rotation/next',{});if(r&&r.error)return alert(r.error);refresh();}
 async function cancelFleetOperation(){await api('/api/fleet-operation/cancel',{});refresh();}
@@ -4046,12 +4047,21 @@ async function startServer() {
         const bids=Array.isArray(b.batchIds)?b.batchIds.filter(id=>(config.restartBatches||[]).some(x=>x.id===id)):[];
         if(!bids.length)throw new Error('请先在上方勾选至少 1 个练号批次');
         batchRotation.batchIds=bids;
-        batchRotation.minutesPerBatch=Math.max(5,Math.min(1440,Number(b.minutesPerBatch)||60));
+        batchRotation.minutesPerBatch=Math.max(1,Math.min(1440,Number(b.minutesPerBatch)||60));
         batchRotation.switchOnIdle=!!b.switchOnIdle;
         batchRotation.running=true;
         batchRotation.currentIdx=0;
         rescheduleAutoRestart();
         switchRotationBatch(0);
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/update'){
+        const b=await readJsonBody(req);
+        batchRotation.minutesPerBatch=Math.max(1,Math.min(1440,Number(b.minutesPerBatch)||60));
+        batchRotation.switchOnIdle=!!b.switchOnIdle;
+        if(batchRotation.running&&batchRotation.startedAt>0){
+          batchRotation.nextSwitchAt=batchRotation.startedAt+batchRotation.minutesPerBatch*60000;
+        }
         return sendJson({ok:true,batchRotation});
       }
       if(req.method==='POST'&&req.url==='/api/rotation/stop'){
