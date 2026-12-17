@@ -28,10 +28,10 @@
     }
     const king=f.MoveType===2||f.MoveType===32;
     const maxRound=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
-    const lastRound=Number(f.Round)>=maxRound;
+    const lastRound=Number(f.Round)>=maxRound-1;
     const endgame=Number(f.Round)>=maxRound-20;
-    const holdKingWindow=maxMode&&Number(f.Round)>=maxRound-60&&Number(f.Round)<=maxRound-2;
-    const eatKingRound=maxMode&&Number(f.Round)===maxRound-1;
+    const holdKingWindow=maxMode&&Number(f.Round)>=maxRound-60&&Number(f.Round)<=maxRound-3;
+    const eatKingRound=maxMode&&Number(f.Round)===maxRound-2;
     const hasOtherThanKing=Object.values(enemies).some(e=>e&&e.type!==7);
     const seen=new Set();
     function consider(pos,skill,hits,via,secondHits=0){
