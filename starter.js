@@ -9370,17 +9370,24 @@
       if(!alive())break;
       const row=rows.find(v=>v.id===id);
       if(!row){addLog("功勋：商品 #"+id+" 不可用，跳过","warn");continue;}
-      const bought=Number(ob.getBuyItemCount(id)||0), left=row.limit-bought;
-      if(left<=0)continue;
-      const balance=Number(ob.getItemCountById(currency)||0);
-      const count=Math.min(left,Math.floor(balance/row.price));
-      if(!(count>0))continue;
-      const result=await gameRpc(ob,10020,{index:id,count},15000);
-      if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
-      if(Number(ob.getBuyItemCount(id)||0)===bought)ob.recordGoodsId(id,count);
-      exchanged.push(row.name+"×"+count);
-      addLog("功勋兑换："+row.name+" ×"+count);
-      for(let i=0;i<20 && alive() && ob.getItemCountById(currency)>balance-count*row.price;i++)await sleep(150);
+      let boughtTotal=0;
+      for(let loop=0;loop<500 && alive();loop++){
+        const bought=Number(ob.getBuyItemCount(id)||0), left=row.limit-bought;
+        if(left<=0)break;
+        const balance=Number(ob.getItemCountById(currency)||0);
+        const count=Math.min(left,Math.floor(balance/row.price),999);
+        if(!(count>0))break;
+        const result=await gameRpc(ob,10020,{index:id,count},15000);
+        if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
+        if(Number(ob.getBuyItemCount(id)||0)===bought)ob.recordGoodsId(id,count);
+        boughtTotal+=count;
+        for(let i=0;i<15 && alive() && ob.getItemCountById(currency)>balance-count*row.price;i++)await sleep(120);
+        await sleep(100);
+      }
+      if(boughtTotal>0){
+        exchanged.push(row.name+"×"+boughtTotal);
+        addLog("功勋兑换："+row.name+" ×"+boughtTotal);
+      }
     }
     const leftMerit=Number(ob.getItemCountById(currency)||0);
     return exchanged.length ? ("功勋兑换："+exchanged.join("、")+"（余 "+leftMerit+"）") : ("功勋余 "+leftMerit+"（已花完/无可兑）");
