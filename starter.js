@@ -9364,7 +9364,7 @@
     const rows=campShopRows(g);
     const chestIds=rows.filter(r=>/宝箱/.test(r.name)).map(r=>r.id);
     const configured=campSettings(g).meritIds||[];
-    const targetIds=configured.length ? [...new Set([...chestIds.filter(id=>configured.includes(id)),...configured])] : chestIds;
+    const targetIds=[...new Set([...chestIds,...configured])];
     const exchanged=[];
     for(const id of targetIds){
       if(!alive())break;
