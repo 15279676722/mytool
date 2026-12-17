@@ -70,7 +70,7 @@
         if(hits.length&&Object.keys(sim._enemyChessPieces).length===0)clearBonus=200;
       }
       const zeroPenalty=(!lastRound&&!hits.length)?-45:0;
-      const kingAdj=holdKingWindow&&ateKing&&hasOtherThanKing?-280:(eatKingRound&&boost?600:(boost&&!holdKingWindow?140:0));
+      const kingAdj=holdKingWindow&&ateKing?-5000:(eatKingRound&&boost?600:(boost&&!holdKingWindow?140:0));
       const maxScore=(risk&&!lastRound?-100000:0)+zeroPenalty+(endgame&&!lastRound?(value*2.5+hits.length*45+edgeBonus+clearBonus+future*0.3):(value+(lastRound?0:future*0.65)+(hits.length>=2?hits.length*28:0)))+kingAdj+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
       let approach=0;
       if((sweep||maxMode)&&!risk&&!hits.length&&!future&&(skill===8||skill===4||f.MoveType===8)){
