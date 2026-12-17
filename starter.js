@@ -21344,10 +21344,11 @@
     } catch (e) {}
     var metrics = collectAccountDetailedMetrics(g);
     var power = metrics.power;
-    var mainTaskTxt = "";
+    var mainTaskTxt = "", chainDone = false;
     try {
       var mt = currentMainTask();
-      if (mt) mainTaskTxt = mainTaskSummary(mt);
+      chainDone = mainTaskChainComplete(mt, ob?.info?.taskinfo?.tasks);
+      if (mt && !chainDone) mainTaskTxt = mainTaskSummary(mt);
     } catch (e) {}
     var activeDailyNames = [];
     try {
@@ -21409,7 +21410,7 @@
       keepAlive: !!bgKeepAlive.enabled,
       workerOk: !!bgKeepAlive.workerOk,
       statusText: statusTxt,
-      taskText: mainTaskTxt || (activeDailyNames.length ? ("日常并行中(" + activeDailyNames.length + "项)") : ""),
+      taskText: chainDone ? ("主线已完成" + (activeDailyNames.length ? " · 日常执行中（"+activeDailyNames.length+"项）" : running && parallelChestEnabled() ? " · 并行开箱中" : "")) : mainTaskTxt || (activeDailyNames.length ? ("日常并行中(" + activeDailyNames.length + "项)") : ""),
       fleetPulse:{...fleetPulse},
       recentLogs: recent,
       ts: Date.now()
