@@ -11045,7 +11045,9 @@
       var petPackDisabled = false;
 
     let inventoryPass=false;
+    var eggPipeStop = "";
     async function runPetEggPipeline(forceRun, fodderForUid) {
+      eggPipeStop = "";
       if(fourBrilliantGoal().ready){
         addLog("魔兽：已拥有四种璀璨，仅消耗库存蛋，继续合成和喂养，不再买蛋","info");
       }
@@ -11082,6 +11084,7 @@
             return b && isPetEnhanceUnlocked(g, b) && Number(b.enhanceLv || 0) < Number(cfg.maxLv || 25);
           });
         if (!inventoryOnly && !forceRun && anyBaseNeedEnhance) {
+          eggPipeStop = "优先强化底子";
           addLog("魔兽步骤2：存在未满级可强化底子（出战/助战），优先进入强化与买矿", "info");
           break;
         }
@@ -11137,37 +11140,59 @@
           if (awMid > 0) continue;
         }
 
-        // 2d. 检查空格：先从魔兽仓库取出可用魔兽/经验精灵，再开超凡碎片 / 超凡箱 / 开橙蛋蓝蛋绿蛋
+        // 2d. 检查空格：若格子满且4璀璨已齐但助战未达标，先把非出战/非助战的完美及以上魔兽(q>=7)存入魔兽背包；若全是低阶单只散卡(q<7)则分解腾位
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendWarcraftPutBagRequest === "function") {
-          var excessPets = (pm.petList || []).filter(function (p) {
-            var wc = p && wcMap[p.id];
-            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 7 || Number(wc.quality) > 8 || Number(wc.star) > 0) return false;
-            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
-            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-            if (isTrained(p)) return false;
-            return true;
-          }).slice(0, 6);
-          if (excessPets.length) {
-            var baggedCnt = 0;
-            for (var bi = 0; bi < excessPets.length && dailyTaskStillAlive(token); bi++) {
-              try {
-                pm.sendWarcraftPutBagRequest(Number(excessPets[bi].uid), true, -2);
-                baggedCnt++;
-                await sleep(160);
-              } catch (e) { break; }
+        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone) {
+          if (typeof pm.sendWarcraftPutBagRequest === "function") {
+            var baggable = (pm.petList || []).filter(function (p) {
+              var wc = p && wcMap[p.id];
+              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 7) return false;
+              if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+              if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+              if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+              return true;
+            }).slice(0, 6);
+            if (baggable.length) {
+              var baggedCnt = 0;
+              for (var bi = 0; bi < baggable.length && dailyTaskStillAlive(token); bi++) {
+                try {
+                  pm.sendWarcraftPutBagRequest(Number(baggable[bi].uid), true, -2);
+                  baggedCnt++;
+                  await sleep(180);
+                } catch (e) { break; }
+              }
+              if (baggedCnt > 0) {
+                addLog("魔兽步骤2[入背包腾位]：将多余完美/超凡/璀璨魔兽 ×" + baggedCnt + " 存入魔兽背包腾位开蛋喂助战", "info");
+                await sleep(250);
+                emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+                if (emptySlots > 0) continue;
+              }
             }
-            if (baggedCnt > 0) {
-              addLog("魔兽步骤2[4璀璨入背包腾位]：已拥有4璀璨且格子已满，将多余完美/超凡魔兽 ×" + baggedCnt + " 存入魔兽背包腾位继续开蛋喂助战", "info");
-              await sleep(250);
-              emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-              if (emptySlots > 0) continue;
+          }
+          if (emptySlots <= 0 && typeof pm.sendDecompose === "function") {
+            var lowSingles = (pm.petList || []).filter(function (p) {
+              var wc = p && wcMap[p.id];
+              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 7) return false;
+              if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+              if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+              if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+              if (isTrained(p)) return false;
+              return true;
+            }).sort(function (a, b) { return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0); }).slice(0, 2);
+            if (lowSingles.length) {
+              try {
+                pm.sendDecompose(lowSingles.map(function (p) { return Number(p.uid); }));
+                addLog("魔兽步骤2[清低阶散卡]：分解无法合成的低品阶单卡 ×" + lowSingles.length + " 腾位继续开蛋", "info");
+                await sleep(350);
+                emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+                if (emptySlots > 0) continue;
+              } catch (e) {}
             }
           }
         }
         if (emptySlots <= 0) {
-          addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
+          eggPipeStop = "魔兽格子已满(无空位)";
+          addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成/可入背包组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
           break;
         }
         var pulledAny = await pullFromPetWarehouse(false);
@@ -11227,6 +11252,7 @@
             await sleep(120);
             continue;
           } catch (e) {
+            eggPipeStop = "开蛋异常:" + errorText(e);
             addLog("魔兽步骤2[开蛋] 异常：" + errorText(e), "warn");
             break;
           }
@@ -11712,7 +11738,7 @@
     var fgEnd = fourBrilliantGoal();
     var petGoalDone = finalEnhance >= maxLv && finalLevel >= finalLimit && fgEnd.assistsDone;
     setDailyStopReason("pet_auto_enhance", "停：等级 " + finalLevel + "/" + finalLimit + "，强化 +" + finalEnhance + "/" + maxLv +
-      (petGoalDone ? "（已达目标）" : (!fgEnd.assistsDone ? "（助战未达" + fgEnd.targetAssistLv + "级）" : "；" + (enhanceStop || "本轮结束，目标未完成"))) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
+      (petGoalDone ? "（已达目标）" : (!fgEnd.assistsDone ? ("（助战未达" + fgEnd.targetAssistLv + "级" + (eggPipeStop ? "·" + eggPipeStop : "") + "）") : "；" + (enhanceStop || "本轮结束，目标未完成"))) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
       petGoalDone ? "#a8df9b" : "#ffd27a");
   }
 
