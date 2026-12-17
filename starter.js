@@ -8486,6 +8486,7 @@
     for (var k = 0; k < entries.length && dailyTaskStillAlive(token); k++) {
       var e = entries[k];
       if (!e.costId || e.costCount <= 0) continue;
+      if (isMaxedHuankaiShopReward(g, e.sg)) continue;
       if (blockedCostIds[e.costId]) continue;
       var limit = Number(e.sg.limit) || 0;
       var bought = getGoodsBoughtCount(ob, e.gid);
@@ -9083,6 +9084,7 @@
       act = actModel.GetActivityDataByType(35) || act;
       var entry = entries[i];
       var row = entry.row;
+      if (isMaxedHuankaiShopReward(g, row)) continue;
       var unitCost = Number(row.value) || 0;
       if (unitCost <= 0) continue;
       var score = Number(act.score) || 0;
@@ -9355,6 +9357,8 @@
   }
 
   async function exchangeCampMerit(g,alive) {
+    const bj=new Date(Date.now()+28800000), wd=bj.getUTCDay(), hr=bj.getUTCHours();
+    if(wd>=1 && wd<=4 && hr<21){addLog("功勋：周一至周四晚21:00结算后再兑换，当前暂不兑换");return;}
     const ob=g.OpenBoxModel, currency=g.Config.KnightsCampWarBaseConfig.rewardItem;
     if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return;
     const rows=campShopRows(g);
@@ -9611,6 +9615,63 @@
       break;
     }
     addLog("荣耀之路：本轮共领取任务 " + claimedTasks + " 项，晋升 " + promoted + " 阶", (claimedTasks + promoted) > 0 ? "success" : "info");
+  }
+
+  // 判断某个道具 ID 是否为「对应幻铠已全部满阶」的升阶材料
+  function isMaxedHuankaiMaterial(g, itemId) {
+    var id = Number(itemId);
+    if (!(id > 0) || !g) return false;
+    var ssm = g.SuperSkinModel;
+    var changeCfg = (g.Config && g.Config.KnightsDressChangeConfig) || null;
+    if (!ssm || typeof ssm.getHasSkin !== "function" || !changeCfg) return false;
+    var matched = 0;
+    var keys = Object.keys(changeCfg);
+    for (var i = 0; i < keys.length; i++) {
+      var cfg = changeCfg[keys[i]];
+      if (!cfg) continue;
+      if (Number(cfg.costId) === id || (cfg.addId && Number(cfg.addId) === id)) {
+        matched++;
+        var endId = Number(cfg.endId) || 0;
+        if (!endId) return false;
+        var hasEnd = false;
+        try { hasEnd = !!ssm.getHasSkin(endId); } catch (e) {}
+        if (!hasEnd) return false;
+      }
+    }
+    return matched > 0;
+  }
+
+  function extractRewardItemIds(obj) {
+    var ids = [];
+    if (!obj) return ids;
+    if (Array.isArray(obj)) {
+      for (var i = 0; i < obj.length; i++) {
+        var r = obj[i];
+        var rid = Number(r && typeof r === "object" ? (r.id || r.itemId || r.itemID) : r);
+        if (rid > 0 && ids.indexOf(rid) < 0) ids.push(rid);
+      }
+      return ids;
+    }
+    var single = Number(obj.showAwardType || obj.itemId || obj.itemID || obj.rewardId || 0);
+    if (single > 0) ids.push(single);
+    var arr = obj.rewards || obj.rewardItems || obj.rewarditems || obj.reward || obj.award || obj.items || obj.getitems;
+    if (Array.isArray(arr)) {
+      for (var j = 0; j < arr.length; j++) {
+        var a = arr[j];
+        var aid = Number(a && typeof a === "object" ? (a.id || a.itemId || a.itemID) : a);
+        if (aid > 0 && ids.indexOf(aid) < 0) ids.push(aid);
+      }
+    }
+    return ids;
+  }
+
+  function isMaxedHuankaiShopReward(g, obj) {
+    var ids = extractRewardItemIds(obj);
+    if (!ids.length) return false;
+    for (var i = 0; i < ids.length; i++) {
+      if (!isMaxedHuankaiMaterial(g, ids[i])) return false;
+    }
+    return true;
   }
 
   // B4: 幻铠自动升阶（扫描全部永久拥有且材料足够的幻铠，自动调用 sendKnightDressUp）
@@ -14743,6 +14804,7 @@
         var row = entry.row;
         var idx = entry.idx;
         if (!Number.isFinite(idx)) continue;
+        if (isMaxedHuankaiShopReward(g, row)) continue;
         var pays = Array.isArray(row.payitems) ? row.payitems : [];
         if (pays.some(function (p) { return p && blockedCostIds[p.id]; })) continue;
         var maxCount = Number(row.count || 0);
@@ -15466,7 +15528,7 @@
   function isActShopCleared(g, act, shopCfg, getCountFn, prioKey, failedKeys) {
     var fk = failedKeys || {};
     var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) {
-      return e.enabled && e.limit > 0 && !fk[e.key];
+      return e.enabled && e.limit > 0 && !fk[e.key] && !isMaxedHuankaiShopReward(g, e.row);
     });
     if (!list.length) return true;
     return list.every(function (e) { return e.remain <= 0; });
@@ -15477,7 +15539,7 @@
     if (!ob) return false;
     var fk = failedKeys || {};
     var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) {
-      if (!e.enabled || e.remain <= 0 || fk[e.key]) return false;
+      if (!e.enabled || e.remain <= 0 || fk[e.key] || isMaxedHuankaiShopReward(g, e.row)) return false;
       if (e.storey > 0 && typeof act.getShopStory === "function" && e.storey > Number(act.getShopStory())) return false;
       return true;
     });
@@ -15521,7 +15583,7 @@
     var ob = g.OpenBoxModel;
     var fk = failedKeys || {};
     var list = getActivityShopEntries(g, act, shopCfg, getCountFn, prioKey).filter(function (e) {
-      return e.enabled && e.remain > 0 && !fk[e.key];
+      return e.enabled && e.remain > 0 && !fk[e.key] && !isMaxedHuankaiShopReward(g, e.row);
     });
     var count = 0;
     for (var i = 0; i < list.length && dailyTaskStillAlive(token); i++) {
