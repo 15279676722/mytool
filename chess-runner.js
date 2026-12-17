@@ -29,7 +29,7 @@
     const king=f.MoveType===2||f.MoveType===32;
     const maxRound=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
     const lastRound=Number(f.Round)>=maxRound;
-    const endgame=Number(f.Round)>=maxRound-15;
+    const endgame=Number(f.Round)>=maxRound-20;
     const seen=new Set();
     function consider(pos,skill,hits,via,secondHits=0){
       const index=ix(pos),key=skill+'/'+via+'/'+index+'/'+hits.join(',');
@@ -61,7 +61,12 @@
         }
       }
       const rank=(skill===16&&hits.length>=2?3:0)+(risk?-100000:0)+value+future*0.58+(lastRound?0:exits?Math.min(8,exits)*0.2:-24);
-      const maxScore=(risk&&!lastRound?-100000:0)+value+(lastRound?0:future*0.8)+(boost?140:0)+(hits.length>=2?hits.length*10:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
+      let edgeBonus=0,clearBonus=0;
+      if(maxMode&&endgame&&!lastRound){
+        for(const hi of hits){const ep=enemies[hi]?.pos;if(ep&&(ep.x<=0||ep.x>=7||ep.y<=0||ep.y>=7))edgeBonus+=12;}
+        if(hits.length&&Object.keys(sim._enemyChessPieces).length===0)clearBonus=200;
+      }
+      const maxScore=(risk&&!lastRound?-100000:0)+(endgame&&!lastRound?(value*2.5+hits.length*40+edgeBonus+clearBonus+future*0.35):(value+(lastRound?0:future*0.8)+(hits.length>=2?hits.length*10:0)))+(boost?140:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
       let approach=0;
       if((sweep||maxMode)&&!risk&&!hits.length&&!future&&(skill===8||skill===4||f.MoveType===8)){
         const remain=Object.values(sim._enemyChessPieces).filter(e=>e?.pos);
@@ -115,24 +120,21 @@
     const wrap=document.createElement('div');
     wrap.style.cssText='line-height:2;padding:8px 2px;color:#d4e6d9';
     wrap.innerHTML='<div style="color:#ffe39d">两回合预判 · 自动结算</div>'+
-      '<div style="display:flex;gap:4px;flex-wrap:wrap">'+
-      '<label style="flex:1;min-width:105px;background:#4c2d16;border:1px solid #d4964c;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_max"> 极限冲分 · 道具不限</label>'+
-      '<label style="flex:1;min-width:100px;background:#164c41;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_strategy" checked> 高分 · 双步清场</label>'+
-      '<label style="flex:1;min-width:95px;background:#253b43;border-radius:6px;padding:5px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_save"> 省券 · 按需用道具</label></div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+      '<label style="flex:1;min-width:120px;background:#4c2d16;border:1px solid #d4964c;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_max" checked> 极限冲分 · 道具不限</label>'+
+      '<label style="flex:1;min-width:110px;background:#253b43;border-radius:6px;padding:6px;cursor:pointer"><input type="radio" name="yd_chess_mode" id="yd_save"> 省券 · 按需用道具</label></div>'+
       '<div id="yd_strategy_note" style="font-size:13px;color:#ffda91"></div>';
     el.appendChild(wrap);
     const $=id=>wrap.querySelector('#yd_'+id),log=(t,level='info')=>{$('chess_log').textContent=t;host.log(t,level)};
-    const getMode=()=>$('max').checked?'max':$('strategy').checked?'sweep':'save';
+    const getMode=()=>$('max').checked?'max':'save';
     const explain=()=>{
       const m=getMode();
       $('strategy_note').textContent=m==='max'
-        ?'分值与清场最大化：优先中军帅十字连招、横冲直撞穿线、随心移位卡位，第1000回合放开吃最高分。'
-        :m==='sweep'
-        ?'优先安全多吃，同数优先双步，暂时吃不到也用双步靠近。耗券较快，补购需另勾选。'
-        :'按本手得分和后续机会选路，同分优先普通走法。';
+        ?'极限冲分：中军帅十字连招 + 横冲直撞穿线 + 随心移位卡位；980~1000回合进入残局收官清盘（优先扫光角落18分小兵），第1000回合放开吃最高分。'
+        :'省券模式：按本手得分和后续机会选路，同分优先普通走法。';
     };
-    try{const savedM=localStorage.getItem('yd_chess_strategy');if(savedM==='save')$('save').checked=true;else if(savedM==='max')$('max').checked=true;}catch{}
-    $('max').onchange=$('save').onchange=$('strategy').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',getMode())}catch{}};
+    try{const savedM=localStorage.getItem('yd_chess_strategy');if(savedM==='save')$('save').checked=true;else $('max').checked=true;}catch{}
+    $('max').onchange=$('save').onchange=()=>{explain();try{localStorage.setItem('yd_chess_strategy',getMode())}catch{}};
     explain();
     function retry(){
       const button=document.createElement('button');
