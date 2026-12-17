@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>跃动 · Web 与 Android 全功能迁移</title>
+<style>
+:root{--ink:#142e40;--dim:#526b7a;--line:#d9e3e6;--teal:#026450;--cloud:#f4f7f8}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--cloud);font:15px/1.72 "Microsoft Yahei","PingFang SC",sans-serif}main,header>div{max-width:1370px;margin:auto;padding:0 4vw}
+header{background:#112d40;color:white;border-top:5px solid #23bc97}header>div{padding-top:32px;padding-bottom:24px}h1,h2,p{margin:0 0 13px}h1{font-size:clamp(26px,3vw,38px);line-height:1.32;letter-spacing:.01em}
+header p{color:#d0e4ed;max-width:850px}header small{display:block;font-size:13px;letter-spacing:.07em;color:#7ee0c7;margin-bottom:10px}
+a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}button,input,select{font:inherit;color:inherit;background:white;border:1px solid #c4d4db;padding:7px 12px;border-radius:7px;min-width:0}button,select{cursor:pointer}button:hover,button.on{border-color:#02866e;background:#e2f7f1;color:#035847}
+header a,header button{display:inline-block;padding:7px 16px;border:1px solid #547486;background:none;color:white;border-radius:6px;margin:6px 8px 0 0}.primary{background:#81edcd;color:#092f30;border-color:#81edcd;font-weight:bold}
+h2{font-size:22px;line-height:1.45}.numbers{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:22px 0}.numbers button{text-align:left;padding:12px 16px;white-space:nowrap}.numbers strong{display:block;font-size:27px;line-height:1.3}
+article,.chapter,nav{border:1px solid var(--line);border-radius:12px;background:#fff;padding:24px;margin-bottom:20px}
+fieldset{padding:0;margin:0;border:none;display:flex;gap:9px;align-items:center;flex-wrap:wrap;min-width:0}input{flex:1 0 210px}label{display:flex;gap:3px;align-items:center}input[type=checkbox]{flex:none;width:18px;height:18px;accent-color:var(--teal)}
+.mini,td small,code{font-size:13px;color:var(--dim)}td small,code{display:block;margin-top:6px}code{font-family:Consolas,monospace;color:#086356}#total{font-weight:bold;color:var(--teal)}.summary{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+.scroll{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:8px;margin:12px 0}.list{max-height:67vh;overscroll-behavior:contain}table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-size:14px}
+th{background:#e7f1f4;position:sticky;top:0}td,th{padding:12px 14px;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}tr:last-child td{border:0}tr:nth-child(odd) td{background:#f8fafb}tr:hover td{background:#f0faf7}
+td:first-child{font-weight:bold;width:19%}td p{margin:5px 0}.list td:first-child{width:15%}.list td:nth-child(2){width:39%}.list td:nth-child(3){width:17%}.risk{color:#945114;font-size:13px}
+.badge{font-family:Consolas,monospace;background:#d9f5ea;color:#00604a;border-radius:5px;padding:3px 5px}
+.layout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:18px}nav{position:sticky;top:12px;align-self:start;padding:14px}nav a{display:block;padding:7px;color:#224354;font-size:14px}nav a:first-child{font-weight:bold;color:var(--teal)}.chapter{scroll-margin-top:12px}.chapter h2{border-bottom:2px solid #47b699;padding-bottom:12px}.chapter p{line-height:1.9}footer{text-align:center;padding:16px 0 42px}
+@media(max-width:980px){.numbers{grid-template-columns:repeat(3,1fr)}.layout{display:block}nav{position:static;display:flex;flex-wrap:wrap}.list{max-height:74vh}.list table{min-width:820px}}
+@media(max-width:650px){article,.chapter{padding:14px}main,header>div{padding-left:12px;padding-right:12px}.numbers{gap:6px}.numbers button{padding:8px;font-size:13px}.numbers strong{font-size:23px}input[type=search]{flex-basis:100%}select,button{padding:7px;font-size:14px}.scroll table,.list table{display:block;min-width:0}tbody,tr,td{display:block}tr[hidden],thead,.chapter tr:first-child{display:none}td,td:first-child,.list td:nth-child(n){width:100%;padding:6px 10px;border:none}tr{border-bottom:1px solid var(--line);padding:6px 0}.chapter td:first-child{color:var(--teal)}.list td:nth-child(3)::before{content:"安卓 · "}.list td:nth-child(4)::before{content:"验收 · "}.risk{display:inline;margin-left:8px}.chapter td::before{content:attr(data-label);color:#4f6872;font-size:12px;display:block}nav{display:grid;grid-template-columns:1fr 1fr}nav a{font-size:13px;padding:4px}h2{font-size:19px}}
+@media print{header a,header button,nav,fieldset,footer,.numbers{display:none}.list,.scroll{max-height:none;overflow:visible}.layout{display:block}article,.chapter{border:0;padding:0;break-before:page}tr{break-inside:avoid}th{position:static}body,header,header p,header small{background:white;color:black}td,th{padding:5px;font-size:11px}}
+</style></head>
+<body id="top"><header><div><small>跃动助手　 /　 2026.12.17　 /　 方案评审版</small>
+<h1>Web 与 Android 全功能迁移</h1>
+<p>两端共用任务规则，分别适配网页和手机界面。手机可独立运行单角色任务，多账号由配对主机执行。以下是源码盘点和验收设计，尚未实施迁移。</p>
+<a class="primary" href="#s0">阅读迁移方案</a><a href="#index">查功能清单</a><a href="#s7">查看实施阶段</a><button id="export">导出当前清单</button></div></header>
+<main><div class="numbers">@@cards@@</div>
+<article id="index"><h2>功能清单与验收条件</h2>
+<fieldset><input type="search" aria-label="搜索" placeholder="搜索功能、ID、源码或验收条件" id="query">
+<select id="area" aria-label="范围"><option value="">全部范围</option>@@areas@@</select>
+<select id="phase" aria-label="阶段"><option value="">全部阶段</option>@@phases@@</select>
+<select id="risk" aria-label="风险"><option value="">全部风险</option>@@risks@@</select>
+<label><input type="checkbox" id="daily">只看日报</label><button id="clear">重置</button></fieldset>
+<div class="summary"><span id="total" role="status">152 / 152 条</span><span class="mini">按入口和验收项计数。同名功能按 ID 区分。安卓现状来自源码，尚未做双端实测。</span></div>
+<div class="scroll list" tabindex="0" aria-label="功能清单"><table><thead><tr><th>阶段与范围</th><th>网页功能与配置</th><th>安卓现状与风险</th><th>验收条件与源码</th></tr></thead><tbody>@@table@@</tbody></table><p id="empty" hidden>没有匹配项，请重置筛选再试。</p></div>
+</article>
+<div class="layout"><nav><a href="#index">↑ 返回功能清单</a>@@nav@@</nav>
+<div>@@plan@@</div></div><footer><a href="#top">返回顶部</a>　·　离线阅览，无需连接游戏</footer></main>
+<script>
+const data=@@data@@;
+const $=id=>document.getElementById(id),trs=[...document.querySelectorAll('tr[data-i]')];
+function filter(){
+ const kw=$('query').value.trim().toLowerCase().split(/\s+/);
+ let n=0;
+ data.forEach((r,i)=>{
+  const hay=r.join(' ').toLowerCase();
+  const hit=kw.every(k=>hay.includes(k))&&(!$('area').value||$('area').value===r[0])&&(!$('phase').value||$('phase').value===r[6])&&(!$('risk').value||$('risk').value===r[7])&&(!$('daily').checked||r[11]!=='—');
+  trs[i].hidden=!hit;if(hit)n++;
+ });
+ $('total').textContent=n+' / '+data.length+' 条';$('empty').hidden=n>0;
+ document.querySelector('.list').scrollTop=0;
+ document.querySelectorAll('[data-area]').forEach(b=>b.classList.toggle('on',b.dataset.area===$('area').value));
+}
+function reset(){for(const id of ['area','query','phase','risk'])$(id).value='';$('daily').checked=false;filter()}
+document.querySelector('fieldset').oninput=filter;
+$('clear').onclick=reset;
+document.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{reset();$('area').value=b.dataset.area;filter();location.hash='index'});
+document.querySelectorAll('.chapter table').forEach(t=>{const h=[...t.rows[0].cells].map(c=>c.textContent);for(const e of t.querySelectorAll('td'))e.dataset.label=h[e.cellIndex]});
+$('export').onclick=()=>{
+ const rows=[['范围','模块','功能 ID','功能','Web 行为与配置','安卓版现状','迁移阶段','主要风险','验收条件','源码入口','开关或日常设置','每日统计','验收状态','测试版本','证据或问题'],...data.filter((r,i)=>!trs[i].hidden).map(r=>[...r,'未验收','',''])];
+ const csv=rows.map(row=>row.map(v=>'"'+(/^[=+@-]/.test(v)?"'":"")+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='跃动迁移验收-'+(rows.length-1)+'项.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+filter();
+</script></body></html>

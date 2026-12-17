@@ -1,0 +1,49 @@
+公共能力|发布与权限|sys.version|加载、版本与手动更新|按加载器固定运行包，显示运行包、配置、来源、区服，多源检查新版、更新说明与跳过确认。|相近 · 签名包重启生效|P0|授权|旧缓存不能覆盖新版，安装失败可回退，能核对规则版本。|../mytool-dist/loader.js#function newestLoader
+公共能力|发布与权限|sys.flags|总开关、功能开关与区服|按功能映射和 ServerID 归一化判定，加载、执行及切号时检查。|需统一策略|P0|授权|禁用、无授权、策略过期都不得发起写入。|console.js#function featureState
+公共能力|面板|sys.menu|分类导航与浮窗|拖动、最小化、恢复、返回、关闭、设置与独立子面板。|相近 · Egret 面板|P1|配置|窄屏、横竖切换、重入不重复创建菜单；收起后任务继续。|console.js#function renderConsole
+公共能力|执行|sys.run|并发、互斥、停止|运行中状态、单项停止、全部停止。普通与黄金骰互斥，外置模块有独立生命周期。|相近 · 独立任务管理|P0|并发|重复点击只启动一次，全停后延迟回包不再推动下一步。|console.js#function start(kind)
+公共能力|执行|sys.suspend|前后台与保活|网页后台 Egret 调度与定时器，起号另有 Worker。|需要生命周期适配|P0|并发|切后台或锁屏后暂停敏感动作，唤醒先刷新角色与回执。|console.js#startConsoleBgEgretPump
+公共能力|日志|sys.logs|日志、统计与导出|正常、限频、错误筛选，耗时、点击、操作、分类统计，打开或下载 HTML。|相近 · 状态日志|P1|隐私|仅保留有限条，导出脱敏，隐去口令、令牌和支付凭证。|console.js#function buildSessionReportHtml
+公共能力|发布与权限|sys.plugins|独立活动模块|密卷伏龙、上古战场和角斗场按固定提交另取，主包更新不代表插件已更新。|需要签名内置|P0|授权|缺模块准确提示，仅禁用相关入口，未签名代码不运行。|console.js#var bulwarkLoading
+起号执行|入口|st.login|注册、已有账号登录与选服|填账号、密码、邀请码，检查目标区与实际区，进入主城。|依赖游戏登录|P4|授权|恢复流程只登录，不自动注册；身份不符中止。|starter.js#function registerAndLogin
+起号执行|入口|st.main|主线起号与交接|读取主线、任务类型和进度，处理关卡与成长，达到日常触发条件转入清单。|新接入|P4|并发|已完成主线不显示最后一条旧任务，达到等级只交接一次。|starter.js#function runMainTaskAutomation
+起号执行|并行|st.box|并行开箱与极速开关|普通每 2 秒最多一批，优先战力提升。极速模式可选，与日常 E13 协调。|相近 · 手动宝箱|P4|不可逆|E13 让出控制权，极速开箱开关与隐藏日志的极速模式互不影响。|starter.js#function openTaskChest
+起号执行|并行|st.codes|独立兑换码|可与起号并行，独立窗口逐码记录，允许停止。|待接入日常调度|P4|只领|同角色与福利菜单共用兑换记录。|starter.js#function runRedeemIndependent
+起号执行|并行|st.rune|符文连抽|独立后台循环，检查符文石余量与模型状态。|待接入日常调度|P4|资源消耗|与 E11 同步，同一抽取消耗不能重复。|starter.js#function mythicParallelTick
+起号执行|并行|st.heroes|群雄并行培养|后台群雄任务和日常共用当前资源与战力上限。|占位 · 安卓群雄禁用|P4|资源消耗|停止后不再继续培养，到顶后不继续补给。|starter.js#function startParallelWarlordLoop
+起号执行|并行|st.discount|独立折扣商店|自动刷新，可选宝石券及符文石，检查钻石。|新接入|P4|钻石|与日常折扣商店共享一把锁，余额不足退出。|starter.js#ys_discount
+起号执行|调度|st.list|日常清单与配置|分组、勾选、恢复推荐、单项配置、导入导出、批量执行与停止。|新接入|P4|配置|用任务 ID 存储，两个 E14 各自独立；旧配置升级不新增支付授权。|starter.js#function openDailyTasksPanel
+起号执行|调度|st.queue|执行图与任务依赖|前置、活动并行、兑换开箱、养成并行、收尾，展示耗时、当前动作、结束原因。|新接入|P4|并发|符文先于四部位；收尾再次检查邮件；错误不拖住独立任务。|starter.js#function runSelectedDailyTasks
+起号执行|调度|st.resume|中断续跑|按区服、角色、日期保存主线、未开始与执行中任务，未确认消耗要核对。|需要持久化适配|P4|并发|跨日、换号、主动停止不恢复旧任务。|starter.js#function reconnectTasks
+起号执行|统计|st.today|今日完成与养成目标|北京时间 0 点换日，勾选或执行过的可统计项进入分母。魔兽、群雄、秘宝、战魂单列。|新接入|P4|只读|缺数据不显示已完成，离线标记快照，养成不污染日报。|starter.js#function dailyReport
+起号执行|多账号|st.peers|同浏览器多页总控|页签互联、汇总与批量控制。|远程管理|P6|授权|改由账号与设备会话寻址，不把不同账号当同一角色。|starter.js#function openFleetConsole
+多开总控|账号|fleet.account|新增、批量导入、删除与导出|单独导入导出账号、批量粘贴、导出 CSV、全配置备份与还原。|远程管理|P6|隐私|管理端保存敏感字段，手机默认仅显示别名，批量导入预览冲突。|fleet-launcher/launcher.js#function exportAccountsOnly
+多开总控|账号|fleet.rename|本地别名与游戏改名|本地记录和游戏内角色改名分开，在线账号提交后回读。|远程管理|P6|不可逆|改本地名无游戏请求，游戏改名失败不覆盖旧名。|fleet-launcher/launcher.js#function renameIngameAccount
+多开总控|账号|fleet.list|分页、排序、筛选与跨页选择|在线状态、今日任务、等级战力、钻券、群雄秘宝、魔兽、战宠、战魂、状态及实时进度。|远程管理|P6|只读|数值排序，过滤后明确所选总数，离线与窗口在线区分。|fleet-launcher/launcher.js#function renderTable
+多开总控|账号|fleet.history|保留最后有效快照|按账号保存已登录角色数据，离线保留，显示历史时间。|远程管理|P6|隐私|未读取的 0 不覆盖有效值，新角色不读旧装备。|fleet-launcher/launcher.js#function createRoleHistory
+多开总控|账号|fleet.gear|角色与装备预览|头像、战力、资源、主副属性、12 部位等级与精炼星级、特殊位、系统、进度和更新时间。|拆出只读面板|P1|只读|同一角色逐槽比对，预览不随列表换序串号，未知值显示未读。|fleet-launcher/launcher.js#function readEquipmentPreview
+多开总控|账号|fleet.avatar|查看与更换头像|分页预览、单个更换、所选统一更换或随机换头，逐号回报。|单号本地及批量远程|P6|不可逆|未解锁和已使用分别跳过，超时先查当前头像。|fleet-launcher/launcher.js#function batchAvatars
+多开总控|调度|fleet.command|所选与单号操作|上线、切窗、重注、启停起号与日常、关闭、看日志、单号重启。|远程管理|P6|授权|空选择不操作，取消仅影响未发指令，单号错误不波及其他账号。|fleet-launcher/launcher.js#function runCheckedFleetAction
+多开总控|调度|fleet.batch|批次管理|按勾选保存批次，多选去重，启停、重启、纳入定时、查看执行队列。|远程管理|P6|并发|手动重启只处理已打开窗口，重叠批次每号最多处理一次。|fleet-launcher/launcher.js#function renderFleetBatches
+多开总控|调度|fleet.rotate|批次轮转|多批按时间轮转、完成或空闲提前切换、立即下一批、停止，轮转期间暂停定时重启。|远程管理|P6|并发|修改时长立即保存，退出时不重复执行错过的定时任务。|fleet-launcher/launcher.js#function switchRotationBatch
+多开总控|调度|fleet.restart|定时重启及预览|正在练号、已开窗口、指定批次已开窗口、全部账号，显示预计名单和倒计时。|远程管理|P6|并发|只有显式全部账号范围可拉起已关账号，预览数与实际范围一致。|fleet-launcher/launcher.js#function previewRestart
+多开总控|设置|fleet.game|游戏配置与下发|自动起号、群雄秘宝上限、主战和助战等级、极速开箱、战魂目标、地址等。|本机配置与远程管理|P4|配置|当前值、已下发和生效版本可区分，保存后按范围更新。|fleet-launcher/launcher.js#function syncRecruitCaps
+多开总控|设置|fleet.skin|外观、极速与性能模式|主题和背景、浏览器路径、独立窗口/同窗多标签、标准/均衡/极致/无渲染、关闭刷屏日志。|手机外观及远程管理|P6|配置|手机保留主题及轻量显示，远端浏览器设置仅作用于宿主。|fleet-launcher/launcher.js#function applyLiteUI
+多开总控|监控|fleet.health|性能及进度监控|主机 CPU 和内存、进程统计、单窗 JS 内存、采样时间、停滞与超时、恢复尝试。|远程管理|P6|只读|区分主机和手机指标，过期样本不当作在线。|fleet-launcher/launcher.js#function renderHealth
+多开总控|监控|fleet.recover|断网与无进展恢复|网络异常持续 30 秒最多同时恢复 2 号，起号卡住 15 分钟按资格每小时最多重启一次。|需区分手机与远程|P6|并发|手动关闭、专项、纯海岛不误拉起；重新确认登录身份后续跑。|fleet-launcher/launcher.js#function recoverNetwork
+多开总控|运维|fleet.update|脚本版本与更新|启动比较内置与在线版本，检查落后页签、跳过专项和较新版本，重注结果逐号统计。|远程管理|P6|授权|不把重注当重连，重注后按原策略手动启动，禁止降级。|fleet-launcher/launcher.js#function runScriptUpdate
+多开总控|专项|fleet.special|单号专项强化|群雄、秘宝、魔兽，配置目标、礼包数、钻石及券上限，先停该号起号与日常。|单号本地及批量远程|P4|代金券|预算 0 仅用现有物资，其他号不受影响，日志显示实际支出。|fleet-launcher/launcher.js#function openSpecialist
+海岛指挥|模式|sea.mode|纯海岛与普通模式|纯海岛停止起号、日常、专项及自动重启，退出不自动恢复任务。|新接入|P5|并发|模式切换无残留购买和养成任务。|starter.js#function setIslandOnlyMode
+海岛指挥|账号|sea.login|上线下线与队列|按勾选登录、选服、进入海岛，独立设置同时上线数 1 至 5，区分角色在线和窗口连接。|单号本地及批量远程|P5|授权|不注册和起号，某号失败不阻塞其他号，取消后不自动回拉。|fleet-launcher/launcher.js#function enqueueIslandLogins
+海岛指挥|账号|sea.groups|分组和选人|全选在线、全选账号、加入分组、按 3 或 4 号分组，读取阵营、轮次、位置、角色与海岛战力。|远程管理|P6|只读|观察号切换不改变执行列表，跨战场不混发。|fleet-launcher/launcher.js#function islandDashboardClient
+海岛指挥|战场|sea.map|地图与全屏|读取真实战场或显示静态布局，拖动、缩放、小地图、建筑名、角色名、移动路线和血条。|需要触控适配|P5|只读|坐标和归属一致，未读不能当作中立或空血。|fleet-launcher/launcher.js#function renderMap
+海岛指挥|战场|sea.detail|建筑与三种队列|矿、祭坛和船的名称、坐标、可达性、血量，进攻/防守/战斗队列成员及兵力。|新接入|P5|只读|队列空、未读、超时分开，快速切矿不串数据。|fleet-launcher/launcher.js#function installIslandReadCompat
+海岛指挥|行动|sea.march|智能进驻与去重|本方防守、其他阵营进攻，本船回营。已前往、战斗、排队或同指令在途跳过。|新接入|P5|实时战斗|连点同目标最多发一次，行军确认不显示已占领。|fleet-launcher/launcher.js#function islandEnqueue
+海岛指挥|行动|sea.interval|行军时间间隔|仅对行动使用整批时间区间。0 至 0 并发，其他设置按提交时区间发完，不等上号回包。|远程管理|P6|并发|慢账号不阻塞其他号，非行军操作无需错峰。|fleet-launcher/launcher.js#function islandEnqueue
+海岛指挥|行动|sea.refill|回营、补兵和恢复支援|在营地补满，储备不足时按库存开后备箱，回营后复核原目标，可停止自动支援。|新接入|P5|资源消耗|无后备不空转，手动停后不继续追踪。|starter.js#function refillIslandToFull
+海岛指挥|行动|sea.speed|行军加速|移动中按游戏条件消耗钻石加速，剩余时间减半，立即执行并去重。|新接入|P5|钻石|同一段移动只有一条加速链，钻石不足或到达停止。|starter.js#function tickIslandAutoSpeed
+海岛指挥|后勤|sea.supply|礼包、木材与造船|兑换补给码、按所选礼包的剩余限购购买、发放木材、建设、领奖。|新接入|P5|代金券|满级船跳过木材，回执不明不重复买，失败仅记对应账号。|starter.js#function buildIslandWithWood
+海岛指挥|后勤|sea.build|建设与船升级奖|手动所选执行，后台每 10 分钟检查符合战场阶段的在线账号。|单号本地及批量远程|P5|资源消耗|区分所选和自动范围，建设失败仍核对可领奖励。|fleet-launcher/launcher.js#function tickIslandConstruction
+海岛指挥|后勤|sea.award|战功与占船奖励|领取可领档位与已结算轮次、领取邮箱附件、神石到账后精炼。|新接入|P5|资源消耗|已到账则继续，没确认不能重复领，和开箱精炼互斥。|fleet-launcher/launcher.js#function islandBenefits
+海岛指挥|后勤|sea.store|金矿采集和商店|领取金矿收益后，按余额和限购先换至尊神石，再换补给箱。|新接入|P5|资源消耗|库存、限购和余额一起复核，其他商品零提交。|fleet-launcher/launcher.js#function islandBenefits
+海岛指挥|监控|sea.logs|地图反馈与操作日志|普通及全屏地图显示提交、下发、跳过、完成、待核对，详细日志按账号和异常过滤。|新接入|P5|只读|长按和重复提交均有即时反馈，取消排队不撤销已确认指令。|fleet-launcher/launcher.js#function islandDashboardClient
