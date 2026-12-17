@@ -66,7 +66,8 @@
         for(const hi of hits){const ep=enemies[hi]?.pos;if(ep&&(ep.x<=0||ep.x>=7||ep.y<=0||ep.y>=7))edgeBonus+=12;}
         if(hits.length&&Object.keys(sim._enemyChessPieces).length===0)clearBonus=200;
       }
-      const maxScore=(risk&&!lastRound?-100000:0)+(endgame&&!lastRound?(value*2.5+hits.length*40+edgeBonus+clearBonus+future*0.35):(value+(lastRound?0:future*0.8)+(hits.length>=2?hits.length*10:0)))+(boost?140:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
+      const zeroPenalty=(!lastRound&&!hits.length)?-45:0;
+      const maxScore=(risk&&!lastRound?-100000:0)+zeroPenalty+(endgame&&!lastRound?(value*2.5+hits.length*45+edgeBonus+clearBonus+future*0.3):(value+(lastRound?0:future*0.65)+(hits.length>=2?hits.length*28:0)))+(boost?140:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
       let approach=0;
       if((sweep||maxMode)&&!risk&&!hits.length&&!future&&(skill===8||skill===4||f.MoveType===8)){
         const remain=Object.values(sim._enemyChessPieces).filter(e=>e?.pos);
