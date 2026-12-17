@@ -43,6 +43,15 @@ const PERF_MODES = {
     windowSize: '560,420',
     scaleFactor: '0.75',
     targetFps: 5
+  },
+  norender: {
+    id: 'norender',
+    label: '纯挂机无渲染（共享内核 · 1帧关画面 · 极限省CPU）',
+    sharedBrowser: true,
+    windowSize: '420,320',
+    scaleFactor: '0.5',
+    targetFps: 1,
+    noRender: true
   }
 };
 
@@ -1121,9 +1130,9 @@ async function injectConnectedAccount(inst,cdp,autoStart){
 
   // 若当前处于省内存降帧模式，应用 rAF + Egret 双重降帧并静默页面日志（显著降 CPU/GPU/显存占用）
   if (inst.targetFps > 0) {
-    const effFps = inst.targetFps <= 5 ? 3 : inst.targetFps;
+    const effFps = inst.noRender ? 1 : (inst.targetFps <= 5 ? 3 : inst.targetFps);
     const fpsScript =
-      '(function(fps){' +
+      '(function(fps,noRender){' +
         'window.__YD_PERF_FPS__=fps;' +
         'window.__YD_SILENT_LOG__=true;' +
         'try{var noop=function(){};console.log=noop;console.info=noop;console.debug=noop;console.warn=noop;}catch(e){}' +
@@ -1134,7 +1143,10 @@ async function injectConnectedAccount(inst,cdp,autoStart){
           'window.cancelAnimationFrame=function(id){clearTimeout(id);};' +
         '}' +
         'function applyFps(){try{' +
-          'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){egret.MainContext.instance.stage.frameRate=fps;}' +
+          'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){' +
+            'egret.MainContext.instance.stage.frameRate=fps;' +
+            'if(noRender){egret.MainContext.instance.stage.visible=false;}' +
+          '}' +
           'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(fps);}' +
           'var tk=window.egret&&egret.sys&&egret.sys.$ticker;' +
           'if(tk&&typeof tk.update==="function"&&!tk.__ydThrottled){' +
@@ -1142,10 +1154,14 @@ async function injectConnectedAccount(inst,cdp,autoStart){
             'var origU=tk.update.bind(tk),lastT=0,gap=Math.max(33,Math.round(1000/Math.max(1,fps)));' +
             'tk.update=function(force){var now=performance.now();if(!force&&now-lastT<gap)return;lastT=now;return origU(force);};' +
           '}' +
+          'if(noRender){' +
+            'if(tk&&typeof tk.render==="function"&&!tk.__ydNoRender){tk.__ydNoRender=true;tk.render=function(){};}' +
+            'var cvs=document.querySelectorAll("canvas");for(var i=0;i<cvs.length;i++){if(cvs[i].style.display!=="none")cvs[i].style.display="none";}' +
+          '}' +
         '}catch(e){}}' +
         'applyFps();' +
         'if(!window.__YD_PERF_FPS_TIMER__){window.__YD_PERF_FPS_TIMER__=setInterval(applyFps,15000);}' +
-      '})(' + Number(effFps) + ')';
+      '})(' + Number(effFps) + ',' + (inst.noRender ? 'true' : 'false') + ')';
     cdp.evalJson(fpsScript).catch(() => {});
   }
 
@@ -1269,6 +1285,7 @@ async function launchAccountImpl(accId, autoStartOverride) {
     accMarker,
     targetId: '',
     targetFps: mode.targetFps || 0,
+    noRender: !!mode.noRender,
     proc: null,
     cdp: null,
     state: 'starting',
@@ -1961,7 +1978,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v90）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v91）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -1997,6 +2014,7 @@ dialog section .row{margin:14px 0}
           <option value="standard">标准模式（独立进程 · 原画质 · 约1.3~1.5GB/号）</option>
           <option value="balanced">均衡省内存（共享内核隔离窗口 · 12帧 · 约650~850MB/号）</option>
           <option value="extreme">极致多开（共享内核小窗 · 5帧低缩放 · 约500~650MB/号）</option>
+          <option value="norender">纯挂机无渲染（共享内核 · 1帧关画面 · 极限省CPU）</option>
         </select>
       </label>
       <span style="color:#88a6c4;font-size:11px">切换模式后点「保存全局设置」并「重启所选」生效</span>
