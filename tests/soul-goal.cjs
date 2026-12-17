@@ -12,8 +12,13 @@ const {run,ready}=Function('recruitPowerCaps','window','loadDailyAdvCfg','setDai
  await run(g);assert.equal(attempts,1);
  skip=true;await run(g);assert.equal(attempts,1);
  skip=false;hero.attrLocal[0].starLv=8;hero.attrLocal[0].mainAttrList[0].type=3;
+ hero.attrLocal[0].subAttrList=[{type:103},{type:103},{type:103}];
+ assert.equal(ready(g,hero,'all_color_atk'),false);
+ const ten={refineMaxLevel:10,attrLocal:Array.from({length:10},(_,i)=>hero.attrLocal[i<3?0:1])};
+ assert.equal(ready(g,ten,'all_color_atk'),false);
  assert(ready(g,hero,'all_color'));await run(g);assert.equal(attempts,2);
  hero.attrLocal[0].mainAttrList[0].type=103;await run(g);assert.equal(attempts,2);
+ assert(ready(g,ten,'all_color_atk'));
  console.log('PASS D5 goals, skip, flat vs percent attack');
 })();
 

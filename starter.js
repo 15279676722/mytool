@@ -419,16 +419,8 @@
         }
         return 400;
       }
-      if (Date.now() - parallelChest.waitingSince < 3000) return 400;
-      parallelChest.waitingSince = Date.now();
-      if (!parallelChest.retryWear) {
-        parallelChest.retryWear = true;
-        lockedEquipParts = {};
-        await keepHighPowerEquipment(token);
-        return 400;
-      }
-      await autoSellOpenList(token, true, false);
-      return 300;
+      await autoSellOpenList(token,false,false);
+      return 600;
     }
     parallelChest.waitingSince = 0;
     parallelChest.retryWear = false;
@@ -451,7 +443,7 @@
           parallelChest.opened + " 次", "info"
         );
       }
-      return fastMode ? starterChestGapMs() : Math.max(80, Math.round(300 / starterChestProfile().factor));
+      return fastMode ? starterChestGapMs() : 500;
     }
     return 500;
   }
@@ -3514,6 +3506,7 @@
       } catch (e) {}
       var comparePower = Number(equip.comparePower);
       if (!Number.isFinite(comparePower)) return false;
+      if (!fastOpenEnabled() && comparePower>0) return false;
       if (comparePower > 0) {
         var itemConfig = null;
         try { itemConfig = g.Config.KnightsItemConfig[equip.id]; } catch (e) {}
@@ -3591,13 +3584,8 @@
 
   function ensureFastChestForLevelTask(task, config, token) {
     if (!panel) return;
-    var fastInput = panel.querySelector("#ys_fast_open");
     var parallelInput = panel.querySelector("#ys_parallel_open");
     var changed = false;
-    if (fastInput && !fastInput.checked) {
-      fastInput.checked = true;
-      changed = true;
-    }
     if (parallelInput && !parallelInput.checked) {
       parallelInput.checked = true;
       changed = true;
@@ -3608,7 +3596,7 @@
       changed = true;
     }
     if (changed) {
-      addLog("检测到等级任务 " + mainTaskSummary(task) + "，已自动开启极速开箱", "success");
+      addLog("检测到等级任务 " + mainTaskSummary(task) + "，已启动并行开箱", "success");
     }
   }
 
@@ -4552,7 +4540,9 @@
     return previous;
   }
 
+  var nextSlowChestAt=0;
   function openTaskChest(task, config, force, independent) {
+    if(!fastOpenEnabled()&&(Date.now()<nextSlowChestAt||sellRequestRunning||keepEquipRunning))return false;
     if(window.__ydChestExchange)return false;
     if (chestRequestRunning) return false;
     if (!force && !isOpenBoxTask(task, config)) return false;
@@ -4625,6 +4615,7 @@
       openCount = Math.max(1, Math.min(stock, remaining, capacity));
     }
     lastChestFailure = "";
+    if(!fastOpenEnabled()){openCount=Math.min(openCount,capacity);nextSlowChestAt=Date.now()+2000;}
     chestRequestRunning = true;
     var requestRunToken = independent ? parallelChest.runToken : runToken;
     var requestStillActive = function () {
@@ -5233,6 +5224,7 @@
     );
     var speedBtn = panel.querySelector("#ys_speed_toggle");
     if (speedBtn) {
+      speedBtn.style.display=fast?"":"none";
       speedBtn.textContent = "开箱倍速：" + starterChestSpeed + "x";
     }
     updateMythicParallelButton();
@@ -10328,7 +10320,7 @@
       matchAction: "wear", recycleMode: 0, maxOpenCount: 0, stopPlayerLv: 0
     }, loadDailyAdvCfg().e13 || {});
     var speedDelayMap = { 1: 280, 2: 180, 3: 120, 5: 70, 8: 40, 10: 26, 15: 16 };
-    var stepDelay = speedDelayMap[Number(cfg.speed)] || 40;
+    const chestDelay=()=>fastOpenEnabled()?(speedDelayMap[Number(cfg.speed)] || 40):2000;
     var wantAttrs = Array.isArray(cfg.attrIds) ? cfg.attrIds.map(Number).filter(Boolean) : [];
     var opened = 0, worn = 0, sold = 0, rlHits = 0;
     var stopMsg = "";
@@ -10367,6 +10359,9 @@
       "，策略=" + cfg.matchAction + (cfg.maxOpenCount > 0 ? ("，上限=" + cfg.maxOpenCount) : ""), "info");
 
     for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+      if(parallelChestEnabled()&&(parallelChest.independent||running&&parallelChest.runToken===runToken)){
+        setDailyStopReason("chest_auto_open","并行开箱已接管","#a8df9b");return;
+      }
       var curLv = typeof ob.getPlayerLv === "function" ? Number(ob.getPlayerLv() || 0) : 0;
       if (Number(cfg.stopPlayerLv || 0) > 0 && curLv >= Number(cfg.stopPlayerLv)) {
         stopMsg = "已达目标等级Lv." + curLv;
@@ -10426,7 +10421,7 @@
           var chunk = toSell.slice(0, 80);
           try {
             sold += await recycleOpenEquipmentConfirmed(ob,chunk,Number(cfg.recycleMode) === 1 ? 1 : 0,token);
-            await sleep(stepDelay + 40);
+            await sleep(chestDelay() + 40);
           } catch (e) {}
           continue;
         }
@@ -10443,7 +10438,7 @@
         var tier = Number(ob.getBoxTier()) || 1;
         cap = Math.max(1, Number(ob.getChestCount(tier)) || 1);
       } catch (e) {}
-      var batch = Math.min(stock, Math.max(cap, 50));
+      var batch = Math.min(stock, fastOpenEnabled()?Math.max(cap,50):cap);
       if (Number(cfg.maxOpenCount || 0) > 0) batch = Math.min(batch, Number(cfg.maxOpenCount) - opened);
       if (batch <= 0) { stopMsg = "已达开启上限"; break; }
       try {
@@ -10453,7 +10448,7 @@
         if (opened === batch || opened % 200 === 0) {
           updateDailyRowBadge("chest_auto_open", "已开×" + opened + " 穿×" + worn + " 剩" + Math.max(0, stock - batch), "#ffd27a");
         }
-        await sleep(stepDelay);
+        await sleep(chestDelay());
       } catch (e) {
         var emsg = errorText(e);
         if (/action_rate_limited/i.test(emsg) && rlHits < 6) {
@@ -11708,7 +11703,7 @@
   }
 
   var recruitPowerCaps = {warlordWan:0,rarityWan:0,petMainLv:500,petAssistLv:300,einherjarMode:"red_or_color"};
-  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);if(Number(savedCaps.petMainLv)>0)recruitPowerCaps.petMainLv=Math.min(1000,Math.max(1,Number(savedCaps.petMainLv)));if(Number(savedCaps.petAssistLv)>0)recruitPowerCaps.petAssistLv=Math.min(1000,Math.max(1,Number(savedCaps.petAssistLv)));if(["red_or_color","all_color","all_color_atk"].indexOf(savedCaps.einherjarMode)>=0)recruitPowerCaps.einherjarMode=savedCaps.einherjarMode;}catch(e){}
+  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.fastChest=savedCaps.fastChest===true;recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);if(Number(savedCaps.petMainLv)>0)recruitPowerCaps.petMainLv=Math.min(1000,Math.max(1,Number(savedCaps.petMainLv)));if(Number(savedCaps.petAssistLv)>0)recruitPowerCaps.petAssistLv=Math.min(1000,Math.max(1,Number(savedCaps.petAssistLv)));if(["red_or_color","all_color","all_color_atk"].indexOf(savedCaps.einherjarMode)>=0)recruitPowerCaps.einherjarMode=savedCaps.einherjarMode;}catch(e){}
   function recruitCapReached(g,type,stage) {
     var wan=Number(recruitPowerCaps[type+"Wan"])||0;
     if(wan<=0)return false;
@@ -14900,7 +14895,7 @@
     }));
   }
   function soulHasAttack(slot,types){
-    return [...(slot.mainAttrList||[]),...(slot.subAttrList||[])].some(x=>types.has(String(x.type)));
+    return (slot.mainAttrList||[]).some(x=>types.has(String(x.type)));
   }
   function soulReady(g,hero,mode) {
     const attrs=hero?.attrLocal||[];
@@ -14915,7 +14910,7 @@
     return mode==="all_color_atk"?mode:mode==="all_color"||Number(localStar)===8?"all_color":"red_or_color";
   }
   function soulLabel(mode){
-    return mode==="all_color_atk"?"全彩星＋攻击力加成":mode==="all_color"?"全彩星":"全红/彩星";
+    return mode==="all_color_atk"?"全彩星＋主属性攻击百分比":mode==="all_color"?"全彩星":"全红/彩星";
   }
 
   class SoulRollbackStop extends Error {}
@@ -14974,7 +14969,7 @@
       if (attrs.length >= maxLv) {
         var low = attrs.filter(function (a) { return !isAllowed(a); });
         if (!low.length) {
-          addLog("超凡战魂洗练完成：全部 " + attrs.length + " 条已达标（" + (targetStar >= 8 ? "全彩星" : "红星/彩星") + "）！", "success");
+          addLog("超凡战魂星级检查：全部 " + attrs.length + " 条星级达标（" + (targetStar >= 8 ? "全彩星" : "红星/彩星") + "）！", "success");
           if (eMode === "all_color_atk" && typeof em.requestRefiningReset === "function" && typeof em.getRefineResetState === "function") {
             const types=soulAttackTypes(g);
             if(!types.size){addLog("未识别攻击力加成，暂停洗练","warn");return;}
@@ -14995,7 +14990,7 @@
                 await sleep(140);
                 var afterSt = em.getRefineResetState(heroUid, sa.serverAttrIndex);
                 if (afterSt && afterSt.attr && slotHasAtk(afterSt.attr)) {
-                  addLog("彩星洗练：槽位 #" + (sa.serverAttrIndex + 1) + " 已洗出攻击力加成！", "success");
+                  addLog("彩星洗练：槽位 #" + (sa.serverAttrIndex + 1) + " 已洗出主属性攻击百分比！", "success");
                   break;
                 }
               }
@@ -20568,7 +20563,7 @@
         "border-radius:6px;background:#24382c;color:#dff7ef;font-size:11px;cursor:pointer'>刷新</button>" +
         "</div>" +
       "</div>" +
-      "<input id='ys_fast_open' type='checkbox' checked style='display:none'>" +
+      "<input id='ys_fast_open' type='checkbox' " + (recruitPowerCaps.fastChest ? "checked" : "") + " style='display:none'>" +
       "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
       "<div id='ys_starter_cfg_card' style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
       "border-radius:8px;background:#18261c'>" +
@@ -20590,7 +20585,7 @@
           "color:#dff7ef;font:bold 12px sans-serif'>自动领取兑换码</button>" +
           "<button id='ys_fast_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
-          "color:#dff7ef;font:bold 12px sans-serif'>极速开箱：开启</button>" +
+          "color:#dff7ef;font:bold 12px sans-serif'>极速开箱：关闭</button>" +
           "<button id='ys_parallel_toggle' type='button' style='padding:7px 11px;" +
           "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
           "color:#dff7ef;font:bold 12px sans-serif'>自动开箱：开启</button>" +
@@ -21165,10 +21160,14 @@
       var wlWan=Number(recruitPowerCaps.warlordWan)||0, wlNow=Math.round((Number(m.warlordPower)||0)/10000);
       var rlWan=Number(recruitPowerCaps.rarityWan)||0, rlNow=Math.round((Number(m.rarityPower)||0)/10000);
       var eMode=recruitPowerCaps.einherjarMode||"red_or_color";
-      var eModeLabel=eMode==="all_color_atk"?"全彩+攻击加成":eMode==="all_color"?"全彩保留":"全红/彩保留";
-      var eDone=false;
+      var eModeLabel=eMode==="all_color_atk"?"全彩+主属性攻击百分比":eMode==="all_color"?"全彩保留":"全红/彩保留";
+      var eDone=false,attackNote="";
       try{
         var em=g&&g.EinherjarModel, hs=getTranscendentEinherjars(g), h0=hs&&hs[0];
+        if(h0&&Array.isArray(h0.attrLocal)&&eMode==="all_color_atk"){
+          const types=soulAttackTypes(g);
+          attackNote=types.size?" · 命中 "+h0.attrLocal.filter(a=>Number(a.starLv)===8&&soulHasAttack(a,types)).length+"/"+(Number(h0.refineMaxLevel)||10):" · 属性未识别";
+        }
         if(h0&&Array.isArray(h0.attrLocal)&&h0.attrLocal.length>=(Number(h0.refineMaxLevel)||10)){
           eDone=soulReady(g,h0,eMode);
         }
@@ -21177,7 +21176,7 @@
         {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战 "+(aLvs.length?aLvs.map(lv=>lv?"Lv."+lv:"未读取").join("、"):"未上阵或未读取")+" · 达到 Lv."+tAssist+"："+achieved+"/3"},
         {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
         {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&rlNow>=rlWan)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件）"},
-        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel}
+        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel+attackNote}
       ];
     }catch(e){return [];}
   }
@@ -22071,7 +22070,11 @@
     if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){islandLog(action+" 失败："+errorText(e));return {ok:false,reason:errorText(e)};});
     if(islandOnlyMode&&["fill_and_start","start_starter","start_daily","specialist_start"].indexOf(action)>=0)return {ok:false,reason:"纯海岛模式已开启，请先切回普通模式"};
     if(action==="set_recruit_caps"){
-      recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
+      if(panel&&typeof payload.fastChest==="boolean"){
+        const fast=panel.querySelector("#ys_fast_open");
+        if(fast){fast.checked=payload.fastChest;updateFeatureButtons();syncChestMaxOptionVisibility();}
+      }
+      recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),fastChest:payload.fastChest===true,einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
       try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
       addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");return {ok:true};
     }

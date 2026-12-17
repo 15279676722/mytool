@@ -288,7 +288,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local83',loaderVersion:'202612171527',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local84',loaderVersion:'202612171542',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -1380,7 +1380,7 @@ async function focusAccountWindow(accId) {
 }
 
 function normalizeRecruitCaps(value) {
-  return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(value&&value.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(value&&value.petAssistLv)||300)),einherjarMode:['red_or_color','all_color','all_color_atk'].includes(value&&value.einherjarMode)?value.einherjarMode:'red_or_color'};
+  return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(value&&value.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(value&&value.petAssistLv)||300)),fastChest:value?.fastChest===true,einherjarMode:['red_or_color','all_color','all_color_atk'].includes(value&&value.einherjarMode)?value.einherjarMode:'red_or_color'};
 }
 async function syncRecruitCaps(inst) {
   if(!inst.cdp||!inst.cdp.connected)return;
@@ -1798,7 +1798,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v83）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v84）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -1817,7 +1817,8 @@ dialog section .row{margin:14px 0}
       <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给</span></div>
 <div class="row">      <label>主魔兽目标等级<input id="petMainLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
       <label>助战魔兽目标等级<input id="petAssistLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
-      <label>战魂洗练目标<select id="einherjarMode"><option value="red_or_color">全红或彩保留</option><option value="all_color">全彩保留</option><option value="all_color_atk">全彩+每条带攻击加成</option></select></label>
+      <label><input type="checkbox" id="fastChest"> 极速开箱（关闭时每2秒最多一批，优先提升战力）</label>
+      <label>战魂洗练目标<select id="einherjarMode"><option value="red_or_color">全红或彩保留</option><option value="all_color">全彩保留</option><option value="all_color_atk">全彩+每条主属性为攻击百分比</option></select></label>
       <span style="color:#88a6c4;font-size:11px">保存后实时下发所有在线账号；魔兽未达标且钻&gt;100万时自动先跑循环秘境</span></div>
 <h3>游戏连接</h3>    <div class="row">
       <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
@@ -2472,7 +2473,7 @@ async function saveGlobal() {
     autoRestartEnabled: document.getElementById('autoRestartEnabled').checked,
     autoRestartMinutes: Math.max(1, Math.min(1440, Number(document.getElementById('autoRestartMinutes').value) || 60)),
     autoRestartScope:document.getElementById('autoRestartScope').value,autoRestartBatchIds:[...fleetDraftBatchIds],
-    recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0,petMainLv:Number(document.getElementById('petMainLv').value)||500,petAssistLv:Number(document.getElementById('petAssistLv').value)||300,einherjarMode:document.getElementById('einherjarMode').value||'red_or_color'},
+    recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0,petMainLv:Number(document.getElementById('petMainLv').value)||500,petAssistLv:Number(document.getElementById('petAssistLv').value)||300,fastChest:document.getElementById('fastChest').checked,einherjarMode:document.getElementById('einherjarMode').value||'red_or_color'},
     tabMode:document.getElementById('tabMode').value==='tabs',perfMode: document.getElementById('perfMode').value || 'standard'
   });
   if(!saved.error){fleetRestartDirty=false;byId('prefs').close()}refresh();
@@ -2643,6 +2644,7 @@ async function refresh() {
     document.getElementById('rarityCapWan').value = (data.config.recruitCaps||{}).rarityWan||0;
     document.getElementById('petMainLv').value = (data.config.recruitCaps||{}).petMainLv||500;
     document.getElementById('petAssistLv').value = (data.config.recruitCaps||{}).petAssistLv||300;
+    document.getElementById('fastChest').checked=data.config.recruitCaps?.fastChest===true;
     document.getElementById('einherjarMode').value = (data.config.recruitCaps||{}).einherjarMode||'red_or_color';
     document.getElementById('tabMode').value=data.config.tabMode?'tabs':'windows';const pm = document.getElementById('perfMode');
     if (pm) pm.value = data.config.perfMode || 'standard';
