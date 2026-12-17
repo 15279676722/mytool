@@ -15,6 +15,9 @@
     arenaDefenceTower: "bulwarkAutomation",
     arenaMinionTower: "bulwarkAutomation",
     starWish: "bulwarkAutomation",
+    spellUpgrade: "bulwarkAutomation",
+    spellCheck: "bulwarkAutomation",
+    spellUpgradeAvg: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
@@ -10543,8 +10546,259 @@
   }
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
-  STOP.eggDraw=STOP.moonDraw=STOP.starWish=false;
-  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=false;
+  STOP.eggDraw=STOP.moonDraw=STOP.starWish=STOP.spellUpgrade=false;
+  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=ACTIVE.spellUpgrade=false;
+  NAME.spellUpgrade="法术一键升级";
+  STOP_LABELS.spellUpgrade="停止法术升级";
+
+  function analyzeSpellNeeds(){
+    var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel,wm=g&&g.WarlordModel,cfg=g&&g.Config||{};
+    if(!ob||!wm||typeof wm.getWarlordList!=="function")throw new Error("群雄/背包模块未就绪，请先进入游戏");
+    var itemsCfg=cfg.KnightsItemConfig||{},selCfg=cfg.KnightsUseItemSelectConfig||{};
+    function txt(v,fb){try{return (window.CommonUtils&&CommonUtils.ConvertLanguageToText&&CommonUtils.ConvertLanguageToText(v))||(cfg.KnightsLangConfig&&cfg.KnightsLangConfig[v])||String(v||fb||"");}catch(e){return String(fb||"");}}
+    var randomPacks=[],purplePacks=[],bluePacks=[];
+    var purpleOptByFrag={},blueOptByFrag={};
+    Object.keys(itemsCfg).forEach(function(k){
+      var it=itemsCfg[k];if(!it)return;
+      var nm=txt(it.name,"");
+      if(!/法术/.test(nm)||!/包|箱|袋|卡/.test(nm))return;
+      var cnt=Number(ob.getItemCountById(it.id))||0;
+      if(Number(it.useType)===5){
+        var sRow=selCfg[it.useArg];
+        var opts=Array.isArray(sRow&&(sRow.rewards||sRow.items||sRow.selects))?(sRow.rewards||sRow.items||sRow.selects):[];
+        var has3=opts.some(function(o){return Number(o&&o.count)>=3;});
+        var packInfo={id:Number(it.id),name:nm,count:cnt,opts:opts};
+        if(has3||/卡牌选择包/.test(nm)){
+          purplePacks.push(packInfo);
+          opts.forEach(function(o,idx){
+            var fid=Number(o&&(o.id||o.itemId));if(!fid)return;
+            if(!purpleOptByFrag[fid])purpleOptByFrag[fid]={packId:packInfo.id,idx:idx,give:Number(o.count)||1};
+          });
+        }else if(/精良/.test(nm)||opts.length){
+          bluePacks.push(packInfo);
+          opts.forEach(function(o,idx){
+            var fid=Number(o&&(o.id||o.itemId));if(!fid)return;
+            if(!blueOptByFrag[fid])blueOptByFrag[fid]={packId:packInfo.id,idx:idx,give:Number(o.count)||1};
+          });
+        }
+      }else if(Number(it.useType)>0&&/随机|包|箱|袋/.test(nm)){
+        randomPacks.push({id:Number(it.id),name:nm,count:cnt});
+      }
+    });
+    function fragIdOf(c){
+      var list=[].concat(c.activateCost||[]);
+      var sk=Object.keys(c.starUpCost||{});if(sk.length)list=list.concat(c.starUpCost[sk[0]]||[]);
+      var lk=Object.keys(c.levelUpCost||{});if(lk.length)list=list.concat(c.levelUpCost[lk[0]]||[]);
+      for(var i=0;i<list.length;i++){var id=Number(list[i]&&list[i].id);if(id>0&&(purpleOptByFrag[id]||blueOptByFrag[id]))return id;}
+      for(var j=0;j<list.length;j++){var id2=Number(list[j]&&list[j].id);if(id2>0&&id2!==101&&id2!==102&&id2!==15500002)return id2;}
+      return 0;
+    }
+    function costFor(map,lv,fid){
+      var keys=Object.keys(map||{}).map(Number).filter(function(n){return !isNaN(n);}).sort(function(a,b){return a-b;});
+      for(var i=0;i<keys.length;i++){
+        if(keys[i]>=lv){
+          var arr=map[keys[i]]||[];
+          for(var j=0;j<arr.length;j++)if(Number(arr[j].id)===fid)return Number(arr[j].count)||0;
+          return 0;
+        }
+      }
+      return 0;
+    }
+    var spells=[];
+    (wm.getWarlordList()||[]).forEach(function(w){
+      var c=w&&(w.Config||w.config);if(!c)return;
+      var fid=fragIdOf(c);
+      var isSpell=Number(c.type)===3||!!(fid&&(purpleOptByFrag[fid]||blueOptByFrag[fid]));
+      if(!isSpell||!fid)return;
+      var isBlue=!!blueOptByFrag[fid]||(purpleOptByFrag[fid]&&purpleOptByFrag[fid].give>=3);
+      var actNeed=0;
+      if(!(Number(w.uid)>0)&&Array.isArray(c.activateCost)){
+        c.activateCost.forEach(function(x){if(Number(x.id)===fid)actNeed+=Number(x.count)||0;});
+      }
+      var curLv=Number(w.uid)>0?(Number(w.lv||w.level)||0):0;
+      var curStar=Number(w.uid)>0?(Number(w.star)||0):0;
+      var lvKeys=Object.keys(c.levelUpCost||{}).map(Number).filter(function(n){return !isNaN(n);});
+      var stKeys=Object.keys(c.starUpCost||{}).map(Number).filter(function(n){return !isNaN(n);});
+      var maxLv=lvKeys.length?Math.max.apply(null,lvKeys):curLv;
+      var maxStar=stKeys.length?Math.max.apply(null,stKeys):curStar;
+      var lvNeed=0;for(var l=curLv;l<maxLv;l++)lvNeed+=costFor(c.levelUpCost,l,fid);
+      var stNeed=0;for(var s=curStar;s<maxStar;s++)stNeed+=costFor(c.starUpCost,s,fid);
+      var have=Number(ob.getItemCountById(fid))||0;
+      var totalReq=actNeed+lvNeed+stNeed;
+      var need=Math.max(0,totalReq-have);
+      spells.push({w:w,id:w.id,name:txt(c.name,"#"+w.id),fid:fid,isBlue:isBlue,curLv:curLv,maxLv:maxLv,curStar:curStar,maxStar:maxStar,have:have,need:need});
+    });
+    var haveRandom=randomPacks.reduce(function(s,p){return s+p.count;},0);
+    var havePurple=purplePacks.reduce(function(s,p){return s+p.count;},0);
+    var haveBlue=bluePacks.reduce(function(s,p){return s+p.count;},0);
+    var needPurple=0,needBlue=0,blueRem=0,blueTriples=0;
+    spells.forEach(function(sp){
+      if(sp.need<=0)return;
+      if(sp.isBlue){needBlue+=sp.need;blueRem+=sp.need%3;blueTriples+=Math.floor(sp.need/3);}
+      else{needPurple+=sp.need;}
+    });
+    var remBlueAfterBluePack=Math.max(0,needBlue-haveBlue);
+    var purpleForBlue=0;
+    if(remBlueAfterBluePack>0){
+      var bLeft=haveBlue;
+      var modUsed=Math.min(bLeft,blueRem);bLeft-=modUsed;
+      var modLeft=blueRem-modUsed;
+      var triNeed=Math.max(0,blueTriples-Math.floor(bLeft/3));
+      purpleForBlue=triNeed+Math.ceil(modLeft/3);
+    }
+    var reqPurple=needPurple+purpleForBlue;
+    var enough=havePurple>=reqPurple;
+    var missingPurple=Math.max(0,reqPurple-havePurple);
+    return {spells:spells,randomPacks:randomPacks,purplePacks:purplePacks,bluePacks:bluePacks,purpleOptByFrag:purpleOptByFrag,blueOptByFrag:blueOptByFrag,haveRandom:haveRandom,havePurple:havePurple,haveBlue:haveBlue,needPurple:needPurple,needBlue:needBlue,reqPurple:reqPurple,enough:enough,missingPurple:missingPurple};
+  }
+
+  function spellSummaryText(rep){
+    var unmax=rep.spells.filter(function(s){return s.need>0;});
+    if(!unmax.length)return "全部 "+rep.spells.length+" 个法术已满级满星！";
+    var head="法术缺口（共 "+unmax.length+"/"+rep.spells.length+" 未满）：稀有缺 "+rep.needPurple+" 张，精良缺 "+rep.needBlue+" 张｜背包：随机包 "+rep.haveRandom+"，紫包 "+rep.havePurple+"，蓝包 "+rep.haveBlue+"｜";
+    if(rep.enough)return head+"✅ 足够全部拉满！";
+    return head+"❌ 暂不够拉满，还差约 "+rep.missingPurple+" 个紫包（法术卡牌选择包）";
+  }
+
+  async function runSpellUpgradeAuto(mode){
+    if(ACTIVE.spellUpgrade)return;
+    ACTIVE.spellUpgrade=true;STOP.spellUpgrade=false;refreshStatus();renderConsole();
+    var st=document.getElementById("yd_status")||{};
+    try{
+      var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel,wm=g&&g.WarlordModel;
+      if(mode==="check"){
+        var rep0=analyzeSpellNeeds();
+        var msg0=spellSummaryText(rep0);
+        st.textContent=msg0;uiLog(msg0,rep0.enough?"success":"warn");
+        rep0.spells.filter(function(s){return s.need>0;}).slice(0,25).forEach(function(s){
+          uiLog("  · "+(s.isBlue?"[蓝]":"[紫]")+" "+s.name+"（Lv."+s.curLv+"/"+s.maxLv+" "+s.curStar+"★/"+s.maxStar+"★）：缺 "+s.need+" 张","info");
+        });
+        return;
+      }
+      var forceAvg=(mode==="avg");
+      // 1. 先开光随机法术包
+      var rep=analyzeSpellNeeds();
+      var randOpened=0;
+      for(var i=0;i<rep.randomPacks.length&&!STOP.spellUpgrade;i++){
+        var rp=rep.randomPacks[i];
+        while(!STOP.spellUpgrade){
+          var cnt=Number(ob.getItemCountById(rp.id))||0;if(cnt<=0)break;
+          var batch=Math.min(cnt,99);
+          st.textContent="法术升级：正在开随机包 "+rp.name+" ×"+batch+"…";
+          await new Promise(function(res){ob.Rpc(10025,{index:rp.id,count:batch,selects:null},res,res);});
+          randOpened+=batch;
+          await new Promise(function(r){setTimeout(r,260);});
+        }
+      }
+      if(randOpened>0)uiLog("法术升级：已开完随机法术包 ×"+randOpened,"success");
+      // 2. 重新核算精确缺口
+      rep=analyzeSpellNeeds();
+      var msg=spellSummaryText(rep);
+      st.textContent=msg;uiLog(msg,rep.enough?"success":"warn");
+      var unmax=rep.spells.filter(function(s){return s.need>0;});
+      if(!unmax.length)return;
+      if(!rep.enough&&!forceAvg){
+        unmax.forEach(function(s){uiLog("  · "+(s.isBlue?"[蓝]":"[紫]")+" "+s.name+"：缺 "+s.need+" 张","info");});
+        uiLog("法术升级：自选包暂不够拉满，已保留全部自选包未开启（如需先平均升级请点「确认开完自选包并平均升级」）","warn");
+        return;
+      }
+      async function openSelectPack(packId,optIdx,qty,label){
+        while(qty>0&&!STOP.spellUpgrade){
+          var b=Math.min(qty,99);
+          st.textContent="法术升级：自选 "+label+" ×"+b+"…";
+          await new Promise(function(res){ob.Rpc(10025,{index:packId,count:b,selects:[optIdx]},res,res);});
+          qty-=b;
+          await new Promise(function(r){setTimeout(r,260);});
+        }
+      }
+      // 3. 开自选包（严格不超每个法术的 need）
+      if(rep.enough){
+        for(var pi=0;pi<unmax.length&&!STOP.spellUpgrade;pi++){
+          var sp=unmax[pi];if(sp.isBlue||sp.need<=0)continue;
+          var opt=rep.purpleOptByFrag[sp.fid];if(!opt)continue;
+          await openSelectPack(opt.packId,opt.idx,sp.need,sp.name);
+        }
+        var bSpells=unmax.filter(function(s){return s.isBlue&&s.need>0;});
+        for(var bi=0;bi<bSpells.length&&!STOP.spellUpgrade;bi++){
+          var bs=bSpells[bi],remNeed=bs.need;
+          var pOpt=rep.purpleOptByFrag[bs.fid],bOpt=rep.blueOptByFrag[bs.fid];
+          var bAvail=bOpt?(Number(ob.getItemCountById(bOpt.packId))||0):0;
+          if(bOpt&&bAvail>0&&remNeed%3>0){
+            var useMod=Math.min(bAvail,remNeed%3);
+            await openSelectPack(bOpt.packId,bOpt.idx,useMod,bs.name);
+            remNeed-=useMod;bAvail-=useMod;
+          }
+          if(pOpt&&remNeed>=3){
+            var pAvail=Number(ob.getItemCountById(pOpt.packId))||0;
+            var useP=Math.min(pAvail,Math.floor(remNeed/3));
+            if(useP>0){await openSelectPack(pOpt.packId,pOpt.idx,useP,bs.name);remNeed-=useP*3;}
+          }
+          if(bOpt&&remNeed>0){
+            var bAvail2=Number(ob.getItemCountById(bOpt.packId))||0;
+            var useB=Math.min(bAvail2,remNeed);
+            if(useB>0){await openSelectPack(bOpt.packId,bOpt.idx,useB,bs.name);remNeed-=useB;}
+          }
+          if(pOpt&&remNeed>0){
+            var pAvail2=Number(ob.getItemCountById(pOpt.packId))||0;
+            if(pAvail2>0){await openSelectPack(pOpt.packId,pOpt.idx,1,bs.name);remNeed=0;}
+          }
+        }
+      }else{
+        for(var round=0;round<200&&!STOP.spellUpgrade;round++){
+          var cur=analyzeSpellNeeds();
+          var openedAny=false;
+          var blues=cur.spells.filter(function(s){return s.isBlue&&s.need>0;}).sort(function(a,b){return a.curStar-b.curStar||a.curLv-b.curLv;});
+          if(cur.haveBlue>0&&blues.length){
+            var b0=blues[0],bo=cur.blueOptByFrag[b0.fid];
+            if(bo){var qB=Math.min(cur.haveBlue,b0.need,10);if(qB>0){await openSelectPack(bo.packId,bo.idx,qB,b0.name);openedAny=true;}}
+          }
+          var purples=cur.spells.filter(function(s){return !s.isBlue&&s.need>0;}).sort(function(a,b){return a.curStar-b.curStar||a.curLv-b.curLv;});
+          var pTarget=purples[0]||blues[0];
+          if(cur.havePurple>0&&pTarget){
+            var po=cur.purpleOptByFrag[pTarget.fid];
+            if(po){
+              var maxPacks=pTarget.isBlue?Math.max(1,Math.floor(pTarget.need/3)):pTarget.need;
+              var qP=Math.min(cur.havePurple,maxPacks,10);
+              if(qP>0){await openSelectPack(po.packId,po.idx,qP,pTarget.name);openedAny=true;}
+            }
+          }
+          if(!openedAny)break;
+        }
+      }
+      // 4. 自动激活 + 升星 + 升级全部法术
+      var actCnt=0,starCnt=0,lvCnt=0;
+      for(var step=0;step<1500&&!STOP.spellUpgrade;step++){
+        var cur2=analyzeSpellNeeds();
+        var did=false;
+        for(var k=0;k<cur2.spells.length&&!STOP.spellUpgrade;k++){
+          var w=cur2.spells[k].w,c=w&&(w.Config||w.config);
+          if(!c)continue;
+          if(!(Number(w.uid)>0)&&Array.isArray(c.activateCost)&&c.activateCost.every(function(x){return (Number(ob.getItemCountById(x.id))||0)>=Number(x.count||0);})){
+            try{wm.sendWarlordActive(w.id);actCnt++;did=true;await new Promise(function(r){setTimeout(r,200);});}catch(e){}
+            break;
+          }
+          if(Number(w.uid)>0&&typeof w.IsMaxStar==="function"&&!w.IsMaxStar()&&typeof w.checkStarUpCostEnough==="function"&&w.checkStarUpCostEnough()){
+            try{wm.sendWarlordStarUp(w.uid);starCnt++;did=true;await new Promise(function(r){setTimeout(r,150);});}catch(e){}
+            break;
+          }
+          if(Number(w.uid)>0&&typeof w.IsLimitMaxLevel==="function"&&!w.IsLimitMaxLevel()&&typeof w.checkLevelUpCostEnough==="function"&&w.checkLevelUpCostEnough()){
+            try{wm.sendWarlordUpgrade(w.uid);lvCnt++;did=true;await new Promise(function(r){setTimeout(r,120);});}catch(e){}
+            break;
+          }
+        }
+        if(!did)break;
+        if((actCnt+starCnt+lvCnt)%10===0)st.textContent="法术强化中：激活 "+actCnt+" · 升星 "+starCnt+" · 升级 "+lvCnt+"…";
+      }
+      var fin=analyzeSpellNeeds();
+      st.textContent="法术强化完成：激活 "+actCnt+" · 升星 "+starCnt+" · 升级 "+lvCnt+"｜"+spellSummaryText(fin);
+      uiLog(st.textContent,"success");
+    }catch(e){
+      st.textContent="法术一键升级出错："+(e&&e.message||e);
+      uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.spellUpgrade=false;STOP.spellUpgrade=false;refreshStatus();renderConsole();
+    }
+  }
   async function runStarWishAuto(){
     if(ACTIVE.starWish)return;
     ACTIVE.starWish=true;STOP.starWish=false;refreshStatus();renderConsole();
@@ -10673,6 +10927,11 @@
   var FEATURES = [
     {name:"活动",icon:"活",color:"#ffd67d",note:"海底寻宝 · 密卷伏龙 · 千里独行 · 上古战场 · 幸运扭蛋 · 月光宝盒",activities:[
     {name:"海底寻宝",icon:"海",color:"#68d6ff",note:"自动领历史奖 · 买光免费+每日礼包 · 随机生成不重复8位密码把罗盘全部用完",buttons:[{key:"starWish",text:"一键买光礼包并随机填满全部方案",note:"买光免费/每日礼包 → 逐格生成1~5随机密码提交，直到全部寻宝罗盘用完"}]},
+    {name:"法术一键升级",icon:"术",color:"#c9a8ff",note:"先开随机法术包 → 精确算齐21个法术激活/升星/升级缺口（严格不超开）",buttons:[
+      {key:"spellCheck",text:"检测法术缺口（不开包）",note:"只读计算当前稀有/精良法术缺口与差多少自选包，不消耗任何道具"},
+      {key:"spellUpgrade",text:"一键满级（不够则留自选包）",note:"先开随机包；够全拉满才按缺口精确开自选包并拉满，不够则保留自选包"},
+      {key:"spellUpgradeAvg",text:"确认开完自选包并平均升级",note:"开光随机包与自选包，按星级/等级从低到高平均升级（单法术绝不超上限）"}
+    ]},
     {name:"密卷伏龙",icon:"龙",color:"#7fe0c3",note:"普通/困难/地狱30关全自动 · 按关配装(回旋镖/一阳指/旋转刀锋) · 卡箱走位与选词条",buttons:[{key:"dragonTD",text:"打开密卷伏龙全自动面板",note:"自动切换每关核心武器 · 自动走位/瞄准 · 自动选最优词条"}]},
     {name:"千里独行",icon:"车",color:"#f5cc7d",note:"高分双步 · 省券走法 · 按需补购",buttons:[{key:"chess",text:"自动跑分"}]},
     {name:"上古战场",icon:"战",color:"#b6d8b4",note:"开局刷技能无缝衔接推关 · 7×5 格子阵容 · 丹药升4级 · 翻车复活 · 全程用气",buttons:[{key:"bulwark",text:"打开上古战场全自动面板",note:"功能开关自由组合 · 可视化格子阵容 · 刷开局/全自动推关"}]},
@@ -10907,6 +11166,9 @@
         if(item.key==="arenaDefenceTower"){openArenaPvpConsole("defenceTower");return;}
         if(item.key==="arenaMinionTower"){openArenaPvpConsole("minionTower");return;}
         if(item.key==="starWish"){if(ACTIVE.starWish){STOP.starWish=true;uiLog("请求停止：海底寻宝","warn");refreshStatus();renderConsole();}else{runStarWishAuto();}return;}
+        if(item.key==="spellCheck"){runSpellUpgradeAuto("check");return;}
+        if(item.key==="spellUpgrade"){if(ACTIVE.spellUpgrade){STOP.spellUpgrade=true;uiLog("请求停止：法术一键升级","warn");refreshStatus();renderConsole();}else{runSpellUpgradeAuto("max");}return;}
+        if(item.key==="spellUpgradeAvg"){if(ACTIVE.spellUpgrade){STOP.spellUpgrade=true;uiLog("请求停止：法术一键升级","warn");refreshStatus();renderConsole();}else{runSpellUpgradeAuto("avg");}return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
