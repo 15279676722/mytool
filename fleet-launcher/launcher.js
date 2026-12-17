@@ -2054,7 +2054,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v94）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v95）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2099,7 +2099,12 @@ dialog section .row{margin:14px 0}
       <label><input id="autoRestartEnabled" onchange="markRestartDraft()" type="checkbox" /> 开启定时重启</label>
       <label>间隔（分钟）：<input id="autoRestartMinutes" oninput="markRestartDraft()" type="number" min="1" max="1440" style="width:80px" /></label>
       <label>重启范围：<select id="autoRestartScope" onchange="markRestartDraft()"><option value="active">当前正在练号的账号</option><option value="running">当前已打开的账号窗口</option><option value="batches">选定批次内已打开的窗口</option><option value="all">全部账号（含已关闭账号）</option></select></label></div>
-<div id="restartPreview" style="flex:1 0 100%;box-sizing:border-box;background:#0c1926;border:1px solid #2f4962;border-radius:9px;padding:10px 14px;line-height:1.8;font-size:13px"></div></section>
+<div id="restartPreview" style="flex:1 0 100%;box-sizing:border-box;background:#0c1926;border:1px solid #2f4962;border-radius:9px;padding:10px 14px;line-height:1.8;font-size:13px"></div>
+<h3>批次自动轮转</h3>    <div class="row">
+      <label>每批时长（分钟）：<input id="rotMinutes" type="number" min="1" max="1440" value="60" onchange="updateBatchRotationCfg()" style="width:80px" /></label>
+      <label><input id="rotSwitchIdle" type="checkbox" checked onchange="updateBatchRotationCfg()" /> 本批今日任务全部完成/空闲时提前切下一批</label>
+      <span style="color:#88a6c4;font-size:11px">修改后立即生效并保存；轮转运行中自动暂停定时重启</span>
+    </div></section>
 <footer><button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button></footer></dialog>
 <span id="restartCountdown" class="sub"></span>
 <dialog id="gearView"><header><b id="gearTitle">角色预览</b><button onclick="this.closest('dialog').close()">关闭</button></header>
@@ -2135,6 +2140,9 @@ dialog section .row{margin:14px 0}
       <input id="addInv" placeholder="邀请码（可选）" style="width:110px" />
       <button class="btn-green" onclick="addSingle()">+ 添加账号</button>
       <button onclick="toggleBatchBox()">批量粘贴导入</button>
+      <button onclick="exportAccountsOnly()">导出账号</button>
+      <button onclick="document.getElementById('accountsFile').click()">导入账号</button>
+      <input id="accountsFile" type="file" accept=".txt,.csv,text/plain" style="display:none" onchange="importAccountsFile(this)" />
     </div>
     <div id="batchBox" style="display:none;margin-bottom:10px">
       <textarea id="batchText" rows="4" style="width:100%" placeholder="每行一个账号，逗号或空格分隔：账号,密码,区服,邀请码&#10;例如：&#10;20430378611,123456,9区,w888"></textarea>
@@ -2149,8 +2157,6 @@ dialog section .row{margin:14px 0}
       <div class="row" style="margin-top:10px"><button class="btn-gold" onclick="runFleetBatch('restart')">重启选中批次</button><button class="btn-green" onclick="runFleetBatch('launch')">启动选中批次</button><button class="btn-red" onclick="runFleetBatch('close')">关闭选中批次</button><button onclick="cancelFleetOperation()">取消后续操作</button></div>
       <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px dashed #35526e;align-items:center">
         <strong style="color:#ffd97d">按批次自动轮转练号</strong>
-        <label style="font-size:12px">每批时长(分钟) <input id="rotMinutes" type="number" min="1" max="1440" value="60" onchange="updateBatchRotationCfg()" style="width:68px"></label>
-        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox" checked onchange="updateBatchRotationCfg()"> 本批今日任务全部完成/空闲时提前切下一批</label>
         <button class="btn-green" onclick="startBatchRotation()">启动选中批次轮转</button>
         <button class="btn-gold" onclick="nextBatchRotation()">立即切下一批</button>
         <button class="btn-red" onclick="stopBatchRotation()">停止轮转</button>
@@ -2741,9 +2747,55 @@ async function saveGlobal() {
     autoRestartMinutes: Math.max(1, Math.min(1440, Number(document.getElementById('autoRestartMinutes').value) || 60)),
     autoRestartScope:document.getElementById('autoRestartScope').value,autoRestartBatchIds:[...fleetDraftBatchIds],
     recruitCaps:{warlordWan:Number(document.getElementById('warlordCapWan').value)||0,rarityWan:Number(document.getElementById('rarityCapWan').value)||0,petMainLv:Number(document.getElementById('petMainLv').value)||500,petAssistLv:Number(document.getElementById('petAssistLv').value)||300,fastChest:document.getElementById('fastChest').checked,einherjarMode:document.getElementById('einherjarMode').value||'red_or_color'},
+    rotationMinutes: Math.max(1, Math.min(1440, Number(document.getElementById('rotMinutes').value) || 60)),
+    rotationSwitchIdle: !!document.getElementById('rotSwitchIdle').checked,
     tabMode:document.getElementById('tabMode').value==='tabs',perfMode: document.getElementById('perfMode').value || 'standard'
   });
   if(!saved.error){fleetRestartDirty=false;byId('prefs').close()}refresh();
+}
+
+function exportAccountsOnly() {
+  const list = (lastData && lastData.config && lastData.config.accounts) || [];
+  if (!list.length) return alert('当前没有可导出的账号');
+  const lines = list.map(a => [a.account || '', a.password || '', a.server || '', a.invite || '', a.label || ''].join(','));
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const el = document.createElement('a');
+  el.href = url;
+  el.download = '跃动账号列表_' + new Date().toISOString().slice(0, 10) + '.txt';
+  el.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importAccountsFile(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const existing = new Set(((lastData && lastData.config && lastData.config.accounts) || []).map(a => String(a.account || '').trim()));
+    const accounts = [];
+    let skipped = 0;
+    for (const line of lines) {
+      const parts = line.split(/[\t,，]+/).map(s => s.trim());
+      if (!parts[0] || parts[0] === '账号') continue;
+      if (existing.has(parts[0])) { skipped++; continue; }
+      existing.add(parts[0]);
+      accounts.push({ account: parts[0], password: parts[1] || '', server: parts[2] || '', invite: parts[3] || '', label: parts[4] || '' });
+    }
+    if (!accounts.length) return alert('没有可导入的新账号' + (skipped ? '（已跳过重复 ' + skipped + ' 个）' : ''));
+    const r = await api('/api/accounts/add', { accounts });
+    if (r && r.ok) {
+      alert('成功导入 ' + accounts.length + ' 个账号' + (skipped ? '（跳过重复 ' + skipped + ' 个）' : ''));
+      refresh();
+    } else if (r && r.error) {
+      alert('导入失败：' + r.error);
+    }
+  } catch (e) {
+    alert('读取账号文件失败：' + e.message);
+  } finally {
+    input.value = '';
+  }
 }
 
 async function addSingle() {
@@ -2914,6 +2966,9 @@ async function refresh() {
     document.getElementById('autoStartOnLaunch').checked = !!data.config.autoStartOnLaunch;
     if(!fleetRestartDirty)document.getElementById('autoRestartEnabled').checked = !!data.config.autoRestartEnabled;
     if(!fleetRestartDirty)document.getElementById('autoRestartMinutes').value = data.config.autoRestartMinutes || 60;
+    const rmEl = document.getElementById('rotMinutes'), rsEl = document.getElementById('rotSwitchIdle');
+    if (rmEl) rmEl.value = data.config.rotationMinutes || 60;
+    if (rsEl) rsEl.checked = data.config.rotationSwitchIdle !== false;
     document.getElementById('warlordCapWan').value = (data.config.recruitCaps||{}).warlordWan||0;
     document.getElementById('rarityCapWan').value = (data.config.recruitCaps||{}).rarityWan||0;
     document.getElementById('petMainLv').value = (data.config.recruitCaps||{}).petMainLv||500;
@@ -4059,6 +4114,9 @@ async function startServer() {
         const b=await readJsonBody(req);
         batchRotation.minutesPerBatch=Math.max(1,Math.min(1440,Number(b.minutesPerBatch)||60));
         batchRotation.switchOnIdle=!!b.switchOnIdle;
+        config.rotationMinutes=batchRotation.minutesPerBatch;
+        config.rotationSwitchIdle=batchRotation.switchOnIdle;
+        saveConfig(config);
         if(batchRotation.running&&batchRotation.startedAt>0){
           batchRotation.nextSwitchAt=batchRotation.startedAt+batchRotation.minutesPerBatch*60000;
         }
@@ -4112,6 +4170,15 @@ async function startServer() {
         if(b.autoRestartBatchIds!=null){if(!Array.isArray(b.autoRestartBatchIds)||b.autoRestartBatchIds.some(id=>!(config.restartBatches||[]).some(x=>x.id===id)))throw new Error('定时批次无效');config.autoRestartBatchIds=[...new Set(b.autoRestartBatchIds)];}
         if(b.islandLoginConcurrency!=null)config.islandLoginConcurrency=Math.max(1,Math.min(5,Math.floor(Number(b.islandLoginConcurrency)||3)));
         if (b.autoRestartMinutes != null) config.autoRestartMinutes = Math.max(1, Math.min(1440, Number(b.autoRestartMinutes) || 60));
+        if (b.rotationMinutes != null) {
+          config.rotationMinutes = Math.max(1, Math.min(1440, Number(b.rotationMinutes) || 60));
+          batchRotation.minutesPerBatch = config.rotationMinutes;
+          if (batchRotation.running && batchRotation.startedAt > 0) batchRotation.nextSwitchAt = batchRotation.startedAt + batchRotation.minutesPerBatch * 60000;
+        }
+        if (typeof b.rotationSwitchIdle === 'boolean') {
+          config.rotationSwitchIdle = b.rotationSwitchIdle;
+          batchRotation.switchOnIdle = b.rotationSwitchIdle;
+        }
         if(typeof b.tabMode==='boolean')config.tabMode=b.tabMode; if (b.perfMode && PERF_MODES[b.perfMode]) config.perfMode = b.perfMode;
         if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps({...config.recruitCaps,...b.recruitCaps});
         await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i, true)));
