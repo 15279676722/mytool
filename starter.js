@@ -11146,7 +11146,7 @@
           if (typeof pm.sendWarcraftPutBagRequest === "function") {
             var baggable = (pm.petList || []).filter(function (p) {
               var wc = p && wcMap[p.id];
-              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 7) return false;
+              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 8) return false;
               if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
               if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
               if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
