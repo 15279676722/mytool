@@ -288,7 +288,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local84',loaderVersion:'202612171542',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local85',loaderVersion:'202612171542',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -663,7 +663,111 @@ function canRecover(inst,now,ownJob=false){
     h?.stuck&&h.timeouts!==null&&(!h.restarted||now-h.restarted>=3600000)&&inst.state==='online'&&inst.cdp?.connected&&
     p?.loggedIn&&p.running&&!p.specialist?.running&&!p.islandOnly&& !/起号完成|主线已完成/.test(p.statusText||'')&&accountTrainingActive(inst.id);
 }
+// Keep the same tab and sessionStorage so daily checkpoints survive both reloads.
+const reconnecting=new Set();
+function observeDisconnect(inst,p,now){
+  if(inst.netJob)return;
+  if(!config.recoverStalled||config.islandOnly){inst.offlineSince=0;return;}
+  if(p.loggedIn===true){
+    inst.netStopped=false;inst.wasOnline=true;inst.offlineSince=0;inst.netAttempts=0;return;
+  }
+  if(p.loggedIn!==false||p.specialist?.running||p.islandOnly||(!p.running&&!p.dailyRunning&&!inst.wasOnline)){
+    inst.offlineSince=0;return;
+  }
+  if(!inst.offlineSince)inst.offlineSince=now;
+}
+function netEligible(inst,now){
+  return config.recoverStalled===true&&!config.islandOnly&&!scriptUpdate.running&&!restartAllInProgress&&!restartCheckPending&&
+    inst.state==='online'&&inst.cdp?.connected&&!inst.netStopped&&!inst.netJob&&inst.offlineSince&&now-inst.offlineSince>=30000&&
+    now-inst.health.seen<15000&&inst.snapshot?.loggedIn===false&&!inst.snapshot.specialist?.running&&
+    !inst.snapshot.islandLogin?.running&&(inst.netAttempts||0)<2&&now>=(inst.netAfter||0);
+}
+function checkDisconnects(now){
+  for(const inst of instances.values()){
+    if(reconnecting.size>=2)return;
+    if(!netEligible(inst,now))continue;
+    inst.netAfter=now+30000;
+    const job=inst.netJob={cdp:inst.cdp};
+    reconnecting.add(job);
+    recoverNetwork(inst,job).catch(e=>{
+      if(job.cancelled||inst.cdp!==job.cdp||!job.cdp.connected)return;
+      addInstLog(inst,'断线恢复失败：'+e.message);
+    }).finally(()=>{
+      reconnecting.delete(job);
+      if(inst.netJob===job)inst.netJob=null;
+    });
+  }
+}
+async function recoverNetwork(inst,job){
+  const cdp=job.cdp,acc=inst.acc;
+  const current=()=>{
+    if(job.cancelled||instances.get(inst.id)!==inst||inst.cdp!==cdp||!cdp.connected||
+      config.islandOnly||!config.recoverStalled||scriptUpdate.running)throw Error('恢复已取消');
+  };
+  const origin=new URL(config.gameUrl).origin;
+  const inspect=async()=>{
+    current();
+    const state=await cdp.evalJson(`(()=>{
+      if(location.origin!==${JSON.stringify(origin)})return null;
+      const p=window.YDStarter?.getFleetSnapshot?.();
+      if(!p||p.specialist?.running||p.islandOnly||p.islandLogin?.running)return null;
+      if(p.loggedIn)return 'online';
+      if(p.loggedIn!==false)return null;
+      const actor=window.GameGlobalYDXZ?.actorModel?.actorID;
+      if(actor&&String(window.UserInfo?.openId||'')!==${JSON.stringify(String(acc.account))})return null;
+      function hasError(n){
+        if(!n||n.visible===false)return false;
+        return n.text==='网络异常'||(n.$children||[]).some(hasError);
+      }
+      return hasError(window.egret?.MainContext?.instance?.stage)?'network':null;
+    })()`);
+    current();return state;
+  };
+  if(await inspect()!=='network')return;
+  await checkZone(acc,cdp);
+  if(await inspect()!=='network')return;
+  for(let attempt=0;attempt<2;attempt++){
+    current();
+    try{
+      if(attempt){
+        await sleep(5000);current();
+        if(await inspect()==='online')break;
+      }
+      inst.netAttempts=(inst.netAttempts||0)+1;
+      addInstLog(inst,attempt?'重连失败，重新加载本号游戏并登录':'网络异常持续30秒，正在自动重连');
+      const old=await cdp.evalJson('performance.timeOrigin');
+      current();
+      await cdp.send('Page.reload',{ignoreCache:!!attempt},10000);
+      let ready=false;
+      for(let n=0;n<60;n++){
+        await sleep(500);current();
+        ready=await cdp.evalJson('performance.timeOrigin!=='+Number(old)+'&&location.origin==='+JSON.stringify(origin)+'&&document.readyState==="complete"&&!!window.egret').catch(()=>false);
+        if(ready)break;
+      }
+      if(!ready)throw Error('游戏页面加载超时');
+      current();
+      await injectConnectedAccount(inst,cdp,false);
+      current();
+      const r=await sendAccountCommand(inst.id,'island_login',{account:acc.account,password:acc.password,server:acc.server});
+      current();
+      if(!r?.ok||await inspect()!=='online')throw Error(r?.reason||'登录未确认');
+      break;
+    }catch(e){
+      current();
+      if(attempt||/未授权|密码|账号不符/.test(e.message)){
+        inst.netAttempts=2;
+        throw Error(e.message+'，请手动检查');
+      }
+    }
+  }
+  current();
+  inst.offlineSince=0;inst.netAfter=Date.now()+3600000;
+  addInstLog(inst,'游戏已重连，检查原任务续跑记录');
+  await resumeConnected(inst,cdp,job);
+}
 function checkRecovery(){
+  checkDisconnects(Date.now());
+  if(reconnecting.size)return;
   const now=Date.now();
   for(const inst of instances.values()){
     if(!canRecover(inst,now))continue;
@@ -680,6 +784,7 @@ function startFleetOperation(action,ids,reason,options={}){
   if(config.islandOnly&&action!=='close')throw new Error('纯海岛模式中请使用海岛上线；练号重启请先恢复普通模式');
   if(scriptUpdate.running)throw Error('正在更新起号脚本，请稍后操作');
   if(restartAllInProgress)throw new Error('已有批次操作在执行，请等待或取消');
+  if(action!=='close'&&reconnecting.size)throw Error('正在断线恢复，请稍后操作');
   if(!Array.isArray(ids)||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('账号范围无效');
   ids=[...new Set(ids)].filter(id=>action==='restart'&&options.includeOffline?true:action==='launch'?!accountWindowRunning(id):accountWindowRunning(id));
   if(!ids.length){fleetOperation={running:false,rows:[],action,reason,message:'所选范围没有需要操作的账号；未启动其他账号'};return {ok:true,count:0,message:fleetOperation.message};}
@@ -731,7 +836,7 @@ function startFleetOperation(action,ids,reason,options={}){
   return {ok:true,count:ids.length};
 }
 async function restartAllAccounts(reason,selection){
-  if(config.islandOnly||restartAllInProgress||restartCheckPending)return;
+  if(reconnecting.size||config.islandOnly||restartAllInProgress||restartCheckPending)return;
   restartCheckPending=true;const token=++restartCheckToken;
   try{
     await pollAllSnapshotsNow(true);
@@ -815,7 +920,7 @@ function scriptInstaller(bundle){
 }
 function beginScriptUpdate(){
   if(scriptUpdate.running||scriptUpdate.checking)return;
-  if(restartAllInProgress||restartCheckPending)throw Error('批次操作中，请稍后检查');
+  if(reconnecting.size||restartAllInProgress||restartCheckPending)throw Error('批次操作中，请稍后检查');
   const job=scriptUpdate={running:true,message:'正在检查线上起号脚本…',results:{}};
   return runScriptUpdate(job).catch(e=>{job.message='更新未完成 · '+e.message.slice(0,140);}).finally(()=>{job.running=false;});
 }
@@ -1190,6 +1295,7 @@ async function closeBrowserByCdpPort(port) {
 }
 
 async function stopAccountWindow(accId, options = {}) {
+  const net=instances.get(accId)?.netJob;if(net)net.cancelled=true;
   const fast = !!(options && options.fast);
   const acc = config.accounts.find((a) => a.id === accId);
   const inst = instances.get(accId);
@@ -1391,6 +1497,11 @@ async function syncRecruitCaps(inst) {
 }
 
 async function sendAccountCommand(accId, action, payload = {}) {
+  const net=instances.get(accId)?.netJob;
+  if(['stop_starter','stop_daily'].includes(action)){
+    if(net)net.cancelled=true;
+    const target=instances.get(accId);if(target)target.netStopped=true;
+  }
   if(config.islandOnly&&["start_starter","fill_and_start","start_daily","specialist_start"].includes(action))throw new Error("纯海岛模式中，不能启动其他任务");
   const inst = instances.get(accId);
   if (!inst || !inst.cdp || !inst.cdp.connected) {
@@ -1447,12 +1558,12 @@ async function sendAccountCommand(accId, action, payload = {}) {
 }
 
 // 启动或点刷新时，自动尝试重连之前打开、尚未关闭的隔离浏览器窗口（按账号记录的 lastPort）
-async function resumeConnected(inst,cdp){
-  const current=()=>instances.get(inst.id)===inst&&inst.cdp===cdp&&cdp.connected&&!config.islandOnly&&!scriptUpdate.running;
+async function resumeConnected(inst,cdp,job){
+  const current=()=>!job?.cancelled&&instances.get(inst.id)===inst&&inst.cdp===cdp&&cdp.connected&&!config.islandOnly&&!scriptUpdate.running;
   if(!current())return;
   try{
     const state=await cdp.evalJson('(()=>{try{return sessionStorage.getItem("yd_fleet_resume_v1") ? (window.YDStarter?"ready":"missing") : ""}catch{return ""}})()');
-    if(!state||!current())return;
+    if(!state||!current()){if(job&&current())addInstLog(inst,'已重连，无任务续跑记录');return;}
     for(let attempt=0;attempt<30;attempt++){
       if(!current())return;
       if(await cdp.evalJson('!!(window.GameGlobalYDXZ?.actorModel?.actorID && window.GameGlobalYDXZ?.OpenBoxModel?.info?.taskinfo)'))break;
@@ -1469,7 +1580,8 @@ async function resumeConnected(inst,cdp){
     await syncRecruitCaps(inst);
     if(!current())return;
     const r=await sendAccountCommand(inst.id,'resume_connected');
-    if(r?.message)addInstLog(inst,r.message);
+    if(job&&r?.skipped)addInstLog(inst,'已重连，当前无可续跑任务');
+    else if(r?.message)addInstLog(inst,r.message);
     else if(!r?.ok)addInstLog(inst,'未续跑：'+(r?.reason||'请更新脚本'));
   }catch(e){addInstLog(inst,'重连续跑暂停：'+e.message)}
 }
@@ -1608,6 +1720,7 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
         if (snap && typeof snap === 'object') {
           inst.snapshot = snap;
           observeProgress(inst,snap,Date.now());
+          observeDisconnect(inst,snap,Date.now());
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
           if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady&&!snap.running&&!snap.dailyRunning&&!(snap.specialist&&snap.specialist.running)){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok){islandCache.set(inst.id,sea);if(sea.moveInfo&&sea.stage===2&&inst.cdp&&inst.cdp.connected){inst.cdp.evalJson('window.YDStarter&&Number(window.YDStarter.islandModeVersion)>=17&&window.YDStarter.executeFleetCommand("island_auto_speed_tick",{})').catch(()=>{});}}}
           if (inst.state !== 'online') inst.state = 'online';
@@ -1798,12 +1911,12 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v84）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v85）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
 <summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
-<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 起号连续 15 分钟无进展时自动重启该账号（每号每小时最多一次，勾选后自动保存，每 5 秒检查）</label>
+<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 网络异常持续 30 秒自动重连并续跑，每次最多 2 个号。起号连续 15 分钟无进展自动重启（每号每小时最多一次，修改即生效）</label>
 <div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
 <div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
 </details>
