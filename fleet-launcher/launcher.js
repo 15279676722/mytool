@@ -586,7 +586,74 @@ let nextAutoRestartAt = !config.islandOnly && config.autoRestartEnabled ? Date.n
 let restartAllInProgress = false;
 let lastAutoRestartAt = 0;
 
+let batchRotation = {
+  running: false,
+  switching: false,
+  batchIds: [],
+  currentIdx: 0,
+  currentBatchId: '',
+  currentBatchName: '',
+  minutesPerBatch: 60,
+  switchOnIdle: false,
+  startedAt: 0,
+  nextSwitchAt: 0,
+  status: ''
+};
+
+async function switchRotationBatch(idx) {
+  if (!batchRotation.running || batchRotation.switching || !batchRotation.batchIds.length) return;
+  batchRotation.switching = true;
+  try {
+    const safeIdx = ((idx % batchRotation.batchIds.length) + batchRotation.batchIds.length) % batchRotation.batchIds.length;
+    const bid = batchRotation.batchIds[safeIdx];
+    const batch = (config.restartBatches || []).find(b => b.id === bid);
+    if (!batch || !batch.accountIds || !batch.accountIds.length) {
+      batchRotation.status = '批次无效或无账号，已停止轮转';
+      batchRotation.running = false;
+      rescheduleAutoRestart();
+      return;
+    }
+    batchRotation.currentIdx = safeIdx;
+    batchRotation.currentBatchId = batch.id;
+    batchRotation.currentBatchName = batch.name;
+    batchRotation.status = '正在关闭旧批次窗口，准备切换至【' + batch.name + '】...';
+    if (fleetOperation.running) fleetOperation.cancelled = true;
+    await closeAllWindows();
+    await sleep(3000);
+    if (!batchRotation.running) return;
+    const ids = accountsInBatches([batch.id]);
+    batchRotation.startedAt = Date.now();
+    batchRotation.nextSwitchAt = Date.now() + Math.max(5, Number(batchRotation.minutesPerBatch) || 60) * 60000;
+    batchRotation.status = '正在启动第 ' + (safeIdx + 1) + '/' + batchRotation.batchIds.length + ' 批【' + batch.name + '】（' + ids.length + ' 号）';
+    startFleetOperation('launch', ids, '批次轮转:' + batch.name);
+  } catch (e) {
+    batchRotation.status = '切批异常：' + e.message;
+  } finally {
+    batchRotation.switching = false;
+  }
+}
+
+async function tickBatchRotation() {
+  if (!batchRotation.running || batchRotation.switching || fleetOperation.running || scriptUpdate.running || config.islandOnly) return;
+  const now = Date.now();
+  let shouldSwitch = batchRotation.nextSwitchAt > 0 && now >= batchRotation.nextSwitchAt;
+  if (!shouldSwitch && batchRotation.switchOnIdle && batchRotation.startedAt > 0 && now - batchRotation.startedAt >= 180000) {
+    const ids = accountsInBatches([batchRotation.currentBatchId]);
+    if (ids.length > 0 && ids.every(id => accountWindowRunning(id) && !accountTrainingActive(id))) {
+      shouldSwitch = true;
+      batchRotation.status = '当前批次【' + batchRotation.currentBatchName + '】已全部空闲，提前切换下一批';
+    }
+  }
+  if (shouldSwitch) {
+    await switchRotationBatch(batchRotation.currentIdx + 1);
+  }
+}
+
 function rescheduleAutoRestart() {
+  if (batchRotation.running) {
+    nextAutoRestartAt = 0;
+    return;
+  }
   if (!config.islandOnly && config.autoRestartEnabled) {
     const mins = Math.max(1, Math.min(1440, Number(config.autoRestartMinutes) || 60));
     config.autoRestartMinutes = mins;
@@ -1801,9 +1868,10 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
 let lastLitePoll=0;
 // Background poller: refresh live snapshots from all connected instances every 2.5s + check periodic auto-restart
 setInterval(async () => {
-  if (!scriptUpdate.running && !config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
+  if (!batchRotation.running && !scriptUpdate.running && !config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
     restartAllAccounts('定时自动重启（每 ' + config.autoRestartMinutes + ' 分钟）').catch(e => {fleetOperation={action:'restart',running:false,rows:[],message:'检查失败 · '+e.message};rescheduleAutoRestart()});
   }
+  if (batchRotation.running) await tickBatchRotation();
   if(!(config.fleetLite!==false)||config.islandOnly||Date.now()-lastLitePoll>=4900){lastLitePoll=Date.now();await pollAllSnapshotsNow();}
   await tickIslandConstruction();
 }, 2500);
@@ -1978,7 +2046,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v91）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v92）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2071,6 +2139,15 @@ dialog section .row{margin:14px 0}
       <div class="row"><button onclick="selectAllFleetAccounts(true)">勾选当前列表全部</button><button onclick="selectAllFleetAccounts(false)">清空账号选择</button><span id="fleetSelectedCount"></span><input id="fleetBatchName" placeholder="新批次名称，例如第二批10号"><button class="btn-green" onclick="saveFleetBatch()">将勾选账号保存为新批次</button><select id="fleetBatchFilter" onchange="setPage(1)"><option value="">显示全部账号</option></select></div>
       <div id="fleetBatchList"></div>
       <div class="row" style="margin-top:10px"><button class="btn-gold" onclick="runFleetBatch('restart')">重启选中批次</button><button class="btn-green" onclick="runFleetBatch('launch')">启动选中批次</button><button class="btn-red" onclick="runFleetBatch('close')">关闭选中批次</button><button onclick="cancelFleetOperation()">取消后续操作</button></div>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px dashed #35526e;align-items:center">
+        <strong style="color:#ffd97d">按批次自动轮转练号</strong>
+        <label style="font-size:12px">每批时长(分钟) <input id="rotMinutes" type="number" min="5" max="1440" value="60" style="width:68px"></label>
+        <label style="font-size:12px"><input id="rotSwitchIdle" type="checkbox"> 本批全部空闲提前切下一批</label>
+        <button class="btn-green" onclick="startBatchRotation()">启动选中批次轮转</button>
+        <button class="btn-gold" onclick="nextBatchRotation()">立即切下一批</button>
+        <button class="btn-red" onclick="stopBatchRotation()">停止轮转</button>
+        <span id="batchRotationStatus" class="sub" style="color:#83dacc"></span>
+      </div>
       <div id="fleetOperationStatus" class="sub"></div>
       <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
     </div>
@@ -2768,6 +2845,9 @@ function selectAllFleetAccounts(checked){if(!checked){fleetSelectedAccounts.clea
 async function saveFleetBatch(id){const name=id?undefined:document.getElementById('fleetBatchName').value.trim();if(!checkedFleetIds().length)return alert('请先勾选账号');if(!id&&!name)return alert('请输入批次名称');const r=await api('/api/account-batches',{id,name,accountIds:checkedFleetIds()});if(!r.error)document.getElementById('fleetBatchName').value='';refresh();}
 async function runFleetSelection(action,id){const ids=id?[id]:checkedFleetIds();if(!ids.length)return alert('请先勾选账号');const r=await api('/api/fleet-operation',{action,selection:{kind:'accounts',ids}});if(r.message)alert(r.message);refresh();}
 async function runFleetBatch(action){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先选择批次');const r=await api('/api/fleet-operation',{action,batchIds,selection:{kind:'batches',batchIds}});if(r.message)alert(r.message);refresh();}
+async function startBatchRotation(){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先在上方勾选至少 1 个练号批次');const minutesPerBatch=Math.max(5,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;const r=await api('/api/rotation/start',{batchIds,minutesPerBatch,switchOnIdle});if(r&&r.error)return alert(r.error);refresh();}
+async function stopBatchRotation(){await api('/api/rotation/stop',{});refresh();}
+async function nextBatchRotation(){const r=await api('/api/rotation/next',{});if(r&&r.error)return alert(r.error);refresh();}
 async function cancelFleetOperation(){await api('/api/fleet-operation/cancel',{});refresh();}
 document.addEventListener('change',function(e){const t=e.target;if(t.dataset.fleetAccount){t.checked?fleetSelectedAccounts.add(t.dataset.fleetAccount):fleetSelectedAccounts.delete(t.dataset.fleetAccount);}if(t.dataset.selectBatch){t.checked?fleetSelectedBatches.add(t.dataset.selectBatch):fleetSelectedBatches.delete(t.dataset.selectBatch);
     const batches=lastData.config.restartBatches||[];
@@ -2836,7 +2916,11 @@ async function refresh() {
   }
   const cdEl = document.getElementById('restartCountdown');
   if (cdEl) {
-    if (data.restartAllInProgress) {
+    if (data.batchRotation && data.batchRotation.running) {
+      const rem = Math.max(0, Math.floor(((data.batchRotation.nextSwitchAt || 0) - Date.now()) / 1000));
+      const mm = Math.floor(rem / 60), ss = rem % 60;
+      cdEl.textContent = '批次轮转中（已暂停定时重启）：第 ' + (data.batchRotation.currentIdx + 1) + '/' + data.batchRotation.batchIds.length + ' 批【' + (data.batchRotation.currentBatchName || '') + '】· 剩余 ' + mm + '分' + String(ss).padStart(2, '0') + '秒';
+    } else if (data.restartAllInProgress) {
       cdEl.textContent = '正在执行所选账号/批次操作...';
     } else if (data.config.autoRestartEnabled && data.nextAutoRestartAt > 0) {
       const rem = Math.max(0, Math.floor((data.nextAutoRestartAt - Date.now()) / 1000));
@@ -2845,6 +2929,16 @@ async function refresh() {
       cdEl.textContent = '距下次自动重启：' + mm + '分' + String(ss).padStart(2, '0') + '秒';
     } else {
       cdEl.textContent = '定时重启已关闭';
+    }
+  }
+  const rotEl = document.getElementById('batchRotationStatus');
+  if (rotEl) {
+    const r = data.batchRotation || {};
+    if (r.running) {
+      const rem = Math.max(0, Math.floor(((r.nextSwitchAt || 0) - Date.now()) / 1000));
+      rotEl.textContent = (r.switching ? '正在切换批次... ' : '') + '运行中：第 ' + (r.currentIdx + 1) + '/' + (r.batchIds?.length || 0) + ' 批【' + (r.currentBatchName || '') + '】· 剩余 ' + Math.floor(rem / 60) + '分' + String(rem % 60).padStart(2, '0') + '秒（每批 ' + (r.minutesPerBatch || 60) + ' 分钟）';
+    } else {
+      rotEl.textContent = r.status || '未启动轮转（勾选上方 2 个及以上批次后点「启动选中批次轮转」）';
     }
   }
   function fmtPower(n) {
@@ -2918,7 +3012,8 @@ function renderTable(data) {
   }
 
   const tbody = document.getElementById('tbody');
-  tbody.innerHTML = pageRows(items).map(it => {
+  const pageStartIdx = (Math.max(1, pageNo) - 1) * Number(byId('pageSize')?.value || 10);
+  tbody.innerHTML = pageRows(items).map((it, rowIdx) => {
     const s = it.snapshot || {};
     const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
     const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
@@ -2948,7 +3043,8 @@ function renderTable(data) {
     actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> <button class="previewBtn" data-gear="'+esc(it.id)+'">预览</button></td>');
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
-    const accCell = '<td><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
+    const rowNum = pageStartIdx + rowIdx + 1;
+    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
       (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 
@@ -3935,7 +4031,32 @@ async function startServer() {
             logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
           };
         });
-        return sendJson({ hostHealth, config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation });
+        return sendJson({ hostHealth, config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation, batchRotation });
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/start'){
+        const b=await readJsonBody(req);
+        const bids=Array.isArray(b.batchIds)?b.batchIds.filter(id=>(config.restartBatches||[]).some(x=>x.id===id)):[];
+        if(!bids.length)throw new Error('请先在上方勾选至少 1 个练号批次');
+        batchRotation.batchIds=bids;
+        batchRotation.minutesPerBatch=Math.max(5,Math.min(1440,Number(b.minutesPerBatch)||60));
+        batchRotation.switchOnIdle=!!b.switchOnIdle;
+        batchRotation.running=true;
+        batchRotation.currentIdx=0;
+        rescheduleAutoRestart();
+        switchRotationBatch(0);
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/stop'){
+        batchRotation.running=false;
+        batchRotation.nextSwitchAt=0;
+        batchRotation.status='已停止批次轮转';
+        rescheduleAutoRestart();
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/next'){
+        if(!batchRotation.running)throw new Error('当前未启动批次轮转');
+        switchRotationBatch(batchRotation.currentIdx+1);
+        return sendJson({ok:true,batchRotation});
       }
       if(req.method==='POST'&&req.url==='/api/account-batches'){
         const b=await readJsonBody(req);config.restartBatches=config.restartBatches||[];
