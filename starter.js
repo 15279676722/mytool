@@ -11185,7 +11185,7 @@
           splitBasesAndFodders().bases.some(function (b) {
             return b && isPetEnhanceUnlocked(g, b) && Number(b.enhanceLv || 0) < Number(cfg.maxLv || 25);
           });
-        if (!inventoryOnly && !forceRun && anyBaseNeedEnhance) {
+        if (!inventoryOnly && !forceRun && !fourBrilliantGoal().has4 && anyBaseNeedEnhance) {
           eggPipeStop = "优先强化底子";
           addLog("魔兽步骤2：存在未满级可强化底子（出战/助战），优先进入强化与买矿", "info");
           break;
