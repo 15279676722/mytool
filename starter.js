@@ -16205,8 +16205,16 @@
           if(cost.id===10100000&&!boughtGold){
             boughtGold=true;
             addLog("联盟BOSS：金币不足，尝试用钻石购买金币补充鼓舞","info");
-            await buyResourceWithDiamondBudget(GOLD_ITEM_ID, GOLD_PURCHASE_DIAMOND_BUDGET, "金币", tok);
-            await sleep(300);
+            try{
+              const goods=diamondShopGoods(GOLD_ITEM_ID)||[];
+              const dia=Number(ob.getItemCountById(DIAMOND_ITEM_ID)||0);
+              const cand=goods.find(x=>x&&x.cost>0&&x.cost<=dia);
+              if(cand){
+                const cnt=Math.max(1,Math.min(10,Math.floor(dia/cand.cost)));
+                await gameRpc(ob,10020,{index:cand.id,count:cnt},12000);
+                await sleep(350);
+              }
+            }catch(e){addLog("联盟BOSS：买金币异常 "+errorText(e),"warn");}
           }
           if(!(inventory(cost.id)>=cost.count)){issues.push(({10100000:"金币",10300000:"钻石",19000001:"精英令旗"})[cost.id]+"不足");break;}
         }
