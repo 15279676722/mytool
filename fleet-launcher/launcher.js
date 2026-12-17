@@ -1911,7 +1911,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v85）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v86）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2015,6 +2015,7 @@ dialog section .row{margin:14px 0}
 </dialog>
 <dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
+<dialog id="liveTasksDialog" style="width:min(560px,92vw);max-height:80vh"><header><b id="liveTasksTitle">正在执行任务</b><button onclick="this.closest('dialog').close()">关闭</button></header><div id="liveTasksList" style="overflow:auto;max-height:66vh;margin-top:6px"></div></dialog>
 <div class="row"><b>筛选</b><select id="ruleKey" onchange="showRuleInput()"></select>
 <select id="ruleOp" onchange="byId('ruleEntry').hidden=['空白','有值'].includes(this.value)"></select>
 <span id="ruleEntry" onkeydown="if(event.key==='Enter')addRule()"></span><button onclick="addRule()">添加条件</button>
@@ -2786,14 +2787,33 @@ async function refresh() {
   renderTable(data);
 }
 
+function renderLiveTasksDialog(){
+ const dlg=byId('liveTasksDialog');
+ if(!dlg||!dlg.open)return;
+ const a=lastData?.items?.find(x=>x.id===dlg.dataset.id);
+ if(!a)return dlg.close();
+ const s=a.snapshot||{};
+ const tasks=a.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
+ byId('liveTasksTitle').textContent=(a.label||a.account)+' · 当前执行 '+tasks.length+' 项';
+ byId('liveTasksList').innerHTML=tasks.length
+   ?tasks.map(t=>'<div style="padding:8px 0;border-top:1px solid #39506a"><div style="color:#ffe6a8;font-weight:bold">'+esc(t.title)+'</div><div style="margin-top:3px;color:#cfe2f5;font-size:12px;overflow-wrap:anywhere">'+esc(t.detail||'执行中')+'</div></div>').join('')
+   :'<div class="sub" style="padding:10px 0">当前没有正在执行的并发任务。</div>';
+}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-live-tasks]');if(!btn)return;
+ const dlg=byId('liveTasksDialog');if(!dlg)return;
+ dlg.dataset.id=btn.dataset.liveTasks;dlg.showModal();renderLiveTasksDialog();
+});
 function liveProgress(it,s){
  const tasks=it.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
  let title=s.taskText||s.statusText||it.lastMsg||'-';
  if(tasks.length&&!s.specialist?.running&&!title.startsWith('#')){
    title=(title.startsWith('主线已完成')?'主线已完成 · ':'')+'当前执行 '+tasks.length+' 项';
  }
+ const shown=tasks.slice(0,2);
+ const more=tasks.length>2?'<button type="button" data-live-tasks="'+esc(it.id)+'" style="margin-top:3px;padding:1px 7px;font-size:11px;background:#1b3348;border:1px solid #487399;color:#9fd8ff;border-radius:4px;cursor:pointer">+'+(tasks.length-2)+' 项（点击查看全部）</button>':'';
  return '<div style="color:#ffe6a8;white-space:normal;overflow-wrap:anywhere" title="'+esc(s.lastErrorText||title)+'">'+esc(title)+'</div>'+
- tasks.map(t=>'<div style="white-space:normal;overflow-wrap:anywhere;line-height:1.55;font-size:12px"><b>'+esc(t.title)+'</b> '+esc(t.detail||'')+'</div>').join('');
+ shown.map(t=>'<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;line-height:1.5;font-size:12px" title="'+esc(t.title+' '+(t.detail||''))+'"><b>'+esc(t.title)+'</b> '+esc(t.detail||'')+'</div>').join('')+more;
 }
 function renderTable(data) {
   function fmtPower(n) {
@@ -2804,6 +2824,7 @@ function renderTable(data) {
     return String(Math.floor(n));
   }
   renderProgress();
+  renderLiveTasksDialog();
   const items = visibleFleetAccounts();
   let onlineN = 0, runN = 0, lv165N = 0, errN = 0;
   items.forEach(it => {
