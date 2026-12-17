@@ -22076,28 +22076,54 @@
         const fast=panel.querySelector("#ys_fast_open");
         if(fast){fast.checked=payload.fastChest;updateFeatureButtons();syncChestMaxOptionVisibility();}
       }
+      var prevCaps = Object.assign({}, recruitPowerCaps);
       recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),fastChest:payload.fastChest===true,einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
       try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
       addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");
-      // 若魔兽目标已调高且当前未达标、魔兽任务已结束，则自动拉起魔兽养成续跑
+      // 动态调整目标后，若对应模块未达新目标且已结束，自动拉起续跑
       try {
-        var gCap = window.GameGlobalYDXZ, pmCap = gCap && gCap.PetModel;
-        if (gCap && pmCap && !islandOnlyMode && !(specialistState && specialistState.running)) {
-          var mainP = pmCap.petSlot && Number(pmCap.petSlot.uid) > 0 ? pmCap.petSlot : null;
-          var mainOk = !!(mainP && Number(mainP.lv || 0) >= Number(recruitPowerCaps.petMainLv || 500));
-          var assistOk = monsterAssistsGoalReached(gCap, Number(recruitPowerCaps.petAssistLv || 300));
-          var petRunning = !!(dailyBatchState && dailyBatchState.runningFlags && dailyBatchState.runningFlags["pet_auto_enhance"]);
-          if ((!mainOk || !assistOk) && !petRunning) {
+        var gCap = window.GameGlobalYDXZ;
+        if (gCap && gCap.OpenBoxModel && !islandOnlyMode && !(specialistState && specialistState.running)) {
+          var selCap = loadDailySelection();
+          var toResume = [];
+          function isTaskRunning(id) { return !!(dailyBatchState && dailyBatchState.runningFlags && dailyBatchState.runningFlags[id]); }
+          // 1. 魔兽目标
+          var pmCap = gCap.PetModel;
+          if (pmCap && selCap["pet_auto_enhance"] !== false && !isTaskRunning("pet_auto_enhance")) {
+            var mainP = pmCap.petSlot && Number(pmCap.petSlot.uid) > 0 ? pmCap.petSlot : null;
+            var mainOk = !!(mainP && Number(mainP.lv || 0) >= Number(recruitPowerCaps.petMainLv || 500));
+            var assistOk = monsterAssistsGoalReached(gCap, Number(recruitPowerCaps.petAssistLv || 300));
+            if (!mainOk || !assistOk) toResume.push({ id: "pet_auto_enhance", name: "魔兽养成", fn: runPetAutoEnhance });
+          }
+          // 2. 群雄目标调高或改为不限
+          var wlRaised = (recruitPowerCaps.warlordWan === 0 && prevCaps.warlordWan > 0) || (recruitPowerCaps.warlordWan > (prevCaps.warlordWan || 0));
+          if (wlRaised && !recruitCapReached(gCap, "warlord")) {
+            if (selCap["warlord_auto_recruit"] !== false && !isTaskRunning("warlord_auto_recruit")) toResume.push({ id: "warlord_auto_recruit", name: "群雄招募", fn: runWarlordAutoRecruit });
+            if (selCap["warlord_auto_train"] !== false && !isTaskRunning("warlord_auto_train")) toResume.push({ id: "warlord_auto_train", name: "群雄培养", fn: runWarlordAutoTrain });
+          }
+          // 3. 秘宝目标调高或改为不限
+          var rlRaised = (recruitPowerCaps.rarityWan === 0 && prevCaps.rarityWan > 0) || (recruitPowerCaps.rarityWan > (prevCaps.rarityWan || 0));
+          if (rlRaised && !recruitCapReached(gCap, "rarity")) {
+            if (selCap["rarity_auto_recruit"] !== false && !isTaskRunning("rarity_auto_recruit")) toResume.push({ id: "rarity_auto_recruit", name: "秘宝招募", fn: runRarityAutoRecruit });
+            if (selCap["rarity_auto_train"] !== false && !isTaskRunning("rarity_auto_train")) toResume.push({ id: "rarity_auto_train", name: "秘宝培养", fn: runRarityAutoTrain });
+          }
+          // 4. 战魂洗练模式切换（如切到全彩或全彩+攻击加成）
+          if (recruitPowerCaps.einherjarMode !== prevCaps.einherjarMode && selCap["pagoda_einherjar48"] !== false && !isTaskRunning("pagoda_einherjar48")) {
+            toResume.push({ id: "pagoda_einherjar48", name: "战魂洗练", fn: runPagoda48AndEinherjar });
+          }
+          if (toResume.length) {
             if (dailyBatchState && dailyBatchState.running) {
               var curTok = "daily:" + dailyBatchState.token;
-              dailyBatchState.runningFlags["pet_auto_enhance"] = true;
-              addLog("总控台更新魔兽目标（主" + recruitPowerCaps.petMainLv + "/助" + recruitPowerCaps.petAssistLv + "），自动拉起魔兽养成继续执行", "info");
-              runPetAutoEnhance(gCap, curTok).catch(function (e) { addLog("魔兽续跑异常：" + errorText(e), "warn"); }).finally(function () {
-                if (dailyBatchState && dailyBatchState.runningFlags) delete dailyBatchState.runningFlags["pet_auto_enhance"];
+              toResume.forEach(function (t) {
+                dailyBatchState.runningFlags[t.id] = true;
+                addLog("总控台更新目标，自动拉起[" + t.name + "]续跑", "info");
+                t.fn(gCap, curTok).catch(function (e) { addLog(t.name + "续跑异常：" + errorText(e), "warn"); }).finally(function () {
+                  if (dailyBatchState && dailyBatchState.runningFlags) delete dailyBatchState.runningFlags[t.id];
+                });
               });
             } else {
-              addLog("总控台更新魔兽目标（主" + recruitPowerCaps.petMainLv + "/助" + recruitPowerCaps.petAssistLv + "），自动启动魔兽养成", "info");
-              runSelectedDailyTasks(["pet_auto_enhance"]);
+              addLog("总控台更新目标，自动启动：" + toResume.map(function (t) { return t.name; }).join("、"), "info");
+              runSelectedDailyTasks(toResume.map(function (t) { return t.id; }));
             }
           }
         }
