@@ -2054,7 +2054,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v96）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v97）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2798,6 +2798,22 @@ async function importAccountsFile(input) {
   }
 }
 
+async function renameIngameAccount(id) {
+  const it = lastData?.items?.find(x => x.id === id);
+  const cur = (it && it.snapshot && it.snapshot.roleName) || '';
+  const name = prompt('请输入新的游戏角色名（仅在线账号生效）：', cur);
+  if (name == null) return;
+  const trimmed = name.trim();
+  if (!trimmed) return alert('游戏名不能为空');
+  const r = await api('/api/account/rename-ingame', { id, name: trimmed });
+  if (r && r.ok) {
+    alert('游戏名已修改为：' + r.name);
+    refresh();
+  } else {
+    alert('修改游戏名失败：' + ((r && r.error) || '未知错误'));
+  }
+}
+
 async function addSingle() {
   const account = document.getElementById('addAcc').value.trim();
   const password = document.getElementById('addPwd').value;
@@ -2917,7 +2933,7 @@ document.addEventListener('change',function(e){const t=e.target;if(t.dataset.fle
     document.querySelectorAll('[data-fleet-account]').forEach(el=>el.checked=fleetSelectedAccounts.has(el.dataset.fleetAccount));}if(t.dataset.timerBatch){fleetRestartDirty=true;t.checked?fleetDraftBatchIds.add(t.dataset.timerBatch):fleetDraftBatchIds.delete(t.dataset.timerBatch);}if(lastData){renderFleetBatches(lastData);syncFleetChecks();}});
 document.addEventListener('click',async function(e){const b=e.target.closest('button');if(!b)return;try{if(b.dataset.restartId){await runFleetSelection('restart',b.dataset.restartId);return;}if(b.dataset.saveBatch){await saveFleetBatch(b.dataset.saveBatch);return;}if(b.dataset.renameBatch){const name=prompt('输入批次新名称');if(name!==null){await api('/api/account-batches',{id:b.dataset.renameBatch,name});refresh();}return;}if(b.dataset.deleteBatch&&confirm('只删除批次分组，不删除账号，继续？')){await api('/api/account-batches',{action:'delete',id:b.dataset.deleteBatch});refresh();}}catch(e){alert(e.message);}});
 
-document.addEventListener('click',async function(e){var b=e.target.closest('[data-rename-id]');if(!b)return;var name=prompt('输入账号显示名（本地备注，不修改登录账号）：');if(name===null)return;try{var r=await api('/api/accounts/rename',{id:b.dataset.renameId,name:name});if(r.error)alert(r.error);else await refresh();}catch(e){alert(e.message);}});
+document.addEventListener('click',async function(e){var ig=e.target.closest('[data-ingame-rename-id]');if(ig){renameIngameAccount(ig.dataset.ingameRenameId);return;}var b=e.target.closest('[data-rename-id]');if(!b)return;var name=prompt('输入账号显示名（本地备注，不修改登录账号）：');if(name===null)return;try{var r=await api('/api/accounts/rename',{id:b.dataset.renameId,name:name});if(r.error)alert(r.error);else await refresh();}catch(e){alert(e.message);}});
 async function restoreNormalMode(){const r=await api('/api/restore-normal',{enabled:false});if(r.failed)alert('已退出纯海岛，但有'+r.failed+'个账号未同步');await refresh();}
 async function updateOpenTabs(){
   const btn=document.getElementById('scriptUpdateBtn');
@@ -3103,7 +3119,7 @@ function renderTable(data) {
       '<button onclick="selectLog(\\'' + it.id + '\\')">日志</button> ' +
       '<button onclick="delAcc(\\'' + it.id + '\\')">删</button>' +
     '</td>';
-    if(isAlive)actBtns=actBtns.replace('</td>','<button data-restart-id="'+esc(it.id)+'">重启本号</button></td>');
+    if(isAlive)actBtns=actBtns.replace('</td>','<button data-restart-id="'+esc(it.id)+'">重启本号</button> <button data-ingame-rename-id="'+esc(it.id)+'" style="color:#ffd97d">改游戏名</button></td>');
     actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> <button class="previewBtn" data-gear="'+esc(it.id)+'">预览</button></td>');
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
@@ -4185,6 +4201,45 @@ async function startServer() {
         rescheduleAutoRestart();
         saveConfig(config);
         return sendJson({ ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/api/account/rename-ingame') {
+        const b = await readJsonBody(req);
+        const id = String(b.id || '').trim();
+        const newName = String(b.name || '').trim();
+        if (!id || !newName) throw new Error('参数无效');
+        const inst = instances.get(id);
+        if (!inst || !inst.cdp || !inst.cdp.connected) throw new Error('该账号未在线，无法修改游戏名');
+        const expr = `(async () => {
+          const g = window.GameGlobalYDXZ, ob = g && g.OpenBoxModel;
+          if (!ob || !ob.info || typeof ob.Rpc !== 'function') return { ok: false, error: '游戏未就绪或未登录角色' };
+          const nm = ${JSON.stringify(newName)};
+          return await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: false, error: '改名请求超时' }), 12000);
+            try {
+              ob.Rpc(10210, { name: nm, userChange: true }, (res) => {
+                clearTimeout(timer);
+                if (res && res.result !== undefined && Number(res.result) !== 0) {
+                  resolve({ ok: false, error: res.msg || res.message || ('返回码 ' + res.result) });
+                  return;
+                }
+                ob.info.name = nm;
+                ob.info.nameChanged = true;
+                try { if (g.actorModel) g.actorModel.name = nm; } catch (e) {}
+                resolve({ ok: true, name: nm });
+              }, (err) => {
+                clearTimeout(timer);
+                resolve({ ok: false, error: String((err && (err.message || err.msg)) || err || '请求失败') });
+              });
+            } catch (e) {
+              clearTimeout(timer);
+              resolve({ ok: false, error: e.message || String(e) });
+            }
+          });
+        })()`;
+        const res = await inst.cdp.evalJson(expr, true);
+        if (!res || !res.ok) return sendJson({ ok: false, error: (res && res.error) || '修改失败' });
+        if (inst.snapshot) inst.snapshot.roleName = newName;
+        return sendJson({ ok: true, name: newName });
       }
       if (req.method === 'POST' && req.url === '/api/accounts/add') {
         const b = await readJsonBody(req);
