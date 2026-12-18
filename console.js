@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 19:30:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 19:41:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -9897,8 +9897,8 @@
       st.textContent="正在加载角斗场5大PK全自动模块…";
       arenaPvpLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@624da4b91ea54c975fad60ab4f885fb22cf56e1e/arena_pvp.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/624da4b91ea54c975fad60ab4f885fb22cf56e1e/arena_pvp.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@9c07cac6e826e05c447f84e6e02067f94e4922b1/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/9c07cac6e826e05c447f84e6e02067f94e4922b1/arena_pvp.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){

@@ -714,12 +714,14 @@
             }
           }
 
-          // 2.2 合成：优先直接合成 猪/兔（cfg.mnMergeTypes）；尽量保留 猫/狗（cfg.mnKeepTypes），仅在空位紧缺时合最低星猫狗腾位置
+          // 2.2 合成：优先合成全等级 猪/兔；其次空位紧缺时合成低星 猫/狗；满格且无可合对子时兜底卖出最高星 猪/兔
           let merged = false;
+          const spLabel = (tp) => (MINION_SPECIES.find((s) => s.type === tp) || { name: '战宠#' + tp }).name;
           if (em && typeof em.getHeroUidsByCamp === 'function' && typeof em.heroCompUp === 'function') {
             const uids = em.getHeroUidsByCamp(1) || [];
             const mergePairs = [];
             const keepPairs = [];
+            const allMergeUnits = [];
             const buckets = {};
             const maxMergeLv = Number(g.Config && g.Config.MinionSettingConfig && g.Config.MinionSettingConfig.maxMergeLevel) || 7;
             for (let i = 0; i < uids.length; i++) {
@@ -728,9 +730,12 @@
               if (typeof ent.isActivate === 'function' && !ent.isActivate()) continue;
               // 关键修复：游戏内合成星级字段是 compLv（不是 data.lv），且达到 maxMergeLevel 不可再合
               const lv = Number(ent.compLv || ent.data.compLv || ent.data.lv || ent.lv || 1);
-              if (lv >= maxMergeLv) continue;
               const car = Number(ent.career || 0);
               const spType = getMinionEntityType(g, ent);
+              if (mergeTypes.includes(spType)) {
+                allMergeUnits.push({ ent, uid: uids[i], lv, spType });
+              }
+              if (lv >= maxMergeLv) continue;
               const key = car + '_' + lv;
               if (!buckets[key]) buckets[key] = { uids: [], lv, spType };
               buckets[key].uids.push(uids[i]);
@@ -744,16 +749,38 @@
                 keepPairs.push(b);
               }
             }
-            // 先合猪/兔（低星优先），仅在 heroCompUp 返回 true 时才算合成成功，绝不阻塞召唤
+            // 优先1：合成全等级猪/兔（低星优先）
             mergePairs.sort((a, b) => a.lv - b.lv);
             for (let i = 0; i < mergePairs.length && !merged; i++) {
-              if (em.heroCompUp(mergePairs[i].uids[0], mergePairs[i].uids[1])) merged = true;
+              const p = mergePairs[i];
+              if (em.heroCompUp(p.uids[0], p.uids[1])) {
+                merged = true;
+                log('战宠塔防：合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + '）');
+              }
             }
+            // 优先2：空位紧缺时合成低星猫/狗腾位
             if (!merged && emptySits <= Math.max(0, Number(cfg.mnEmergencyEmptySlots) || 2) && keepPairs.length > 0) {
-              // 棋盘快满时，才合最低星的猫/狗腾出格子继续抽
               keepPairs.sort((a, b) => a.lv - b.lv);
               for (let i = 0; i < keepPairs.length && !merged; i++) {
-                if (em.heroCompUp(keepPairs[i].uids[0], keepPairs[i].uids[1])) merged = true;
+                const p = keepPairs[i];
+                if (em.heroCompUp(p.uids[0], p.uids[1])) {
+                  merged = true;
+                  log('战宠塔防：腾位合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + '）');
+                }
+              }
+            }
+            // 兜底3：满格且场上无任何可合成对子 -> 卖出星级最高的猪或兔腾出空位
+            if (!merged && emptySits === 0 && allMergeUnits.length > 0) {
+              allMergeUnits.sort((a, b) => b.lv - a.lv);
+              const victim = allMergeUnits.find((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()));
+              if (victim) {
+                try {
+                  victim.ent.sell();
+                  merged = true;
+                  log('战宠塔防：满格无可合成，兜底卖出最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
+                } catch (e) {
+                  log('战宠塔防：兜底卖出异常：' + (e && e.message || e));
+                }
               }
             }
           }
