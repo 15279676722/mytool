@@ -1127,10 +1127,11 @@ async function injectActivityConsole(inst) {
   const wrapped =
     '(function(){' +
       'try{var old=document.getElementById("yd_console_box");if(old)old.remove();}catch(_){}' +
+      'try{["yd_starter_mini","yd_starter_box"].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display="none";});}catch(_){}' +
       loaderCode +
     '})()';
   await inst.cdp.evalJson(wrapped, false, 20000);
-  addInstLog(inst, '已注入最新「活动控制台」（支持战宠塔防/家园/群雄秘宝等，重启后自动续注）');
+  addInstLog(inst, '已注入最新「活动控制台」（已隐藏起号悬浮球，重启/刷新后自动续注）');
 }
 
 async function attachAndInject(inst, autoStart) {
@@ -1912,6 +1913,14 @@ async function pollAllSnapshotsNow(tryReconnect = false) {
           if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
           if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady&&!snap.running&&!snap.dailyRunning&&!(snap.specialist&&snap.specialist.running)){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok){islandCache.set(inst.id,sea);if(sea.moveInfo&&sea.stage===2&&inst.cdp&&inst.cdp.connected){inst.cdp.evalJson('window.YDStarter&&Number(window.YDStarter.islandModeVersion)>=17&&window.YDStarter.executeFleetCommand("island_auto_speed_tick",{})').catch(()=>{});}}}
           if (inst.state !== 'online') inst.state = 'online';
+        } else if (inst.acc && inst.acc.activityConsole && inst.state === 'online' && !inst.activityReinjecting && !restartAllInProgress) {
+          inst.activityReinjecting = true;
+          addInstLog(inst, '检测到活动控制台页签发生刷新/重载，3秒后自动重新登录并续注活动控制台...');
+          setTimeout(() => {
+            attachAndInject(inst, true)
+              .catch((e) => addInstLog(inst, '刷新后自动续注失败：' + (e && e.message || e)))
+              .finally(() => { inst.activityReinjecting = false; });
+          }, 3000);
         }
       } catch (e) {}
     })());
