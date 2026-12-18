@@ -7,7 +7,7 @@
   const MODE_META = {
     crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
     defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：爱丽丝/伊斯塔尔/阿波罗/希尔芙）· 优先合星升塔' },
-    minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒480放兔爆1200金 · 留猫狗合猪兔 · 猫技能好了就放' },
+    minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒币放兔爆金 · 按勾选保留输出宠并合成/清理腾位宠 · 护盾危急自动开' },
     cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '可配置出战阵营（默认：蜀国）· 起手换牌 · 智能前后排站位' },
     autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '可配置目标阵容（默认：4刺客2斗士）· 前期打工过渡 · ProMax AI凑阵' }
   };
@@ -970,9 +970,9 @@
               try {
                 victim.ent.sell();
                 merged = true;
-                log('战宠塔防：保猫狗(' + keepUnitCount + '/' + minKeep + ')，满格且够召唤(' + coin + '/' + summonCost + ')，优先卖占坑最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
+                log('战宠塔防：保保留宠(' + keepUnitCount + '/' + minKeep + ')，满格且够召唤(' + coin + '/' + summonCost + ')，优先卖占坑最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
               } catch (e) {
-                log('战宠塔防：保猫狗卖出异常：' + (e && e.message || e));
+                log('战宠塔防：保保留宠卖出异常：' + (e && e.message || e));
               }
             }
             // 优先3：猫狗数量已达保底（或场上已无猪/兔可卖）且空位紧缺时，才合成低星猫/狗腾位升星
@@ -983,7 +983,7 @@
                 const p = keepPairs[i];
                 if (em.heroCompUp(p.uids[0], p.uids[1])) {
                   merged = true;
-                  log('战宠塔防：腾位合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（猫狗' + keepUnitCount + '只，空位 ' + emptySits + '）');
+                  log('战宠塔防：腾位合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（保留宠' + keepUnitCount + '只，空位 ' + emptySits + '）');
                 }
               }
             }
@@ -1654,7 +1654,7 @@
           '</div>' +
           '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合低星保留宠(默认1)</label>' +
-            '<label>猫狗保底 ≥ <input data-f="mnMinKeepCount" type="number" min="0" max="15" style="width:44px"> 只(不足优先卖猪兔)</label>' +
+            '<label>保留宠保底 ≥ <input data-f="mnMinKeepCount" type="number" min="0" max="15" style="width:44px"> 只(不足优先卖腾位宠)</label>' +
             '<label>护盾触发进度 ≥ <input data-f="mnShieldTriggerPct" type="number" min="50" max="99" style="width:48px">% (默认90%)</label>' +
           '</div>' +
           '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
@@ -1664,7 +1664,7 @@
               '<label>断线超 <input data-f="mnDisconnectSec" type="number" min="10" max="300" style="width:48px"> 秒自动刷新</label>' +
             '</div>' +
           '</div>' +
-          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 留猫狗合猪兔。</div>';
+          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 优先合成/清理勾选的腾位宠，保底保护勾选的保留宠。</div>';
       } else if (cur === 'cardWar') {
         extraHtml =
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
@@ -1766,7 +1766,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v18',
+    version: 'arena-pvp-v19',
     openPanel,
     startMode,
     stop,
