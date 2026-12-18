@@ -16317,7 +16317,16 @@
     try {
       const im = g && g.IslandModel;
       if (im && Number(im.stage) === 2) {
-        const wRes = await buildIslandWithWood(g, false);
+        if (boughtTotal > 0) await sleep(800);
+        let wRes = null;
+        try {
+          wRes = await buildIslandWithWood(g, false);
+        } catch (e1) {
+          if (/unconfirmed|未确认/i.test(errorText(e1))) {
+            await sleep(1500);
+            wRes = await buildIslandWithWood(g, false);
+          } else { throw e1; }
+        }
         woodNote = (wRes && wRes.message) ? (" · " + wRes.message) : "";
       } else {
         woodNote = " · 当前非海岛阶段/未入阵营，跳过发木材";
@@ -21530,7 +21539,8 @@
       const turn=Number(a.getCurTurn()),limit=Number(a.getMaxTurn());
       if(!(turn>=1&&limit>=1))return pending("招财轮次未同步");
       const left=Math.max(0,limit-turn+1),reward=a.checkTaskRedPoint();
-      return {done:!left&&!reward,note:"剩余 "+left+" 抽"+(left&&!a.checkCanDrawRedPoint()?"，抽取消耗不足":"")+(reward?"，任务奖励待领":"")};
+      const noDrawCost=left>0&&!a.checkCanDrawRedPoint();
+      return {done:(!left||noDrawCost)&&!reward,note:"剩余 "+left+" 抽"+(noDrawCost?"（已无抽取消耗，本轮完成）":"")+(reward?"，任务奖励待领":"")};
     }
     const cfg=type===39?c.KnightsActivityType39SignInConfig?.[a.id]:a.GetConfig?.();
     if(!cfg||!Object.keys(cfg).length||a.score==null||!Number.isFinite(Number(a.score)))return pending("活动进度未同步");
