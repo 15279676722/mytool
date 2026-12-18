@@ -11456,9 +11456,9 @@
             if (!activePetIds[pd.id]) continue;
             anyPetPackActive = true;
             var pp = packPlans[pd.id];
-            if (!pp || !pp.enabled || pp.maxTimes <= 0) continue;
+            if (!pp || !pp.enabled) continue;
             if (packFailedMap[pd.id]) continue;
-            if ((packUsedMap[pd.id] || 0) >= pp.maxTimes) continue;
+            if (!needPetGoal && (pp.maxTimes <= 0 || (packUsedMap[pd.id] || 0) >= pp.maxTimes)) continue;
             pickedDef = pd;
             pickedPlan = pp;
             break;
@@ -12092,7 +12092,7 @@
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
-    var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
+    var maxDia = 999999999;
     var drawTotal = 0;
     var boxOpened = 0;
 
@@ -12585,7 +12585,7 @@
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
-    var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
+    var maxDia = 999999999;
     var drawTotal = 0;
 
     var rarityDefs = getRarityPackDefs(g);
