@@ -21393,7 +21393,7 @@
   // 仅记录可验证的每日结果，不改变日常任务是否执行。
   const dailyChecks={
     daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
-    daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",guild_inspire:"联盟 BOSS 助力",
+    daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",island_pack_weekend:"海岛周末礼包",guild_inspire:"联盟 BOSS 助力",
     login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", guild_auto_join:"自动加入联盟"
   };
   function dailyRoleKey(g){

@@ -2053,7 +2053,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v98）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v99）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
@@ -2118,6 +2118,7 @@ dialog section .row{margin:14px 0}
       </div>
       <div class="row" style="margin:0">
         <button id="btnRefreshNow" onclick="manualRefresh()">刷新数据</button>
+        <button class="btn-gold" onclick="openUnfinishedOverview()">未完成任务总览</button>
         <button id="btnDetailMode" class="btn-gold" onclick="toggleDetailMode()">详细信息：关</button>
         <button onclick="exportCsv()">导出CSV</button>
         <button class="btn-gold" onclick="exportSettings()">导出配置</button>
@@ -2174,6 +2175,7 @@ dialog section .row{margin:14px 0}
 <dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
 <p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
 <dialog id="liveTasksDialog" style="width:min(560px,92vw);max-height:80vh"><header><b id="liveTasksTitle">正在执行任务</b><button onclick="this.closest('dialog').close()">关闭</button></header><div id="liveTasksList" style="overflow:auto;max-height:66vh;margin-top:6px"></div></dialog>
+<dialog id="unfinishedDialog" style="width:min(760px,95vw);max-height:84vh"><header><b id="unfinishedTitle">全部账号未完成任务总览</b><button class="btn-green" onclick="selectAllUnfinishedAccounts()">一键勾选全部未完成账号</button><button onclick="this.closest('dialog').close()">关闭</button></header><div id="unfinishedBody" style="overflow:auto;max-height:70vh;margin-top:8px;line-height:1.7;font-size:12px"></div></dialog>
 <div class="row"><b>筛选</b><select id="ruleKey" onchange="showRuleInput()"></select>
 <select id="ruleOp" onchange="byId('ruleEntry').hidden=['空白','有值'].includes(this.value)"></select>
 <span id="ruleEntry" onkeydown="if(event.key==='Enter')addRule()"></span><button onclick="addRule()">添加条件</button>
@@ -3029,6 +3031,45 @@ async function refresh() {
   }
 
   renderTable(data);
+}
+
+let lastUnfinishedIds=[];
+function selectAllUnfinishedAccounts(){
+  if(!lastUnfinishedIds.length)return alert('当前没有未完成任务的账号');
+  fleetSelectedAccounts.clear();
+  lastUnfinishedIds.forEach(id=>fleetSelectedAccounts.add(id));
+  byId('unfinishedDialog')?.close();
+  renderTable(lastData);
+  alert('已勾选 '+lastUnfinishedIds.length+' 个未完成账号，可直接点「上线所选」或「保存为新批次」');
+}
+function openUnfinishedOverview(){
+  const dlg=byId('unfinishedDialog'),body=byId('unfinishedBody'),title=byId('unfinishedTitle');
+  if(!dlg||!body)return;
+  const all=(lastData&&lastData.items)||[];
+  const byTask=new Map(), accRows=[];
+  lastUnfinishedIds=[];
+  let fullDone=0;
+  all.forEach(a=>{
+    const d=dayView(a);
+    const bad=d.rows.filter(t=>t.state!=='已完成');
+    if(d.rows.length>0&&!bad.length){fullDone++;return;}
+    lastUnfinishedIds.push(a.id);
+    const label=(a.label?a.label+' ('+a.account+')':a.account);
+    if(!d.rows.length){
+      accRows.push({label,ratio:'无今日记录',items:['尚未上线或今日未同步']});
+      byTask.set('无今日记录',(byTask.get('无今日记录')||0)+1);
+    }else{
+      accRows.push({label,ratio:d.done+'/'+d.rows.length,items:bad.map(t=>t.name+'('+t.state+(t.note?'·'+t.note.slice(0,24):'')+')')});
+      bad.forEach(t=>byTask.set(t.name,(byTask.get(t.name)||0)+1));
+    }
+  });
+  title.textContent='全部账号未完成任务总览（全完 '+fullDone+'/'+all.length+' 号 · 未完 '+accRows.length+' 号）';
+  const taskSummary=[...byTask.entries()].sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<span style="display:inline-block;margin:3px 6px 3px 0;padding:3px 8px;border-radius:6px;background:#1d3347;border:1px solid #3c5c7a;color:#ffd97d">'+esc(k)+'：<b>'+v+'</b> 号</span>').join('');
+  const listHtml=accRows.length
+    ? accRows.map(r=>'<div style="padding:7px 0;border-top:1px solid #2c4359"><b style="color:#9fd8ff">'+esc(r.label)+'</b> <span style="color:#f5c883">['+esc(r.ratio)+']</span><div style="color:#c8dce8;margin-top:2px">'+esc(r.items.join(' ｜ '))+'</div></div>').join('')
+    : '<div style="color:#7ee08f;padding:12px 0">🎉 全部 '+all.length+' 个账号今日任务均已全部完成！</div>';
+  body.innerHTML='<div style="margin-bottom:10px"><div style="color:#8fc6ff;margin-bottom:4px">按任务汇总（未完成账号数）：</div>'+(taskSummary||'<span style="color:#7ee08f">无未完成项</span>')+'</div>'+listHtml;
+  if(!dlg.open)dlg.showModal();
 }
 
 function renderLiveTasksDialog(){
