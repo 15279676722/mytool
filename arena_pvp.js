@@ -596,6 +596,28 @@
     return false;
   }
 
+  function getCamp1Monsters(em) {
+    const out = [];
+    if (!em) return out;
+    if (Array.isArray(em._monsterEntityList)) {
+      for (let i = 0; i < em._monsterEntityList.length; i++) {
+        const m = em._monsterEntityList[i];
+        if (!m || m.isDie || (typeof m.isActivate === 'function' && !m.isActivate())) continue;
+        const camp = Number((m.data && m.data.camp) != null ? m.data.camp : m.camp);
+        if (camp === 1) out.push(m);
+      }
+      return out;
+    }
+    const uids = typeof em.getMonsetrUidsByCamp === 'function'
+      ? (em.getMonsetrUidsByCamp(1) || [])
+      : (typeof em.getMonsterUidsByCamp === 'function' ? (em.getMonsterUidsByCamp(1) || []) : []);
+    for (let i = 0; i < uids.length; i++) {
+      const m = em.getEntityByUid(uids[i]);
+      if (m && !m.isDie && (typeof m.isActivate !== 'function' || m.isActivate())) out.push(m);
+    }
+    return out;
+  }
+
   function assessMinionDanger(g, em, bdm) {
     const out = {
       shieldVal: 0,
@@ -616,14 +638,13 @@
       const disArr = mm && mm._monsterMoveDis && mm._monsterMoveDis[1];
       const totalDis = Array.isArray(disArr) && disArr.length ? Number(disArr[disArr.length - 1]) || 0 : 0;
       out.totalDis = totalDis;
-      const uids = em && typeof em.getMonsterUidsByCamp === 'function' ? (em.getMonsterUidsByCamp(1) || []) : [];
+      const monsters = getCamp1Monsters(em);
       const moveAttrKey = w.MinionConst && w.MinionConst.AttrType && w.MinionConst.AttrType.moveSpeed;
       let nearCount = 0;
       let criticalCount = 0;
       let bossDanger = false;
-      for (let i = 0; i < uids.length; i++) {
-        const m = em.getEntityByUid(uids[i]);
-        if (!m || m.isDie || (typeof m.isActivate === 'function' && !m.isActivate())) continue;
+      for (let i = 0; i < monsters.length; i++) {
+        const m = monsters[i];
         out.monsterCount++;
         const moved = Number(m.data && m.data.movedDis) || 0;
         let speed = 0;
@@ -631,7 +652,7 @@
           speed = Number(m.getFinAttrValue(moveAttrKey)) || 0;
         }
         if (!(speed > 0)) speed = Number(m.data && m.data.attrData && m.data.attrData.moveSpeed) || 0;
-        const progress = totalDis > 0 ? Math.max(0, Math.min(1, moved / totalDis)) : 0;
+        const progress = totalDis > 0 ? Math.max(0, Math.min(1, moved / totalDis)) : (moved > 0 ? Math.min(1, moved / 1600) : 0);
         const remainSec = totalDis > 0 && speed > 0 ? Math.max(0, (totalDis - moved) / speed) : Infinity;
         if (progress > out.maxProgress) out.maxProgress = progress;
         if (remainSec < out.minRemainSec) out.minRemainSec = remainSec;
@@ -799,7 +820,7 @@
           }
           if (!skillUsed && cfg.mnAutoDogPigSkill && !holdForShield) {
             // 有怪物在场时再放狗(3,非护盾)/猪(1)技能；护盾版狗仅在局势危险时由上方触发
-            const hasEnemy = (em && typeof em.getMonsterUidsByCamp === 'function' && (em.getMonsterUidsByCamp(1) || []).length > 0) || summonCount >= 6;
+            const hasEnemy = getCamp1Monsters(em).length > 0 || summonCount >= 6;
             if (hasEnemy) {
               skillUsed = (!dogIsShield && tryCastMinionSkill(g, bp, em, bdm, 3, '狗技能输出')) || tryCastMinionSkill(g, bp, em, bdm, 1, '猪技能控场/爆发');
             }
@@ -1565,7 +1586,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v12',
+    version: 'arena-pvp-v13',
     openPanel,
     startMode,
     stop,
