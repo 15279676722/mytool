@@ -556,6 +556,18 @@
             }
           } catch (_) {}
         }
+
+        // 3c. 当前没有候选卡（heroList 不可见）且金币足够刷新 → 主动点底部「刷新」出新一波候选卡
+        if (!acted && (!layer.heroList || !layer.heroList.visible) && layer.m_fsmState !== 2 && typeof layer.OnRefreshClick === 'function') {
+          try {
+            const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
+            if (refCost >= 0 && coin >= refCost) {
+              layer.OnRefreshClick();
+              acted = true;
+              log('双塔奇兵：自动点击刷新出卡（耗金 ' + refCost + '）');
+            }
+          } catch (_) {}
+        }
       }
 
       const coinNow = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
@@ -1838,7 +1850,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v21',
+    version: 'arena-pvp-v22',
     openPanel,
     startMode,
     stop,
