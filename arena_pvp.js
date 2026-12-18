@@ -47,6 +47,7 @@
     mnAutoDogPigSkill: true,
     mnEmergencyEmptySlots: 1,
     mnEmergencySlots: 1,
+    mnMinKeepCount: 8,
     mnShieldTriggerPct: 90,
     mnOvernightGuard: true,
     mnRestartMinutes: 60,
@@ -919,6 +920,7 @@
             const mergePairs = [];
             const keepPairs = [];
             const allMergeUnits = [];
+            let keepUnitCount = 0;
             const buckets = {};
             const maxMergeLv = Number(g.Config && g.Config.MinionSettingConfig && g.Config.MinionSettingConfig.maxMergeLevel) || 7;
             for (let i = 0; i < uids.length; i++) {
@@ -931,6 +933,8 @@
               const spType = getMinionEntityType(g, ent);
               if (mergeTypes.includes(spType)) {
                 allMergeUnits.push({ ent, uid: uids[i], lv, spType });
+              } else if (keepTypes.includes(spType)) {
+                keepUnitCount++;
               }
               if (lv >= maxMergeLv) continue;
               const key = car + '_' + lv;
@@ -946,7 +950,12 @@
                 keepPairs.push(b);
               }
             }
-            // 优先1：合成全等级猪/兔（低星优先）
+            const canSummonNow = summonCost === 0 || coin >= summonCost;
+            const minKeep = cfg.mnMinKeepCount == null || isNaN(Number(cfg.mnMinKeepCount)) ? 8 : Math.max(0, Math.min(15, Math.floor(Number(cfg.mnMinKeepCount))));
+            const sellableMergeUnits = allMergeUnits
+              .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()))
+              .sort((a, b) => b.lv - a.lv);
+            // 优先1：合成全等级猪/兔（低星优先，50%概率赌变猫狗）
             mergePairs.sort((a, b) => a.lv - b.lv);
             for (let i = 0; i < mergePairs.length && !merged; i++) {
               const p = mergePairs[i];
@@ -955,30 +964,38 @@
                 log('战宠塔防：合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + '）');
               }
             }
-            // 优先2：空位紧缺时合成低星猫/狗腾位
+            // 优先2（猫狗保底保护）：场上猫狗数量不足保底且满格+金币够召唤时，优先卖最高星占坑猪/兔腾位，绝不牺牲猫狗对子
+            if (!merged && emptySits === 0 && canSummonNow && keepUnitCount < minKeep && sellableMergeUnits.length > 0) {
+              const victim = sellableMergeUnits[0];
+              try {
+                victim.ent.sell();
+                merged = true;
+                log('战宠塔防：保猫狗(' + keepUnitCount + '/' + minKeep + ')，满格且够召唤(' + coin + '/' + summonCost + ')，优先卖占坑最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
+              } catch (e) {
+                log('战宠塔防：保猫狗卖出异常：' + (e && e.message || e));
+              }
+            }
+            // 优先3：猫狗数量已达保底（或场上已无猪/兔可卖）且空位紧缺时，才合成低星猫/狗腾位升星
             const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
-            if (!merged && emptySits <= emSlots && keepPairs.length > 0) {
+            if (!merged && emptySits <= emSlots && keepPairs.length > 0 && (keepUnitCount >= minKeep || sellableMergeUnits.length === 0)) {
               keepPairs.sort((a, b) => a.lv - b.lv);
               for (let i = 0; i < keepPairs.length && !merged; i++) {
                 const p = keepPairs[i];
                 if (em.heroCompUp(p.uids[0], p.uids[1])) {
                   merged = true;
-                  log('战宠塔防：腾位合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + '）');
+                  log('战宠塔防：腾位合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（猫狗' + keepUnitCount + '只，空位 ' + emptySits + '）');
                 }
               }
             }
-            // 兜底3：满格且场上无任何可合成对子，且金币已够下次召唤 -> 卖出星级最高的猪或兔腾出空位
-            if (!merged && emptySits === 0 && (summonCost === 0 || coin >= summonCost) && allMergeUnits.length > 0) {
-              allMergeUnits.sort((a, b) => b.lv - a.lv);
-              const victim = allMergeUnits.find((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()));
-              if (victim) {
-                try {
-                  victim.ent.sell();
-                  merged = true;
-                  log('战宠塔防：满格且金币够召唤(' + coin + '/' + summonCost + ')，兜底卖出最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
-                } catch (e) {
-                  log('战宠塔防：兜底卖出异常：' + (e && e.message || e));
-                }
+            // 兜底4：满格且场上无任何可合成对子，且金币已够下次召唤 -> 卖出星级最高的猪或兔腾出空位
+            if (!merged && emptySits === 0 && canSummonNow && sellableMergeUnits.length > 0) {
+              const victim = sellableMergeUnits[0];
+              try {
+                victim.ent.sell();
+                merged = true;
+                log('战宠塔防：满格且金币够召唤(' + coin + '/' + summonCost + ')，兜底卖出最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
+              } catch (e) {
+                log('战宠塔防：兜底卖出异常：' + (e && e.message || e));
               }
             }
           }
@@ -1637,6 +1654,7 @@
           '</div>' +
           '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合低星保留宠(默认1)</label>' +
+            '<label>猫狗保底 ≥ <input data-f="mnMinKeepCount" type="number" min="0" max="15" style="width:44px"> 只(不足优先卖猪兔)</label>' +
             '<label>护盾触发进度 ≥ <input data-f="mnShieldTriggerPct" type="number" min="50" max="99" style="width:48px">% (默认90%)</label>' +
           '</div>' +
           '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
@@ -1748,7 +1766,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v17',
+    version: 'arena-pvp-v18',
     openPanel,
     startMode,
     stop,
