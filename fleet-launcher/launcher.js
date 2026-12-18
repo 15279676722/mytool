@@ -226,9 +226,19 @@ function parsePolicy(text){
 async function loadZones(){
   if(Date.now()>=zoneRetry&&!zoneLoading){
     zoneRetry=Date.now()+15000;
-    zoneLoading=fetchText('https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+Date.now(),8000)
-      .then(t=>{const p=parsePolicy(t);if(zonePolicy&&p.version<zonePolicy.version)throw Error('区服版本过旧');zonePolicy=p;zoneRetry=Date.now()+60000})
-      .catch(e=>console.warn('读取网页版区服配置失败',e.message)).finally(()=>zoneLoading=null);
+    const t=Date.now();
+    const urls=[
+      'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/feature_control.js?t='+t,
+      'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t,
+      'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t,
+      'https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t
+    ];
+    zoneLoading=Promise.any(urls.map(u=>fetchText(u,8000).then(txt=>{
+      const p=parsePolicy(txt);
+      if(zonePolicy&&p.version<zonePolicy.version)throw Error('区服版本过旧');
+      return p;
+    }))).then(p=>{zonePolicy=p;zoneRetry=Date.now()+60000})
+      .catch(e=>console.warn('读取网页版区服配置失败',(e&&e.errors&&e.errors[0]?.message)||e.message)).finally(()=>zoneLoading=null);
   }
   if(!zonePolicy||zonePolicy.expires<=Date.now())await zoneLoading;
   if(!zonePolicy||zonePolicy.expires<=Date.now())throw Error('无法验证线上区服，请检查网络后重试');
@@ -2053,7 +2063,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v99）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v100）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
