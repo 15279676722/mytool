@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 19:41:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 19:46:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -9962,8 +9962,7 @@
       var msg=spellSummaryText(rep);
       st.textContent=msg;uiLog(msg,rep.enough?"success":"warn");
       var unmax=rep.spells.filter(function(s){return s.need>0;});
-      if(!unmax.length)return;
-      if(!rep.enough&&!forceAvg){
+      if(unmax.length&&!rep.enough&&!forceAvg){
         unmax.forEach(function(s){uiLog("  · "+(s.isBlue?"[蓝]":"[紫]")+" "+s.name+"：缺 "+s.need+" 张","info");});
         uiLog("法术升级：自选包暂不够拉满，已保留全部自选包未开启（如需先平均升级请点「确认开完自选包并平均升级」）","warn");
         return;
@@ -9977,8 +9976,10 @@
           await new Promise(function(r){setTimeout(r,260);});
         }
       }
-      // 3. 开自选包（严格不超每个法术的 need）
-      if(rep.enough){
+      // 3. 开自选包（严格不超每个法术的 need；若碎片已全部够用则跳过开包直接强化）
+      if(!unmax.length){
+        uiLog("法术升级：背包碎片已足够，跳过开包，直接执行激活/升星/升级…","info");
+      }else if(rep.enough){
         for(const step of rep.plan){
           if(STOP.spellUpgrade)break;
           if(Number(ob.getItemCountById(step.packId)) < step.count) throw Error("自选包库存已变化，请重新检测");
@@ -10006,25 +10007,46 @@
           if(!openedAny)break;
         }
       }
-      // 4. 自动激活 + 升星 + 升级全部法术
-      var actCnt=0,starCnt=0,lvCnt=0;
-      for(var step=0;step<1500&&!STOP.spellUpgrade;step++){
+      // 4. 自动激活 + 升星 + 升级全部法术（等待回包确认 + 校验 IsCanStarUp 防卡死）
+      function callWarlordRpc(tag,payload){
+        return new Promise(function(resolve){
+          var done=false,tm=setTimeout(function(){if(!done){done=true;resolve(null);}},8000);
+          try{
+            wm.Rpc(tag,payload,function(r){
+              if(done)return;done=true;clearTimeout(tm);
+              try{if(r&&r.warlord&&typeof wm.updateWarlordInfo==="function")wm.updateWarlordInfo(r.warlord);}catch(e){}
+              resolve(r);
+            },function(){if(!done){done=true;clearTimeout(tm);resolve(null);}});
+          }catch(e){if(!done){done=true;clearTimeout(tm);resolve(null);}}
+        });
+      }
+      var actCnt=0,starCnt=0,lvCnt=0,failSkip={};
+      for(var step=0;step<2000&&!STOP.spellUpgrade;step++){
         var cur2=analyzeSpellNeeds();
         var did=false;
         for(var k=0;k<cur2.spells.length&&!STOP.spellUpgrade;k++){
-          var w=cur2.spells[k].w,c=w&&(w.Config||w.config);
+          var sp2=cur2.spells[k],w=sp2.w,c=w&&(w.Config||w.config);
           if(!c)continue;
-          if(!(Number(w.uid)>0)&&Array.isArray(c.activateCost)&&c.activateCost.every(function(x){return (Number(ob.getItemCountById(x.id))||0)>=Number(x.count||0);})){
-            try{wm.sendWarlordActive(w.id);actCnt++;did=true;await new Promise(function(r){setTimeout(r,200);});}catch(e){}
-            break;
+          var uid=Number(w.uid)||0;
+          if(!(uid>0)&&!failSkip["a_"+w.id]&&Array.isArray(c.activateCost)&&c.activateCost.every(function(x){return (Number(ob.getItemCountById(x.id))||0)>=Number(x.count||0);})){
+            var ra=await callWarlordRpc(13400,{id:w.id});
+            if(ra&&ra.warlord){actCnt++;did=true;}else{failSkip["a_"+w.id]=true;}
+            await new Promise(function(r){setTimeout(r,120);});
+            if(did)break;
           }
-          if(Number(w.uid)>0&&typeof w.IsMaxStar==="function"&&!w.IsMaxStar()&&typeof w.checkStarUpCostEnough==="function"&&w.checkStarUpCostEnough()){
-            try{wm.sendWarlordStarUp(w.uid);starCnt++;did=true;await new Promise(function(r){setTimeout(r,150);});}catch(e){}
-            break;
+          var canStar=uid>0&&!failSkip["s_"+uid+"_"+w.star]&&(typeof w.IsMaxStar!=="function"||!w.IsMaxStar())&&(typeof w.IsCanStarUp!=="function"||w.IsCanStarUp())&&(typeof w.checkStarUpCostEnough==="function"&&w.checkStarUpCostEnough());
+          if(canStar){
+            var rs=await callWarlordRpc(13402,{uid:uid});
+            if(rs&&rs.warlord){starCnt++;did=true;}else{failSkip["s_"+uid+"_"+w.star]=true;}
+            await new Promise(function(r){setTimeout(r,100);});
+            if(did)break;
           }
-          if(Number(w.uid)>0&&typeof w.IsLimitMaxLevel==="function"&&!w.IsLimitMaxLevel()&&typeof w.checkLevelUpCostEnough==="function"&&w.checkLevelUpCostEnough()){
-            try{wm.sendWarlordUpgrade(w.uid);lvCnt++;did=true;await new Promise(function(r){setTimeout(r,120);});}catch(e){}
-            break;
+          var canLv=uid>0&&!failSkip["l_"+uid+"_"+(w.lv||w.level)]&&(typeof w.IsLimitMaxLevel!=="function"||!w.IsLimitMaxLevel())&&(typeof w.checkLevelUpCostEnough==="function"&&w.checkLevelUpCostEnough());
+          if(canLv){
+            var rl=await callWarlordRpc(13401,{uid:uid});
+            if(rl&&rl.warlord){lvCnt++;did=true;}else{failSkip["l_"+uid+"_"+(w.lv||w.level)]=true;}
+            await new Promise(function(r){setTimeout(r,80);});
+            if(did)break;
           }
         }
         if(!did)break;
