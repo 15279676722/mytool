@@ -16312,7 +16312,20 @@
         await sleep(260);
       }
     }
-    const note = boughtTotal > 0 ? ("已屯购 " + boughtTiers + " 档共 " + boughtTotal + " 份") : "今日限购已买光";
+    const packNote = boughtTotal > 0 ? ("已屯购 " + boughtTiers + " 档共 " + boughtTotal + " 份") : "今日限购已买光";
+    let woodNote = "";
+    try {
+      const im = g && g.IslandModel;
+      if (im && Number(im.stage) === 2) {
+        const wRes = await buildIslandWithWood(g, false);
+        woodNote = (wRes && wRes.message) ? (" · " + wRes.message) : "";
+      } else {
+        woodNote = " · 当前非海岛阶段/未入阵营，跳过发木材";
+      }
+    } catch (e) {
+      woodNote = " · 发木材建设：" + errorText(e);
+    }
+    const note = packNote + woodNote;
     addLog("海岛礼包：" + note, boughtTotal > 0 ? "success" : "info");
     return { done: true, note };
   }
