@@ -199,8 +199,9 @@
  }
  async function buyGrangePackRound(x,mainCount,boughtSigs,lastPayRef,isAlive,log,onUpdate){
    let boughtSteps=0;
+   const roundIds=new Set();
    for(let step=0;step<12&&isAlive();step++){
-     const pack=getGrangeLimitPacks(x).find(p=>p.remain>0&&!boughtSigs.has(p.sig));
+     const pack=getGrangeLimitPacks(x).find(p=>p.remain>0&&!boughtSigs.has(p.sig)&&!roundIds.has(p.id));
      if(!pack)break;
      const waitMs=Math.max(0,1400-(Date.now()-lastPayRef.t));
      if(waitMs>0)await sleep(waitMs);
@@ -208,13 +209,14 @@
      const qty=packQtyFor(pack,mainCount);
      lastPayRef.t=Date.now();
      boughtSigs.add(pack.sig);
+     roundIds.add(pack.id);
      const res=await buyGrangeSeedPack(x,pack,qty,log);
      if(!res.ok){
        return {boughtSteps,stoppedReason:res.reason||"购买失败",noVoucher:/不足|余额/.test(res.reason||"")};
      }
      boughtSteps++;
      if(onUpdate)onUpdate();
-     // 等待服务端推送下一个弹出档位（最长等 2.5 秒）
+     // 等待服务端推送下一个弹出档位（最长等 2.5 秒；若回到本轮已买过的档位id则说明一整轮已完成）
      for(let wIdx=0;wIdx<10&&isAlive();wIdx++){
        await sleep(250);
        const nextPack=getGrangeLimitPacks(x).find(p=>p.remain>0&&!boughtSigs.has(p.sig));
@@ -223,6 +225,19 @@
      if(onUpdate)onUpdate();
    }
    return {boughtSteps,stoppedReason:"",noVoucher:false};
+ }
+ function needSeedOrFert(x,opt){
+   if(opt.fertilize&&x.n(4000011)<50000)return true;
+   if(!opt.farm)return false;
+   const fields=x.h.fieldList.filter(f=>+f.status===1);
+   const emptyTypes=new Set(fields.filter(f=>!f.plantId&&x.h.isCanSow(f.id)).map(f=>+f.type));
+   for(const type of emptyTypes){
+     const seedPick=opt.autoTask?0:opt[type];
+     if(seedPick===-1)continue;
+     const hasSeed=Object.values(x.c.GrangePlantConfig).some(p=>+p.type===type&&x.n(p.id)>0&&(seedPick===0||seedPick===+p.id));
+     if(!hasSeed)return true;
+   }
+   return false;
  }
  function mount(root,host){
    root.innerHTML=`<div style="color:#dfebdc;line-height:1.7;font-size:13px">
@@ -233,16 +248,20 @@
    <label><input type="checkbox" checked data-key="farm"> 自动开垦、播种、收获及主线地块升级</label><br>
    <label><input type="checkbox" checked data-key="upgradeFields"> 自动升级全部地块（含金土地，资源够即升满）</label><br>
    <label><input type="checkbox" checked data-key="fertilize"> 使用现有肥料</label><br>
-   <label><input type="checkbox" data-key="buySeedPack30"> 自动快速买完一轮种子礼包（30/60档买设定份数，其他档买1）</label><br>
+   <label><input type="checkbox" data-key="buySeedPack30"> 边种地边自动买种子礼包（后台并行，30/60档买设定份数，其他档买1）</label><br>
    <div style="display:flex;align-items:center;gap:6px;margin:2px 0 4px 18px;flex-wrap:wrap">
      <span>30/60档份数(1-99):</span>
-     <input type="number" min="1" max="99" value="99" data-key="buySeedPackCount" style="width:62px;background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 6px">
+     <input type="number" min="1" max="99" value="99" data-key="buySeedPackCount" style="width:58px;background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 6px">
+     <select data-key="buySeedPackMode" style="background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 4px">
+       <option value="0">缺种或肥料&lt;5万时买一轮</option>
+       <option value="1">边种边持续循环买</option>
+     </select>
      <button data-buy30 style="padding:2px 8px;background:#3a5f2d;color:#fff;border:none;border-radius:4px;cursor:pointer">快速买完本轮礼包</button>
    </div>
    <div data-seeds></div>
    <label><input type="checkbox" checked data-key="train"> 训练场均衡升级</label>
    <label><input type="checkbox" checked data-key="speed"> 使用加速券</label>
-   <div style="color:#abc4ac">自动领取主线和每日任务。开启种子礼包后，30/60(68)元档买设定份数(默认99)，其他档位买1快速过轮。</div>
+   <div style="color:#abc4ac">买礼包与种地/施肥/收获完全并行不互相卡顿。30/60(68)元档买设定份数(默认99)，其他档买1快速过轮。</div>
    <div style="display:flex;gap:6px;margin:8px 0"><button data-refresh>刷新</button><button data-run style="background:#256747;color:white;padding:7px 14px">开始家园循环</button><button data-stop disabled>停止</button></div>
    <div data-log style="white-space:pre-wrap;max-height:15vh;overflow:auto;color:#99d4f6"></div></div>`;
    const q=k=>root.querySelector("[data-"+k+"]"),go=q("run"),stop=q("stop"),buy30Btn=q("buy30");
@@ -315,28 +334,44 @@
      const active=()=>host.alive()&&w.GameGlobalYDXZ?.actorModel?.actorID===x.actor&&w.GameGlobalYDXZ.GrangeModel===x.h;
      const boughtSigs=new Set();
      const lastPayRef={t:0};
+     let packBuying=false,packWorkerDone=false;
+     const packWorker=(async()=>{
+       if(!opt.buySeedPack30){packWorkerDone=true;return;}
+       try{
+         while(active()&&opt.buySeedPack30){
+           const continuous=opt.buySeedPackMode===1;
+           const shouldBuy=continuous||needSeedOrFert(x,opt);
+           const hasNew=shouldBuy&&getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig));
+           if(hasNew){
+             packBuying=true;
+             const res=await buyGrangePackRound(x,opt.buySeedPackCount,boughtSigs,lastPayRef,active,log,()=>status(x));
+             packBuying=false;
+             if(res.noVoucher){
+               opt.buySeedPack30=false;
+               log("代金券不足，已自动停止后台买礼包，种地/训练继续执行");
+               break;
+             }
+             if(res.boughtSteps>0)log(`后台本轮礼包已买完（共 ${res.boughtSteps} 档）`);
+           }
+           await sleep(600);
+         }
+       }finally{packBuying=false;packWorkerDone=true;}
+     })();
      try{
        root.querySelectorAll("input,select,button").forEach(i=>i.disabled=true);stop.disabled=false;
        while(active()){
          status(x);
-         if(opt.buySeedPack30){
-           const hasNew=getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig));
-           if(hasNew){
-             const res=await buyGrangePackRound(x,opt.buySeedPackCount,boughtSigs,lastPayRef,active,log,()=>status(x));
-             if(res.noVoucher){
-               opt.buySeedPack30=false;
-               log("代金券不足，本轮已自动关闭种子礼包购买，继续执行家园任务");
-             }else if(res.boughtSteps>0){
-               log(`本轮种子礼包已快速买完（共 ${res.boughtSteps} 档）`);
-             }
-             status(x);
-           }
-         }
          const now=Number(w.GameServer?.serverTimeMilli);if(!(now>0))throw Error("服务器时间未就绪");
          const step=plan(x,opt,now);
          if(!step){
            const waiting=opt.farm&&x.h.isEnoughStrength(false)&&x.h.fieldList.some(f=>f.plantId&&f.endTime>now)||opt.train&&x.h.talentList.some(t=>t.endTime>now);
-           if(!waiting){log("本轮结束 · "+(opt.farm&&!x.h.isEnoughStrength(false)?"行动力不足 · ":"")+(opt.train?"当前无可升级天赋，家园币剩 "+x.n(4000000):"暂无可执行任务"));break}
+           if(!waiting){
+             if(packBuying||(opt.buySeedPack30&&!packWorkerDone&&getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig)))){
+               await sleep(500);
+               continue;
+             }
+             log("本轮结束 · "+(opt.farm&&!x.h.isEnoughStrength(false)?"行动力不足 · ":"")+(opt.train?"当前无可升级天赋，家园币剩 "+x.n(4000000):"暂无可执行任务"));break;
+           }
            if(!q("log").textContent.startsWith("等待"))log("等待作物成熟或训练完成");
            for(let i=0;i<30&&active();i++)await sleep(500);
            continue;
@@ -348,7 +383,7 @@
          await sleep(280);
        }
      }catch(e){log("暂停 · "+e.message)}
-     finally{host.end();root.querySelectorAll("input,select,button").forEach(i=>i.disabled=false);stop.disabled=true;refresh()}
+     finally{host.end();try{await Promise.race([packWorker,sleep(1000)])}catch(_){}root.querySelectorAll("input,select,button").forEach(i=>i.disabled=false);stop.disabled=true;refresh()}
    };
    refresh();
  }
