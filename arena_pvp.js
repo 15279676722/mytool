@@ -81,6 +81,8 @@
     // 战宠塔防单局状态
     mnSessionRef: null,
     mnRabbitOpened: false,
+    mnMatchStartAt: 0,
+    mnMatchDurations: [],
     // 双塔奇兵单波刷新计数
     dtRefreshCount: 0,
     dtLastCardSig: ''
@@ -701,6 +703,13 @@
     return false;
   }
 
+  function fmtDur(ms) {
+    const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? (m + '分' + (s < 10 ? '0' : '') + s + '秒') : (s + '秒');
+  }
+
   async function tickMinionTower(g, token) {
     const model = g.MinionModel;
     if (!model) throw Error('未读取到战宠塔防模块');
@@ -708,11 +717,26 @@
     // 1. 结算页自动关闭
     const endPop = findView(['MinionBattleEndPanel', 'MinionBattlePveEndPanel']);
     if (endPop) {
+      let durMs = state.mnMatchStartAt > 0 ? (Date.now() - state.mnMatchStartAt) : 0;
+      if (!(durMs > 0)) {
+        try {
+          const bdm0 = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
+          if (bdm0 && typeof bdm0.getBattleTime === 'function') durMs = Number(bdm0.getBattleTime(6)) || 0;
+        } catch (_) {}
+      }
       state.mnSessionRef = null;
       state.mnRabbitOpened = false;
+      state.mnMatchStartAt = 0;
       if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
       else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
-      log('战宠塔防：本场结算完成');
+      if (durMs > 0) {
+        state.mnMatchDurations.push(durMs);
+        const total = state.mnMatchDurations.reduce((a, b) => a + b, 0);
+        const avg = total / state.mnMatchDurations.length;
+        log('战宠塔防：第 ' + state.mnMatchDurations.length + ' 局结算完成 · 本局耗时 ' + fmtDur(durMs) + '（累计 ' + state.mnMatchDurations.length + ' 局，均耗时 ' + fmtDur(avg) + '）');
+      } else {
+        log('战宠塔防：本场结算完成');
+      }
       await sleep(700);
       return;
     }
@@ -739,6 +763,8 @@
       if (state.mnSessionRef !== bp) {
         state.mnSessionRef = bp;
         state.mnRabbitOpened = false;
+        state.mnMatchStartAt = Date.now();
+        log('战宠塔防：第 ' + (state.mnMatchDurations.length + 1) + ' 局开始计时');
         const ecoTip = rabbitEco.isEconomy
           ? ('Lv.' + rabbitEco.lv + '兔技能 ' + rabbitEco.mult + '倍上限' + rabbitEco.cap + ' → 自动攒' + rabbitEco.target + '币爆金')
           : '未携带经济兔技能，直接进入召唤合成循环';
@@ -907,7 +933,8 @@
           }
         }
 
-        state.action = '战宠塔防 · ' + phaseText;
+        const elapsedTxt = state.mnMatchStartAt > 0 ? (' · 已打 ' + fmtDur(Date.now() - state.mnMatchStartAt)) : '';
+        state.action = '战宠塔防 · ' + phaseText + elapsedTxt;
         renderStatus();
       }
       return;
@@ -1591,7 +1618,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v14',
+    version: 'arena-pvp-v15',
     openPanel,
     startMode,
     stop,
