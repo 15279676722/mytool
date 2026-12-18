@@ -1127,11 +1127,22 @@ async function injectActivityConsole(inst) {
   const wrapped =
     '(function(){' +
       'try{var old=document.getElementById("yd_console_box");if(old)old.remove();}catch(_){}' +
-      'try{["yd_starter_mini","yd_starter_box"].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display="none";});}catch(_){}' +
+      'try{' +
+        'var st=document.getElementById("yd_hide_starter_style");' +
+        'if(!st){st=document.createElement("style");st.id="yd_hide_starter_style";(document.head||document.documentElement).appendChild(st);}' +
+        'st.textContent="#yd_starter_toggle,#yd_starter_panel,#yd_daily_tasks_panel,#yd_daily_sub_modal,#yd_parallel_log_panel,#yd_fleet_console_panel{display:none!important;}";' +
+      '}catch(_){}' +
+      'try{' +
+        'var cvs=document.querySelectorAll("canvas");for(var i=0;i<cvs.length;i++){if(cvs[i].style.display==="none")cvs[i].style.display="";}' +
+        'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){' +
+          'egret.MainContext.instance.stage.visible=true;egret.MainContext.instance.stage.frameRate=60;' +
+        '}' +
+        'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(60);}' +
+      '}catch(_){}' +
       loaderCode +
     '})()';
   await inst.cdp.evalJson(wrapped, false, 20000);
-  addInstLog(inst, '已注入最新「活动控制台」（已隐藏起号悬浮球，重启/刷新后自动续注）');
+  addInstLog(inst, '已注入最新「活动控制台」（正常画质、已隐藏起号按钮，重启/刷新后自动续注）');
 }
 
 async function attachAndInject(inst, autoStart) {
@@ -1241,8 +1252,8 @@ async function injectConnectedAccount(inst,cdp,autoStart){
   inst.state = 'online';
   addInstLog(inst, '脚本注入成功！后台保活已激活');
 
-  // 若当前处于省内存降帧模式，应用 rAF + Egret 双重降帧并静默页面日志（显著降 CPU/GPU/显存占用）
-  if (inst.targetFps > 0) {
+  // 若当前处于省内存降帧模式，且非「活动控制台」账号，应用 rAF + Egret 双重降帧并静默页面日志（大号活动控制台保持正常画质流畅打活动）
+  if (inst.targetFps > 0 && !(inst.acc && inst.acc.activityConsole)) {
     const effFps = inst.noRender ? 1 : (inst.targetFps <= 5 ? 3 : inst.targetFps);
     const fpsScript =
       '(function(fps,noRender){' +
@@ -4414,6 +4425,10 @@ async function startServer() {
         if (b.action === 'start_starter') {
           const acc = config.accounts.find((a) => a.id === b.id);
           if (acc && acc.activityConsole) { acc.activityConsole = false; saveConfig(); }
+          const inst0 = instances.get(b.id);
+          if (inst0 && inst0.cdp && inst0.cdp.connected) {
+            inst0.cdp.evalJson('try{var s=document.getElementById("yd_hide_starter_style");if(s)s.remove();}catch(_){}').catch(() => {});
+          }
         }
         return sendJson(await sendAccountCommand(b.id, b.action, b.payload || {}));
       }
