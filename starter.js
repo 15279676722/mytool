@@ -13620,10 +13620,10 @@
       return arr[0];
     }
 
-    // 1. 自动布阵：猪(type=1)放主战位 0，其余 3 品种(兔2/狗3/猫4)放助战位 1/2/3
-    var mainPig = pickBestOfType(1);
+    // 1. 自动布阵：猫(type=4)放主战位 0，其余 3 品种(猪1/兔2/狗3)放助战位 1/2/3
+    var mainPig = pickBestOfType(4);
     var assistTargets = [];
-    [2, 3, 4].forEach(function (tp) {
+    [1, 2, 3].forEach(function (tp) {
       var best = pickBestOfType(tp);
       if (best) assistTargets.push(best);
     });
@@ -17129,7 +17129,7 @@
       costTag: "战宠养成",
       defaultChecked: true,
       configBtn: "e12",
-      title: "E12. 战宠培养（猪3-9，兔/狗/猫3-3，每类仅最高品阶1只）",
+      title: "E12. 战宠培养（猫3-9，猪/兔/狗3-3，每类仅最高品阶1只）",
       desc: "每类只选最高品阶1只：猪为主战至3-9，兔/狗/猫为助战各至3-3，达到目标即停；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
       run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
     },
