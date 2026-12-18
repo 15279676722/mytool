@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 20:19:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 20:30:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -18,6 +18,13 @@
     spellUpgrade: "bulwarkAutomation",
     spellCheck: "bulwarkAutomation",
     spellUpgradeAvg: "bulwarkAutomation",
+    warlordDrawOnce: "bulwarkAutomation",
+    warlordDrawRed: "bulwarkAutomation",
+    warlordDisband: "bulwarkAutomation",
+    rarityDrawOnce101: "bulwarkAutomation",
+    rarityDrawOnce102: "bulwarkAutomation",
+    rarityDrawRed101: "bulwarkAutomation",
+    rarityDisband: "bulwarkAutomation",
     petSkill: "petSkillRefine",
     petGrowth: "petSkillRefine",
     gemPanel: "gemAutomation",
@@ -9915,10 +9922,176 @@
   }
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
-  STOP.eggDraw=STOP.moonDraw=STOP.starWish=STOP.spellUpgrade=false;
-  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=ACTIVE.spellUpgrade=false;
+  STOP.eggDraw=STOP.moonDraw=STOP.starWish=STOP.spellUpgrade=STOP.warlordRecruit=STOP.rarityRecruit=false;
+  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=ACTIVE.spellUpgrade=ACTIVE.warlordRecruit=ACTIVE.rarityRecruit=false;
   NAME.spellUpgrade="法术一键升级";
   STOP_LABELS.spellUpgrade="停止法术升级";
+  NAME.warlordRecruit="群雄招募";
+  STOP_LABELS.warlordRecruit="停止群雄招募";
+  NAME.rarityRecruit="秘宝招募";
+  STOP_LABELS.rarityRecruit="停止秘宝招募";
+
+  async function consoleDisbandWarlord(g){
+    var wm=g&&g.WarlordModel,ob=g&&g.OpenBoxModel,sgTbl=(g&&g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+    if(!wm||!ob)throw Error("群雄模块未就绪");
+    var disbanded=0;
+    if(typeof wm.getExWarlordCostItem==="function"&&typeof wm.sendDisbandRequest==="function"){
+      var ex=(wm.getExWarlordCostItem()||[]).filter(function(e){return e&&Number(e.id)>0&&Number(e.count)>0;}).map(function(e){return {id:Number(e.id),count:Number(e.count)};});
+      if(ex.length){wm.sendDisbandRequest(ex);disbanded=ex.length;uiLog("群雄分解：已分解 "+ex.length+" 种满星多余碎片","success");await new Promise(function(r){setTimeout(r,420);});}
+    }
+    var bought=0,targets=[{gid:10001,unitCost:5,label:"普通招募令(半价)"},{gid:10000,unitCost:10,label:"普通招募令(无限)"}];
+    for(var i=0;i<targets.length;i++){
+      var t=targets[i],sg=sgTbl[t.gid];if(!sg)continue;
+      var cid=(Array.isArray(sg.costId)&&sg.costId[0])||15500003,uc=(Array.isArray(sg.costCount)&&Number(sg.costCount[0]))||t.unitCost,lim=Number(sg.limit)||0;
+      for(var lp=0;lp<30;lp++){
+        var have=Number(ob.getItemCountById(cid))||0,can=Math.floor(have/uc);if(can<=0)break;
+        var rem=lim>0?Math.max(0,lim-(Number(ob.getBuyItemCount(t.gid))||0)):9999,qty=Math.min(can,rem,999);if(qty<=0)break;
+        ob.sendBuyGoods(t.gid,qty);bought+=qty;
+        uiLog("群雄商店兑换："+t.label+" ×"+qty,"success");
+        await new Promise(function(r){setTimeout(r,320);});
+      }
+    }
+    if(!disbanded&&!bought)uiLog("群雄分解/换令：暂无可分解碎片或可兑换招募令","info");
+    return bought;
+  }
+
+  async function consoleDisbandRarity(g){
+    var rm=g&&g.RarityModel,ob=g&&g.OpenBoxModel,sgTbl=(g&&g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+    if(!rm||!ob)throw Error("秘宝模块未就绪");
+    var disbanded=0;
+    var getEx=rm.getExRarityCostItem||rm.getDisbandCostItem||rm.getOverflowCostItem;
+    var sendDis=rm.sendDisbandRequest||rm.sendDecomposeRequest||rm.sendDecompose;
+    if(typeof getEx==="function"&&typeof sendDis==="function"){
+      var ex=(getEx.call(rm)||[]).filter(function(e){return e&&Number(e.id)>0&&Number(e.count)>0;}).map(function(e){return {id:Number(e.id),count:Number(e.count)};});
+      if(ex.length){sendDis.call(rm,ex);disbanded=ex.length;uiLog("秘宝分解：已分解 "+ex.length+" 种满星多余碎片","success");await new Promise(function(r){setTimeout(r,420);});}
+    }
+    var bought=0,targets=[{gid:11002,unitCost:8,label:"普通寻宝令(半价)"},{gid:11001,unitCost:16,label:"普通寻宝令(无限)"}];
+    for(var i=0;i<targets.length;i++){
+      var t=targets[i],sg=sgTbl[t.gid];if(!sg)continue;
+      var cid=(Array.isArray(sg.costId)&&sg.costId[0])||16100002,uc=(Array.isArray(sg.costCount)&&Number(sg.costCount[0]))||t.unitCost,lim=Number(sg.limit)||0;
+      for(var lp=0;lp<30;lp++){
+        var have=Number(ob.getItemCountById(cid))||0,can=Math.floor(have/uc);if(can<=0)break;
+        var rem=lim>0?Math.max(0,lim-(Number(ob.getBuyItemCount(t.gid))||0)):9999,qty=Math.min(can,rem,999);if(qty<=0)break;
+        ob.sendBuyGoods(t.gid,qty);bought+=qty;
+        uiLog("秘宝商店兑换："+t.label+" ×"+qty,"success");
+        await new Promise(function(r){setTimeout(r,320);});
+      }
+    }
+    if(!disbanded&&!bought)uiLog("秘宝分解/换令：暂无可分解碎片或可兑换寻宝令","info");
+    return bought;
+  }
+
+  function consolePoolQuality(p,g,isWarlord){
+    if(!p)return 0;
+    var q=Number(p.quality)||0;if(q>0)return q;
+    var cfg=(g&&g.Config)||{};
+    var rid=Number((p.reward&&p.reward.id)||p.itemId||p.id||0);
+    if(isWarlord&&cfg.WarlordConfig&&cfg.WarlordConfig[rid])return Number(cfg.WarlordConfig[rid].quality)||0;
+    if(!isWarlord&&cfg.RarityConfig&&cfg.RarityConfig[rid])return Number(cfg.RarityConfig[rid].quality)||0;
+    if(cfg.KnightsItemConfig&&cfg.KnightsItemConfig[rid])return Number(cfg.KnightsItemConfig[rid].quality)||0;
+    return 0;
+  }
+
+  async function runConsoleWarlordRecruit(onceOnly){
+    if(ACTIVE.warlordRecruit)return;
+    ACTIVE.warlordRecruit=true;STOP.warlordRecruit=false;refreshStatus();renderConsole();
+    var st=document.getElementById("yd_status")||{};
+    try{
+      var g=window.GameGlobalYDXZ,wm=g&&g.WarlordModel,ob=g&&g.OpenBoxModel,base=g&&g.Config&&g.Config.WarlordBaseConfig;
+      if(!wm||!ob||!base)throw Error("群雄模块未就绪，请先打开一次群雄界面");
+      var drawTotal=0,refTotal=0;
+      uiLog("群雄招募开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红将模式"),"info");
+      for(var step=0;step<5000&&!STOP.warlordRecruit;step++){
+        var pool=wm.warlordPoolData;
+        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error("群雄卡池未同步，请先打开群雄招募界面");
+        var avail=pool.pool.filter(function(p){return Number(p.status)!==1;});
+        var drawn=pool.pool.length-avail.length;
+        var canAbandon=drawn>=Math.max(1,Number(base.drawAbandonCount)||1);
+        var needRef=!avail.length||(onceOnly&&canAbandon);
+        if(!needRef&&!onceOnly){
+          var hasRed=avail.some(function(p){return consolePoolQuality(p,g,true)>=7;});
+          if(!hasRed&&canAbandon)needRef=true;
+        }
+        if(needRef){
+          wm.sendPoolRefreshRequest(1,0,0);
+          refTotal++;
+          await new Promise(function(r){setTimeout(r,340);});
+          continue;
+        }
+        var costs=Array.isArray(base.drawCost)?base.drawCost:[],cost=costs[Math.min(drawn,costs.length-1)];
+        if(!cost)break;
+        var have=Number(ob.getItemCountById(cost.id))||0;
+        if(have<Number(cost.count||0)&&Number(cost.id)===15500000){
+          if(await consoleDisbandWarlord(g)>0)have=Number(ob.getItemCountById(cost.id))||0;
+        }
+        if(have<Number(cost.count||0)){
+          uiLog("群雄招募结束：招募令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
+          break;
+        }
+        wm.sendPoolDrawRequest(1);
+        drawTotal++;
+        st.textContent="群雄招募("+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
+        await new Promise(function(r){setTimeout(r,280);});
+      }
+      st.textContent="群雄招募已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
+    }catch(e){
+      st.textContent="群雄招募出错："+(e&&e.message||e);uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.warlordRecruit=false;STOP.warlordRecruit=false;refreshStatus();renderConsole();
+    }
+  }
+
+  async function runConsoleRarityRecruit(poolId,onceOnly){
+    if(ACTIVE.rarityRecruit)return;
+    ACTIVE.rarityRecruit=true;STOP.rarityRecruit=false;refreshStatus();renderConsole();
+    var st=document.getElementById("yd_status")||{};
+    try{
+      var g=window.GameGlobalYDXZ,rm=g&&g.RarityModel,ob=g&&g.OpenBoxModel,base=g&&g.Config&&g.Config.RarityBaseConfig;
+      if(!rm||!ob||!base)throw Error("秘宝模块未就绪，请先打开一次秘宝界面");
+      var refFn=rm.sendPoolRefreshRequest||rm.sendRefresh,drawFn=rm.sendPoolDrawRequest||rm.sendDraw;
+      if(!refFn||!drawFn)throw Error("秘宝招募接口未就绪");
+      var drawTotal=0,refTotal=0;
+      uiLog("秘宝招募(池"+poolId+")开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红秘宝模式"),"info");
+      for(var step=0;step<5000&&!STOP.rarityRecruit;step++){
+        var raw=typeof rm.getPoolData==="function"?rm.getPoolData(poolId):null;
+        var pool=raw&&(raw.poolData||raw);
+        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error("秘宝卡池("+poolId+")未同步，请先打开秘宝招募界面");
+        var avail=pool.pool.filter(function(p){return Number(p.status)!==1;});
+        var drawn=Number(pool.drawCount)||(pool.pool.length-avail.length);
+        var canAbandon=drawn>=Math.max(1,Number(base.drawAbandonCount)||1);
+        var needRef=!avail.length||(onceOnly&&canAbandon);
+        if(!needRef&&!onceOnly){
+          var hasRed=avail.some(function(p){return consolePoolQuality(p,g,false)>=7;});
+          if(!hasRed&&canAbandon)needRef=true;
+        }
+        if(needRef){
+          refFn.call(rm,1,0,0,pool.poolId);
+          refTotal++;
+          await new Promise(function(r){setTimeout(r,340);});
+          continue;
+        }
+        var costs=Array.isArray(base.drawCost)?base.drawCost:[],cost=costs[Math.min(drawn,costs.length-1)];
+        if(!cost)break;
+        var have=Number(ob.getItemCountById(cost.id))||0;
+        if(have<Number(cost.count||0)&&Number(cost.id)===16100003){
+          if(await consoleDisbandRarity(g)>0)have=Number(ob.getItemCountById(cost.id))||0;
+        }
+        if(have<Number(cost.count||0)){
+          uiLog("秘宝招募(池"+poolId+")结束：寻宝令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
+          break;
+        }
+        drawFn.call(rm,1,pool.poolId);
+        drawTotal++;
+        st.textContent="秘宝招募(池"+poolId+"·"+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
+        await new Promise(function(r){setTimeout(r,280);});
+      }
+      st.textContent="秘宝招募(池"+poolId+")已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
+    }catch(e){
+      st.textContent="秘宝招募出错："+(e&&e.message||e);uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.rarityRecruit=false;STOP.rarityRecruit=false;refreshStatus();renderConsole();
+    }
+  }
 
   function analyzeSpellNeeds(){
     return consoleCore.analyzeSpellNeeds(window.GameGlobalYDXZ, v =>
@@ -10188,7 +10361,18 @@
   let homePanel=null;
   NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
-    {name:"群雄",icon:"群",color:"#c9a8ff",note:"法术一键升级",activities:[
+    {name:"群雄",icon:"群",color:"#c9a8ff",note:"群雄招募 · 秘宝招募 · 自动分解换令 · 法术一键升级",activities:[
+      {name:"群雄招募与分解",icon:"将",color:"#ffd67d",note:"支持「只抽1次即放弃刷新」（不管后续资源）与「只抽红将」，缺普通令自动分解兑换",buttons:[
+        {key:"warlordDrawOnce",text:"群雄招募 · 只抽1次即放弃",note:"每轮只抽1次后立刻放弃刷新（绝不抽第2次）；普通令不足自动分解并换令"},
+        {key:"warlordDrawRed",text:"群雄招募 · 只抽红将",note:"有红将则抽到无红后放弃刷新，无红则首抽1次后放弃刷新"},
+        {key:"warlordDisband",text:"群雄自动分解 + 换普通招募令",note:"一键分解全部满星多余群雄碎片，并把群雄币换光普通招募令"}
+      ]},
+      {name:"秘宝招募与分解",icon:"宝",color:"#8fe6ff",note:"支持「只抽1次即放弃刷新」（不管后续资源）与「只抽红秘宝」，缺普通令自动分解兑换",buttons:[
+        {key:"rarityDrawOnce101",text:"秘宝招募(池101) · 只抽1次即放弃",note:"池101每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
+        {key:"rarityDrawOnce102",text:"秘宝招募(池102) · 只抽1次即放弃",note:"池102每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
+        {key:"rarityDrawRed101",text:"秘宝招募(池101) · 只抽红秘宝",note:"池101有红秘宝则抽到无红后放弃刷新，无红则首抽1次后放弃刷新"},
+        {key:"rarityDisband",text:"秘宝自动分解 + 换普通寻宝令",note:"一键分解全部满星多余秘宝碎片，并把秘宝币换光普通寻宝令"}
+      ]},
       {name:"法术一键升级",icon:"术",color:"#c9a8ff",note:"先开随机法术包 → 精确算齐21个法术激活/升星/升级缺口（严格不超开）",buttons:[
         {key:"spellCheck",text:"检测法术缺口（不开包）",note:"只读计算当前稀有/精良法术缺口与差多少自选包，不消耗任何道具"},
         {key:"spellUpgrade",text:"一键满级（不够则留自选包）",note:"先开随机包；够全拉满才按缺口精确开自选包并拉满，不够则保留自选包"},
@@ -10434,6 +10618,13 @@
         if(item.key==="spellCheck"){runSpellUpgradeAuto("check");return;}
         if(item.key==="spellUpgrade"){if(ACTIVE.spellUpgrade){STOP.spellUpgrade=true;uiLog("请求停止：法术一键升级","warn");refreshStatus();renderConsole();}else{runSpellUpgradeAuto("max");}return;}
         if(item.key==="spellUpgradeAvg"){if(ACTIVE.spellUpgrade){STOP.spellUpgrade=true;uiLog("请求停止：法术一键升级","warn");refreshStatus();renderConsole();}else{runSpellUpgradeAuto("avg");}return;}
+        if(item.key==="warlordDrawOnce"){if(ACTIVE.warlordRecruit){STOP.warlordRecruit=true;uiLog("请求停止：群雄招募","warn");refreshStatus();renderConsole();}else{runConsoleWarlordRecruit(true);}return;}
+        if(item.key==="warlordDrawRed"){if(ACTIVE.warlordRecruit){STOP.warlordRecruit=true;uiLog("请求停止：群雄招募","warn");refreshStatus();renderConsole();}else{runConsoleWarlordRecruit(false);}return;}
+        if(item.key==="warlordDisband"){consoleDisbandWarlord(window.GameGlobalYDXZ).catch(function(e){uiLog("群雄分解异常："+(e&&e.message||e),"error");});return;}
+        if(item.key==="rarityDrawOnce101"){if(ACTIVE.rarityRecruit){STOP.rarityRecruit=true;uiLog("请求停止：秘宝招募","warn");refreshStatus();renderConsole();}else{runConsoleRarityRecruit(101,true);}return;}
+        if(item.key==="rarityDrawOnce102"){if(ACTIVE.rarityRecruit){STOP.rarityRecruit=true;uiLog("请求停止：秘宝招募","warn");refreshStatus();renderConsole();}else{runConsoleRarityRecruit(102,true);}return;}
+        if(item.key==="rarityDrawRed101"){if(ACTIVE.rarityRecruit){STOP.rarityRecruit=true;uiLog("请求停止：秘宝招募","warn");refreshStatus();renderConsole();}else{runConsoleRarityRecruit(101,false);}return;}
+        if(item.key==="rarityDisband"){consoleDisbandRarity(window.GameGlobalYDXZ).catch(function(e){uiLog("秘宝分解异常："+(e&&e.message||e),"error");});return;}
         if (ACTIVE[item.key]) {
           STOP[item.key] = true;
           st.textContent = item.key === "chest"
