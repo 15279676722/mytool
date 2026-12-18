@@ -17450,7 +17450,7 @@
       "pagoda_einherjar48", "gashapon52", "knife54", "moonbox57"
     ];
     var preOrder = [
-      "daily_chest_exchange", "onekey_sweep_auto", "claim_mails", "mall_daily_free", "camp_war", "guild_auto_join", "guild_inspire", "honor_road",
+      "daily_chest_exchange", "onekey_sweep_auto", "claim_mails", "mall_daily_free", "camp_war", "island_pack_weekend", "guild_auto_join", "guild_inspire", "honor_road",
       "addup_recharge", "fortune_59", "lucky_wheel", "daily_turntable", "mysterious_gift50", "back_new2001", "back_old2101", "magic55",
       "mall_cards", "mall_privileges", "mall_suit48", "mall_huankai49",
       "mall_daily_chest", "mall_pet_ore", "mall_warlord43", "mall_relic47", "mall_einherjar42", "mall_soulcard44", "mall_partner45",
