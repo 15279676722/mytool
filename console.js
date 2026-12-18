@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 21:12:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 21:30:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -10051,11 +10051,12 @@
       var refFn=rm.sendPoolRefreshRequest||rm.sendRefresh,drawFn=rm.sendPoolDrawRequest||rm.sendDraw;
       if(!refFn||!drawFn)throw Error("秘宝招募接口未就绪");
       var drawTotal=0,refTotal=0;
-      uiLog("秘宝招募(池"+poolId+")开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红秘宝模式"),"info");
+      var poolLabel=Number(poolId)===102?"限时寻宝":"常驻寻宝";
+      uiLog("秘宝·"+poolLabel+"开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红秘宝模式"),"info");
       for(var step=0;step<5000&&!STOP.rarityRecruit;step++){
         var raw=typeof rm.getPoolData==="function"?rm.getPoolData(poolId):null;
         var pool=raw&&(raw.poolData||raw);
-        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error("秘宝卡池("+poolId+")未同步，请先打开秘宝招募界面");
+        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error(poolLabel+"("+poolId+")未同步，请先打开秘宝招募界面");
         var avail=pool.pool.filter(function(p){return Number(p.status)!==1;});
         var drawn=Number(pool.drawCount)||(pool.pool.length-avail.length);
         var canAbandon=drawn>=Math.max(1,Number(base.drawAbandonCount)||1);
@@ -10077,15 +10078,15 @@
           if(await consoleDisbandRarity(g)>0)have=Number(ob.getItemCountById(cost.id))||0;
         }
         if(have<Number(cost.count||0)){
-          uiLog("秘宝招募(池"+poolId+")结束：寻宝令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
+          uiLog("秘宝·"+poolLabel+"结束：寻宝令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
           break;
         }
-        drawFn.call(rm,1,pool.poolId);
+        drawFn.call(rm,pool.poolId,1);
         drawTotal++;
-        st.textContent="秘宝招募(池"+poolId+"·"+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
+        st.textContent=poolLabel+"("+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
         await new Promise(function(r){setTimeout(r,280);});
       }
-      st.textContent="秘宝招募(池"+poolId+")已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
+      st.textContent=poolLabel+"已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
     }catch(e){
       st.textContent="秘宝招募出错："+(e&&e.message||e);uiLog(st.textContent,"error");
     }finally{
@@ -10361,16 +10362,16 @@
   let homePanel=null;
   NAME.homeAuto="家园";STOP.homeAuto=ACTIVE.homeAuto=false;
   var FEATURES = [
-    {name:"群雄",icon:"群",color:"#c9a8ff",note:"群雄招募 · 秘宝招募 · 自动分解换令 · 法术一键升级",activities:[
+    {name:"群雄·秘宝",icon:"群",color:"#c9a8ff",note:"群雄招募 · 秘宝招募 · 自动分解换令 · 法术一键升级",activities:[
       {name:"群雄招募与分解",icon:"将",color:"#ffd67d",note:"支持「只抽1次即放弃刷新」（不管后续资源）与「只抽红将」，缺普通令自动分解兑换",buttons:[
         {key:"warlordDrawOnce",text:"群雄招募 · 只抽1次即放弃",note:"每轮只抽1次后立刻放弃刷新（绝不抽第2次）；普通令不足自动分解并换令"},
         {key:"warlordDrawRed",text:"群雄招募 · 只抽红将",note:"有红将则抽到无红后放弃刷新，无红则首抽1次后放弃刷新"},
         {key:"warlordDisband",text:"群雄自动分解 + 换普通招募令",note:"一键分解全部满星多余群雄碎片，并把群雄币换光普通招募令"}
       ]},
       {name:"秘宝招募与分解",icon:"宝",color:"#8fe6ff",note:"支持「只抽1次即放弃刷新」（不管后续资源）与「只抽红秘宝」，缺普通令自动分解兑换",buttons:[
-        {key:"rarityDrawOnce101",text:"秘宝招募(池101) · 只抽1次即放弃",note:"池101每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
-        {key:"rarityDrawOnce102",text:"秘宝招募(池102) · 只抽1次即放弃",note:"池102每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
-        {key:"rarityDrawRed101",text:"秘宝招募(池101) · 只抽红秘宝",note:"池101有红秘宝则抽到无红后放弃刷新，无红则首抽1次后放弃刷新"},
+        {key:"rarityDrawOnce101",text:"常驻寻宝 · 只抽1次即放弃",note:"常驻寻宝(池101)每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
+        {key:"rarityDrawOnce102",text:"限时寻宝 · 只抽1次即放弃",note:"限时寻宝(池102)每轮只抽1次立刻放弃刷新；普通寻宝令不足自动分解并换令"},
+        {key:"rarityDrawRed101",text:"常驻寻宝 · 只抽红秘宝",note:"常驻寻宝(池101)有红秘宝则抽到无红后放弃刷新，无红则首抽1次后放弃刷新"},
         {key:"rarityDisband",text:"秘宝自动分解 + 换普通寻宝令",note:"一键分解全部满星多余秘宝碎片，并把秘宝币换光普通寻宝令"}
       ]},
       {name:"法术一键升级",icon:"术",color:"#c9a8ff",note:"先开随机法术包 → 精确算齐21个法术激活/升星/升级缺口（严格不超开）",buttons:[
