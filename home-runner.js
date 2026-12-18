@@ -8,7 +8,7 @@
    const desc=t=>{const x=c.GrangeTaskConfig[t.id];return x?text(x.desc).replace("{0}",x.targetValue1)+" · "+(t.progress||0)+"/"+x.targetValue1:"任务 "+t.id};
    return {h,c,o,n,text,desc,actor:g.actorModel.actorID};
  }
- function plan(x,opt,now){
+ function planFarm(x,opt,now){
    const {h,c,n,desc,text}=x;
    const job=(label,method,args,done)=>({label,method,args,done});
    const main=h.getUpgradeTasks()||[],tasks=main.concat(h.getDailyTasks()||[]);
@@ -17,7 +17,7 @@
    if(main.length&&main.every(t=>+t.status===20)&&!h.isMaxGrangeLv()){
      const lv=h.grangeLevel;return job("升级家园","sendGrangeUpgradeReq",[],()=>h.grangeLevel!==lv);
    }
-   const fields=h.fieldList.filter(f=>+f.status===1),talents=h.talentList||[];
+   const fields=h.fieldList.filter(f=>+f.status===1);
    const can=cost=>cost?.length&&cost.every(p=>p.id!=10300000&&p.count>0&&n(p.id)>=p.count);
    if(opt.farm){
      if(h.getCanUnlockFieldCount()>0){
@@ -83,34 +83,40 @@
        }
      }
    }
-   if(opt.train){
-     for(const t of talents){
-       const end=Number(t.endTime),cur=()=>h.talentList.find(v=>v.id===t.id);
-       if(!(end>0))continue;
-       if(end<=now)return job("完成训练 "+t.id,"sendGrangeTalentCheck",[t.id],()=>!cur()?.endTime);
-       if(opt.speed&&n(10700000)){
-         const qty=Math.min(n(10700000),Math.ceil((end-now)/300000));
-         return job("训练加速 ×"+qty,"sendGrangeTalentSpeedUp",[t.id,qty],()=>cur()?.endTime<end);
-       }
+ }
+ function planTrain(x,opt,now){
+   if(!opt.train)return;
+   const {h,n,desc,text}=x;
+   const job=(label,method,args,done)=>({label,method,args,done});
+   const main=h.getUpgradeTasks()||[],talents=h.talentList||[];
+   const can=cost=>cost?.length&&cost.every(p=>p.id!=10300000&&p.count>0&&n(p.id)>=p.count);
+   for(const t of talents){
+     const end=Number(t.endTime),cur=()=>h.talentList.find(v=>v.id===t.id);
+     if(!(end>0))continue;
+     if(end<=now)return job("完成训练 "+t.id,"sendGrangeTalentCheck",[t.id],()=>!cur()?.endTime);
+     if(opt.speed&&n(10700000)){
+       const qty=Math.min(n(10700000),Math.ceil((end-now)/300000));
+       return job("训练加速 ×"+qty,"sendGrangeTalentSpeedUp",[t.id,qty],()=>cur()?.endTime<end);
      }
-     if(n(4000000)>0){
-       const tierNeed=main.filter(t=>+t.status===1).map(t=>desc(t).match(/(\d+)阶及以上天赋/)).find(Boolean);
-       const targetTier=tierNeed?+tierNeed[1]:0;
-       const cands=talents.filter(t=>{
-         const r=h.getBlockConfig(t);
-         return !t.endTime&&r&&can(r.cost)&&r.cost.some(p=>p.id==4000000)&&h.checkBlockCanUpgrade(r);
-       });
-       const t=cands.sort((a,b)=>{
-         const aNeed=targetTier>0&&a.level<targetTier?0:1, bNeed=targetTier>0&&b.level<targetTier?0:1;
-         return aNeed-bNeed||a.level-b.level||a.id-b.id;
-       })[0];
-       if(t){
-         const lv=t.level;
-         return job("训练 "+text(h.getBlockConfig(t).name)+" Lv."+lv,"sendGrangeTalentUpgrade",[t.id],()=>h.talentList.some(i=>i.id===t.id&&(i.endTime>0||i.level>lv)));
-       }
+   }
+   if(n(4000000)>0){
+     const tierNeed=main.filter(t=>+t.status===1).map(t=>desc(t).match(/(\d+)阶及以上天赋/)).find(Boolean);
+     const targetTier=tierNeed?+tierNeed[1]:0;
+     const cands=talents.filter(t=>{
+       const r=h.getBlockConfig(t);
+       return !t.endTime&&r&&can(r.cost)&&r.cost.some(p=>p.id==4000000)&&h.checkBlockCanUpgrade(r);
+     });
+     const t=cands.sort((a,b)=>{
+       const aNeed=targetTier>0&&a.level<targetTier?0:1, bNeed=targetTier>0&&b.level<targetTier?0:1;
+       return aNeed-bNeed||a.level-b.level||a.id-b.id;
+     })[0];
+     if(t){
+       const lv=t.level;
+       return job("训练 "+text(h.getBlockConfig(t).name)+" Lv."+lv,"sendGrangeTalentUpgrade",[t.id],()=>h.talentList.some(i=>i.id===t.id&&(i.endTime>0||i.level>lv)));
      }
    }
  }
+ function plan(x,opt,now){return planFarm(x,opt,now)||planTrain(x,opt,now)}
  const GRANGE_POPUP_GROUPS=[30,31,32,33,34,35];
  function fmtPackRewards(x,pk){
    const items=pk?.item||[],counts=pk?.count||[],parts=[];
@@ -331,59 +337,101 @@
    go.onclick=async()=>{
      if(!host.start())return;
      const opt=opts();
-     const active=()=>host.alive()&&w.GameGlobalYDXZ?.actorModel?.actorID===x.actor&&w.GameGlobalYDXZ.GrangeModel===x.h;
      const boughtSigs=new Set();
      const lastPayRef={t:0};
-     let packBuying=false,packWorkerDone=false;
+     let loopErr=null,doneAll=false;
+     const active=()=>!loopErr&&!doneAll&&host.alive()&&w.GameGlobalYDXZ?.actorModel?.actorID===x.actor&&w.GameGlobalYDXZ.GrangeModel===x.h;
+     let farmIdle=!opt.farm,trainIdle=!opt.train,packIdle=!opt.buySeedPack30;
+     async function runStep(step){
+       if(typeof x.h[step.method]!=="function")throw Error(step.label+" 功能未就绪，请重新打开家园");
+       log(step.label);x.h[step.method](...step.args);
+       for(let i=0;i<60&&active()&&!step.done();i++)await sleep(250);
+       if(active()&&!step.done())throw Error(step.label+" 未全部确认，请检查家园管家权限、库存和地块状态，已暂停避免重复消耗");
+     }
      const packWorker=(async()=>{
-       if(!opt.buySeedPack30){packWorkerDone=true;return;}
+       if(!opt.buySeedPack30){packIdle=true;return;}
        try{
          while(active()&&opt.buySeedPack30){
            const continuous=opt.buySeedPackMode===1;
            const shouldBuy=continuous||needSeedOrFert(x,opt);
            const hasNew=shouldBuy&&getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig));
            if(hasNew){
-             packBuying=true;
+             packIdle=false;
              const res=await buyGrangePackRound(x,opt.buySeedPackCount,boughtSigs,lastPayRef,active,log,()=>status(x));
-             packBuying=false;
              if(res.noVoucher){
                opt.buySeedPack30=false;
                log("代金券不足，已自动停止后台买礼包，种地/训练继续执行");
                break;
              }
              if(res.boughtSteps>0)log(`后台本轮礼包已买完（共 ${res.boughtSteps} 档）`);
+           }else{
+             packIdle=true;
+             await sleep(600);
+           }
+         }
+       }finally{packIdle=true;}
+     })();
+     const trainWorker=(async()=>{
+       if(!opt.train){trainIdle=true;return;}
+       try{
+         while(active()){
+           const now=Number(w.GameServer?.serverTimeMilli);
+           if(!(now>0)){await sleep(300);continue;}
+           const step=planTrain(x,opt,now);
+           if(step){
+             trainIdle=false;
+             await runStep(step);
+             status(x);
+             await sleep(220);
+           }else{
+             const waitingTrain=x.h.talentList.some(t=>Number(t.endTime)>now);
+             trainIdle=!waitingTrain;
+             await sleep(600);
+           }
+         }
+       }catch(e){if(!loopErr)loopErr=e;}
+       finally{trainIdle=true;}
+     })();
+     const farmWorker=(async()=>{
+       let idleStreak=0;
+       try{
+         while(active()){
+           status(x);
+           const now=Number(w.GameServer?.serverTimeMilli);if(!(now>0))throw Error("服务器时间未就绪");
+           const step=planFarm(x,opt,now);
+           if(step){
+             farmIdle=false;idleStreak=0;
+             await runStep(step);
+             status(x);
+             await sleep(260);
+             continue;
+           }
+           const waitingFarm=opt.farm&&x.h.isEnoughStrength(false)&&x.h.fieldList.some(f=>f.plantId&&f.endTime>now);
+           farmIdle=!waitingFarm;
+           if(farmIdle&&trainIdle&&packIdle){
+             idleStreak++;
+             if(idleStreak>=3){
+               doneAll=true;
+               log("本轮结束 · "+(opt.farm&&!x.h.isEnoughStrength(false)?"行动力不足 · ":"")+(opt.train?"当前无可升级天赋，家园币剩 "+x.n(4000000):"暂无可执行任务"));
+               break;
+             }
+           }else{
+             idleStreak=0;
+             if((waitingFarm||!trainIdle)&&!q("log").textContent.startsWith("等待")&&farmIdle&&packIdle){
+               log("等待作物成熟或训练完成");
+             }
            }
            await sleep(600);
          }
-       }finally{packBuying=false;packWorkerDone=true;}
+       }catch(e){if(!loopErr)loopErr=e;}
+       finally{farmIdle=true;}
      })();
      try{
        root.querySelectorAll("input,select,button").forEach(i=>i.disabled=true);stop.disabled=false;
-       while(active()){
-         status(x);
-         const now=Number(w.GameServer?.serverTimeMilli);if(!(now>0))throw Error("服务器时间未就绪");
-         const step=plan(x,opt,now);
-         if(!step){
-           const waiting=opt.farm&&x.h.isEnoughStrength(false)&&x.h.fieldList.some(f=>f.plantId&&f.endTime>now)||opt.train&&x.h.talentList.some(t=>t.endTime>now);
-           if(!waiting){
-             if(packBuying||(opt.buySeedPack30&&!packWorkerDone&&getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig)))){
-               await sleep(500);
-               continue;
-             }
-             log("本轮结束 · "+(opt.farm&&!x.h.isEnoughStrength(false)?"行动力不足 · ":"")+(opt.train?"当前无可升级天赋，家园币剩 "+x.n(4000000):"暂无可执行任务"));break;
-           }
-           if(!q("log").textContent.startsWith("等待"))log("等待作物成熟或训练完成");
-           for(let i=0;i<30&&active();i++)await sleep(500);
-           continue;
-         }
-         if(typeof x.h[step.method]!=="function")throw Error(step.label+" 功能未就绪，请重新打开家园");
-         log(step.label);x.h[step.method](...step.args);
-         for(let i=0;i<60&&active()&&!step.done();i++)await sleep(250);
-         if(active()&&!step.done())throw Error(step.label+" 未全部确认，请检查家园管家权限、库存和地块状态，已暂停避免重复消耗");
-         await sleep(280);
-       }
+       await Promise.all([packWorker,trainWorker,farmWorker]);
+       if(loopErr)throw loopErr;
      }catch(e){log("暂停 · "+e.message)}
-     finally{host.end();try{await Promise.race([packWorker,sleep(1000)])}catch(_){}root.querySelectorAll("input,select,button").forEach(i=>i.disabled=false);stop.disabled=true;refresh()}
+     finally{doneAll=true;host.end();root.querySelectorAll("input,select,button").forEach(i=>i.disabled=false);stop.disabled=true;refresh()}
    };
    refresh();
  }
