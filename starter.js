@@ -12092,7 +12092,7 @@
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
-    var maxDia = 999999999;
+    var maxDia = (Number(recruitPowerCaps && recruitPowerCaps.warlordWan) || 0) > 0 ? 999999999 : Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
     var boxOpened = 0;
 
@@ -12585,7 +12585,7 @@
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
-    var maxDia = 999999999;
+    var maxDia = (Number(recruitPowerCaps && recruitPowerCaps.rarityWan) || 0) > 0 ? 999999999 : Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
 
     var rarityDefs = getRarityPackDefs(g);
