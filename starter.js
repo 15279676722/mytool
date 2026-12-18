@@ -12098,6 +12098,8 @@
 
     var warlordDefs = getWarlordPackDefs(g);
     var warlordPlans = buildPackPlans(warlordDefs, cfg.packPlans);
+    var hasWarlordCap = (Number(recruitPowerCaps && recruitPowerCaps.warlordWan) || 0) > 0;
+    if (hasWarlordCap) Object.keys(warlordPlans).forEach(function (k) { if (warlordPlans[k] && warlordPlans[k].enabled) warlordPlans[k].maxTimes = 999999; });
     var warlordUsed = {};
     var warlordFailed = {};
 
@@ -12114,7 +12116,8 @@
       return false;
     }
 
-    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+    var maxWarlordSteps = hasWarlordCap ? 5000 : 600;
+    for (var step = 0; step < maxWarlordSteps && dailyTaskStillAlive(token); step++) {
       if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.warlordWan)>0)await runWarlordAutoTrain(g,token);
       if(recruitCapReached(g,"warlord"))return;
       var pool = wm.warlordPoolData;
@@ -12590,6 +12593,8 @@
 
     var rarityDefs = getRarityPackDefs(g);
     var rarityPlans = buildPackPlans(rarityDefs, cfg.packPlans);
+    var hasRarityCap = (Number(recruitPowerCaps && recruitPowerCaps.rarityWan) || 0) > 0;
+    if (hasRarityCap) Object.keys(rarityPlans).forEach(function (k) { if (rarityPlans[k] && rarityPlans[k].enabled) rarityPlans[k].maxTimes = 999999; });
     var rarityUsed = {};
     var rarityFailed = {};
 
@@ -12617,7 +12622,8 @@
       return false;
     }
 
-    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+    var maxRaritySteps = hasRarityCap ? 5000 : 600;
+    for (var step = 0; step < maxRaritySteps && dailyTaskStillAlive(token); step++) {
       if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.rarityWan)>0)await runRarityAutoTrain(g,token);
       if(recruitCapReached(g,"rarity"))return;
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
@@ -22425,6 +22431,7 @@
             if (dailyBatchState && dailyBatchState.running) {
               var curTok = "daily:" + dailyBatchState.token;
               toResume.forEach(function (t) {
+                if (dailyBatchState.stopReasons) delete dailyBatchState.stopReasons[t.id];
                 dailyBatchState.runningFlags[t.id] = true;
                 addLog("总控台更新目标，自动拉起[" + t.name + "]续跑", "info");
                 t.fn(gCap, curTok).catch(function (e) { addLog(t.name + "续跑异常：" + errorText(e), "warn"); }).finally(function () {
