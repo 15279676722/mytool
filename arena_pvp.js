@@ -44,7 +44,8 @@
     mnMergeTypes: [1, 2],  // 默认直接合成 猪(1) + 兔(2)
     mnAutoCatSkill: true,
     mnAutoDogPigSkill: true,
-    mnEmergencyEmptySlots: 2,
+    mnEmergencyEmptySlots: 1,
+    mnEmergencySlots: 1,
     // 4. 群雄天梯
     cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
@@ -871,7 +872,8 @@
               }
             }
             // 优先2：空位紧缺时合成低星猫/狗腾位
-            if (!merged && emptySits <= Math.max(0, Number(cfg.mnEmergencyEmptySlots) || 2) && keepPairs.length > 0) {
+            const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
+            if (!merged && emptySits <= emSlots && keepPairs.length > 0) {
               keepPairs.sort((a, b) => a.lv - b.lv);
               for (let i = 0; i < keepPairs.length && !merged; i++) {
                 const p = keepPairs[i];
@@ -1339,7 +1341,7 @@
     } finally {
       state.busy = false;
       renderStatus();
-      if (alive(token)) state.timer = setTimeout(() => tick(token), 350);
+      if (alive(token)) state.timer = setTimeout(() => tick(token), state.mode === 'minionTower' ? 180 : 350);
     }
   }
 
@@ -1480,9 +1482,12 @@
             '<span>直接合成腾位：</span>' +
             MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-merge="' + s.type + '"' + (mergeSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
           '</div>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
             '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级战宠）</label>' +
-            '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放</label>' +
+            '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放（护盾危急自动开）</label>' +
+          '</div>' +
+          '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合成低星保留宠（默认1，0=满格才合）</label>' +
           '</div>' +
           '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 留猫狗合猪兔。</div>';
       } else if (cur === 'cardWar') {
@@ -1586,7 +1591,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v13',
+    version: 'arena-pvp-v14',
     openPanel,
     startMode,
     stop,
