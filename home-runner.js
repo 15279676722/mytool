@@ -31,7 +31,22 @@
      const need=main.filter(t=>+t.status===1).map(t=>desc(t).match(/地块提升至(\d+)级/)).find(Boolean);
      if(need){
        const f=fields.filter(f=>f.level<+need[1]&&can(c.GrangeFieldConfig[f.type]?.[f.level]?.cost)&&h.isCanUpgradeField(f)).sort((a,b)=>b.level-a.level)[0];
-       if(f){const lv=f.level;return job("主线升级地块 "+f.id,"sendGrangeFieldUpgradeReq",[f.id],()=>h.getField(f.id).level>lv)}
+       if(f){const lv=f.level;return job("主线升级地块 "+f.id+" (Lv."+lv+"→"+(lv+1)+")","sendGrangeFieldUpgradeReq",[f.id],()=>h.getField(f.id).level>lv)}
+     }
+     if(opt.upgradeFields){
+       const f=fields.filter(f=>can(c.GrangeFieldConfig[f.type]?.[f.level]?.cost)&&h.isCanUpgradeField(f)).sort((a,b)=>a.level-b.level||a.id-b.id)[0];
+       if(f){const lv=f.level;return job("升级地块/金土地 "+f.id+" (Lv."+lv+"→"+(lv+1)+")","sendGrangeFieldUpgradeReq",[f.id],()=>h.getField(f.id).level>lv)}
+     }
+     let autoTypes=null;
+     if(opt.autoTask){
+       const unfinishedMain=main.filter(t=>+t.status===1).map(desc);
+       const needTypes=new Set();
+       for(const d of unfinishedMain){
+         if(/沙生/.test(d))needTypes.add(1);
+         if(/水生/.test(d))needTypes.add(2);
+         if(/土生/.test(d))needTypes.add(3);
+       }
+       if(needTypes.size>0)autoTypes=needTypes;
      }
      if(h.isEnoughStrength(false)){
        const limit=Math.max(0,Math.floor(h.getStrengthCount()));
@@ -39,7 +54,9 @@
        if(mature.length)return job("一键收获 · "+mature.length+" 块","sendGrangeFieldOneKeyHarvestReq",[mature],()=>mature.every(id=>h.getField(id)&&!h.getField(id).plantId));
        const empty=fields.filter(f=>!f.plantId&&h.isCanSow(f.id)).sort((a,b)=>b.level-a.level);
        for(const type of new Set(empty.map(f=>+f.type))){
-         const seeds=Object.values(c.GrangePlantConfig).filter(p=>+p.type===type&&n(p.id)>0&&(opt[type]===0||opt[type]===+p.id)).sort((a,b)=>b.level-a.level);
+         if(autoTypes&&!autoTypes.has(type))continue;
+         const seedPick=opt.autoTask?0:opt[type];
+         const seeds=Object.values(c.GrangePlantConfig).filter(p=>+p.type===type&&n(p.id)>0&&(seedPick===0||seedPick===+p.id)).sort((a,b)=>b.level-a.level);
          const sow={},names=[];
          let slots=empty.filter(f=>+f.type===type).slice(0,limit);
          for(const seed of seeds){
@@ -77,10 +94,16 @@
        }
      }
      if(n(4000000)>0){
-       const t=talents.filter(t=>{
+       const tierNeed=main.filter(t=>+t.status===1).map(t=>desc(t).match(/(\d+)阶及以上天赋/)).find(Boolean);
+       const targetTier=tierNeed?+tierNeed[1]:0;
+       const cands=talents.filter(t=>{
          const r=h.getBlockConfig(t);
          return !t.endTime&&r&&can(r.cost)&&r.cost.some(p=>p.id==4000000)&&h.checkBlockCanUpgrade(r);
-       }).sort((a,b)=>a.level-b.level||a.id-b.id)[0];
+       });
+       const t=cands.sort((a,b)=>{
+         const aNeed=targetTier>0&&a.level<targetTier?0:1, bNeed=targetTier>0&&b.level<targetTier?0:1;
+         return aNeed-bNeed||a.level-b.level||a.id-b.id;
+       })[0];
        if(t){
          const lv=t.level;
          return job("训练 "+text(h.getBlockConfig(t).name)+" Lv."+lv,"sendGrangeTalentUpgrade",[t.id],()=>h.talentList.some(i=>i.id===t.id&&(i.endTime>0||i.level>lv)));
@@ -92,7 +115,9 @@
    root.innerHTML=`<div style="color:#dfebdc;line-height:1.7;font-size:13px">
    <div style="color:#ffe3a0;font-weight:bold" data-money></div>
    <div data-main style="background:#101b14;padding:7px;border-radius:7px;max-height:16vh;overflow:auto"></div>
+   <label><input type="checkbox" checked data-key="autoTask"> 全自动分析主线任务（自动选地/选种/领奖升级）</label><br>
    <label><input type="checkbox" checked data-key="farm"> 自动开垦、播种、收获及主线地块升级</label><br>
+   <label><input type="checkbox" checked data-key="upgradeFields"> 自动升级全部地块（含金土地，资源够即升满）</label><br>
    <label><input type="checkbox" checked data-key="fertilize"> 使用现有肥料</label>
    <div data-seeds></div>
    <label><input type="checkbox" checked data-key="train"> 训练场均衡升级</label>
