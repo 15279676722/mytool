@@ -160,7 +160,8 @@
     }).filter(x=>x&&/^千里独行礼包/.test(x.pay.nameCN)&&x.cost>0);
     const left=x=>Math.max(0,Number(act.getGiftPackLimit(x.id))-Number(act.getGiftPackBuyCount(x.id)));
     wrap.insertAdjacentHTML('beforeend',
-      '<label>本次局数 <input id="yd_rounds" type="number" value="1" min="1" style="width:60px"> </label><br>'+
+      '<label>本次局数 <input id="yd_rounds" type="number" value="1" min="1" style="width:60px"> </label> '+
+      '<label>控分上限 <input id="yd_score_cap" type="number" value="0" min="0" step="100" style="width:78px">（0不限，达到即结算）</label><br>'+
       '<label><input type="checkbox" id="yd_diamond"> 免费用完后允许每局 '+B.gameCost.count+' 钻</label><br>'+
       '<label><input type="checkbox" id="yd_revive"> 遇死局自动复活（优先复活道具/月卡免广，其次 '+((B.riseCost&&B.riseCost.count)||200)+' 钻）</label><br>'+
       '<label><input type="checkbox" checked id="yd_skills"> 使用背包技能道具</label><br>'+
@@ -179,6 +180,8 @@
     $('buy').onchange=()=>{$('packs').hidden=!$('buy').checked};
     try{if(localStorage.getItem('yd_chess_revive')==='1')$('revive').checked=true;}catch{}
     $('revive').onchange=()=>{try{localStorage.setItem('yd_chess_revive',$('revive').checked?'1':'0')}catch{}};
+    try{const sc=localStorage.getItem('yd_chess_score_cap');if(sc!=null&&/^\d+$/.test(sc))$('score_cap').value=sc;}catch{}
+    $('score_cap').onchange=()=>{try{localStorage.setItem('yd_chess_score_cap',String(Math.max(0,Math.floor(Number($('score_cap').value)||0))))}catch{}};
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     const view=name=>{const vm=w.ViewManager.ins(),t=w['ChessPuzzle'+name+'Panel'];return vm.isShow(t)&&vm.getView(t)};
     const count=id=>Number(g.OpenBoxModel.getItemCountById(id));
@@ -187,7 +190,7 @@
       if(busy){cancel=true;return}
       if(!host.ready())return log("上一轮正在结束，请稍后再试");
       const mode=getMode(),sweep=mode==='sweep',maxMode=mode==='max';
-      const rounds=Number($('rounds').value),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked,autoRevive=$('revive').checked;
+      const rounds=Number($('rounds').value),scoreCap=Math.max(0,Math.floor(Number($('score_cap').value)||0)),buy=$('buy').checked,skills=$('skills').checked,diamond=$('diamond').checked,autoRevive=$('revive').checked;
       const allowed=packs.filter(x=>x.input.checked).sort((a,b)=>a.cost-b.cost);
       const small=allowed.findIndex(x=>x.cost===328),large=allowed.findIndex(x=>x.cost===648);
       if(small>=0&&large>=0)allowed.splice(small,0,allowed.splice(large,1)[0]);
@@ -261,7 +264,7 @@
         localStorage.removeItem(receipt);return;
       }
       busy=true;cancel=false;host.start();
-      log((!skills?'普通走法':maxMode?'极限冲分 · 道具不限':sweep?'高分 · 双步清场':'省券 · 按需用道具')+' · 计划 '+rounds+' 局 · '+(diamond?'允许钻石开局':'仅免费开局')+(autoRevive?' · 允许自动复活':'')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
+      log((!skills?'普通走法':maxMode?'极限冲分 · 道具不限':sweep?'高分 · 双步清场':'省券 · 按需用道具')+' · 计划 '+rounds+' 局'+(scoreCap>0?' · 控分上限 '+scoreCap:'')+' · '+(diamond?'允许钻石开局':'仅免费开局')+(autoRevive?' · 允许自动复活':'')+' · '+(buy?'不限额补购 '+allowed.map(x=>x.pay.nameCN).join('、'):'不补购'));
       $('play').textContent='停止跑分';wrap.querySelectorAll('input,select').forEach(x=>x.disabled=true);
       let last='',at=Date.now(),second=null,entered=false;
       try{
@@ -325,6 +328,16 @@
           if(!f.IsServerGame||f.IsTestServerGame)throw Error('请使用正式棋局');
           if(!entered&&last!=='start')log('接管当前棋局 · 第 '+f.Round+' 回合');
           entered=true;
+          const curScore=Number(f.ServerGameScore||f.GameScore||0);
+          if(scoreCap>0&&curScore>=scoreCap){
+            log('已达控分上限（'+curScore+' ≥ '+scoreCap+' 分），自动结算第 '+(done+1)+'/'+rounds+' 局！','success');
+            try{f.ExitGame();}catch{}
+            try{if(typeof server.sendChessSettleRequest==='function')server.sendChessSettleRequest();}catch{}
+            try{if(main&&typeof main.CloseSelf==='function')main.CloseSelf();}catch{}
+            done++;entered=false;second=null;last='end';at=Date.now();
+            await wait(800);
+            continue;
+          }
           const key=[f.Round,f.SelfChessPiece.index,f.TwoStepMoveDatas?.length||0].join('/');
           if(key===last)continue;
           const canSkill=skills&&f.MoveType===1&&(!f.IsProtectOn||f.IsProtectDone);
