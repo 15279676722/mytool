@@ -4,6 +4,7 @@
 
   const KEY = 'yd_arena_pvp_v2';
   const RESUME_KEY = 'yd_arena_pvp_autoresume_v1';
+  const MN_STATS_KEY = 'yd_arena_pvp_mn_stats_v1';
   const MODE_META = {
     crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
     defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：爱丽丝/伊斯塔尔/阿波罗/希尔芙）· 优先合星升塔' },
@@ -68,6 +69,26 @@
     if (saved && typeof saved === 'object') Object.assign(cfg, saved);
   } catch (_) {}
   function saveCfg() { try { w.localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (_) {} }
+
+  function defaultMnStats() {
+    return { started: 0, finished: 0, wins: 0, losses: 0, totalDurMs: 0, lastDurMs: 0, restarts: 0, sinceAt: Date.now() };
+  }
+  let mnStats = defaultMnStats();
+  try {
+    const sm = JSON.parse(w.localStorage.getItem(MN_STATS_KEY) || '{}');
+    if (sm && typeof sm === 'object') Object.assign(mnStats, sm);
+  } catch (_) {}
+  function saveMnStats() {
+    try { w.localStorage.setItem(MN_STATS_KEY, JSON.stringify(mnStats)); } catch (_) {}
+  }
+  function fmtMnStatsLine() {
+    const fin = Number(mnStats.finished) || 0;
+    const wCnt = Number(mnStats.wins) || 0;
+    const lCnt = Number(mnStats.losses) || 0;
+    const rate = fin > 0 ? ((wCnt * 100) / fin).toFixed(1) + '%' : '-';
+    const avg = fin > 0 && mnStats.totalDurMs > 0 ? fmtDur(mnStats.totalDurMs / fin) : '-';
+    return '累计战绩（重启保留）：开 ' + (mnStats.started || 0) + ' 局 · 结 ' + fin + ' 局 · 胜 ' + wCnt + ' / 负 ' + lCnt + '（胜率 ' + rate + '）· 均耗时 ' + avg + (mnStats.restarts > 0 ? ' · 自动重启 ' + mnStats.restarts + ' 次' : '');
+  }
 
   const state = {
     running: false,
@@ -747,6 +768,10 @@
     if (state.reloading) return;
     state.reloading = true;
     const modeKey = state.mode || 'minionTower';
+    if (modeKey === 'minionTower') {
+      mnStats.restarts = (Number(mnStats.restarts) || 0) + 1;
+      saveMnStats();
+    }
     saveResumeFlag(modeKey, reason);
     state.running = false;
     state.token++;
@@ -774,25 +799,36 @@
     const endPop = findView(['MinionBattleEndPanel', 'MinionBattlePveEndPanel']);
     if (endPop) {
       let durMs = state.mnMatchStartAt > 0 ? (Date.now() - state.mnMatchStartAt) : 0;
+      const bdm0 = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
       if (!(durMs > 0)) {
         try {
-          const bdm0 = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
           if (bdm0 && typeof bdm0.getBattleTime === 'function') durMs = Number(bdm0.getBattleTime(6)) || 0;
         } catch (_) {}
       }
+      let isWin = null;
+      try {
+        if (typeof endPop._isWin === 'boolean') isWin = endPop._isWin;
+        else if (endPop.currentState === 'win' || endPop.currentState === 'lose') isWin = endPop.currentState === 'win';
+        else if (endPop.playerScore && endPop.playerScore.data && typeof endPop.playerScore.data.win === 'boolean') isWin = endPop.playerScore.data.win;
+        else if (bdm0 && bdm0.settlementType != null) isWin = Number(bdm0.settlementType) === 0;
+      } catch (_) {}
       state.mnSessionRef = null;
       state.mnRabbitOpened = false;
       state.mnMatchStartAt = 0;
       if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
       else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
+      mnStats.finished = (Number(mnStats.finished) || 0) + 1;
+      if (isWin === true) mnStats.wins = (Number(mnStats.wins) || 0) + 1;
+      else if (isWin === false) mnStats.losses = (Number(mnStats.losses) || 0) + 1;
       if (durMs > 0) {
+        mnStats.totalDurMs = (Number(mnStats.totalDurMs) || 0) + durMs;
+        mnStats.lastDurMs = durMs;
         state.mnMatchDurations.push(durMs);
-        const total = state.mnMatchDurations.reduce((a, b) => a + b, 0);
-        const avg = total / state.mnMatchDurations.length;
-        log('战宠塔防：第 ' + state.mnMatchDurations.length + ' 局结算完成 · 本局耗时 ' + fmtDur(durMs) + '（累计 ' + state.mnMatchDurations.length + ' 局，均耗时 ' + fmtDur(avg) + '）');
-      } else {
-        log('战宠塔防：本场结算完成');
       }
+      saveMnStats();
+      const resTxt = isWin === true ? '【胜】' : (isWin === false ? '【负】' : '【结】');
+      const avg = mnStats.finished > 0 && mnStats.totalDurMs > 0 ? fmtDur(mnStats.totalDurMs / mnStats.finished) : '-';
+      log('战宠塔防：第 ' + mnStats.finished + ' 局' + resTxt + (durMs > 0 ? ' · 耗时 ' + fmtDur(durMs) : '') + '（累计 胜' + mnStats.wins + '/负' + mnStats.losses + '，均耗时 ' + avg + '）');
       await sleep(700);
       if (state.pendingSafeRestart && cfg.mnOvernightGuard) {
         triggerAutoReload('本局已结算，执行到点安全重启');
@@ -823,7 +859,9 @@
         state.mnSessionRef = bp;
         state.mnRabbitOpened = false;
         state.mnMatchStartAt = Date.now();
-        log('战宠塔防：第 ' + (state.mnMatchDurations.length + 1) + ' 局开始计时');
+        mnStats.started = (Number(mnStats.started) || 0) + 1;
+        saveMnStats();
+        log('战宠塔防：累计第 ' + mnStats.started + ' 局开始计时');
         const ecoTip = rabbitEco.isEconomy
           ? ('Lv.' + rabbitEco.lv + '兔技能 ' + rabbitEco.mult + '倍上限' + rabbitEco.cap + ' → 自动攒' + rabbitEco.target + '币爆金')
           : '未携带经济兔技能，直接进入召唤合成循环';
@@ -1544,7 +1582,9 @@
     const st = state.panel.querySelector('[data-ap-status]');
     const lg = state.panel.querySelector('[data-ap-logs]');
     const bStart = state.panel.querySelector('[data-ap-start]');
+    const mnStatsEl = state.panel.querySelector('[data-mn-stats]');
     if (st) st.textContent = (state.running ? '运行中 [' + (MODE_META[state.mode] ? MODE_META[state.mode].name : '') + '] · ' : '已停止 · ') + state.action;
+    if (mnStatsEl) mnStatsEl.textContent = fmtMnStatsLine();
     if (lg) { lg.textContent = state.logs.slice(-50).join('\n'); lg.scrollTop = lg.scrollHeight; }
     if (bStart) bStart.disabled = state.running || state.busy;
   }
@@ -1657,6 +1697,10 @@
             '<label>保留宠保底 ≥ <input data-f="mnMinKeepCount" type="number" min="0" max="15" style="width:44px"> 只(不足优先卖腾位宠)</label>' +
             '<label>护盾触发进度 ≥ <input data-f="mnShieldTriggerPct" type="number" min="50" max="99" style="width:48px">% (默认90%)</label>' +
           '</div>' +
+          '<div style="margin-top:6px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+            '<span data-mn-stats style="color:#ffd97d;font-size:11px">' + fmtMnStatsLine() + '</span>' +
+            '<button data-mn-reset-stats type="button" style="padding:2px 8px;border:1px solid #594141;border-radius:5px;background:#2a1919;color:#ffb4b4;cursor:pointer;font-size:11px">清零战绩</button>' +
+          '</div>' +
           '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
             '<label><input data-f="mnOvernightGuard" type="checkbox"> 夜间全自动守护（断线检测 + 到点安全重启 + 重启自动续打）</label>' +
             '<div style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
@@ -1742,6 +1786,8 @@
         };
       });
 
+      const bResetMn = bodyEl.querySelector('[data-mn-reset-stats]');
+      if (bResetMn) bResetMn.onclick = () => { mnStats = defaultMnStats(); saveMnStats(); renderStatus(); log('战宠塔防：已清零累计战绩记录'); };
       const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
       if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); saveCfg(); renderTab(); };
       const bPresetAc = bodyEl.querySelector('[data-preset-ac]');
@@ -1766,7 +1812,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v19',
+    version: 'arena-pvp-v20',
     openPanel,
     startMode,
     stop,
