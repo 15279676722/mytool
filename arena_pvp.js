@@ -1528,8 +1528,8 @@
       const host = w.__YD_ARENA_PVP_HOST__;
       if (host && typeof host.canRun === 'function' && !host.canRun()) throw Error('角斗场全自动已停止或区服切换');
 
-      // 夜间全自动守护：实时分析在线/断网状态 + 到点安全重启（绝不强行打断正在进行中的战宠塔防对局）
-      if (state.mode === 'minionTower' && cfg.mnOvernightGuard) {
+      // 夜间全自动守护（5大模式通用）：实时分析在线/断网状态 + 到点安全重启（绝不强行打断正在进行中的对局）
+      if (cfg.mnOvernightGuard) {
         const net = getGameNetStatus();
         if (!net.online) {
           if (!state.disconnectSince) {
@@ -1548,10 +1548,15 @@
           log('夜间守护：网络连接已恢复正常，继续挂机');
           state.disconnectSince = 0;
         }
+        const g0 = w.GameGlobalYDXZ;
+        const inAnyBattle = !!findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || !!(g0 && g0.CkFightingModel && g0.CkFightingModel.isInFight);
         const restartMin = Math.max(0, Number(cfg.mnRestartMinutes) || 0);
+        if (state.pendingSafeRestart && !inAnyBattle) {
+          triggerAutoReload('本局已结束，执行到点安全重启');
+          return;
+        }
         if (restartMin > 0 && state.startedAt > 0 && (Date.now() - state.startedAt) >= restartMin * 60000) {
-          const inMinionBattle = !!findView('MinionBattlePanel');
-          if (inMinionBattle) {
+          if (inAnyBattle) {
             if (!state.pendingSafeRestart) {
               state.pendingSafeRestart = true;
               log('夜间守护：已连续挂机 ' + restartMin + ' 分钟，当前正在对局中，将在本局结束后安全重启');
@@ -1606,13 +1611,13 @@
     state.disconnectSince = 0;
     state.pendingSafeRestart = false;
     state.reloading = false;
-    if (modeKey === 'minionTower' && cfg.mnOvernightGuard) {
+    if (cfg.mnOvernightGuard) {
       saveResumeFlag(modeKey, '挂机中');
     } else {
       clearResumeFlag();
     }
     const tok = ++state.token;
-    log('启动「' + MODE_META[modeKey].name + '」全自动（上限 ' + (cfg.maxGames > 0 ? cfg.maxGames + ' 场' : '不限') + (modeKey === 'minionTower' && cfg.mnOvernightGuard ? ' · 夜间守护已开启' : '') + '）');
+    log('启动「' + MODE_META[modeKey].name + '」全自动（上限 ' + (cfg.maxGames > 0 ? cfg.maxGames + ' 场' : '不限') + (cfg.mnOvernightGuard ? ' · 夜间守护已开启' : '') + '）');
     tick(tok);
   }
 
@@ -1752,13 +1757,6 @@
             '<span data-mn-stats style="color:#ffd97d;font-size:11px">' + fmtMnStatsLine() + '</span>' +
             '<button data-mn-reset-stats type="button" style="padding:2px 8px;border:1px solid #594141;border-radius:5px;background:#2a1919;color:#ffb4b4;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
-          '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
-            '<label><input data-f="mnOvernightGuard" type="checkbox"> 夜间全自动守护（断线检测 + 到点安全重启 + 重启自动续打）</label>' +
-            '<div style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
-              '<label>定时重启 <input data-f="mnRestartMinutes" type="number" min="0" max="720" style="width:52px"> 分钟(0=仅断线重启)</label>' +
-              '<label>断线超 <input data-f="mnDisconnectSec" type="number" min="10" max="300" style="width:48px"> 秒自动刷新</label>' +
-            '</div>' +
-          '</div>' +
           '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 优先合成/清理勾选的腾位宠，保底保护勾选的保留宠。</div>';
       } else if (cur === 'cardWar') {
         extraHtml =
@@ -1791,6 +1789,13 @@
         '<div style="display:flex;gap:14px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid #1e3240">' +
           '<label>最多连打场次 <input data-f="maxGames" type="number" min="0" max="999" style="width:56px">（0不限）</label>' +
           '<label>保留最少挑战券 <input data-f="keepTickets" type="number" min="0" max="999" style="width:56px"></label>' +
+        '</div>' +
+        '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
+          '<label><input data-f="mnOvernightGuard" type="checkbox"> 夜间全自动守护（5大模式通用：断线检测 + 到点安全重启 + 重启自动续打）</label>' +
+          '<div style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<label>定时重启 <input data-f="mnRestartMinutes" type="number" min="0" max="720" style="width:52px"> 分钟(0=仅断线重启)</label>' +
+            '<label>断线超 <input data-f="mnDisconnectSec" type="number" min="10" max="300" style="width:48px"> 秒自动刷新</label>' +
+          '</div>' +
         '</div>' +
         extraHtml;
 
@@ -1863,7 +1868,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v24',
+    version: 'arena-pvp-v25',
     openPanel,
     startMode,
     stop,
