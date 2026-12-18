@@ -46,6 +46,7 @@
     mnAutoDogPigSkill: true,
     mnEmergencyEmptySlots: 1,
     mnEmergencySlots: 1,
+    mnShieldTriggerPct: 90,
     // 4. 群雄天梯
     cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
@@ -643,9 +644,9 @@
       out.totalDis = totalDis;
       const monsters = getCamp1Monsters(em);
       const moveAttrKey = w.MinionConst && w.MinionConst.AttrType && w.MinionConst.AttrType.moveSpeed;
-      let nearCount = 0;
-      let criticalCount = 0;
-      let bossDanger = false;
+      const triggerNum = Math.max(50, Math.min(99, Number(cfg.mnShieldTriggerPct) || 90));
+      const triggerPct = triggerNum / 100;
+      const holdPct = Math.max(0.40, triggerPct - 0.15);
       for (let i = 0; i < monsters.length; i++) {
         const m = monsters[i];
         out.monsterCount++;
@@ -659,22 +660,14 @@
         const remainSec = totalDis > 0 && speed > 0 ? Math.max(0, (totalDis - moved) / speed) : Infinity;
         if (progress > out.maxProgress) out.maxProgress = progress;
         if (remainSec < out.minRemainSec) out.minRemainSec = remainSec;
-        const isBoss = Number(m.monsterType || 1) > 1;
-        if (progress >= 0.72 || remainSec <= 5.5) nearCount++;
-        if (progress >= 0.80 || remainSec <= 3.8) criticalCount++;
-        if (isBoss && (progress >= 0.72 || remainSec <= 5.5)) bossDanger = true;
       }
       if (out.shieldVal <= 0) {
-        out.holdCdForShield = out.maxProgress >= 0.65 || out.minRemainSec <= 7.0;
-        out.needShieldNow =
-          criticalCount > 0 ||
-          bossDanger ||
-          nearCount >= 2 ||
-          (out.curHp > 0 && out.curHp <= 2 && nearCount > 0);
+        out.holdCdForShield = out.maxProgress >= holdPct;
+        out.needShieldNow = out.maxProgress >= triggerPct;
         if (out.needShieldNow) {
           const secTxt = Number.isFinite(out.minRemainSec) ? ('距基地 ' + out.minRemainSec.toFixed(1) + '秒') : '';
-          const pctTxt = '进度 ' + Math.round(out.maxProgress * 100) + '%';
-          out.reason = '局势危险开护盾（' + [secTxt, pctTxt, bossDanger ? '含Boss' : '', '场上' + out.monsterCount + '怪'].filter(Boolean).join(' · ') + '）';
+          const pctTxt = '进度 ' + Math.round(out.maxProgress * 100) + '% ≥ ' + triggerNum + '%';
+          out.reason = '局势危险开护盾（' + [pctTxt, secTxt, '场上' + out.monsterCount + '怪'].filter(Boolean).join(' · ') + '）';
         }
       }
     } catch (_) {}
@@ -909,15 +902,15 @@
                 }
               }
             }
-            // 兜底3：满格且场上无任何可合成对子 -> 卖出星级最高的猪或兔腾出空位
-            if (!merged && emptySits === 0 && allMergeUnits.length > 0) {
+            // 兜底3：满格且场上无任何可合成对子，且金币已够下次召唤 -> 卖出星级最高的猪或兔腾出空位
+            if (!merged && emptySits === 0 && (summonCost === 0 || coin >= summonCost) && allMergeUnits.length > 0) {
               allMergeUnits.sort((a, b) => b.lv - a.lv);
               const victim = allMergeUnits.find((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()));
               if (victim) {
                 try {
                   victim.ent.sell();
                   merged = true;
-                  log('战宠塔防：满格无可合成，兜底卖出最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
+                  log('战宠塔防：满格且金币够召唤(' + coin + '/' + summonCost + ')，兜底卖出最高星【' + spLabel(victim.spType) + '】' + victim.lv + '星腾位');
                 } catch (e) {
                   log('战宠塔防：兜底卖出异常：' + (e && e.message || e));
                 }
@@ -1514,7 +1507,8 @@
             '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放（护盾危急自动开）</label>' +
           '</div>' +
           '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
-            '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合成低星保留宠（默认1，0=满格才合）</label>' +
+            '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合低星保留宠(默认1)</label>' +
+            '<label>护盾触发进度 ≥ <input data-f="mnShieldTriggerPct" type="number" min="50" max="99" style="width:48px">% (默认90%)</label>' +
           '</div>' +
           '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 留猫狗合猪兔。</div>';
       } else if (cur === 'cardWar') {
@@ -1618,7 +1612,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v15',
+    version: 'arena-pvp-v16',
     openPanel,
     startMode,
     stop,
