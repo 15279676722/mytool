@@ -466,23 +466,26 @@
         const em = g.DefenceTowerEntityManager;
         let acted = false;
 
+        const curCount = em && typeof em.GetHeroCount === 'function' ? Number(em.GetHeroCount(1)) || 0 : 0;
+        const maxCount = bdm && typeof bdm.GetHeroMaxCount === 'function' ? Number(bdm.GetHeroMaxCount(1)) || 0 : 0;
+        const lv = bdm && typeof bdm.GetTowerLevel === 'function' ? Number(bdm.GetTowerLevel(1)) || 1 : 1;
+        const lvCosts = g.Config && g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost;
+        const upgradeCost = lvCosts && Number(lvCosts[lv - 1]) || 0;
+        const isTowerFull = maxCount > 0 && curCount >= maxCount;
+
         // 3a. 升塔优先判断：如果场上人数已满且金币足够升塔，先升塔腾格子
         try {
           if (bdm && em && typeof layer.OnUpgradeClick === 'function') {
-            const curCount = Number(em.GetHeroCount && em.GetHeroCount(1)) || 0;
-            const maxCount = Number(bdm.GetHeroMaxCount && bdm.GetHeroMaxCount(1)) || 0;
-            const lv = Number(bdm.GetTowerLevel && bdm.GetTowerLevel(1)) || 1;
-            const costs = g.Config && g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost;
-            const cost = costs && Number(costs[lv - 1]) || 0;
-            if (cost > 0 && coin >= cost && (curCount >= maxCount || !(layer.heroList && layer.heroList.visible))) {
+            if (upgradeCost > 0 && coin >= upgradeCost && (isTowerFull || !(layer.heroList && layer.heroList.visible))) {
               layer.OnUpgradeClick();
               acted = true;
-              log('双塔奇兵：升级战车塔至 Lv.' + (lv + 1) + '（耗金 ' + cost + '）');
+              log('双塔奇兵：升级战车塔至 Lv.' + (lv + 1) + '（耗金 ' + upgradeCost + '）');
             }
           }
         } catch (_) {}
 
         // 3b. 候选英雄三选一
+        let holdingForExpand = false;
         if (!acted && layer.heroList && layer.heroList.visible) {
           try {
             const listComp = layer.heroList;
@@ -501,9 +504,7 @@
               const quality = (hCfg && Number(hCfg.quality)) || Number(cell.data.quality) || 0;
               const isMaxed = curStar >= maxStar;
               // 检查空位是否满了（新英雄需要空位，已上阵英雄直接升星不需要空位）
-              const curCount = em && typeof em.GetHeroCount === 'function' ? Number(em.GetHeroCount(1)) || 0 : 0;
-              const maxCount = bdm && typeof bdm.GetHeroMaxCount === 'function' ? Number(bdm.GetHeroMaxCount(1)) || 99 : 99;
-              const canPick = !isMaxed && (curStar > 0 || curCount < maxCount);
+              const canPick = !isMaxed && (curStar > 0 || !isTowerFull);
 
               let score = 0;
               if (coreIdx >= 0) {
@@ -516,7 +517,7 @@
                 if (curStar > 0) score += 1200 + curStar * 200;
                 else score += 300 + quality * 80;
               }
-              candidates.push({ i, cell, hid, name, quality, coreIdx, curStar, canPick, score });
+              candidates.push({ i, cell, hid, name, quality, coreIdx, curStar, isMaxed, canPick, score });
             }
 
             const sig = candidates.map((c) => c.hid).join(',');
@@ -526,12 +527,19 @@
             }
 
             const pickable = candidates.filter((c) => c.canPick).sort((a, b) => b.score - a.score);
-            const hasCore = pickable.some((c) => c.coreIdx >= 0);
+            const hasPickableCore = pickable.some((c) => c.coreIdx >= 0);
+            const waitingCoreForSlot = candidates.some((c) => c.coreIdx >= 0 && !c.isMaxed && !c.canPick);
 
-            // 若未命中任何核心卡且开启刷新找核心，优先花金币刷新
-            if (!hasCore && cfg.dtRefreshForCore && coreNames.length > 0 && state.dtRefreshCount < (Number(cfg.dtMaxRefreshPerWave) || 2) && typeof layer.OnRefreshClick === 'function') {
+            // 关键修复：如果候选里已经刷到了未上阵的核心卡，但因为战车格子满了暂时选不了，且还能扩建 → 锁住当前候选卡攒钱扩建！绝不刷掉核心卡！
+            if (waitingCoreForSlot && !hasPickableCore && upgradeCost > 0) {
+              holdingForExpand = true;
+              acted = true;
+            }
+
+            // 若候选里完全没有核心卡（包括等格子的核心卡）且未达刷新上限，才花金币刷新
+            if (!acted && !hasPickableCore && !waitingCoreForSlot && cfg.dtRefreshForCore && coreNames.length > 0 && state.dtRefreshCount < (Number(cfg.dtMaxRefreshPerWave) || 2) && typeof layer.OnRefreshClick === 'function') {
               const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
-              if (coin >= refCost) {
+              if (coin >= refCost && (!isTowerFull || upgradeCost <= 0)) {
                 state.dtRefreshCount++;
                 layer.OnRefreshClick();
                 acted = true;
@@ -557,21 +565,22 @@
           } catch (_) {}
         }
 
-        // 3c. 当前没有候选卡（heroList 不可见）且金币足够刷新 → 主动点底部「刷新」出新一波候选卡
-        if (!acted && (!layer.heroList || !layer.heroList.visible) && layer.m_fsmState !== 2 && typeof layer.OnRefreshClick === 'function') {
+        // 3c. 当前没有候选卡（heroList 不可见）时：
+        // 若战车已满员且还能扩建（upgradeCost > 0），先攒钱扩建战车，不乱花金币刷卡；有空位或已满级才主动点刷新出卡
+        if (!acted && !holdingForExpand && (!layer.heroList || !layer.heroList.visible) && layer.m_fsmState !== 2 && typeof layer.OnRefreshClick === 'function') {
           try {
-            const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
-            if (refCost >= 0 && coin >= refCost) {
-              layer.OnRefreshClick();
-              acted = true;
-              log('双塔奇兵：自动点击刷新出卡（耗金 ' + refCost + '）');
+            if (!isTowerFull || upgradeCost <= 0) {
+              const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
+              if (refCost >= 0 && coin >= refCost) {
+                layer.OnRefreshClick();
+                acted = true;
+                log('双塔奇兵：自动点击刷新出卡（耗金 ' + refCost + '）');
+              }
             }
           } catch (_) {}
         }
+        state.action = '双塔奇兵对战中（金币 ' + coin + (holdingForExpand ? ' · 锁核心卡攒钱扩建 ' + coin + '/' + upgradeCost : (isTowerFull && upgradeCost > 0 ? ' · 满员攒钱扩建 ' + coin + '/' + upgradeCost : '')) + '）· 核心卡：' + (coreNames.join('/') || '自动');
       }
-
-      const coinNow = Number(g.DefenceTowerRewardManager && g.DefenceTowerRewardManager.MyCoin) || 0;
-      state.action = '双塔奇兵对战中（金币 ' + coinNow + '）· 核心卡：' + (coreNames.join('/') || '自动');
       renderStatus();
       return;
     }
@@ -1850,7 +1859,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v22',
+    version: 'arena-pvp-v23',
     openPanel,
     startMode,
     stop,
