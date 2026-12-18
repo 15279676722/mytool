@@ -149,13 +149,17 @@
    }
    return out;
  }
+ function packQtyFor(pack,mainCount){
+   const n=Math.max(1,Math.min(99,Math.floor(Number(mainCount)||99)));
+   return (pack.cash===30||pack.cash===60||pack.cash===68)?n:1;
+ }
  async function buyGrangeSeedPack(x,pack,count,log){
    const reqQty=Math.max(1,Math.min(99,Math.floor(Number(count)||1)));
    const qty=pack.limit>0?Math.min(reqQty,pack.remain):reqQty;
-   if(!(qty>0))return {ok:false,reason:"该30元礼包已达限购上限"};
+   if(!(qty>0))return {ok:false,reason:`${pack.cash}元档(${pack.name})已达限购上限`};
    const api=w.VOUCHER_API,ui=w.UserInfo;
    if(!api||!ui?.openId||!ui?.ServerID)return {ok:false,reason:"未检测到代金券接口 VOUCHER_API"};
-   log(`正在购买30元种子礼包：${pack.name} ×${qty}（消耗 ${pack.cash*qty} 代金券）...`);
+   log(`正在购买${pack.cash}元种子礼包：${pack.name} ×${qty}（消耗 ${pack.cash*qty} 代金券）...`);
    const ctrl=w.AbortController?new w.AbortController():null;
    let timer=null;
    try{
@@ -180,18 +184,45 @@
      if(reply?.ok){
        try{w.GameGlobalYDXZ?.RechargeModel?.applyVoucherPayResult?.(reply.data,pack.payId)}catch(_){}
        const bal=reply.data?.balance!=null?` · 代金券余 ${reply.data.balance}`:"";
-       log(`购买30元种子礼包成功 · ${pack.name} ×${qty}${pack.rewards?"（"+pack.rewards+"）":""}${bal}`);
+       log(`购买${pack.cash}元种子礼包成功 · ${pack.name} ×${qty}${pack.rewards?"（"+pack.rewards+"）":""}${bal}`);
        return {ok:true,qty,balance:reply.data?.balance};
      }
      const reason=reply?.msg||reply?.error||"购买失败";
-     log(`购买30元种子礼包失败 · ${reason}`);
+     log(`购买${pack.cash}元种子礼包失败 · ${reason}`);
      return {ok:false,reason};
    }catch(e){
      if(timer)clearTimeout(timer);
      const reason=e?.message||String(e);
-     log(`购买30元种子礼包异常 · ${reason}`);
+     log(`购买${pack.cash}元种子礼包异常 · ${reason}`);
      return {ok:false,reason};
    }
+ }
+ async function buyGrangePackRound(x,mainCount,boughtSigs,lastPayRef,isAlive,log,onUpdate){
+   let boughtSteps=0;
+   for(let step=0;step<12&&isAlive();step++){
+     const pack=getGrangeLimitPacks(x).find(p=>p.remain>0&&!boughtSigs.has(p.sig));
+     if(!pack)break;
+     const waitMs=Math.max(0,1400-(Date.now()-lastPayRef.t));
+     if(waitMs>0)await sleep(waitMs);
+     if(!isAlive())break;
+     const qty=packQtyFor(pack,mainCount);
+     lastPayRef.t=Date.now();
+     boughtSigs.add(pack.sig);
+     const res=await buyGrangeSeedPack(x,pack,qty,log);
+     if(!res.ok){
+       return {boughtSteps,stoppedReason:res.reason||"购买失败",noVoucher:/不足|余额/.test(res.reason||"")};
+     }
+     boughtSteps++;
+     if(onUpdate)onUpdate();
+     // 等待服务端推送下一个弹出档位（最长等 2.5 秒）
+     for(let wIdx=0;wIdx<10&&isAlive();wIdx++){
+       await sleep(250);
+       const nextPack=getGrangeLimitPacks(x).find(p=>p.remain>0&&!boughtSigs.has(p.sig));
+       if(nextPack)break;
+     }
+     if(onUpdate)onUpdate();
+   }
+   return {boughtSteps,stoppedReason:"",noVoucher:false};
  }
  function mount(root,host){
    root.innerHTML=`<div style="color:#dfebdc;line-height:1.7;font-size:13px">
@@ -202,16 +233,16 @@
    <label><input type="checkbox" checked data-key="farm"> 自动开垦、播种、收获及主线地块升级</label><br>
    <label><input type="checkbox" checked data-key="upgradeFields"> 自动升级全部地块（含金土地，资源够即升满）</label><br>
    <label><input type="checkbox" checked data-key="fertilize"> 使用现有肥料</label><br>
-   <label><input type="checkbox" data-key="buySeedPack30"> 弹出30元种子礼包时自动购买（只买30元档，跳过高价档）</label><br>
-   <div style="display:flex;align-items:center;gap:6px;margin:2px 0 4px 18px">
-     <span>每轮购买数量(1-99):</span>
-     <input type="number" min="1" max="99" value="1" data-key="buySeedPackCount" style="width:62px;background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 6px">
-     <button data-buy30 style="padding:2px 8px;background:#3a5f2d;color:#fff;border:none;border-radius:4px;cursor:pointer">立即买30元礼包</button>
+   <label><input type="checkbox" data-key="buySeedPack30"> 自动快速买完一轮种子礼包（30/60档买设定份数，其他档买1）</label><br>
+   <div style="display:flex;align-items:center;gap:6px;margin:2px 0 4px 18px;flex-wrap:wrap">
+     <span>30/60档份数(1-99):</span>
+     <input type="number" min="1" max="99" value="99" data-key="buySeedPackCount" style="width:62px;background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 6px">
+     <button data-buy30 style="padding:2px 8px;background:#3a5f2d;color:#fff;border:none;border-radius:4px;cursor:pointer">快速买完本轮礼包</button>
    </div>
    <div data-seeds></div>
    <label><input type="checkbox" checked data-key="train"> 训练场均衡升级</label>
    <label><input type="checkbox" checked data-key="speed"> 使用加速券</label>
-   <div style="color:#abc4ac">自动领取主线和每日任务。勾选30元种子礼包后，仅在弹出30元档时按设定份数一次性代金券买入，高价档自动跳过。</div>
+   <div style="color:#abc4ac">自动领取主线和每日任务。开启种子礼包后，30/60(68)元档买设定份数(默认99)，其他档位买1快速过轮。</div>
    <div style="display:flex;gap:6px;margin:8px 0"><button data-refresh>刷新</button><button data-run style="background:#256747;color:white;padding:7px 14px">开始家园循环</button><button data-stop disabled>停止</button></div>
    <div data-log style="white-space:pre-wrap;max-height:15vh;overflow:auto;color:#99d4f6"></div></div>`;
    const q=k=>root.querySelector("[data-"+k+"]"),go=q("run"),stop=q("stop"),buy30Btn=q("buy30");
@@ -220,11 +251,9 @@
      const {h,n,desc}=cur;
      q("money").textContent="家园币 "+n(4000000)+" · 行动力 "+n(4000004)+" · 肥料 "+n(4000011)+" · 加速券 "+n(10700000);
      const packs=getGrangeLimitPacks(cur);
-     const p30=packs.find(p=>p.cash===30&&p.remain>0);
-     if(p30){
-       q("packinfo").textContent=`限时种子礼包：30元档可买（${p30.name} · 余${p30.leftMin}分${p30.limit>0?" · 限剩"+p30.remain:""}${p30.rewards?" · "+p30.rewards:""}）`;
-     }else if(packs.length){
-       q("packinfo").textContent="限时种子礼包："+packs.map(p=>`${p.cash}元档(${p.name},余${p.leftMin}分)`).join(" / ")+" · 非30元自动跳过";
+     const curCount=Number(root.querySelector('[data-key="buySeedPackCount"]')?.value)||99;
+     if(packs.length){
+       q("packinfo").textContent="限时种子礼包："+packs.map(p=>`${p.cash}元档(${p.name},余${p.leftMin}分,计划×${packQtyFor(p,curCount)}${p.rewards?" · "+p.rewards:""})`).join(" / ");
      }else{
        q("packinfo").textContent="限时种子礼包：当前未弹出（播种/缺种时触发）";
      }
@@ -237,7 +266,7 @@
    function opts(){
      return Object.fromEntries([...root.querySelectorAll("[data-key]")].map(i=>{
        if(i.tagName==="SELECT")return [i.dataset.key,Number(i.value)];
-       if(i.type==="number")return [i.dataset.key,Math.max(1,Math.min(99,Math.floor(Number(i.value)||1)))];
+       if(i.type==="number")return [i.dataset.key,Math.max(1,Math.min(99,Math.floor(Number(i.value)||99)))];
        return [i.dataset.key,i.checked];
      }));
    }
@@ -257,27 +286,27 @@
          const val=saved[i.dataset.key];if(val==null)continue;
          if(i.tagName==="SELECT"||i.type==="number")i.value=val;else i.checked=val;
        }
+       status(x);
        go.disabled=false;
      }catch(e){log(e.message)}
    }
-   root.onchange=()=>{if(key)localStorage.setItem(key,JSON.stringify(opts()))};
+   root.onchange=()=>{if(key)localStorage.setItem(key,JSON.stringify(opts()));if(x)status(x)};
    q("refresh").onclick=refresh;
    stop.onclick=host.stop;
    buy30Btn.onclick=async()=>{
      try{
        x=read();status(x);
        const opt=opts();
-       const p30=getGrangeLimitPacks(x).find(p=>p.cash===30&&p.remain>0);
-       if(!p30){
-         const all=getGrangeLimitPacks(x);
-         log(all.length?`当前弹出的是 ${all.map(p=>p.cash+"元档").join("/")}，非30元档已跳过`:"当前没有已弹出的30元种子礼包（需先在家园触发30元档弹窗）");
+       const activePacks=getGrangeLimitPacks(x).filter(p=>p.remain>0);
+       if(!activePacks.length){
+         log("当前没有已弹出的家园种子礼包（需先在家园触发弹窗）");
          return;
        }
        buy30Btn.disabled=true;
-       await buyGrangeSeedPack(x,p30,opt.buySeedPackCount,log);
-       await sleep(600);
+       const res=await buyGrangePackRound(x,opt.buySeedPackCount,new Set(),{t:0},()=>true,log,()=>status(x));
+       log(`本轮种子礼包快速购买结束 · 共买 ${res.boughtSteps} 档`+(res.stoppedReason?"（"+res.stoppedReason+"）":""));
        status(x);
-     }catch(e){log("买30元礼包出错 · "+e.message)}
+     }catch(e){log("买种子礼包出错 · "+e.message)}
      finally{buy30Btn.disabled=false}
    };
    go.onclick=async()=>{
@@ -285,25 +314,21 @@
      const opt=opts();
      const active=()=>host.alive()&&w.GameGlobalYDXZ?.actorModel?.actorID===x.actor&&w.GameGlobalYDXZ.GrangeModel===x.h;
      const boughtSigs=new Set();
-     let lastPackPayAt=0;
+     const lastPayRef={t:0};
      try{
        root.querySelectorAll("input,select,button").forEach(i=>i.disabled=true);stop.disabled=false;
        while(active()){
          status(x);
          if(opt.buySeedPack30){
-           const p30=getGrangeLimitPacks(x).find(p=>p.cash===30&&p.remain>0&&!boughtSigs.has(p.sig));
-           if(p30){
-             const waitMs=Math.max(0,1400-(Date.now()-lastPackPayAt));
-             if(waitMs>0)await sleep(waitMs);
-             if(!active())break;
-             lastPackPayAt=Date.now();
-             boughtSigs.add(p30.sig);
-             const res=await buyGrangeSeedPack(x,p30,opt.buySeedPackCount,log);
-             if(!res.ok&&/不足|余额/.test(res.reason||"")){
+           const hasNew=getGrangeLimitPacks(x).some(p=>p.remain>0&&!boughtSigs.has(p.sig));
+           if(hasNew){
+             const res=await buyGrangePackRound(x,opt.buySeedPackCount,boughtSigs,lastPayRef,active,log,()=>status(x));
+             if(res.noVoucher){
                opt.buySeedPack30=false;
-               log("代金券不足，本轮已自动关闭30元种子礼包购买，继续执行家园任务");
+               log("代金券不足，本轮已自动关闭种子礼包购买，继续执行家园任务");
+             }else if(res.boughtSteps>0){
+               log(`本轮种子礼包已快速买完（共 ${res.boughtSteps} 档）`);
              }
-             await sleep(600);
              status(x);
            }
          }

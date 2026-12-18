@@ -578,6 +578,85 @@
     return { target: 0, cap: 0, mult: 0, lv: 0, isEconomy: false };
   }
 
+  function isDogShieldSkill(g, bdm) {
+    try {
+      const ph = bdm && typeof bdm.getPoolHeroByType === 'function' ? bdm.getPoolHeroByType(1, 3) : null;
+      if (!ph || !ph.skillId) return false;
+      const skId = Number(ph.skillId);
+      const skCfg = g && g.Config && g.Config.MinionUniqueSkillConfig && g.Config.MinionUniqueSkillConfig[skId];
+      const buffTbl = g && g.Config && g.Config.MinionSkillBuffConfig;
+      const buffIds = skCfg && Array.isArray(skCfg.buffList) && skCfg.buffList.length ? skCfg.buffList : [skId];
+      for (let i = 0; i < buffIds.length; i++) {
+        const bf = buffTbl && buffTbl[Number(buffIds[i])];
+        if (bf && Number(bf.effectType) === 22) return true;
+      }
+      const nm = skCfg && skCfg.name != null ? langText(skCfg.name) : '';
+      if (/护盾|守护/.test(nm)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function assessMinionDanger(g, em, bdm) {
+    const out = {
+      shieldVal: 0,
+      curHp: 0,
+      totalDis: 0,
+      monsterCount: 0,
+      maxProgress: 0,
+      minRemainSec: Infinity,
+      needShieldNow: false,
+      holdCdForShield: false,
+      reason: ''
+    };
+    try {
+      const life = em && typeof em.getLifeEntityByCamp === 'function' ? em.getLifeEntityByCamp(1) : null;
+      out.shieldVal = Number(life && life.shield && life.shield.value) || 0;
+      out.curHp = Number(life && (life.curHp != null ? life.curHp : life._curHp)) || 0;
+      const mm = w.MinionMapMgr && typeof w.MinionMapMgr.ins === 'function' ? w.MinionMapMgr.ins() : null;
+      const disArr = mm && mm._monsterMoveDis && mm._monsterMoveDis[1];
+      const totalDis = Array.isArray(disArr) && disArr.length ? Number(disArr[disArr.length - 1]) || 0 : 0;
+      out.totalDis = totalDis;
+      const uids = em && typeof em.getMonsterUidsByCamp === 'function' ? (em.getMonsterUidsByCamp(1) || []) : [];
+      const moveAttrKey = w.MinionConst && w.MinionConst.AttrType && w.MinionConst.AttrType.moveSpeed;
+      let nearCount = 0;
+      let criticalCount = 0;
+      let bossDanger = false;
+      for (let i = 0; i < uids.length; i++) {
+        const m = em.getEntityByUid(uids[i]);
+        if (!m || m.isDie || (typeof m.isActivate === 'function' && !m.isActivate())) continue;
+        out.monsterCount++;
+        const moved = Number(m.data && m.data.movedDis) || 0;
+        let speed = 0;
+        if (typeof m.getFinAttrValue === 'function' && moveAttrKey != null) {
+          speed = Number(m.getFinAttrValue(moveAttrKey)) || 0;
+        }
+        if (!(speed > 0)) speed = Number(m.data && m.data.attrData && m.data.attrData.moveSpeed) || 0;
+        const progress = totalDis > 0 ? Math.max(0, Math.min(1, moved / totalDis)) : 0;
+        const remainSec = totalDis > 0 && speed > 0 ? Math.max(0, (totalDis - moved) / speed) : Infinity;
+        if (progress > out.maxProgress) out.maxProgress = progress;
+        if (remainSec < out.minRemainSec) out.minRemainSec = remainSec;
+        const isBoss = Number(m.monsterType || 1) > 1;
+        if (progress >= 0.72 || remainSec <= 5.5) nearCount++;
+        if (progress >= 0.80 || remainSec <= 3.8) criticalCount++;
+        if (isBoss && (progress >= 0.72 || remainSec <= 5.5)) bossDanger = true;
+      }
+      if (out.shieldVal <= 0) {
+        out.holdCdForShield = out.maxProgress >= 0.65 || out.minRemainSec <= 7.0;
+        out.needShieldNow =
+          criticalCount > 0 ||
+          bossDanger ||
+          nearCount >= 2 ||
+          (out.curHp > 0 && out.curHp <= 2 && nearCount > 0);
+        if (out.needShieldNow) {
+          const secTxt = Number.isFinite(out.minRemainSec) ? ('距基地 ' + out.minRemainSec.toFixed(1) + '秒') : '';
+          const pctTxt = '进度 ' + Math.round(out.maxProgress * 100) + '%';
+          out.reason = '局势危险开护盾（' + [secTxt, pctTxt, bossDanger ? '含Boss' : '', '场上' + out.monsterCount + '怪'].filter(Boolean).join(' · ') + '）';
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
   function tryCastMinionSkill(g, bp, em, bdm, targetType, reasonLabel) {
     try {
       const life = em && typeof em.getLifeEntityByCamp === 'function' ? em.getLifeEntityByCamp(1) : null;
@@ -674,6 +753,13 @@
         let phaseText = '';
         let holdingForRabbit = false;
 
+        const dogIsShield = isDogShieldSkill(g, bdm);
+        const danger = (cfg.mnAutoDogPigSkill && dogIsShield) ? assessMinionDanger(g, em, bdm) : null;
+        let emergencyShieldUsed = false;
+        if (danger && danger.needShieldNow) {
+          emergencyShieldUsed = tryCastMinionSkill(g, bp, em, bdm, 3, danger.reason);
+        }
+
         // 2.1 开局阶段：固定先召唤 4 次，再按兔子经济技能当前等级的精确上限阈值攒币爆金
         if (!state.mnRabbitOpened && hasRabbitInPool && rabbitTargetCoin > 0) {
           if (summonCount < openerSummons) {
@@ -700,17 +786,22 @@
         // 2.2 ~ 2.5 正常召唤合成 + 技能释放循环
         if (!holdingForRabbit && (state.mnRabbitOpened || !hasRabbitInPool || rabbitTargetCoin <= 0)) {
           phaseText = '召唤合成循环（金币 ' + coin + '，空位 ' + emptySits + '）';
+          if (danger && danger.holdCdForShield) {
+            phaseText += ' · 预留CD护盾';
+          }
 
           // 2.3 猫的技能好了直接用（随机升级宠物等级）；2.5 狗和猪找机会放
-          let skillUsed = false;
-          if (cfg.mnAutoCatSkill) {
+          // 若狗带的是护盾（正义守护）且场上已有怪逼近基地（holdCdForShield），先憋住30s公用CD留给狗开护盾
+          let skillUsed = emergencyShieldUsed;
+          const holdForShield = !!(danger && danger.holdCdForShield);
+          if (!skillUsed && cfg.mnAutoCatSkill && !holdForShield) {
             skillUsed = tryCastMinionSkill(g, bp, em, bdm, 4, '随机升级场上战宠');
           }
-          if (!skillUsed && cfg.mnAutoDogPigSkill) {
-            // 有怪物在场时再放狗(3)/猪(1)技能
+          if (!skillUsed && cfg.mnAutoDogPigSkill && !holdForShield) {
+            // 有怪物在场时再放狗(3,非护盾)/猪(1)技能；护盾版狗仅在局势危险时由上方触发
             const hasEnemy = (em && typeof em.getMonsterUidsByCamp === 'function' && (em.getMonsterUidsByCamp(1) || []).length > 0) || summonCount >= 6;
             if (hasEnemy) {
-              skillUsed = tryCastMinionSkill(g, bp, em, bdm, 3, '狗技能输出') || tryCastMinionSkill(g, bp, em, bdm, 1, '猪技能控场/爆发');
+              skillUsed = (!dogIsShield && tryCastMinionSkill(g, bp, em, bdm, 3, '狗技能输出')) || tryCastMinionSkill(g, bp, em, bdm, 1, '猪技能控场/爆发');
             }
           }
 
