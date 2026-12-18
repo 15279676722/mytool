@@ -399,15 +399,41 @@
     const model = g.DefenceTowerModel;
     if (!model) throw Error('未读取到双塔奇兵模块');
 
-    // 1. 结算页自动关闭 + 领段位首达奖励
+    // 1. 结算页自动关闭（有超月卡优先点免广告双倍 watchBtn，否则点 certainBtn / skipRankView，并确保关闭战场层）+ 领段位首达奖励
     const endPop = findView(['DefenceTowerRankBattleEndPanel', 'DefenceTowerBattleEndPanel']);
     if (endPop) {
       state.dtRefreshCount = 0;
       state.dtLastCardSig = '';
-      if (endPop.certainBtn && endPop.certainBtn.visible) tapBtn(endPop.certainBtn);
-      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
-      log('双塔奇兵：本场结算完成');
-      await sleep(600);
+      const hasSuperMonth = !!(g.OpenBoxModel && typeof g.OpenBoxModel.getMonthCardSuperDay === 'function' && Number(g.OpenBoxModel.getMonthCardSuperDay()) > 0);
+      let closedBy = '';
+      if (hasSuperMonth && endPop.watchBtn && endPop.watchBtn.visible && tapBtn(endPop.watchBtn)) {
+        closedBy = '（已领免广告双倍奖励）';
+      } else if (endPop.certainBtn && endPop.certainBtn.visible && tapBtn(endPop.certainBtn)) {
+        closedBy = '';
+      } else if (typeof endPop.skipRankView === 'function') {
+        endPop.skipRankView();
+      } else {
+        if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
+        const blLeft = findView('DefenceTowerBattleLayer');
+        if (blLeft) {
+          if (w.ViewManager && typeof w.ViewManager.ins === 'function') {
+            try { w.ViewManager.ins().close(blLeft); } catch (_) {}
+          }
+          if (typeof blLeft.CloseSelf === 'function') {
+            try { blLeft.CloseSelf(); } catch (_) {}
+          }
+        }
+      }
+      log('双塔奇兵：本场结算完成' + closedBy);
+      await sleep(700);
+      // 兜底：若战场层仍残留在屏幕上且结算页已消失，强制关闭战场层防止卡死
+      const leftoverLayer = findView('DefenceTowerBattleLayer');
+      if (leftoverLayer && !findView(['DefenceTowerRankBattleEndPanel', 'DefenceTowerBattleEndPanel'])) {
+        try {
+          if (w.ViewManager && typeof w.ViewManager.ins === 'function') w.ViewManager.ins().close(leftoverLayer);
+          else if (typeof leftoverLayer.CloseSelf === 'function') leftoverLayer.CloseSelf();
+        } catch (_) {}
+      }
       if (cfg.dtAutoClaimReward && typeof model.cehckRankFirstRewardRed === 'function' && model.cehckRankFirstRewardRed()) {
         try {
           const list = model.getRankFirstRewardsData ? model.getRankFirstRewardsData() : [];
@@ -1812,7 +1838,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v20',
+    version: 'arena-pvp-v21',
     openPanel,
     startMode,
     stop,
