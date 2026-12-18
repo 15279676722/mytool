@@ -39,6 +39,7 @@
     dtCoreHeroes: DEFAULT_DT_HEROES.join(','),
     dtRefreshForCore: true,
     dtMaxRefreshPerWave: 2,
+    dtTargetTowerLv: 4,
     // 3. 战宠塔防
     mnOpenerSummons: 4,
     mnOpenerRabbitCoin: 480,
@@ -470,7 +471,9 @@
         const maxCount = bdm && typeof bdm.GetHeroMaxCount === 'function' ? Number(bdm.GetHeroMaxCount(1)) || 0 : 0;
         const lv = bdm && typeof bdm.GetTowerLevel === 'function' ? Number(bdm.GetTowerLevel(1)) || 1 : 1;
         const lvCosts = g.Config && g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost;
-        const upgradeCost = lvCosts && Number(lvCosts[lv - 1]) || 0;
+        const rawUpgradeCost = lvCosts && Number(lvCosts[lv - 1]) || 0;
+        const targetLv = Math.max(1, Math.min(6, Math.floor(Number(cfg.dtTargetTowerLv) || 4)));
+        const upgradeCost = lv < targetLv ? rawUpgradeCost : 0;
         const isTowerFull = maxCount > 0 && curCount >= maxCount;
 
         // 3a. 升塔优先判断：如果场上人数已满且金币足够升塔，先升塔腾格子
@@ -1719,7 +1722,8 @@
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;max-height:130px;overflow:auto;padding:6px;border:1px solid #223847;border-radius:8px;background:#0a1217">' + chipsHtml + '</div>' +
           '<div style="font-size:11px;color:#8ec5e8;margin-top:4px">当前已选：' + (Array.from(dtSelected).join(' / ') || '未选（按品质自动选）') + '</div>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+            '<label>目标人口(1-6)：<input data-f="dtTargetTowerLv" type="number" min="1" max="6" style="width:44px">（到指定人口后不再扩建，全力刷星）</label>' +
             '<label><input data-f="dtRefreshForCore" type="checkbox"> 没出核心卡先花金币刷新（单波最多 <input data-f="dtMaxRefreshPerWave" type="number" min="0" max="10" style="width:42px"> 次）</label>' +
           '</div>' +
           '<div style="margin-top:6px"><label><input data-f="dtAutoClaimReward" type="checkbox"> 结算后自动领取段位首达奖励</label></div>';
@@ -1859,7 +1863,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v23',
+    version: 'arena-pvp-v24',
     openPanel,
     startMode,
     stop,
