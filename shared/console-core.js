@@ -194,10 +194,20 @@
   }
   function spellSummaryText(rep) {
     const missing = rep.spells.filter(s => s.need > 0).length;
-    const head = "法术 " + rep.spells.length + " 种，稀有缺 " + rep.needPurple + " 张，精良缺 " + rep.needBlue +
-      " 张。随机包 " + rep.haveRandom + "，紫包 " + rep.havePurple + "，蓝包 " + rep.haveBlue + "。";
-    if (!missing) return head + "现有碎片已足够";
-    return head + (rep.enough ? "自选包可精确补齐" : "暂不能精确补齐，" + rep.shortages.length + " 种仍缺碎片");
+    const head = "法术 " + rep.spells.length + " 种（" + missing + " 未满）：稀有缺 " + rep.needPurple + " 张，精良缺 " + rep.needBlue +
+      " 张｜随机包 " + rep.haveRandom + "，紫包 " + rep.havePurple + "，蓝包 " + rep.haveBlue + "｜";
+    if (!missing) return head + "✅ 全部法术已满级满星";
+    if (rep.enough) return head + "✅ 自选包足够精确拉满";
+    const shortBlue = (rep.shortages || []).reduce((n, x) => {
+      const sp = rep.spells.find(s => s.fid === x.fid);
+      return n + (sp && sp.isBlue ? x.count : 0);
+    }, 0);
+    const shortPurple = (rep.shortages || []).reduce((n, x) => {
+      const sp = rep.spells.find(s => s.fid === x.fid);
+      return n + (sp && !sp.isBlue ? x.count : 0);
+    }, 0);
+    const needMorePurple = shortPurple + Math.ceil(shortBlue / 3);
+    return head + "❌ 还差 " + (shortPurple ? ("稀有 " + shortPurple + " 张") : "") + (shortPurple && shortBlue ? " + " : "") + (shortBlue ? ("精良 " + shortBlue + " 张") : "") + "（约差 " + needMorePurple + " 个紫自选包）";
   }
 
   function getEquipmentRefinePlan(g, names) {

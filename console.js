@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 03:02:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 19:30:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -9922,7 +9922,8 @@
 
   function analyzeSpellNeeds(){
     return consoleCore.analyzeSpellNeeds(window.GameGlobalYDXZ, v =>
-      window.CommonUtils && window.CommonUtils.ConvertLanguageToText(v));
+      (window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText(v)) ||
+      (window.CommonUtils && window.CommonUtils.ConvertLanguageToText(v)));
   }
   function spellSummaryText(rep){ return consoleCore.spellSummaryText(rep); }
   async function runSpellUpgradeAuto(mode){
@@ -9933,11 +9934,11 @@
       var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel,wm=g&&g.WarlordModel;
       if(mode==="check"){
         var rep0=await singleConsole.run("spellCheck", {active:()=>!STOP.spellUpgrade});
-        var msg0=spellSummaryText(rep0);
-        st.textContent=msg0;uiLog(msg0,rep0.enough?"success":"warn");
         rep0.spells.filter(function(s){return s.need>0;}).slice(0,25).forEach(function(s){
           uiLog("  · "+(s.isBlue?"[蓝]":"[紫]")+" "+s.name+"（Lv."+s.curLv+"/"+s.maxLv+" "+s.curStar+"★/"+s.maxStar+"★）：缺 "+s.need+" 张","info");
         });
+        var msg0=spellSummaryText(rep0);
+        st.textContent=msg0;uiLog(msg0,rep0.enough?"success":"warn");
         return;
       }
       var forceAvg=(mode==="avg");
