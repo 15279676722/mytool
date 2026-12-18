@@ -111,31 +111,136 @@
      }
    }
  }
+ const GRANGE_POPUP_GROUPS=[30,31,32,33,34,35];
+ function fmtPackRewards(x,pk){
+   const items=pk?.item||[],counts=pk?.count||[],parts=[];
+   for(let i=0;i<items.length;i++){
+     const id=+items[i],cnt=+counts[i];
+     if(!id||!(cnt>0))continue;
+     const nm=id===4000011?"肥料":(x.c.KnightsItemConfig?.[id]?.name?x.text(x.c.KnightsItemConfig[id].name):String(id));
+     parts.push(nm+"×"+cnt);
+   }
+   return parts.join("、");
+ }
+ function getGrangeLimitPacks(x){
+   const act=x.o?.getActivityInfo?.(),list=act?.activity_limitpackage||[];
+   const nowSec=Number(w.GameServer?.serverTime)||Math.floor(Date.now()/1000);
+   const popTbl=x.c.KnightsPopupPackagesConfig||{},pkgTbl=x.c.KnightsPackageConfig||{},sgTbl=x.c.KnightsShopGoodsConfig||{},payTbl=x.c.PayItemsConfig||{};
+   const grangePkgIds=new Set();
+   for(const gid of GRANGE_POPUP_GROUPS){
+     for(const pid of (popTbl[gid]?.packages||[]))grangePkgIds.add(+pid);
+   }
+   const out=[];
+   for(const e of list){
+     if(!e)continue;
+     const pid=+e.id,type=+e.type||0,exp=+e.expiretime||0;
+     if(!(pid>0)||!(exp>nowSec))continue;
+     if(!((type>=30&&type<=35)||grangePkgIds.has(pid)))continue;
+     const pk=pkgTbl[pid]||{},sg=sgTbl[pid]||{},payId=+(sg.payId||pid),pay=payTbl[payId]||payTbl[pid]||{};
+     const cash=Number(pay.cash||pay.priceR||pay.price||0);
+     const limit=Number(sg.limit||0),bought=Number(x.o.getBuyItemCount?.(pid)||0);
+     const remain=limit>0?Math.max(0,limit-bought):99;
+     out.push({
+       id:pid,type,expiretime:exp,sig:`${pid}:${type}:${exp}`,payId,cash,
+       name:pay.nameCN?String(pay.nameCN):("礼包"+pid),
+       limit,bought,remain,leftMin:Math.max(1,Math.ceil((exp-nowSec)/60)),
+       rewards:fmtPackRewards(x,pk)
+     });
+   }
+   return out;
+ }
+ async function buyGrangeSeedPack(x,pack,count,log){
+   const reqQty=Math.max(1,Math.min(99,Math.floor(Number(count)||1)));
+   const qty=pack.limit>0?Math.min(reqQty,pack.remain):reqQty;
+   if(!(qty>0))return {ok:false,reason:"该30元礼包已达限购上限"};
+   const api=w.VOUCHER_API,ui=w.UserInfo;
+   if(!api||!ui?.openId||!ui?.ServerID)return {ok:false,reason:"未检测到代金券接口 VOUCHER_API"};
+   log(`正在购买30元种子礼包：${pack.name} ×${qty}（消耗 ${pack.cash*qty} 代金券）...`);
+   const ctrl=w.AbortController?new w.AbortController():null;
+   let timer=null;
+   try{
+     const reply=await Promise.race([
+       w.fetch(api,{
+         method:"POST",
+         headers:{"Content-Type":"application/json"},
+         body:JSON.stringify({
+           action:"pay",
+           key:w.VOUCHER_KEY||"",
+           username:ui.openId,
+           playerId:String(x.actor),
+           payId:Number(pack.payId),
+           count:qty,
+           serverId:Number(ui.ServerID)
+         }),
+         signal:ctrl?ctrl.signal:undefined
+       }).then(r=>r.json()),
+       new Promise((_,rej)=>{timer=setTimeout(()=>{ctrl?.abort();rej(Error("代金券购买超时"))},30000)})
+     ]);
+     if(timer)clearTimeout(timer);
+     if(reply?.ok){
+       try{w.GameGlobalYDXZ?.RechargeModel?.applyVoucherPayResult?.(reply.data,pack.payId)}catch(_){}
+       const bal=reply.data?.balance!=null?` · 代金券余 ${reply.data.balance}`:"";
+       log(`购买30元种子礼包成功 · ${pack.name} ×${qty}${pack.rewards?"（"+pack.rewards+"）":""}${bal}`);
+       return {ok:true,qty,balance:reply.data?.balance};
+     }
+     const reason=reply?.msg||reply?.error||"购买失败";
+     log(`购买30元种子礼包失败 · ${reason}`);
+     return {ok:false,reason};
+   }catch(e){
+     if(timer)clearTimeout(timer);
+     const reason=e?.message||String(e);
+     log(`购买30元种子礼包异常 · ${reason}`);
+     return {ok:false,reason};
+   }
+ }
  function mount(root,host){
    root.innerHTML=`<div style="color:#dfebdc;line-height:1.7;font-size:13px">
    <div style="color:#ffe3a0;font-weight:bold" data-money></div>
+   <div data-packinfo style="color:#a7e3c0;font-size:12px;margin:2px 0"></div>
    <div data-main style="background:#101b14;padding:7px;border-radius:7px;max-height:16vh;overflow:auto"></div>
    <label><input type="checkbox" checked data-key="autoTask"> 全自动分析主线任务（自动选地/选种/领奖升级）</label><br>
    <label><input type="checkbox" checked data-key="farm"> 自动开垦、播种、收获及主线地块升级</label><br>
    <label><input type="checkbox" checked data-key="upgradeFields"> 自动升级全部地块（含金土地，资源够即升满）</label><br>
-   <label><input type="checkbox" checked data-key="fertilize"> 使用现有肥料</label>
+   <label><input type="checkbox" checked data-key="fertilize"> 使用现有肥料</label><br>
+   <label><input type="checkbox" data-key="buySeedPack30"> 弹出30元种子礼包时自动购买（只买30元档，跳过高价档）</label><br>
+   <div style="display:flex;align-items:center;gap:6px;margin:2px 0 4px 18px">
+     <span>每轮购买数量(1-99):</span>
+     <input type="number" min="1" max="99" value="1" data-key="buySeedPackCount" style="width:62px;background:#192d23;color:#ffe6b0;border:1px solid #355d48;border-radius:4px;padding:2px 6px">
+     <button data-buy30 style="padding:2px 8px;background:#3a5f2d;color:#fff;border:none;border-radius:4px;cursor:pointer">立即买30元礼包</button>
+   </div>
    <div data-seeds></div>
    <label><input type="checkbox" checked data-key="train"> 训练场均衡升级</label>
    <label><input type="checkbox" checked data-key="speed"> 使用加速券</label>
-   <div style="color:#abc4ac">自动领取主线和每日任务。仅用库存种子，不买种子。训练使用家园币及所需材料，余额不足时停止升级。</div>
+   <div style="color:#abc4ac">自动领取主线和每日任务。勾选30元种子礼包后，仅在弹出30元档时按设定份数一次性代金券买入，高价档自动跳过。</div>
    <div style="display:flex;gap:6px;margin:8px 0"><button data-refresh>刷新</button><button data-run style="background:#256747;color:white;padding:7px 14px">开始家园循环</button><button data-stop disabled>停止</button></div>
    <div data-log style="white-space:pre-wrap;max-height:15vh;overflow:auto;color:#99d4f6"></div></div>`;
-   const q=k=>root.querySelector("[data-"+k+"]"),go=q("run"),stop=q("stop");
+   const q=k=>root.querySelector("[data-"+k+"]"),go=q("run"),stop=q("stop"),buy30Btn=q("buy30");
    const log=t=>{host.log(t);q("log").textContent=(t+"\n"+q("log").textContent).slice(0,2500)};
-   function status({h,n,desc}){
+   function status(cur){
+     const {h,n,desc}=cur;
      q("money").textContent="家园币 "+n(4000000)+" · 行动力 "+n(4000004)+" · 肥料 "+n(4000011)+" · 加速券 "+n(10700000);
+     const packs=getGrangeLimitPacks(cur);
+     const p30=packs.find(p=>p.cash===30&&p.remain>0);
+     if(p30){
+       q("packinfo").textContent=`限时种子礼包：30元档可买（${p30.name} · 余${p30.leftMin}分${p30.limit>0?" · 限剩"+p30.remain:""}${p30.rewards?" · "+p30.rewards:""}）`;
+     }else if(packs.length){
+       q("packinfo").textContent="限时种子礼包："+packs.map(p=>`${p.cash}元档(${p.name},余${p.leftMin}分)`).join(" / ")+" · 非30元自动跳过";
+     }else{
+       q("packinfo").textContent="限时种子礼包：当前未弹出（播种/缺种时触发）";
+     }
      q("main").textContent="家园主线 · Lv."+h.grangeLevel;
      for(const t of h.getUpgradeTasks()){
        const line=document.createElement("div");line.textContent=desc(t)+(t.status==20?" ✓":t.status==10?" 可领取":"");q("main").append(line);
      }
    }
    let x,key;
-   function opts(){return Object.fromEntries([...root.querySelectorAll("[data-key]")].map(i=>[i.dataset.key,i.tagName==="SELECT"?Number(i.value):i.checked]))}
+   function opts(){
+     return Object.fromEntries([...root.querySelectorAll("[data-key]")].map(i=>{
+       if(i.tagName==="SELECT")return [i.dataset.key,Number(i.value)];
+       if(i.type==="number")return [i.dataset.key,Math.max(1,Math.min(99,Math.floor(Number(i.value)||1)))];
+       return [i.dataset.key,i.checked];
+     }));
+   }
    function refresh(){
      go.disabled=true;
      try{
@@ -150,22 +255,58 @@
        }
        for(const i of root.querySelectorAll("[data-key]")){
          const val=saved[i.dataset.key];if(val==null)continue;
-         if(i.tagName==="SELECT")i.value=val;else i.checked=val;
+         if(i.tagName==="SELECT"||i.type==="number")i.value=val;else i.checked=val;
        }
        go.disabled=false;
      }catch(e){log(e.message)}
    }
-   root.onchange=()=>localStorage.setItem(key,JSON.stringify(opts()));
+   root.onchange=()=>{if(key)localStorage.setItem(key,JSON.stringify(opts()))};
    q("refresh").onclick=refresh;
    stop.onclick=host.stop;
+   buy30Btn.onclick=async()=>{
+     try{
+       x=read();status(x);
+       const opt=opts();
+       const p30=getGrangeLimitPacks(x).find(p=>p.cash===30&&p.remain>0);
+       if(!p30){
+         const all=getGrangeLimitPacks(x);
+         log(all.length?`当前弹出的是 ${all.map(p=>p.cash+"元档").join("/")}，非30元档已跳过`:"当前没有已弹出的30元种子礼包（需先在家园触发30元档弹窗）");
+         return;
+       }
+       buy30Btn.disabled=true;
+       await buyGrangeSeedPack(x,p30,opt.buySeedPackCount,log);
+       await sleep(600);
+       status(x);
+     }catch(e){log("买30元礼包出错 · "+e.message)}
+     finally{buy30Btn.disabled=false}
+   };
    go.onclick=async()=>{
      if(!host.start())return;
      const opt=opts();
      const active=()=>host.alive()&&w.GameGlobalYDXZ?.actorModel?.actorID===x.actor&&w.GameGlobalYDXZ.GrangeModel===x.h;
+     const boughtSigs=new Set();
+     let lastPackPayAt=0;
      try{
        root.querySelectorAll("input,select,button").forEach(i=>i.disabled=true);stop.disabled=false;
        while(active()){
          status(x);
+         if(opt.buySeedPack30){
+           const p30=getGrangeLimitPacks(x).find(p=>p.cash===30&&p.remain>0&&!boughtSigs.has(p.sig));
+           if(p30){
+             const waitMs=Math.max(0,1400-(Date.now()-lastPackPayAt));
+             if(waitMs>0)await sleep(waitMs);
+             if(!active())break;
+             lastPackPayAt=Date.now();
+             boughtSigs.add(p30.sig);
+             const res=await buyGrangeSeedPack(x,p30,opt.buySeedPackCount,log);
+             if(!res.ok&&/不足|余额/.test(res.reason||"")){
+               opt.buySeedPack30=false;
+               log("代金券不足，本轮已自动关闭30元种子礼包购买，继续执行家园任务");
+             }
+             await sleep(600);
+             status(x);
+           }
+         }
          const now=Number(w.GameServer?.serverTimeMilli);if(!(now>0))throw Error("服务器时间未就绪");
          const step=plan(x,opt,now);
          if(!step){
@@ -186,5 +327,5 @@
    };
    refresh();
  }
- w.YDHome={mount,read,plan};
+ w.YDHome={mount,read,plan,getGrangeLimitPacks};
 })(window);
