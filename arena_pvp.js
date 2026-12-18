@@ -3,6 +3,7 @@
   if (w.YDArenaPvP && typeof w.YDArenaPvP.dispose === 'function') w.YDArenaPvP.dispose();
 
   const KEY = 'yd_arena_pvp_v2';
+  const RESUME_KEY = 'yd_arena_pvp_autoresume_v1';
   const MODE_META = {
     crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
     defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：爱丽丝/伊斯塔尔/阿波罗/希尔芙）· 优先合星升塔' },
@@ -47,6 +48,9 @@
     mnEmergencyEmptySlots: 1,
     mnEmergencySlots: 1,
     mnShieldTriggerPct: 90,
+    mnOvernightGuard: true,
+    mnRestartMinutes: 60,
+    mnDisconnectSec: 25,
     // 4. 群雄天梯
     cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
@@ -84,6 +88,11 @@
     mnRabbitOpened: false,
     mnMatchStartAt: 0,
     mnMatchDurations: [],
+    // 夜间全自动守护状态
+    startedAt: 0,
+    disconnectSince: 0,
+    pendingSafeRestart: false,
+    reloading: false,
     // 双塔奇兵单波刷新计数
     dtRefreshCount: 0,
     dtLastCardSig: ''
@@ -696,6 +705,59 @@
     return false;
   }
 
+  function saveResumeFlag(modeKey, reason) {
+    try {
+      w.localStorage.setItem(RESUME_KEY, JSON.stringify({
+        mode: modeKey,
+        enabled: true,
+        ts: Date.now(),
+        reason: reason || ''
+      }));
+    } catch (_) {}
+  }
+
+  function clearResumeFlag() {
+    try { w.localStorage.removeItem(RESUME_KEY); } catch (_) {}
+  }
+
+  function getGameNetStatus() {
+    try {
+      if (w.navigator && w.navigator.onLine === false) return { online: false, reason: '浏览器离线' };
+      const Sock = w.GameSocket || (w.egret && typeof w.egret.getDefinitionByName === 'function' && w.egret.getDefinitionByName('GameSocket'));
+      if (Sock && typeof Sock.ins === 'function') {
+        const ins = Sock.ins();
+        if (ins) {
+          if (ins.connected === false) return { online: false, reason: '游戏连接已断开' };
+          if (typeof ins.GetSocketState === 'function') {
+            const st = Number(ins.GetSocketState());
+            if (st !== 3) return { online: false, reason: 'Socket未连接(状态' + st + ')' };
+          }
+        }
+      }
+      const g = w.GameGlobalYDXZ;
+      if (!g || !g.actorModel || !g.actorModel.actorID) return { online: false, reason: '角色未在线' };
+      return { online: true, reason: '网络正常' };
+    } catch (_) {
+      return { online: true, reason: '网络正常' };
+    }
+  }
+
+  function triggerAutoReload(reason) {
+    if (state.reloading) return;
+    state.reloading = true;
+    const modeKey = state.mode || 'minionTower';
+    saveResumeFlag(modeKey, reason);
+    state.running = false;
+    state.token++;
+    clearTimeout(state.timer);
+    state.timer = null;
+    log('夜间守护：' + reason + '，2.5秒后自动刷新页面并续打【' + (MODE_META[modeKey] ? MODE_META[modeKey].name : modeKey) + '】…');
+    renderStatus();
+    setTimeout(() => {
+      try { w.location.reload(); } catch (_) {}
+    }, 2500);
+  }
+
   function fmtDur(ms) {
     const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
     const m = Math.floor(sec / 60);
@@ -731,6 +793,9 @@
         log('战宠塔防：本场结算完成');
       }
       await sleep(700);
+      if (state.pendingSafeRestart && cfg.mnOvernightGuard) {
+        triggerAutoReload('本局已结算，执行到点安全重启');
+      }
       return;
     }
 
@@ -927,10 +992,28 @@
         }
 
         const elapsedTxt = state.mnMatchStartAt > 0 ? (' · 已打 ' + fmtDur(Date.now() - state.mnMatchStartAt)) : '';
-        state.action = '战宠塔防 · ' + phaseText + elapsedTxt;
+        const restartTxt = state.pendingSafeRestart ? ' · ⏳待本局结束后安全重启' : '';
+        state.action = '战宠塔防 · ' + phaseText + elapsedTxt + restartTxt;
         renderStatus();
       }
       return;
+    }
+
+    if (state.pendingSafeRestart && cfg.mnOvernightGuard) {
+      triggerAutoReload('当前未在对局中，执行到点安全重启');
+      return;
+    }
+
+    // 3.5 自动打开战宠塔防入口界面（无需手动先点进战宠塔防页面，任何页面/重启进主城后均可直接启动）
+    let entPanel = findView('MinionEntrancePanel');
+    if (!entPanel) {
+      const EntCls = w.MinionEntrancePanel || (w.egret && typeof w.egret.getDefinitionByName === 'function' && w.egret.getDefinitionByName('MinionEntrancePanel'));
+      if (w.ViewManager && typeof w.ViewManager.ins === 'function' && EntCls) {
+        log('战宠塔防：当前不在战宠塔防页面，自动打开入口页…');
+        try { w.ViewManager.ins().open(EntCls); } catch (_) {}
+        await sleep(1500);
+        return;
+      }
     }
 
     // 4. 战斗外：开打前自动把兔切为经济技能(skillIndex=1)、猫切为升级/发育技能(skillIndex=0)，再走官方匹配
@@ -1339,6 +1422,42 @@
     try {
       const host = w.__YD_ARENA_PVP_HOST__;
       if (host && typeof host.canRun === 'function' && !host.canRun()) throw Error('角斗场全自动已停止或区服切换');
+
+      // 夜间全自动守护：实时分析在线/断网状态 + 到点安全重启（绝不强行打断正在进行中的战宠塔防对局）
+      if (state.mode === 'minionTower' && cfg.mnOvernightGuard) {
+        const net = getGameNetStatus();
+        if (!net.online) {
+          if (!state.disconnectSince) {
+            state.disconnectSince = Date.now();
+            log('夜间守护：检测到掉线/断网（' + net.reason + '），开始计时等待恢复…');
+          }
+          const downSec = Math.floor((Date.now() - state.disconnectSince) / 1000);
+          const limitSec = Math.max(10, Number(cfg.mnDisconnectSec) || 25);
+          state.action = '⚠️ 检测到掉线(' + net.reason + ') · 已断 ' + downSec + '/' + limitSec + '秒';
+          renderStatus();
+          if (downSec >= limitSec) {
+            triggerAutoReload('断网/掉线超过 ' + limitSec + ' 秒（' + net.reason + '）');
+          }
+          return;
+        } else if (state.disconnectSince > 0) {
+          log('夜间守护：网络连接已恢复正常，继续挂机');
+          state.disconnectSince = 0;
+        }
+        const restartMin = Math.max(0, Number(cfg.mnRestartMinutes) || 0);
+        if (restartMin > 0 && state.startedAt > 0 && (Date.now() - state.startedAt) >= restartMin * 60000) {
+          const inMinionBattle = !!findView('MinionBattlePanel');
+          if (inMinionBattle) {
+            if (!state.pendingSafeRestart) {
+              state.pendingSafeRestart = true;
+              log('夜间守护：已连续挂机 ' + restartMin + ' 分钟，当前正在对局中，将在本局结束后安全重启');
+            }
+          } else {
+            triggerAutoReload('已连续挂机满 ' + restartMin + ' 分钟，执行定时安全重启');
+            return;
+          }
+        }
+      }
+
       const g = w.GameGlobalYDXZ;
       if (!g) throw Error('游戏尚未就绪');
 
@@ -1378,16 +1497,26 @@
     state.mnRabbitOpened = false;
     state.dtRefreshCount = 0;
     state.dtLastCardSig = '';
+    state.startedAt = Date.now();
+    state.disconnectSince = 0;
+    state.pendingSafeRestart = false;
+    state.reloading = false;
+    if (modeKey === 'minionTower' && cfg.mnOvernightGuard) {
+      saveResumeFlag(modeKey, '挂机中');
+    } else {
+      clearResumeFlag();
+    }
     const tok = ++state.token;
-    log('启动「' + MODE_META[modeKey].name + '」全自动（上限 ' + (cfg.maxGames > 0 ? cfg.maxGames + ' 场' : '不限') + '）');
+    log('启动「' + MODE_META[modeKey].name + '」全自动（上限 ' + (cfg.maxGames > 0 ? cfg.maxGames + ' 场' : '不限') + (modeKey === 'minionTower' && cfg.mnOvernightGuard ? ' · 夜间守护已开启' : '') + '）');
     tick(tok);
   }
 
-  function stop(reason) {
+  function stop(reason, preserveResume) {
     state.running = false;
     state.token++;
     clearTimeout(state.timer);
     state.timer = null;
+    if (!preserveResume) clearResumeFlag();
     log(reason || '已停止角斗场全自动');
   }
 
@@ -1510,6 +1639,13 @@
             '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合低星保留宠(默认1)</label>' +
             '<label>护盾触发进度 ≥ <input data-f="mnShieldTriggerPct" type="number" min="50" max="99" style="width:48px">% (默认90%)</label>' +
           '</div>' +
+          '<div style="margin-top:6px;padding:6px 8px;border:1px solid #29493b;border-radius:6px;background:#0b1a14">' +
+            '<label><input data-f="mnOvernightGuard" type="checkbox"> 夜间全自动守护（断线检测 + 到点安全重启 + 重启自动续打）</label>' +
+            '<div style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+              '<label>定时重启 <input data-f="mnRestartMinutes" type="number" min="0" max="720" style="width:52px"> 分钟(0=仅断线重启)</label>' +
+              '<label>断线超 <input data-f="mnDisconnectSec" type="number" min="10" max="300" style="width:48px"> 秒自动刷新</label>' +
+            '</div>' +
+          '</div>' +
           '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 留猫狗合猪兔。</div>';
       } else if (cur === 'cardWar') {
         extraHtml =
@@ -1612,11 +1748,11 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v16',
+    version: 'arena-pvp-v17',
     openPanel,
     startMode,
     stop,
-    dispose() { stop('脚本已更新'); if (state.panel) state.panel.remove(); state.panel = null; },
+    dispose() { stop('脚本已更新', true); if (state.panel) state.panel.remove(); state.panel = null; },
     getStatus() { return { running: state.running, mode: state.mode, action: state.action, stats: state.stats }; }
   };
   openPanel();

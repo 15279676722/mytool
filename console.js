@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-18 22:05:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-18 22:30:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -9899,13 +9899,13 @@
       canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("arenaPvp");},
       onStatus:function(info){var changed=!!ACTIVE.arenaPvp!==!!info.running;ACTIVE.arenaPvp=!!info.running;STOP.arenaPvp=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="角斗场："+info.action;}
     };
-    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v16"){window.YDArenaPvP.openPanel(tabKey);return;}
+    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v17"){window.YDArenaPvP.openPanel(tabKey);return;}
     if(!arenaPvpLoading){
       st.textContent="正在加载角斗场5大PK全自动模块…";
       arenaPvpLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@fad7ccb3f3ca0e4ab6d123c7c07b973fd2725f08/arena_pvp.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/fad7ccb3f3ca0e4ab6d123c7c07b973fd2725f08/arena_pvp.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@3fd4bf2687df85dee0863eec56d199edf9127be4/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/3fd4bf2687df85dee0863eec56d199edf9127be4/arena_pvp.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
@@ -9920,6 +9920,39 @@
     }
     await arenaPvpLoading;
   }
+  (function autoResumeArenaPvpOnBoot(){
+    try{
+      var raw=localStorage.getItem("yd_arena_pvp_autoresume_v1");
+      if(!raw)return;
+      var info=JSON.parse(raw);
+      if(!info||!info.enabled||!info.mode||(Date.now()-Number(info.ts||0)>12*3600000))return;
+      (async function(){
+        uiLog("夜间守护：检测到续跑标记（"+info.mode+"），等待进入主城后自动续打…","info");
+        for(var wIdx=0;wIdx<180;wIdx++){
+          if(document.getElementById("yd_console_box")!==box)return;
+          var g=window.GameGlobalYDXZ;
+          var ready=!!(g&&g.actorModel&&g.actorModel.actorID&&g.MinionModel);
+          if(ready){
+            try{
+              var Sock=window.GameSocket||(window.egret&&window.egret.getDefinitionByName&&window.egret.getDefinitionByName("GameSocket"));
+              if(Sock&&Sock.ins&&Sock.ins().connected===false)ready=false;
+            }catch(_){}
+          }
+          if(ready)break;
+          await new Promise(function(r){setTimeout(r,1000);});
+        }
+        if(document.getElementById("yd_console_box")!==box)return;
+        await new Promise(function(r){setTimeout(r,3000);});
+        var stillRaw=localStorage.getItem("yd_arena_pvp_autoresume_v1");
+        if(!stillRaw)return;
+        await openArenaPvpConsole(info.mode);
+        if(window.YDArenaPvP&&typeof window.YDArenaPvP.startMode==="function"){
+          window.YDArenaPvP.startMode(info.mode);
+          uiLog("夜间守护：重启恢复完成，已自动续打【"+info.mode+"】","success");
+        }
+      })();
+    }catch(_){}
+  })();
   var chessOwner=null;
   var activityTab=-1,drawPanels={};
   STOP.eggDraw=STOP.moonDraw=STOP.starWish=STOP.spellUpgrade=STOP.warlordRecruit=STOP.rarityRecruit=false;
