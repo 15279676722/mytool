@@ -64,6 +64,11 @@ const DEFAULT_LOADER_URLS = [
   'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/starter_loader.js',
   'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/starter_loader.js'
 ];
+const DEFAULT_ACTIVITY_CONSOLE_URLS = [
+  'https://raw.githubusercontent.com/15279676722/mytool-dist/master/loader.js',
+  'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/loader.js',
+  'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/loader.js'
+];
 
 function loadConfig() {
   const def = {
@@ -1105,6 +1110,29 @@ async function runScriptUpdate(job){
 }
 
 
+async function fetchActivityConsoleLoader() {
+  const stamp = '?t=' + Date.now();
+  const tasks = DEFAULT_ACTIVITY_CONSOLE_URLS.map(async (u) => {
+    const txt = await fetchText(u + stamp, 9000);
+    if (!txt || txt.indexOf('console.protected.js') < 0) throw new Error('无效的 loader.js');
+    return txt;
+  });
+  return Promise.any(tasks).catch(() => { throw new Error('所有线路均无法拉取活动控制台 loader.js'); });
+}
+
+async function injectActivityConsole(inst) {
+  if (!inst || !inst.cdp || !inst.cdp.connected) throw new Error('窗口未连接');
+  addInstLog(inst, '正在拉取最新「活动控制台」(loader.js)...');
+  const loaderCode = await fetchActivityConsoleLoader();
+  const wrapped =
+    '(function(){' +
+      'try{var old=document.getElementById("yd_console_box");if(old)old.remove();}catch(_){}' +
+      loaderCode +
+    '})()';
+  await inst.cdp.evalJson(wrapped, false, 20000);
+  addInstLog(inst, '已注入最新「活动控制台」（支持战宠塔防/家园/群雄秘宝等，重启后自动续注）');
+}
+
 async function attachAndInject(inst, autoStart) {
   inst.state = 'connecting';
   addInstLog(inst, '等待浏览器页面就绪 (CDP端口 ' + inst.port + ')...');
@@ -1266,8 +1294,17 @@ async function injectConnectedAccount(inst,cdp,autoStart){
       invite: inst.acc.invite || '',
       server: inst.acc.server || ''
     });
-    await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("fill_and_start", ' + payload + ')');
-    addInstLog(inst, '已自动填号并触发「开始起号」');
+    if (inst.acc && inst.acc.activityConsole) {
+      await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("island_login", ' + payload + ')');
+      addInstLog(inst, '活动控制台模式：已自动登录，不启动起号任务');
+      await sleep(1200);
+      await injectActivityConsole(inst).catch((e) => addInstLog(inst, '自动注入活动控制台失败：' + (e && e.message || e)));
+    } else {
+      await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("fill_and_start", ' + payload + ')');
+      addInstLog(inst, '已自动填号并触发「开始起号」');
+    }
+  } else if (inst.acc && inst.acc.activityConsole) {
+    await injectActivityConsole(inst).catch((e) => addInstLog(inst, '自动注入活动控制台失败：' + (e && e.message || e)));
   }
 }
 
@@ -2860,6 +2897,7 @@ async function act(id, type) {
   if (type === 'launch') await api('/api/instance/launch', { id });
   else if (type === 'focus') await api('/api/instance/focus', { id });
   else if (type === 'reinject') await api('/api/instance/reinject', { id });
+  else if (type === 'activity_console') await api('/api/instance/activity-console', { id });
   else if (type === 'close') await api('/api/instance/close', { id });
   else await api('/api/instance/cmd', { id, action: type });
   refresh();
@@ -3156,14 +3194,17 @@ function renderTable(data) {
     const stMap = { stopped: ['未启动','b-off'], starting: ['启动中','b-run'], connecting: ['连接中','b-run'], injecting: ['注入中','b-run'], injected: ['已注入','b-run'], online: ['已连接','b-on'], error: ['异常','b-err'] };
     const [stTxt, stCls] = stMap[it.state] || ['未启动','b-off'];
     const training=s.running||s.dailyRunning; const runTxt = training ? '<span class="badge b-on">起号中</span>' : '';
+    const actConTxt = it.activityConsole ? ' <span class="badge" style="background:#342b63;color:#d6c4ff">活动控制台</span>' : '';
     const dTxt = s.dailyRunning ? '<span class="badge b-run">日常(' + (s.dailyActiveCount || 0) + ')</span>' : '';
     if(s.specialist && s.specialist.running){s.taskText='专项 · '+s.specialist.phase+'：'+s.specialist.message;}
     const isAlive = it.state !== 'stopped';
     let actBtns = '<td style="white-space:nowrap">' +
       (!isAlive
-        ? '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'launch\\')">启动</button> '
+        ? '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'launch\\')">启动</button> ' +
+          '<button style="background:#342b63;color:#e0d4ff;border-color:#5b4b9e" onclick="act(\\'' + it.id + '\\',\\'activity_console\\')" title="启动该账号自动登录并注入活动控制台(loader.js)，不自动起号；重启后自动续注">活动控制台</button> '
         : '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'focus\\')" title="切换置顶该浏览器窗口">切窗</button> ' +
           '<button onclick="act(\\'' + it.id + '\\',\\'reinject\\')" title="重新加载当前窗口的起号脚本，适用于脚本更新或面板丢失。不会自动开始起号">重注脚本</button> ' +
+          '<button style="background:#342b63;color:#e0d4ff;border-color:#5b4b9e" onclick="act(\\'' + it.id + '\\',\\'activity_console\\')" title="在当前窗口注入/刷新最新活动控制台(loader.js)，并设为重启自动续注">活动控制台</button> ' +
           '<button class="' + (training ? 'btn-red' : 'btn-green') + '" onclick="act(\\'' + it.id + '\\',\\'' + (training ? 'stop_starter' : 'start_starter') + '\\')">' + (training ? '停起号' : '起号') + '</button> ' +
           '<button class="btn-red" onclick="act(\\'' + it.id + '\\',\\'close\\')">关窗</button> ') +
       '<button onclick="selectLog(\\'' + it.id + '\\')">日志</button> ' +
@@ -3204,7 +3245,7 @@ function renderTable(data) {
         '</td>' +
         '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
           '<div style="color:#ffb8d8">' + esc(s.einherjarText || '-') + '</div>' +
-          '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + (s.dailyErrorCount > 0 ? ' <span class="badge b-err">异常' + s.dailyErrorCount + '</span>' : '') + '</div>' +
+          '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + actConTxt + ' ' + dTxt + (s.dailyErrorCount > 0 ? ' <span class="badge b-err">异常' + s.dailyErrorCount + '</span>' : '') + '</div>' +
           scriptLine + liveProgress(it,s) +
         '</td>' +
         actBtns +
@@ -3228,7 +3269,7 @@ function renderTable(data) {
       '</td>' +
       '<td style="white-space:nowrap;font-size:11px;color:#ffb8d8">' + esc(s.einherjarText || '-') + '</td>' +
       '<td style="max-width:200px">' +
-        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + ' ' + dTxt + '</div>' + scriptLine + capText +
+        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + actConTxt + ' ' + dTxt + '</div>' + scriptLine + capText +
         liveProgress(it,s) +
       '</td>' +
       actBtns +
@@ -4151,6 +4192,7 @@ async function startServer() {
             account: a.account,
             label: a.label || '',
             islandGroup: a.islandGroup || '',
+            activityConsole: !!a.activityConsole,
             server: a.server,
             invite: a.invite,
             health:accountWindowRunning(a.id)?healthFor(inst,Date.now()):null,
@@ -4339,6 +4381,20 @@ async function startServer() {
         attachAndInject(inst, false).catch(() => {});
         return sendJson({ ok: true });
       }
+      if (req.method === 'POST' && req.url === '/api/instance/activity-console') {
+        const b = await readJsonBody(req);
+        const acc = config.accounts.find((a) => a.id === b.id);
+        if (!acc) return sendJson({ error: '账号不存在' }, 404);
+        acc.activityConsole = true;
+        saveConfig();
+        const inst = instances.get(b.id);
+        if (inst && inst.cdp && inst.cdp.connected) {
+          await injectActivityConsole(inst);
+          return sendJson({ ok: true, mode: 'injected' });
+        }
+        await launchAccount(b.id, true);
+        return sendJson({ ok: true, mode: 'launched' });
+      }
       if (req.method === 'POST' && req.url === '/api/instance/close') {
         const b = await readJsonBody(req);
         cancelFleetAccount(b.id);return sendJson(await stopAccountWindow(b.id));
@@ -4346,6 +4402,10 @@ async function startServer() {
       if (req.method === 'POST' && req.url === '/api/instance/cmd') {
         const b = await readJsonBody(req);
         if(typeof b.action!=='string'||/^(island_|role_rename)/.test(b.action))return sendJson({error:'请使用海岛入口'},403);
+        if (b.action === 'start_starter') {
+          const acc = config.accounts.find((a) => a.id === b.id);
+          if (acc && acc.activityConsole) { acc.activityConsole = false; saveConfig(); }
+        }
         return sendJson(await sendAccountCommand(b.id, b.action, b.payload || {}));
       }
       if (req.method === 'POST' && req.url === '/api/batch') {
