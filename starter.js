@@ -10244,7 +10244,7 @@
   }
 
   function getRarityPackDefs(g) {
-    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({...d,defEn:false}));
+    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({...d,defEn:true}));
   }
 
   function buildPackPlans(defs, savedMap) {
@@ -18168,7 +18168,7 @@
         "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时花代金自动购买下方勾选的秘宝礼包</label>" +
-        renderPackPlanTable(rDefs, rPlans, "ys_e5_pk", "高级寻宝令礼包（默认不勾选）") +
+        renderPackPlanTable(rDefs, rPlans, "ys_e5_pk", "高级寻宝令礼包（默认全选）") +
         "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
       "</div>";
     openDailySubModal("E5 秘宝招募配置", html, function (m) {

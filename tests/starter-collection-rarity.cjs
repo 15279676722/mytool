@@ -1,5 +1,9 @@
 const fs=require('fs'),assert=require('node:assert/strict'),s=fs.readFileSync('starter.js','utf8');
 const part=(a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
+const packs=Function('getDynamicPackDefsForItem',part('  function getRarityPackDefs','  function getPackPurchasedStatusHtml')+';return saved=>buildPackPlans(getRarityPackDefs({}),saved)')(
+  (_,id)=>{assert.equal(id,16100000);return [645002,645003,645004,645005,645006].map(id=>({id,defBatch:10,defTimes:1}));});
+assert.equal(Object.values(packs({546021:{enabled:true}})).filter(p=>p.enabled).length,5);
+assert.deepEqual(packs({645006:{enabled:false,batch:2,maxTimes:3}})[645006],{enabled:false,batch:2,maxTimes:3});
 const pick=Function(part('  function bestCollectionReward','  async function runBackpackAutoOpen')+';return bestCollectionReward')();
 const g={Config:{KnightsTitleConfig:{1:{TitleAttributeValue:[5]},2:{TitleAttributeValue:[10]}},KnightsAvatarFrameConfig:{3:{TitleAttributeValue:[15]}}},OpenBoxTitleModel:{getHasTitle:()=>false},HeadFrameModel:{isHasFrame:()=>true}};
 const items=[1,2,3].map(id=>({id}));
