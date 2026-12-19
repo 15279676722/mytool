@@ -312,7 +312,7 @@ const bundleLoads=new Map();
 let localStarter=null;
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local85',loaderVersion:'202612171542',protectedCode:sea.getAsset('starter37','utf8')};
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local104',loaderVersion:'202612191433',protectedCode:sea.getAsset('starter37','utf8')};
 }catch(e){}
 
 function checkStartupScript(){
@@ -769,7 +769,7 @@ function sampleHost(){
 }
 function observeProgress(inst,p,now){
   const active=!!(p.running||p.dailyRunning||p.specialist?.running);
-  const key=JSON.stringify([p.tabId,p.roleName,p.lv,p.power,p.taskText,p.dailyActiveCount,p.fleetPulse?.at]);
+  const key=JSON.stringify([p.tabId,p.roleName,p.lv,p.power,p.taskText,p.dailyActiveCount,p.fleetPulse?.at,p.chests,p.liveTasks?.find?.(t=>t.title==="自动开箱")?.detail]);
   const old=inst.health;
   inst.health={key,seen:now,active,changed:!old||now-old.seen>60000||old.key!==key||old.active!==active?now:old.changed,
     timeouts:p.fleetPulse?.timeouts??null,memMB:Number(p.jsHeapMB)||old?.memMB||0};
@@ -777,14 +777,38 @@ function observeProgress(inst,p,now){
 function healthFor(inst,now){
   const h=inst?.health;if(!h)return null;
   const stale=now-h.seen>60000,minutes=Math.floor((now-h.changed)/60000);
-  return {seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,memMB:h.memMB||0,stale,
-    stuck:!stale&&h.active&&minutes>=15,active:h.active,restarted:recoveries.get(inst.id)||0};
+  const p=inst.snapshot||{}, tasks=Array.isArray(p.liveTasks)?p.liveTasks:[];
+  const finished=/起号完成|主线已完成/.test((p.taskText||'')+' '+(p.statusText||''));
+  const chest=tasks.length===1&&tasks[0].title==='自动开箱'&&!p.dailyRunning&&!p.specialist?.running;
+  const idle=finished&&!p.dailyRunning&&!p.specialist?.running&&!tasks.length;
+  const waiting=tasks.length>0&&tasks.every(t=>/材料不足|缺少材料|等待材料|等待下次|等待宝箱/.test(t.detail||''));
+  const stuck=!waiting&&!stale&&h.active&&minutes>=15&&!idle&&!(chest&&Number(p.chests)===0)&&p.loggedIn!==false;
+  let color='green',label=h.active?'正常执行':'空闲';
+  if(inst.netJob&&!inst.netJob.cancelled){
+    color='orange';label='网络异常 · 正在第'+Math.max(1,inst.netAttempts||0)+'次重连';
+  }else if(stale||!inst.cdp?.connected){
+    color='red';label=!inst.cdp?.connected?'浏览器连接中断':'脚本超过 1 分钟未响应';
+  }else if(p.loggedIn===false){
+    color='orange';label=inst.netAttempts>=2?'重连失败，请检查日志':inst.offlineSince?'游戏离线，等待确认网络异常':'游戏未登录';
+  }else if(waiting){
+    color='blue';label='等待资源 · '+String(tasks[0].detail).slice(0,48);
+  }else if(stuck){
+    color='yellow';label=(chest?'开箱':'任务')+'连续 '+minutes+' 分钟无进展';
+  }else if(chest||idle){
+    const d=p.dailyReport,done=d?.day===new Date(now+28800000).toISOString().slice(0,10)&&d.items?.length&&d.items.every(t=>t.state==='已完成');
+    color='blue';label=(done?'日常已完成':finished?'主线已完成':'日常未运行')+(chest?(Number(p.chests)===0?' · 等待宝箱':' · 自动开箱中'):' · 待机');
+  }
+  if((color==='orange'||color==='red'||stuck)&&!config.recoverStalled)label+=' · 自动恢复已关闭';
+  else if((stale||stuck)&&recoveries.get(inst.id)&&now-recoveries.get(inst.id)<3600000)label+=' · 重启冷却中';
+  return {color,label,chest,waiting,idle,finished,seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,memMB:h.memMB||0,stale,
+    stuck,active:h.active,restarted:recoveries.get(inst.id)||0};
 }
 function canRecover(inst,now,ownJob=false){
   const p=inst?.snapshot,h=healthFor(inst,now);
   return config.recoverStalled===true&&config.autoStartOnLaunch&&!config.islandOnly&&!scriptUpdate.running&&(ownJob||!restartAllInProgress)&&
-    h?.stuck&&h.timeouts!==null&&(!h.restarted||now-h.restarted>=3600000)&&inst.state==='online'&&inst.cdp?.connected&&
-    p?.loggedIn&&p.running&&!p.specialist?.running&&!p.islandOnly&& !/起号完成|主线已完成/.test(p.statusText||'')&&accountTrainingActive(inst.id);
+    h&&(h.stuck||h.stale)&&!inst.netStopped&&!inst.netJob&&!inst.acc?.activityConsole&&h.timeouts!==null&&(!h.restarted||now-h.restarted>=3600000)&&inst.state==='online'&&inst.cdp?.connected&&
+    p?.loggedIn&&(p.running||p.dailyRunning)&&!p.specialist?.running&&!p.islandOnly&&
+    (h.stale?!h.idle&&!h.waiting&&!(h.chest&&Number(p.chests)===0)&&!!inst.targetId&&!!inst.port:!h.idle&&(!h.finished||h.chest||p.dailyRunning))&&accountTrainingActive(inst.id);
 }
 // Keep the same tab and sessionStorage so daily checkpoints survive both reloads.
 const reconnecting=new Set();
@@ -888,15 +912,65 @@ async function recoverNetwork(inst,job){
   addInstLog(inst,'游戏已重连，检查原任务续跑记录');
   await resumeConnected(inst,cdp,job);
 }
+async function originalPage(inst){
+  if(!inst.targetId||!inst.port||!inst.acc)return null;
+  const pages=await httpGetJson('http://127.0.0.1:'+inst.port+'/json/list',1500);
+  return pages.find(t=>{
+    if(t.id!==inst.targetId||t.type!=='page'||!t.webSocketDebuggerUrl)return false;
+    try{
+      const marker=targetAccount(t.url);
+      return new URL(t.url).origin===new URL(config.gameUrl).origin&&
+        (marker===String(inst.acc.account||inst.id)||(!marker&&!inst.sharedMode));
+    }catch{return false}
+  });
+}
+async function restoreSocket(inst){
+  const valid=()=>instances.get(inst.id)===inst&&!inst.cdp?.connected&&!inst.manualClose&&
+    !restartAllInProgress&&!scriptUpdate.running&&config.recoverStalled&&!config.islandOnly;
+  const page=await originalPage(inst);
+  if(!valid())return;
+  if(!page){inst.state='stopped';inst.socketUntil=0;addInstLog(inst,'原页签已关闭，不自动打开');return;}
+  const cdp=new CdpClient(page.webSocketDebuggerUrl);
+  try{
+    await cdp.connect();
+    if(!valid())return;
+    await checkZone(inst.acc,cdp);
+    if(!valid())return;
+    inst.cdp=cdp;inst.state='online';inst.socketUntil=0;
+    addInstLog(inst,'已重新连接原页签，保留当前任务');
+  }finally{if(inst.cdp!==cdp)cdp.close();}
+}
 function checkRecovery(){
   checkDisconnects(Date.now());
   if(reconnecting.size)return;
   const now=Date.now();
   for(const inst of instances.values()){
-    if(!canRecover(inst,now))continue;
+    if(!inst.cdp?.connected&&inst.health&&inst.targetId&&!inst.manualClose&&config.recoverStalled&&!config.islandOnly&&!restartAllInProgress&&!scriptUpdate.running){
+      if(inst.socketUntil==null)inst.socketUntil=now+60000;
+      if(now<inst.socketUntil&&!inst.socketBusy){
+        inst.socketBusy=true;
+        restoreSocket(inst).catch(()=>{}).finally(()=>{inst.socketBusy=false;});
+      }
+      continue;
+    }
+    if(inst.cdp?.connected)inst.socketUntil=null;
+    if(!canRecover(inst,now)||now<(inst.probeAfter||0))continue;
     const changed=inst.health.changed;
-    startFleetOperation('restart',[inst.id],'连续15分钟未检测到进展',{
-      activeOnly:true,guard:()=>inst===instances.get(inst.id)&&inst.health.changed===changed&&canRecover(inst,Date.now(),true)
+    const stale=healthFor(inst,now).stale,source=inst.cdp;
+    inst.probeAfter=now+30000;
+    startFleetOperation('restart',[inst.id],stale?'脚本超过1分钟未响应':'连续15分钟未检测到进展',{
+      activeOnly:true,guard:async()=>{
+        const valid=()=>inst===instances.get(inst.id)&&!inst.manualClose&&inst.cdp===source&&
+          inst.health?.changed===changed&&healthFor(inst,Date.now()).stale===stale&&canRecover(inst,Date.now(),true);
+        if(!valid())return false;
+        if(!await originalPage(inst)||!valid())return false;
+        const snap=await source.evalJson('window.YDStarter?.getFleetSnapshot?.()',false,3000).catch(()=>null);
+        if(!valid())return false;
+        if(snap){
+          inst.snapshot=snap;observeProgress(inst,snap,Date.now());observeDisconnect(inst,snap,Date.now());
+        }else if(!stale)return false;
+        return valid()&&!!await originalPage(inst)&&valid();
+      }
     });break;
   }
 }
@@ -935,7 +1009,7 @@ function startFleetOperation(action,ids,reason,options={}){
           await checkZone(config.accounts.find(a=>a.id===row.id));
           if(job.cancelled||row.cancelled)continue;
           if(options.guard){
-            if(!options.guard()){row.status='已跳过';continue;}
+            if(!await options.guard()||job.cancelled||row.cancelled){row.status='已跳过';continue;}
             recoveries.set(row.id,Date.now());
           }
           if(action!=='launch'&&(!options.includeOffline||accountWindowRunning(row.id))){row.status='关闭中';await stopAccountWindow(row.id);if(action==='restart')await sleep(1500);}
@@ -965,8 +1039,8 @@ function startFleetOperation(action,ids,reason,options={}){
         }
       }
     }
-    if(action==='restart')lastAutoRestartAt=Date.now();
-  }finally{job.running=false;job.endedAt=Date.now();restartAllInProgress=false;rescheduleAutoRestart();}})();
+    if(action==='restart'&&!options.guard)lastAutoRestartAt=Date.now();
+  }finally{job.running=false;job.endedAt=Date.now();restartAllInProgress=false;if(!options.guard)rescheduleAutoRestart();}})();
   return {ok:true,count:ids.length};
 }
 async function restartAllAccounts(reason,selection){
@@ -1178,6 +1252,7 @@ async function attachAndInject(inst, autoStart) {
   if (cdp.ws) {
     cdp.ws.addEventListener('close', () => {
       if (inst.cdp === cdp) {
+        inst.socketUntil=Date.now()+60000;
         inst.cdp = null;
         if (inst.sharedMode) {
           inst.state = 'stopped';
@@ -1496,6 +1571,7 @@ async function closeBrowserByCdpPort(port) {
 
 async function stopAccountWindow(accId, options = {}) {
   const net=instances.get(accId)?.netJob;if(net)net.cancelled=true;
+  if(instances.has(accId))instances.get(accId).manualClose=true;
   const fast = !!(options && options.fast);
   const acc = config.accounts.find((a) => a.id === accId);
   const inst = instances.get(accId);
@@ -2120,12 +2196,12 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v100）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v104）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
 <summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
-<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 网络异常持续 30 秒自动重连并续跑，每次最多 2 个号。起号连续 15 分钟无进展自动重启（每号每小时最多一次，修改即生效）</label>
+<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 网络异常持续 30 秒自动重连并续跑，每次最多 2 个号。脚本失联 1 分钟或任务连续 15 分钟无进展时，检查原页签并重启运行中的账号（每号每小时最多一次，修改即生效）</label>
 <div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
 <div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>单窗JS内存</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
 </details>
@@ -3017,7 +3093,7 @@ byId('recoverStalled').onchange=async function(){
 function renderHealth(data){
  const h=data.hostHealth||{},gb=n=>(n/1073741824).toFixed(1),clock=n=>n?new Date(n).toLocaleTimeString():'—';
  const rows=data.items.filter(x=>x.windowRunning);
- const risk=x=>!!(x.health?.stuck||x.health?.stale||x.state==='error');
+ const risk=x=>!!(['orange','yellow','red'].includes(x.health?.color)||x.state==='error');
  const bad=rows.filter(risk).length;
  const el=byId('hostSummary');
  const fleetMemStr=h.fleetMem>0?(gb(h.fleetMem)+' GB'):'采样中';
@@ -3027,9 +3103,9 @@ function renderHealth(data){
  if(!byId('recoverStalled').disabled)byId('recoverStalled').checked=data.config.recoverStalled===true;
  byId('healthRows').innerHTML=rows.sort((a,b)=>Number(risk(b))-Number(risk(a))).map(x=>{
    const m=x.health;
-   const label=x.state==='error'?'窗口异常':!m?'等待采样':m.stale?'超过 1 分钟未采样':m.stuck?m.minutes+' 分钟无进展':m.active?'执行中':'空闲';
+   const label=x.state==='error'?'窗口异常':esc(m?.label||'等待采样');
    const memStr=m&&m.memMB>0?(m.memMB+' MB'):'—';
-   return '<tr style="background:'+(risk(x)?'#853131;color:white':'transparent')+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+memStr+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
+   return '<tr style="background:'+(healthBackground(x))+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+memStr+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
  }).join('');
 }
 async function refresh() {
@@ -3157,6 +3233,10 @@ document.addEventListener('click',e=>{
  const dlg=byId('liveTasksDialog');if(!dlg)return;
  dlg.dataset.id=btn.dataset.liveTasks;dlg.showModal();renderLiveTasksDialog();
 });
+function healthBackground(it){
+ const color=it.state==='error'?'red':it.health?.color;
+ return ({red:'#762d32',orange:'#753e19',yellow:'#50441e',blue:'#14395b'})[color]||(selectedId===it.id?'#152940':'transparent');
+}
 function liveProgress(it,s){
  const tasks=it.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
  let title=s.taskText||s.statusText||it.lastMsg||'-';
@@ -3165,7 +3245,9 @@ function liveProgress(it,s){
  }
  const shown=tasks.slice(0,2);
  const more=tasks.length>2?'<button type="button" data-live-tasks="'+esc(it.id)+'" style="margin-top:3px;padding:1px 7px;font-size:11px;background:#1b3348;border:1px solid #487399;color:#9fd8ff;border-radius:4px;cursor:pointer">+'+(tasks.length-2)+' 项（点击查看全部）</button>':'';
- return '<div style="color:#ffe6a8;white-space:normal;overflow-wrap:anywhere" title="'+esc(s.lastErrorText||title)+'">'+esc(title)+'</div>'+
+ const h=it.health;
+ const hint=h?.label?'<div style="font-weight:bold;color:'+({green:'#79e6a0',blue:'#9cd7ff',yellow:'#ffe06a',orange:'#ffbe82',red:'#ffd1cf'}[h.color]||'inherit')+'">'+esc(h.label)+'</div>':'';
+ return hint+'<div style="color:#ffe6a8;white-space:normal;overflow-wrap:anywhere" title="'+esc(s.lastErrorText||title)+'">'+esc(title)+'</div>'+
  shown.map(t=>'<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;line-height:1.5;font-size:12px" title="'+esc(t.title+' '+(t.detail||''))+'"><b>'+esc(t.title)+'</b> '+esc(t.detail||'')+'</div>').join('')+more;
 }
 function renderTable(data) {
@@ -3240,7 +3322,7 @@ function renderTable(data) {
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 
     if (detailMode) {
-      return '<tr style="background:' + ((it.health?.stuck||it.health?.stale) ? '#762d32' : selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
+      return '<tr style="background:' + healthBackground(it) + ';vertical-align:top">' +
         accCell + taskCell(it) +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
           '<div>Lv.' + (s.lv || '—') + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
@@ -3272,7 +3354,7 @@ function renderTable(data) {
       '</tr>';
     }
 
-    return '<tr style="background:' + ((it.health?.stuck||it.health?.stale) ? '#762d32' : selectedId === it.id ? '#152940' : 'transparent') + ';vertical-align:top">' +
+    return '<tr style="background:' + healthBackground(it) + ';vertical-align:top">' +
       accCell + taskCell(it) +
       '<td style="white-space:nowrap"><div>Lv.' + (s.lv || '—') + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
       '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
@@ -4215,7 +4297,7 @@ async function startServer() {
             activityConsole: !!a.activityConsole,
             server: a.server,
             invite: a.invite,
-            health:accountWindowRunning(a.id)?healthFor(inst,Date.now()):null,
+            health:(accountWindowRunning(a.id)||inst?.socketUntil>Date.now()&&!inst.manualClose)?healthFor(inst,Date.now()):null,
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
             scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',
