@@ -12107,23 +12107,44 @@
     var warlordUsed = {};
     var warlordFailed = {};
 
+    var warlordPackRetryAt = 0, warlordProbeAt = 0;
     async function tryBuyWarlordPack(reason) {
       if(recruitCapReached(g,"warlord"))return false;
       if (!cfg.buyLimitPack || packDisabled) return false;
+      var activeMapW = getActiveLimitPackMap(g);
+      var hasLiveW = warlordDefs.some(function (d) { return d && d.isLimit && activeMapW[d.id] && !warlordFailed[d.id]; });
+      if (!hasLiveW && Date.now() < warlordPackRetryAt) return false;
       var r = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
       if (r.ok) {
         batchesBought++;
         return true;
       }
-      packDisabled = true;
-      addLog("群雄招募：已勾选的群雄礼包均未触发或已达限购/设定次数，本轮不再购包，改用已有道具/钻石继续", "info");
+      // 很多限时礼包需要点一次招募才会由服务端弹出：若未弹包则主动探针发一次招募请求再检一次
+      if (!hasLiveW && Date.now() - warlordProbeAt >= 30000 && typeof wm.sendPoolDrawRequest === "function") {
+        warlordProbeAt = Date.now();
+        try {
+          addLog("群雄招募：当前未检测到已弹出的限时礼包，主动发 1 次招募请求触发弹窗…", "info");
+          wm.sendPoolDrawRequest(1);
+          await sleep(900);
+          var r2 = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason + "·触发后");
+          if (r2.ok) { batchesBought++; return true; }
+          if (r2 && /不足|余额/.test(r2.reason || "")) { packDisabled = true; addLog("群雄招募：代金券不足，本轮停止购包", "warn"); return false; }
+        } catch (_) {}
+      }
+      if (r && /不足|余额/.test(r.reason || "")) {
+        packDisabled = true;
+        addLog("群雄招募：代金券不足，本轮停止购包", "warn");
+      } else {
+        warlordPackRetryAt = Date.now() + 30000;
+        addLog("群雄招募：暂无可买限时礼包（检测到新弹包会立刻购入，否则30秒后重检），先用已有道具/钻石继续", "info");
+      }
       return false;
     }
 
-    var maxWarlordSteps = hasWarlordCap ? 5000 : 600;
+    var maxWarlordSteps = hasWarlordCap ? 50000 : 600;
     for (var step = 0; step < maxWarlordSteps && dailyTaskStillAlive(token); step++) {
-      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.warlordWan)>0)await runWarlordAutoTrain(g,token);
-      if(recruitCapReached(g,"warlord"))return;
+      if(step>0&&((specialistState&&specialistState.running&&step%10===0)||(hasWarlordCap&&step%100===0)))await runWarlordAutoTrain(g,token);
+      if(recruitCapReached(g,"warlord")){await ensureWarlordPreferredOutbound(g,token);return;}
       var pool = wm.warlordPoolData;
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
         addLog("群雄招募：卡池数据尚未同步，请先打开一次群雄界面", "warn");
@@ -12650,11 +12671,14 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    var packRetryAt = 0;
+    var packRetryAt = 0, rarityProbeAt = 0;
     async function tryBuyRarityPack(reason) {
       if(recruitCapReached(g,"rarity"))return false;
       if (!cfg.buyLimitPack || packDisabled) return false;
-      if (Date.now() < packRetryAt) return false;
+      var activeMapR = getActiveLimitPackMap(g);
+      var hasLiveR = rarityDefs.some(function (d) { return d && d.isLimit && activeMapR[d.id] && !rarityFailed[d.id]; }) ||
+        !!(advTokenId && findLimitPackPayIdForItem(g, advTokenId, []));
+      if (!hasLiveR && Date.now() < packRetryAt) return false;
       var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
       if (r.ok) {
         batchesBought++;
@@ -12676,12 +12700,32 @@
           return false;
         }
       }
+      // 很多秘宝限时礼包需要点一次招募才会由服务端弹出：主动发 1 次招募请求触发弹窗后立刻重检购入
+      var probeDrawFn = rm.sendPoolDrawRequest || rm.sendDraw;
+      if (!hasLiveR && Date.now() - rarityProbeAt >= 30000 && typeof probeDrawFn === "function") {
+        rarityProbeAt = Date.now();
+        try {
+          addLog("秘宝招募：当前未检测到已弹出的限时礼包，主动发 1 次招募请求触发弹窗…", "info");
+          probeDrawFn.call(rm, selectedPool, 1);
+          await sleep(900);
+          var r2 = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason + "·触发后");
+          if (r2.ok) { batchesBought++; return true; }
+          var livePackId2 = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
+          if (livePackId2 && batchesBought < maxBatches) {
+            addLog("秘宝招募：触发后检测到秘宝限时礼包（payId=" + livePackId2 + "）×" + packBatch, "success");
+            var res2 = await voucherPayOnce(livePackId2, packBatch, "秘宝限时礼包");
+            if (res2.ok) { batchesBought++; await sleep(450); return true; }
+            if (/不足|余额/.test(res2.reason || "")) { packDisabled = true; addLog("秘宝招募：代金券不足，本轮停止购包", "warn"); return false; }
+          }
+          if (r2 && /不足|余额/.test(r2.reason || "")) { packDisabled = true; addLog("秘宝招募：代金券不足，本轮停止购包", "warn"); return false; }
+        } catch (_) {}
+      }
       if (r && /不足|余额/.test(r.reason || "")) {
         packDisabled = true;
         addLog("秘宝招募：代金券不足，本轮停止购包", "warn");
       } else {
-        packRetryAt = Date.now() + 60000;
-        addLog("秘宝招募：暂无可买秘宝礼包（60秒后自动重检是否新弹出限时礼包），先用现有道具/钻石继续", "info");
+        packRetryAt = Date.now() + 30000;
+        addLog("秘宝招募：暂无可买秘宝礼包（检测到新弹包会立刻购入，否则30秒后重检），先用已有道具/钻石继续", "info");
       }
       return false;
     }
