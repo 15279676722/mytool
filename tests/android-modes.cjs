@@ -1,0 +1,24 @@
+const fs=require('fs'),assert=require('node:assert/strict'),vm=require('node:vm');
+const code=require('../scripts/build-android-modes.cjs')();
+const w={};vm.runInNewContext(code.slice(0,code.indexOf('if (win.__JQ_AUTOMATION_LOADED__')>0?code.lastIndexOf('(function(win)',code.indexOf('if (win.__JQ_AUTOMATION_LOADED__')):code.length),{window:w,clearTimeout:()=>{},setInterval:()=>0,setTimeout:()=>0,console});
+assert(w.YDNativeModes.arena&&w.YDNativeModes.chess&&w.YDNativeModes.ancient&&w.YDNativeModes.sea&&w.YDNativeModes.dragon&&w.YDActivityDraw.execute);
+let buttons=[],starts=[],children=[];
+const layer={removeChildren(){buttons=[];children=[]},addChild(t){children.push(t)}};
+w.egret={TextField:class{}};w.UserInfo={ServerID:9000};w.GameGlobalYDXZ={actorModel:{actorID:5}};
+const list=w.createModePanel(w,layer,{},()=>{},(p,text,x,y,b,h,click)=>{const label={text};buttons.push({label,click});assert(y+h<=910);return{label}},name=>starts.push(name),()=>{},()=>true,()=>{},()=>{});
+for(const group of [0,1]){
+ list(group);const entries=buttons.slice(2);
+ assert.equal(entries.length,group?5:6);
+ for(const e of entries){
+   e.click();assert(buttons.some(b=>b.label.text.startsWith('开始 · ')),e.label.text);
+   assert.equal(starts.length,0);buttons[0].click();
+ }
+}
+const base=fs.readFileSync('android/app-base.js','utf8');assert(base.includes('全分类礼包')&&base.includes('当前版本暂无自动化功能'));
+for(const mode of ['crossSports','cardWar','autoChess','defenceTower','minionTower']){
+ const context={window:{},clearTimeout:()=>{},setInterval:()=>0,setTimeout:()=>0,console};
+ vm.runInNewContext(code.slice(0,code.lastIndexOf('(function(win)',code.indexOf('if (win.__JQ_AUTOMATION_LOADED__'))),context);
+ const a=context.window.YDNativeModes.arena;
+ a.start({mode,maxGames:1});a.stop('测试停止');assert(!a.status().running);
+}
+console.log('11 mode panels and navigation PASS');

@@ -1,0 +1,137 @@
+// Egret view for the signed app. Game operations live in the web controllers.
+function createModePanel(win, layer, menu, back, btn, start, stop, running, log, close) {
+  const modes=win.YDNativeModes, draw=win.YDActivityDraw;
+  const groups=[
+    [['sea','海底寻宝','领奖、领取免费礼包、使用罗盘'],['dragon','密卷伏龙','自动走位、选词条、推关'],['chess','千里独行','自动续局、双步清场、道具策略'],['ancient','上古战场','自动布阵、选技、推关'],['egg','幸运扭蛋','抽奖、开箱、兑换'],['moon','月光宝盒','优先十连、选择奖励、兑换']],
+    [['crossSports','巅峰角斗场','战力筛选、冲榜、守榜'],['cardWar','群雄天梯','选择阵营、自动换牌出牌'],['autoChess','异界争锋','自动组阵、选卡、上阵'],['defenceTower','双塔奇兵','自动选卡、合星、升塔'],['minionTower','战宠塔防','自动召唤、同阶合成、开盾']]
+  ];
+  const policy=win.YDAppPolicy, game=()=>win.GameGlobalYDXZ;
+  const identity=()=>Number(win.UserInfo?.ServerID)+':'+String(game()?.actorModel?.actorID||0);
+  const enabled=id=>policy.enabled&&policy.allowedServerIds.includes(Number(win.UserInfo?.ServerID)/1000)&&
+    policy.features[({egg:'eggDraw',moon:'moonDraw',chess:'chess'})[id]||'bulwarkAutomation']===true;
+  let active=null, status=null, toggle=null, viewed='', owner='', options={};
+  const defaults={maxGames:1,keepTickets:0,csTargetRank:10,csMaxPowerRatio:95,csAllowDiamondRefresh:false,
+    csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,acPivotRound:6,dtAutoClaimReward:true,
+    dtTargetTowerLv:4,mnShieldTriggerPct:90,mnOpenerSummons:4,mode:'all',maxRetries:2,useRefreshItem:true,
+    speed:3,stopRound:149,autoSkill:true,autoLayout:true,autoFire:true,autoRevive:false,allowPacks:false,
+    rounds:1,score_cap:0,skills:true,diamond:false,revive:false,buy:false,prices:[],max:0,chosen:[]};
+  function button(x,y,w,h,label,fn,kind){
+    const colors=kind===1?[0x205c47,0x77c89d,0xf0fff6]:kind===2?[0x72342b,0xe18b70,0xffebe0]:[0x27342d,0x647862,0xf2e6c1];
+    const t=btn(layer,label,x,y,w,h,()=>{try{fn()}catch(e){report(e.message)}},...colors).label;
+    t.size=17;return t;
+  }
+  function text(y,h,msg,size=17,color=0xbcd0bc){
+    const t=new win.egret.TextField();Object.assign(t,{x:22,y,width:554,height:h,size,textColor:color,wordWrap:true,lineSpacing:5,text:msg,touchEnabled:false});
+    layer.addChild(t);return t;
+  }
+  function report(msg){if(status)status.text=String(msg);log(String(msg))}
+  function head(name,prev){
+    menu.visible=false;layer.visible=true;layer.removeChildren();status=toggle=null;viewed='';
+    button(18,0,98,50,'‹ 返回',prev);
+    const t=text(9,42,name,23,0xffe3a2);t.x=123;t.width=354;t.textAlign='center';
+    button(483,0,96,50,'收起',close);
+  }
+  function list(group){
+    head(group?'角斗场':'活动',back);
+    groups[group].forEach((row,i)=>{
+      const y=76+116*i;
+      button(19,y,560,95,row[1]+'    ›\n'+row[2],()=>detail(group,row),active?.id===row[0]?1:0);
+    });
+    text(785,72,'先进入游戏主城。返回或收起面板后任务继续运行。\n同一时间只运行一项活动或角斗场任务。');
+  }
+  function detail(group,row){
+    const [id,name,hint]=row;
+    head(name,()=>list(group));viewed=id;
+    if(owner!==identity()){owner=identity();options={}}
+    const o=options[id]||(options[id]={...defaults,prices:[],chosen:[],mode:id==='chess'?'save':id==='dragon'?'all':id});
+    const repaint=()=>detail(group,row);
+    let n=0;
+    function field(title,k,values,labels){
+      const pos=n++, i=values.indexOf(o[k]);
+      button(18+285*(pos%2),113+Math.floor(pos/2)*73,274,62,title+' · '+(labels?labels[i]:o[k]||'不限'),()=>{
+        o[k]=values[(i+1)%values.length];repaint();
+      },o[k]===true?1:0);
+    }
+    const flag=(title,k)=>field(title,k,[false,true],['关','开']);
+    text(68,40,hint+'  ·  点击选项切换');
+    let shop=null;
+    if(group){
+      field('场次','maxGames',[1,3,5,10,20,50,0]);field('保留门票','keepTickets',[0,1,3,5,10],['0','1','3','5','10']);
+      if(id==='crossSports'){
+        field('战力上限','csMaxPowerRatio',[80,90,95,100,110],['80%','90%','95%','100%','110%']);
+        field('目标排名','csTargetRank',[10,5,3,1,0]);flag('钻石刷新','csAllowDiamondRefresh');flag('守榜','csGuardEnabled');field('守榜间隔（分）','csGuardMinutes',[5,10,15,30]);
+      }
+      if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow')}
+      if(id==='autoChess')field('转阵回合','acPivotRound',[4,5,6,7,8]);
+      if(id==='defenceTower'){field('目标塔级','dtTargetTowerLv',[3,4,5,6]);flag('领取首达奖励','dtAutoClaimReward')}
+      if(id==='minionTower'){field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);field('开盾血量 %','mnShieldTriggerPct',[50,60,70,80,90])}
+    } else if(id==='dragon'){
+      field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
+    } else if(id==='ancient'){
+      field('目标关卡','stopRound',[10,30,50,100,149]);field('倍速','speed',[1,2,3]);flag('自动布阵','autoLayout');flag('自动选技','autoSkill');flag('全程用气','autoFire');flag('自动复活','autoRevive');flag('代金券补购','allowPacks');
+      text(435,82,'请先打开上古战场主页或战斗页。开启补购后按网页版策略购买道具，每批最多 99 份。');
+    } else if(id==='sea'){
+      flag('买光每日付费礼包','allowPacks');text(210,76,'关闭付费礼包时，只领免费礼包和奖励，然后使用已有罗盘。');
+    } else if(id==='chess'){
+      field('策略','mode',['save','sweep','max'],['省券','双步清场','极限冲分']);field('局数','rounds',[1,2,3,5,10,20]);
+      flag('使用道具','skills');flag('钻石开局','diamond');flag('自动复活','revive');flag('代金券补购','buy');
+      field('控分','score_cap',[0,5000,10000,20000,50000,100000]);
+      if(o.buy){
+        text(422,40,'允许补购的档位（按需多次购买，不设总额）');
+        [6,30,68,128,328,648].forEach((v,i)=>button(19+i%3*189,470+Math.floor(i/3)*66,178,55,v+' 券',()=>{o.prices=o.prices.includes(v)?o.prices.filter(x=>x!==v):o.prices.concat(v);repaint()},o.prices.includes(v)?1:0));
+      }
+    } else {
+      field('648 券礼包上限','max',[0,1,2,3,5,10,20,22,50,99],['关闭','1','2','3','5','10','20','22','50','99']);
+      button(303,113,274,62,'刷新商店',repaint);
+      try{
+        const c=draw.context(id==='egg'?52:57);
+        shop=c;
+        if(o.act!==c.a.id){o.act=c.a.id;o.chosen=[];o.page=0}
+        const pages=Math.max(1,Math.ceil(c.shop.length/6));o.page=Math.min(o.page,pages-1);
+        text(191,35,'可抽 '+c.tickets()+' 次  ·  已选 '+o.chosen.length+' 项  ·  抽取后兑换，兑完即停');
+        c.shop.slice(o.page*6,o.page*6+6).forEach((r,i)=>{
+          const on=o.chosen.includes(r.key);
+          button(19,230+64*i,560,57,(on?'✓ ':'')+r.title+'   '+r.price+'   剩 '+r.left(),()=>{
+            o.chosen=on?o.chosen.filter(k=>k!==r.key):r.left()?o.chosen.concat(r.key):o.chosen;repaint();
+          },on?1:0);
+        });
+        button(19,622,158,52,'上一页',()=>{o.page=(o.page+pages-1)%pages;repaint()});
+        button(184,622,230,52,(o.page+1)+' / '+pages+' · 清空选择',()=>{o.chosen=[];repaint()});
+        button(421,622,158,52,'下一页',()=>{o.page=(o.page+1)%pages;repaint()});
+      }catch(e){text(210,100,e.message)}
+    }
+    status=text(698,93,active?active.name+' · '+active.message:'设置在开始时生效，收起后仍可运行。',18,0x9fd8ff);
+    toggle=button(19,804,560,68,active?.id===id?'停止任务':'开始 · '+name,()=>{
+      if(active){if(active.id===id){stop(name);active.cancelled=true;active.controller?.stop('手动停止');report('正在停止')}else report('请先停止'+active.name);return}
+      if(owner!==identity()||!game()?.actorModel?.actorID)return report('请进入主城后重新打开面板');
+      if(!enabled(id))return report('当前区服或功能未授权');
+      if((id==='egg'||id==='moon')&&!shop?.valid())return report('请先刷新活动商店');
+      const opts=JSON.parse(JSON.stringify(o)), task={id,name,message:'启动中',who:owner};
+      active=task;toggle.text='停止任务';
+      start(name,async token=>{
+        const alive=()=>running(token)&&!task.cancelled&&task.who===identity()&&enabled(id);
+        const note=msg=>{task.message=String(msg);if(viewed===id&&status)status.text=task.message;log(name+' · '+msg)};
+        try{
+          if(!alive())return;
+          if(shop){
+            const selected=shop.shop.filter(r=>opts.chosen.includes(r.key));
+            if(selected.length!==opts.chosen.length)throw Error('商品已变动，请重新选择');
+            await draw.execute(shop,selected,opts.max,alive,note);
+          }else if(id==='sea')await modes.sea(opts,alive,note);
+          else if(id==='chess')await modes.chess(opts,{alive,start(){},stop(){}},note);
+          else{
+            const controller=task.controller=group?modes.arena:modes[id];
+            const key=group?'__YD_ARENA_PVP_HOST__':id==='dragon'?'__YD_DRAGONT_CONSOLE_HOST__':'__YD_BULWARK_CONSOLE_HOST__';
+            win[key]={canRun:alive,onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
+            try{
+              controller.start(opts);
+              while(controller.status().running&&alive())await new Promise(r=>setTimeout(r,350));
+            }finally{if(controller.status().running)controller.stop('任务停止');delete win[key]}
+          }
+        }catch(e){note(e.message||String(e))}
+        finally{active=null;if(viewed===id&&toggle)toggle.text='开始 · '+name}
+      });
+    },active?.id===id?2:1);
+  }
+  return list;
+}

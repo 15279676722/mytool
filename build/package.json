@@ -7,6 +7,7 @@
     "starter:push": "node build-starter.js --push"
   },
   "devDependencies": {
+    "esbuild": "0.25.12",
     "javascript-obfuscator": "^5.11.0"
   }
 }
