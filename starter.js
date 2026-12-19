@@ -11242,9 +11242,13 @@
           if (awMid > 0) continue;
         }
 
-        // 2d. 检查空格：若格子满且4璀璨已齐但助战未达标，先把非出战/非助战的完美及以上魔兽(q>=7)存入魔兽背包；若全是低阶单只散卡(q<7)则分解腾位
+        // 2d. 检查空格：若格子满且（4璀璨已齐助战未达标 或 仓库里还有待合成的低阶魔兽/经验精灵），先把非出战/非助战的多余超凡及以上魔兽(q>=8)存入背包腾位
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-        if (emptySlots <= 0 && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone) {
+        var bagHasLowOrExp = (Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []).some(function (bp) {
+          var bwc = bp && wcMap[bp.id];
+          return bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
+        });
+        if (emptySlots <= 0 && ((fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone) || bagHasLowOrExp)) {
           if (typeof pm.sendWarcraftPutBagRequest === "function") {
             var baggable = (pm.petList || []).filter(function (p) {
               var wc = p && wcMap[p.id];
@@ -11517,7 +11521,7 @@
 
     async function runPetSkillAndSwallow(battleUid, tag) {
       if (!(battleUid > 0)) return;
-      if(tag!=="强化前"&&cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
+      if(cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
         updateDailyRowBadge("pet_auto_enhance","出战技能洗练（"+tag+"）","#ffd27a");
         await runGrowthPetSkillRefine(g,function(){return dailyTaskStillAlive(token);},function(text){addLog("魔兽技能洗练["+tag+"]："+text,"info");},100);
       }
@@ -11599,12 +11603,13 @@
     }
 
     await runPetEggPipeline(false);
+    await ensureBestPetEquipped("达标前检查");
+    // 无论是否已达 4璀璨+25/主500/助战达标，都先完成出战魔兽的技能洗练 + 魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬
+    await runPetSkillAndSwallow(Number(pm.petSlot && pm.petSlot.uid) || 0, "强化前");
     if(stopForFourBrilliant())return;
     await tryAwakeBases(Number(cfg.targetUid || 0), true);
     await ensureBestPetEquipped("觉醒后检查");
     await handleExpSpirits(false);
-    // 先立即执行一次魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬，避免被后续流程阻塞
-    await runPetSkillAndSwallow(Number(pm.petSlot && pm.petSlot.uid) || 0, "强化前");
 
     // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
     var wantUid = Number(cfg.targetUid || 0);
