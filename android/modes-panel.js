@@ -12,7 +12,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
   let active=null, status=null, toggle=null, viewed='', owner='', options={};
   const defaults={maxGames:1,keepTickets:0,csTargetRank:10,csMaxPowerRatio:95,csAllowDiamondRefresh:false,
     csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,acPivotRound:6,dtAutoClaimReward:true,
-    dtTargetTowerLv:4,mnShieldTriggerPct:90,mnOpenerSummons:4,mode:'all',maxRetries:2,useRefreshItem:true,
+    dtTargetTowerLv:3,mnShieldTriggerPct:90,mnOpenerSummons:4,mode:'all',maxRetries:2,useRefreshItem:true,
     speed:3,stopRound:149,autoSkill:true,autoLayout:true,autoFire:true,autoRevive:false,allowPacks:false,
     rounds:1,score_cap:0,skills:true,diamond:false,revive:false,buy:false,prices:[],max:0,chosen:[]};
   function button(x,y,w,h,label,fn,kind){
@@ -63,7 +63,34 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
       }
       if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow')}
       if(id==='autoChess')field('转阵回合','acPivotRound',[4,5,6,7,8]);
-      if(id==='defenceTower'){field('目标塔级','dtTargetTowerLv',[3,4,5,6]);flag('领取首达奖励','dtAutoClaimReward')}
+      if(id==='defenceTower'){
+        const preset=modes.arena.towerDefaults, key='yd_app_tower_'+owner;
+        if(!o.dtCoreHeroes){
+          let saved;
+          try{saved=JSON.parse(win.localStorage?.getItem(key)||'null')}catch{}
+          o.dtCoreHeroes=Array.isArray(saved)&&saved.length?saved.join(','):preset.join(',');
+        }
+        const chosen=o.dtCoreHeroes.split(',');
+        const names=[...new Set([...preset,...modes.arena.towerChoices().map(h=>h.name),...chosen])];
+        function setHeroes(arr){
+          if(identity()!==owner)return repaint();
+          if(!arr.length)return report('至少保留一张核心卡');
+          o.dtCoreHeroes=arr.join(',');
+          try{win.localStorage?.setItem(key,JSON.stringify(arr))}catch{}
+          repaint();
+        }
+        field('目标人口','dtTargetTowerLv',[1,2,3,4,5,6]);flag('领取首达奖励','dtAutoClaimReward');
+        const pages=Math.ceil(names.length/15), page=(o.heroPage||0)%pages;
+        text(261,66,'核心卡 · '+chosen.join(' / '),16);
+        names.slice(page*15,page*15+15).forEach((name,i)=>{
+          const on=chosen.includes(name);
+          button(18+i%3*190,330+Math.floor(i/3)*58,180,51,(on?'✓ ':'')+name,
+            ()=>setHeroes(on?chosen.filter(x=>x!==name):chosen.concat(name)),on?1:0);
+        });
+        button(18,630,167,52,'上一页 '+(page+1)+'/'+pages,()=>{o.heroPage=(page+pages-1)%pages;repaint()});
+        button(195,630,205,52,'恢复默认三核',()=>{o.heroPage=0;o.dtTargetTowerLv=3;setHeroes(preset)});
+        button(410,630,167,52,'下一页',()=>{o.heroPage=(page+1)%pages;repaint()});
+      }
       if(id==='minionTower'){field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);field('开盾血量 %','mnShieldTriggerPct',[50,60,70,80,90])}
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');

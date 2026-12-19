@@ -1,5 +1,5 @@
 (function(){
-  window.__YD_RUNTIME_BUILD__="2026-12-19 01:30:00";
+  window.__YD_RUNTIME_BUILD__="2026-12-19 18:38:00";
   if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
   if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
   delete window.__YD_BULWARK_CONSOLE_HOST__;
@@ -4458,7 +4458,7 @@
       if (goods.costId && goods.costId.length) return;
       var payId = Number(goods.payId) || id;
       var pay = payRows[payId] || {};
-      if (Number(pay.cash) !== 648) return;
+      if (![648,328].includes(Number(pay.cash))) return;
       var bought = 0;
       try {
         bought = Math.max(
@@ -4517,11 +4517,11 @@
         payId: payId,
         cash: Number(pay.cash) || 0,
         name: pay.nameCN || text(pack.itemDesc && pack.itemDesc[0]) ||
-          ("648档礼包 " + id),
+          (pay.cash+"档礼包 " + id),
         rewards: rewards.join(" · "),
         remaining: remaining,
         limit: limit,
-        rewardIds: itemIds.map(Number),
+        rewardIds: itemIds.map(Number).filter((id,i)=>Number(itemCounts[i])>0).concat(diceAmount>0?[diceId]:[]),
         diceAmount: diceAmount
       });
     });
@@ -4537,18 +4537,18 @@
     return {g,a,user:u.openId,sid:u.ServerID,actor:String(g.actorModel.actorID),
       receipt:"yd_secret_648_receipt:"+key,settings:"yd_secret_648_units:"+key+":"+a.id};
   }
-  function secretUnits(x=secretIdentity()){
+  function secretUnits(x=secretIdentity(),cash=648){
     if(!x)return 0;
-    const qty=Number(window.localStorage.getItem(x.settings));
+    let qty;try{qty=Number(window.localStorage.getItem(cash===648?x.settings:x.settings+":328"))}catch{return 0}
     return Number.isSafeInteger(qty)&&qty>0&&qty<=9999?qty:0;
   }
   function secret648Label(){
-    const n=secretUnits();
-    return "648 礼包补购："+(n?"剩余上限 "+n+" 份":"关");
+    const x=secretIdentity();
+    return [648,328].map(c=>c+" 档 "+(secretUnits(x,c)||"关")+(secretUnits(x,c)?" 份":"")).join(" · ");
   }
   async function refillSecret648(kind,activity,itemId,required){
-    const x=secretIdentity(),qty=secretUnits(x);
-    if(!qty)return false;
+    const x=secretIdentity();
+    if(!secretUnits(x)&&!secretUnits(x,328))return false;
     if(secret648Busy)throw Error("秘境礼包正在补购，未重复下单");
     if(!x||x.a!==activity)throw Error("秘境活动已变化");
     const recharge=window.YDPetGrowth?.rechargeModel(x.g);
@@ -4565,28 +4565,33 @@
       verify();
       if(storage.getItem(x.receipt))throw Error("上笔秘境订单待核对，请先检查到账记录");
       if(stock()>=required)return true;
-      const match=()=>collectSecret648GiftRows().find(r=>r.cash===648&&r.diceAmount>0&&r.rewardIds.includes(+itemId));
+      const rows=()=>collectSecret648GiftRows().filter(r=>r.rewardIds.includes(+itemId));
+      const available=rows();
+      const cash=[648,328].find(c=>secretUnits(x,c)&&available.some(r=>r.cash===c));
+      if(!cash)throw Error("已勾选礼包已售罄或无所需骰子");
+      const qty=secretUnits(x,cash),key=cash===648?x.settings:x.settings+":328";
+      const match=()=>rows().find(r=>r.cash===cash);
       const first=match();
-      if(!first)throw Error("未找到包含所需骰子的 648 礼包或已达限购");
+      if(!first)throw Error("未找到包含所需骰子的礼包或已达限购");
       const target=Math.min(qty,first.remaining);
       let bought=0,expectedRemain=qty;
       while(bought<target){
         verify();
-        if(secretUnits(x)!==expectedRemain)throw Error("补购设置已更改，停止剩余订单");
+        if(secretUnits(x,cash)!==expectedRemain)throw Error("补购设置已更改，停止剩余订单");
         const row=match();
         if(!row||row.payId!==first.payId)throw Error("礼包已变化或限购已满");
         const n=Math.min(99,target-bought,row.remaining);
         if(!Number.isSafeInteger(n)||n<1)throw Error("礼包剩余份数异常");
         if(storage.getItem(x.receipt))throw Error("有待核对订单，未重复下单");
         const before=stock();
-        const order=JSON.stringify({payId:row.payId,count:n,cost:n*648,time:Date.now()});
+        const order=JSON.stringify({payId:row.payId,count:n,cost:n*cash,time:Date.now()});
         storage.setItem(x.receipt,order);
-        uiLog("秘境补购 "+row.name+" ×"+n+" · "+(n*648)+" 券","info");
+        uiLog("秘境补购 "+row.name+" ×"+n+" · "+(n*cash)+" 券","info");
         const response=await window.fetch(window.VOUCHER_API,{method:"POST",headers:{"Content-Type":"application/json"},
           signal:AbortSignal.timeout(30000),body:JSON.stringify({action:"pay",key:window.VOUCHER_KEY||"",username:x.user,playerId:x.actor,payId:row.payId,count:n,serverId:x.sid})});
         const reply=await response.json(),d=reply?.data;
         if(reply?.ok===false&&/余额不足/.test(reply.msg)){storage.removeItem(x.receipt);throw Error("代金券余额不足")}
-        if(!response.ok||!reply?.ok||+d?.payId!==row.payId||+d.count!==n||![648,648*n].includes(+d.cost)||String(d.playerId)!==x.actor||
+        if(!response.ok||!reply?.ok||+d?.payId!==row.payId||+d.count!==n||![cash,cash*n].includes(+d.cost)||String(d.playerId)!==x.actor||
           (d.serverId!=null&&+d.serverId!==+x.sid))throw Error("秘境购买回执未确认，请核对订单");
         const current=secretIdentity();
         if(current?.g!==x.g||current.settings!==x.settings)throw Error("角色或活动已变化，请核对订单");
@@ -4596,9 +4601,10 @@
         storage.removeItem(x.receipt);
         bought+=n;
         expectedRemain=Math.max(0,expectedRemain-n);
-        storage.setItem(x.settings,String(expectedRemain));
+        if(secretUnits(x,cash)!==expectedRemain+n)throw Error("订单已到账，配置已变更，请核对剩余份数");
+        storage.setItem(key,String(expectedRemain));
         try{renderConsole();}catch{}
-        uiLog("秘境礼包已到账 · 本次 "+bought+"/"+target+" 份 · "+bought*648+" 券 · 剩余上限 "+expectedRemain+" 份","success");
+        uiLog("秘境礼包已到账 · 本次 "+bought+"/"+target+" 份 · "+bought*cash+" 券 · 剩余上限 "+expectedRemain+" 份","success");
         if(bought<target)await new Promise(r=>setTimeout(r,1350));
       }
       verify();
@@ -4613,25 +4619,35 @@
     document.getElementById("yd_secret_648_panel")?.remove();
     const box=document.createElement("div");
     box.id="yd_secret_648_panel";
-    box.style.cssText="position:fixed;top:80px;right:16px;width:340px;max-width:90vw;box-sizing:border-box;z-index:2147483600;background:#14231a;color:#eff6df;padding:16px;border:2px solid #d7b46a;border-radius:14px;font:14px/1.65 sans-serif";
-    box.innerHTML='<button style="float:right" id="yd_secret_648_close">关闭</button><b style="font-size:17px;color:#ffe6a8">秘境 · 648 礼包补购</b><p data-pack></p><label>总补购上限 <input type="number" min="0" max="9999" step="1" style="width:78px;background:#20372b;color:white;padding:6px"> 份</label><div data-sum style="color:#ffd982;margin:8px 0"></div><div>0 关闭 · 每笔最多 99 份，按剩余限购拆单。普通和黄金骰子共用，启用后替代钻石补骰。</div><p style="color:#ffcb98">每笔到账后自动扣减剩余上限，买满即归零停止，不再重复扣券。仅对当前角色本期活动生效。</p><button data-reset hidden>已核对上笔订单，解除暂停</button><button data-save style="width:100%;padding:9px;background:#286140;color:white;border-radius:8px">保存设置</button>';
-    const input=box.querySelector('input'),sum=box.querySelector('[data-sum]'),reset=box.querySelector('[data-reset]');
-    const row=collectSecret648GiftRows().find(r=>r.diceAmount>0);
-    box.querySelector('[data-pack]').textContent=row?row.name+" · 剩 "+row.remaining+" 份 · "+row.rewards:"当前未找到可购的 648 礼包";
-    input.value=secretUnits(x);
-    input.oninput=()=>{
-      const n=input.valueAsNumber;
-      sum.textContent=!Number.isInteger(n)||n<0||n>9999?"请输入 0 到 9999 的整数":n?"总上限最多 "+n*648+" 券 · 预计 "+Math.ceil(n/99)+" 笔":"不自动购买礼包";
-    };
-    input.oninput();
+    box.style.cssText="position:fixed;top:55px;max-height:85vh;overflow:auto;right:16px;width:340px;max-width:90vw;box-sizing:border-box;z-index:2147483600;background:#14231a;color:#eff6df;padding:16px;border:2px solid #d7b46a;border-radius:14px;font:14px/1.65 sans-serif";
+    box.innerHTML='<button style="float:right" id="yd_secret_648_close">关闭</button><b>秘境 · 礼包补购</b><p>缺骰时优先买 648，下次缺骰若 648 售罄或额度用完，再买已勾选的 328。每笔最多 99 份。</p><div data-tiers></div><p data-sum style="color:#ffd982"></p><p>普通与黄金骰子共用本期额度。到账后扣减份数，两个额度均为零后沿用钻石设置。</p><button data-reset hidden>已核对上笔订单，解除暂停</button><button data-save style="width:100%;padding:9px;background:#286140;color:white;border-radius:8px">保存设置</button>';
+    const sum=box.querySelector('[data-sum]'),reset=box.querySelector('[data-reset]'),rows=collectSecret648GiftRows();
+    const fields=[648,328].map(cash=>{
+      const el=document.createElement('div'),n=secretUnits(x,cash),row=rows.find(r=>r.cash===cash);
+      el.style.cssText='border-top:1px solid #48624e;padding:10px 0';
+      el.innerHTML='<label><input type="checkbox"> '+cash+' 档</label>　上限 <input type="number" min="1" max="9999" style="width:75px;padding:4px"> 份<div style="color:#afcbb9"></div>';
+      const [check,input]=el.querySelectorAll('input');
+      check.checked=n>0;input.value=n||1;input.disabled=!n;
+      el.querySelector('div').textContent=row?row.name+' · 剩 '+row.remaining+' 份 · '+row.rewards:'已售罄或暂未开放';
+      box.querySelector('[data-tiers]').appendChild(el);
+      check.onchange=()=>{input.disabled=!check.checked;update()};
+      input.oninput=update;
+      return {cash,key:cash===648?x.settings:x.settings+':328',qty:()=>check.checked?input.valueAsNumber:0,check};
+    });
+    function update(){
+      const ok=fields.every(f=>!f.check.checked||(Number.isInteger(f.qty())&&f.qty()>0&&f.qty()<=9999));
+      sum.textContent=ok?'最多消耗 '+fields.reduce((n,f)=>n+f.qty()*f.cash,0)+' 代金券':'请输入 1 到 9999 的整数';
+      return ok;
+    }
+    update();
     reset.hidden=!window.localStorage.getItem(x.receipt);
     reset.onclick=()=>{if(!secret648Busy&&secretIdentity()?.settings===x.settings){window.localStorage.removeItem(x.receipt);reset.hidden=true}};
     box.querySelector('#yd_secret_648_close').onclick=()=>box.remove();
     box.querySelector('[data-save]').onclick=()=>{
-      const n=input.valueAsNumber;
-      if(!Number.isInteger(n)||n<0||n>9999)return input.oninput();
+      if(!update())return;
+      if(secret648Busy){sum.textContent="补购中，请稍后再保存";return}
       if(secretIdentity()?.settings!==x.settings){sum.textContent="角色或活动已变化，请重新打开";return}
-      window.localStorage.setItem(x.settings,String(n));
+      for(const f of fields)window.localStorage.setItem(f.key,String(f.qty()));
       box.remove();uiLog(secret648Label(),"info");renderConsole();
     };
     document.body.appendChild(box);
@@ -9899,13 +9915,13 @@
       canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("arenaPvp");},
       onStatus:function(info){var changed=!!ACTIVE.arenaPvp!==!!info.running;ACTIVE.arenaPvp=!!info.running;STOP.arenaPvp=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="角斗场："+info.action;}
     };
-    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v25"){window.YDArenaPvP.openPanel(tabKey);return;}
+    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v26"){window.YDArenaPvP.openPanel(tabKey);return;}
     if(!arenaPvpLoading){
       st.textContent="正在加载角斗场5大PK全自动模块…";
       arenaPvpLoading=(async function(){
         var urls=[
-          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@68e355ecf04950bb12881635485abc5172dba5bb/arena_pvp.protected.js",
-          "https://raw.githubusercontent.com/15279676722/mytool-dist/68e355ecf04950bb12881635485abc5172dba5bb/arena_pvp.protected.js"
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@18f4cba192615274a65ea879dcc7e7a38b5db314/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/18f4cba192615274a65ea879dcc7e7a38b5db314/arena_pvp.protected.js"
         ];
         var code="",lastErr=null;
         for(var ui=0;ui<urls.length;ui++){
@@ -10439,7 +10455,7 @@
       { key: "secretDiceSpeed", get text(){return secretDiceSpeedText()}, note: "普通/黄金骰子共用 · 1~3x稳定单发 · 5/8x并发极速（运行中即时生效）" },
       { key: "secretClaim", text: secretClaimText(), note: "与普通/黄金骰子并行领取免费骰子和进度奖励" },
       { key: "secretPurchase", text: secretPurchaseText(), note: "自动补购开关与钻石上限统一设置" },
-      { key: "secret648Gift", get text(){return secret648Label()}, note: "配置总补购上限 · 买完自动清零不再复购" }
+      { key: "secret648Gift", get text(){return secret648Label()}, note: "秘境礼包补购 · 优先 648，售罄或额度用完后补 328" }
     ] },
     { name: "魂卡", icon: "卡", color: "#c6a8ff", note: "一键突破强化觉醒 · 洗练属性 · 淬炼提升", buttons: [
       { key: "soulOneClick", text: "魂卡一键养成（突破/强化/觉醒）", note: "红卡5星→+20→觉醒超凡(可配3张材料) · 联动洗练与淬炼" },

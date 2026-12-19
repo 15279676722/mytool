@@ -84,7 +84,7 @@
         "秘宝": "秘宝自动化当前尚未加入。该分类保留用于后续扩展，不会发起任何游戏操作。",
         "魂卡": "打开魂卡洗练：选择当前魂卡和目标词条，自动洗练魂力、觉醒魂力或天赐。\n魂力与觉醒魂力：必须先把下方4条觉醒魂力全部洗成目标属性且为红色并锁满；此时才锁定上方魂力中的第一条红色目标词条，共5条锁。剩余上方词条不锁定、不判断颜色，只检查最终属性类型，直到洗练完成。\n天赐：全程不考虑颜色，只判断目标词条数量是否达到设定值。\n打开魂卡淬炼：对魂力、觉醒魂力和天赐逐条提升数值，当前词条满值后自动切换下一条。\n所有洗练和淬炼都可以在子面板中单独停止。",
         "宝箱": "按以下顺序操作：\n1. 开始开箱：批量开启宝箱并自动处理本批装备。\n2. 开箱倍速：可在任务运行中切换，后续开箱和出售批次立即采用新倍速。\n3. 装备回收：选择优先分解、仅出售或仅分解；优先分解会在额度用完后自动出售。\n4. 一键精炼：先按回收方式处理当前待处理装备，再用现有至尊神石精炼已穿戴装备。\n5. 精炼次数：设置本次最多精炼次数，选择“全部”会一直用到神石不足或装备满级。\n精炼始终选择当前星级最低的已穿戴装备，同星级按部位顺序轮流。",
-        "秘境寻宝": "普通骰子十连：连续执行普通骰子十连。\n黄金骰子6点：使用黄金骰子并固定选择6点。\n普通自动补骰：普通骰子不足时允许用钻石补购。\n钻石上限：限制本次普通骰子补购最多消耗多少钻石。\n领取进度奖励：开启后自动领取达到条件的进度宝箱。\n秘境礼包自动购买：自动购买符合条件且不需要付费的秘境礼包。\n购买648档礼包：单独打开当前秘境活动的648档礼包购买面板，需要二次确认。",
+        "秘境寻宝": "普通骰子十连：连续执行普通骰子十连。\n黄金骰子6点：使用黄金骰子并固定选择6点。\n普通自动补骰：普通骰子不足时允许用钻石补购。\n钻石上限：限制本次普通骰子补购最多消耗多少钻石。\n领取进度奖励：开启后自动领取达到条件的进度宝箱。\n秘境礼包自动购买：自动购买符合条件且不需要付费的秘境礼包。\n缺骰补购：当前角色本期有效，优先648，售罄或用完额度后再补328。点击档位选择总份数，启用后缺骰自动扣券。\n购买648/328档礼包：手动购买需要确认。",
         "神器": "神器锻造并分解：自动执行神器锻造，随后分解新产出的神器。材料不足、结果不明确或数据未同步时会停止，避免重复消耗。",
         "礼包": "扫描全部礼包并购买：读取商店、活动和活动礼包配置，可按类型筛选。付费礼包仍需逐笔在游戏支付窗口确认；不会绕过支付确认。",
         "宝石": "宝石买光并合成：自动购买一轮宝石并合成到设定等级。\n按组合合成：使用当前选定的宝石组合进行合成。\n目标等级：切换自动合成目标。\n组合设置：切换宝石融合组合。",
@@ -730,7 +730,7 @@
             if (goods.costId && goods.costId.length) return;
             var payId = Number(goods.payId) || id;
             var pay = payRows[payId] || {};
-            if (Number(pay.cash) !== 648) return;
+            if (![648,328].includes(Number(pay.cash))) return;
             var limit = Number(shopRow.limit);
             if (!Number.isFinite(limit)) limit = Number(goods.limit);
             if (!Number.isFinite(limit) || limit < 0) limit = 99;
@@ -783,7 +783,7 @@
                 shopId: id,
                 payId: payId,
                 cash: Number(pay.cash) || 648,
-                name: pay.nameCN || desc || ("648档礼包 " + id),
+                name: pay.nameCN || desc || (pay.cash+"档礼包 " + id),
                 rewards: rewards.join(" · "),
                 remaining: remaining,
                 limit: limit,
@@ -798,7 +798,7 @@
         var g = game();
         var doc = win.document;
         if (!g || !doc || !doc.body) {
-            var loadMessage = "648档礼包面板打开失败：游戏尚未加载完成";
+            var loadMessage = "648/328档礼包面板打开失败：游戏尚未加载完成";
             log(loadMessage);
             try { if (typeof win.alert === "function") win.alert(loadMessage); } catch (_) {}
             return;
@@ -811,9 +811,9 @@
         var rows = collectSecret648GiftRows();
         if (!rows.length) {
             var emptyMessage =
-                "没有找到可购买的648档礼包。\n" +
+                "没有找到可购买的648/328档礼包。\n" +
                 "请确认当前已进入秘境寻宝活动，礼包未售罄且活动商店已加载。";
-            log("没有找到可购买的648档礼包，可能已限购或活动未开放");
+            log("没有找到可购买的648/328档礼包，可能已限购或活动未开放");
             try { if (typeof win.alert === "function") win.alert(emptyMessage); } catch (_) {}
             return;
         }
@@ -884,14 +884,14 @@
         box.innerHTML =
             "<div id='jq_secret_648_drag' style='display:flex;justify-content:space-between;" +
             "align-items:center;cursor:move;user-select:none;margin-bottom:8px'>" +
-                "<b style='color:#ffe6a8;font-size:18px'>秘境 · 648档礼包</b>" +
+                "<b style='color:#ffe6a8;font-size:18px'>秘境 · 648/328档礼包</b>" +
                 "<button id='jq_secret_648_close' type='button' style='padding:6px 11px;" +
                 "border:1px solid #9b5c50;border-radius:6px;background:#4a251c;" +
                 "color:#ffd2c4'>关闭</button>" +
             "</div>" +
             "<div style='color:#9fb3bf;font-size:11px;margin-bottom:8px'>" +
-            "仅扫描当前秘境活动的 648 档礼包；支付方式：" +
-            (useVoucher ? "代金券直购 648 券/份" : "游戏支付窗口") + "。" +
+            "仅扫描当前秘境活动的 648/328 档礼包；支付方式：" +
+            (useVoucher ? "代金券直购" : "游戏支付窗口") + "。" +
             "</div>" +
             "<div id='jq_secret_648_status' style='margin-bottom:8px;padding:7px;" +
             "border:1px solid #354231;border-radius:6px;background:#1e281d;" +
@@ -911,7 +911,7 @@
                         row.rewards
                     ) + "</small></span>" +
                     "<span style='text-align:right;color:#ffbd7c'>" +
-                    (useVoucher ? "648券" : "游戏支付") + "<br>剩余" +
+                    (useVoucher ? row.cash+"券" : "游戏支付") + "<br>剩余" +
                     row.remaining + "</span></label>"
                 );
             }).join("") +
@@ -919,7 +919,7 @@
             "<button id='jq_secret_648_buy' type='button' style='display:block;width:100%;" +
             "padding:11px;border:1px solid #8ecf9b;border-radius:8px;" +
             "background:#28653e;color:#eaffed;font-size:15px;font-weight:bold'>" +
-            (useVoucher ? "购买1份（消耗648代金券）" : "打开游戏支付窗口") + "</button>" +
+            (useVoucher ? "购买所选礼包 1 份" : "打开游戏支付窗口") + "</button>" +
             "<button id='jq_secret_648_clear_receipt' type='button' style='display:none;" +
             "width:100%;margin-top:7px;padding:8px;border:1px solid #9b5c50;" +
             "border-radius:7px;background:#3d2922;color:#ffd2c4'>已核对，清除待确认记录</button>";
@@ -943,7 +943,7 @@
             buyButton.disabled = false;
             buyButton.style.opacity = "1";
             buyButton.textContent = useVoucher
-                ? "购买1份（消耗648代金券）"
+                ? "购买所选礼包 1 份"
                 : "打开游戏支付窗口";
         }
 
@@ -960,7 +960,7 @@
         clearReceiptButton.onclick = function () {
             if (
                 typeof win.confirm !== "function" ||
-                !win.confirm("确认已经在游戏内核对过上一笔648礼包余额和到账情况？\\n清除后可以重新购买。")
+                !win.confirm("确认已经在游戏内核对过上一笔秘境礼包余额和到账情况？\\n清除后可以重新购买。")
             ) return;
             clearReceipt();
             requestSent = false;
@@ -976,7 +976,7 @@
             if (running || requestSent) return;
             var checked = box.querySelector("input[name='jq_secret_648']:checked");
             if (!checked) {
-                status.textContent = "请先选择一个648档礼包";
+                status.textContent = "请先选择一个648/328档礼包";
                 return;
             }
             var payId = Number(checked.getAttribute("data-pay-id"));
@@ -990,13 +990,13 @@
                 (!recharge || typeof recharge.sendRecharge !== "function")
             ) {
                 status.textContent = "当前环境不支持代金券直购，支付接口也未就绪";
-                log("秘境648礼包支付接口未就绪");
+                log("秘境礼包支付接口未就绪");
                 return;
             }
             var message =
-                "确认购买“" + row.name + "”648档礼包？\n" +
+                "确认购买“" + row.name + "”" + row.cash + "档礼包？\n" +
                 (useVoucher
-                    ? "将消耗 648 代金券购买 1 份。"
+                    ? "将消耗 " + row.cash + " 代金券购买 1 份。"
                     : "将打开游戏支付窗口，实际金额以支付页为准。") +
                 "\n本次只会发起一次请求，结果未确认时不会自动重试。";
             if (typeof win.confirm !== "function" || !win.confirm(message)) return;
@@ -1010,7 +1010,7 @@
             status.textContent = useVoucher
                 ? "正在使用代金券购买“" + row.name + "”..."
                 : "已打开“" + row.name + "”支付窗口，请在游戏中确认";
-            log("发起秘境648礼包购买：" + row.name + "（不会自动重试）");
+            log("发起秘境礼包购买：" + row.name + "（不会自动重试）");
 
             if (useVoucher) {
                 var playerId = String(g.actorModel.actorID);
@@ -1020,7 +1020,7 @@
                     serverId: serverId,
                     payId: row.payId,
                     count: 1,
-                    cost: 648,
+                    cost: row.cash,
                     time: Date.now()
                 };
                 try {
@@ -1030,7 +1030,7 @@
                     requestSent = false;
                     resetBuyButton();
                     status.textContent = "无法保存购买记录，本次未购买";
-                    log("秘境648礼包未购买：无法保存核对记录");
+                    log("秘境礼包未购买：无法保存核对记录");
                     return;
                 }
                 clearReceiptButton.style.display = "block";
@@ -1063,24 +1063,24 @@
                     if (!reply || !reply.ok) {
                         var data = reply && reply.data || {};
                         var insufficient =
-                            Number(data.need) === 648 &&
+                            Number(data.need) === row.cash &&
                             data.balance !== null &&
                             Number.isFinite(Number(data.balance)) &&
-                            Number(data.balance) < 648;
+                            Number(data.balance) < row.cash;
                         if (insufficient) {
                             clearReceipt();
                             clearReceiptButton.style.display = "none";
                             requestSent = false;
                             resetBuyButton();
                             status.textContent = "代金券余额不足，本次未扣除";
-                            log("秘境648礼包未购买：代金券余额不足");
+                            log("秘境礼包未购买：代金券余额不足");
                         } else {
                             running = false;
                             lockForReceipt(
                                 "购买结果未确认，请核对代金券余额和骰子到账；本次未重试。"
                             );
                             log(
-                                "秘境648礼包结果未确认：" +
+                                "秘境礼包结果未确认：" +
                                 String(reply && reply.msg || "接口未返回成功") +
                                 "，未重试"
                             );
@@ -1091,14 +1091,14 @@
                     if (
                         Number(paid.payId) !== Number(row.payId) ||
                         Number(paid.count) !== 1 ||
-                        Number(paid.cost) !== 648 ||
+                        Number(paid.cost) !== row.cash ||
                         String(paid.playerId) !== playerId
                     ) {
                         throw new Error("购买回执校验失败");
                     }
                     g.RechargeModel.applyVoucherPayResult(paid, row.payId, 1);
                     clearReceipt();
-                    log("秘境648礼包购买成功：" + row.name);
+                    log("秘境礼包购买成功：" + row.name);
                     close();
                     return;
                 } catch (error) {
@@ -1107,7 +1107,7 @@
                         "购买结果未确认，请核对代金券余额和骰子到账；本次未重试。"
                     );
                     log(
-                        "秘境648礼包请求异常：" + errorText(error) +
+                        "秘境礼包请求异常：" + errorText(error) +
                         "，已保留核对记录且未重试"
                     );
                     return;
@@ -1121,7 +1121,7 @@
             } catch (error) {
                 status.textContent =
                     "发起购买出错，请核对是否已打开支付：" + errorText(error);
-                log("秘境648礼包请求异常：" + errorText(error));
+                log("秘境礼包请求异常：" + errorText(error));
                 lockForReceipt("请核对支付结果，本次不会自动重试。");
                 running = false;
                 return;
@@ -1131,7 +1131,7 @@
             while (Date.now() < end && running) {
                 await sleep(700);
                 if (boughtCount(row) > before) {
-                    log("秘境648礼包购买成功：" + row.name);
+                    log("秘境礼包购买成功：" + row.name);
                     close();
                     return;
                 }
@@ -1139,7 +1139,7 @@
             if (running) {
                 status.textContent =
                     "60秒内未检测到购买完成。请到游戏礼包页核对；本次不会自动重试。";
-                log("秘境648礼包未确认成功：" + row.name + "，未重试");
+                log("秘境礼包未确认成功：" + row.name + "，未重试");
                 lockForReceipt("请核对支付结果，本次不会自动重试。");
                 running = false;
             }
@@ -1861,6 +1861,22 @@
         );
     }
 
+    function secretAllowed(){
+        var policy=win.YDAppPolicy;
+        return policy && policy.enabled && policy.features.secret648Gift===true &&
+            policy.allowedServerIds.includes(Number(win.UserInfo?.ServerID)/1000);
+    }
+    async function refillDicePacks(token,activity,id,need){
+        var api=win.YDNativeModes.secret;
+        var identity=api.identity();
+        if(!api.units(identity)&&!api.units(identity,328))return false;
+        return api.refill({alive:function(){return isRunning(token)&&secretAllowed()},log:log},activity,id,need);
+    }
+    function dicePackTitle(cash){
+        var n=0;
+        try{n=win.YDNativeModes.secret.units(undefined,cash)}catch(e){}
+        return (n?"☑ ":"☐ ")+cash+" 档缺骰补购 · "+(n?"剩余 "+n+" 份":"关闭")+(cash===648?"（优先）":"（第二顺位）");
+    }
     async function runNormalDice(token) {
         var model = game().OpenBoxActivityModel;
 
@@ -1876,7 +1892,7 @@
                 game().OpenBoxModel.getItemCountById(costItem.id)
             ) || 0;
 
-            if (stock < need) {
+            if (stock < need && !await refillDicePacks(token,activity,costItem.id,need)) {
                 if (!CONFIG.normalAutoBuyDice) {
                     throw new Error("骰子不足，补购开关未开启");
                 }
@@ -1925,7 +1941,7 @@
             ) || 0;
             var need = Number(goldItem.count) || 1;
 
-            if (stock < need) {
+            if (stock < need && !await refillDicePacks(token,activity,goldItem.id,need)) {
                 throw new Error("黄金骰子不足");
             }
 
@@ -5749,7 +5765,9 @@ function makeButton(parent, text, y, handler, color) {
                 { text: budgetButtonText(), action: "budget" },
                 { text: "领取进度奖励：" + (CONFIG.claimMilestoneRewards ? "开" : "关"), action: "claim" },
                 { text: "秘境礼包自动购买：" + (CONFIG.autoSecretGift ? "开" : "关"), action: "autoSecretGift" },
-                { text: "购买648档礼包", run: function () { setTimeout(openSecret648GiftPanel, 60); } }
+                { text:"", diceTier:648 },
+                { text:"", diceTier:328 },
+                { text: "购买648/328档礼包", run: function () { setTimeout(openSecret648GiftPanel, 60); } }
             ] },
             { name: "神器", icon: "器", color: 0xffb879, note: "锻造装备 · 自动分解", actions: [
                 { text: "神器锻造并分解", task: "神器锻造", run: function () { startTask("神器锻造", runArtifact); } },
@@ -5813,6 +5831,7 @@ function makeButton(parent, text, y, handler, color) {
             closeButton.label.size = 14;
 
             feature.actions.forEach(function (action, index) {
+                if(action.diceTier) action.text=dicePackTitle(action.diceTier);
                 var isOptionMenu = [
                     "budget", "gemLevel", "gemCombo", "chestSpeed",
                     "equipRefineRecycle", "equipRefineLimit"
@@ -5822,7 +5841,19 @@ function makeButton(parent, text, y, handler, color) {
                     action.text + (isOptionMenu ? "  ▾" : ""),
                     20, 54 + index * 58, 560, 50,
                     function () {
-                    if (action.action === "buyDice") {
+                    if(action.diceTier){
+                        var api=win.YDNativeModes.secret, x=api.identity(), cash=action.diceTier;
+                        if(!x||!secretAllowed()){statusLabel.text="请先进入已授权的秘境活动";return}
+                        var counts=[0,1,2,5,10,20,50,99];
+                        soulPick(cash+" 档缺骰自动扣券 · 本期总上限",counts.map(function(n){
+                            return {value:n,label:n?n+" 份 · 最多 "+(n*cash)+" 券":"关闭"};
+                        }),api.units(x,cash),function(value){
+                            if(api.busy()||x.settings!==api.identity()?.settings){statusLabel.text="补购中或角色变化，请重新设置";return}
+                            if(!counts.includes(Number(value)))return;
+                            win.localStorage.setItem(cash===648?x.settings:x.settings+":328",String(value));
+                            button.label.text=dicePackTitle(cash);
+                        });
+                    } else if (action.action === "buyDice") {
                         CONFIG.normalAutoBuyDice = !CONFIG.normalAutoBuyDice;
                         action.text = "普通自动补骰：" + (CONFIG.normalAutoBuyDice ? "开" : "关");
                         button.label.text = action.text;

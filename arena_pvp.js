@@ -7,13 +7,13 @@
   const MN_STATS_KEY = 'yd_arena_pvp_mn_stats_v1';
   const MODE_META = {
     crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
-    defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：爱丽丝/伊斯塔尔/阿波罗/希尔芙）· 优先合星升塔' },
+    defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：斯巴达/敖丙/尼德霍格）· 优先合星升塔' },
     minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒币放兔爆金 · 按勾选保留输出宠并合成/清理腾位宠 · 护盾危急自动开' },
     cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '可配置出战阵营（默认：蜀国）· 起手换牌 · 智能前后排站位' },
     autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '可配置目标阵容（默认：4刺客2斗士）· 前期打工过渡 · ProMax AI凑阵' }
   };
 
-  const DEFAULT_DT_HEROES = ['爱丽丝', '伊斯塔尔', '阿波罗', '希尔芙'];
+  const DEFAULT_DT_HEROES = ['斯巴达', '敖丙', '尼德霍格'];
   const DEFAULT_AC_CARDS = ['魅影', '高渐离', '黑无常', '李元霸', '重甲骑士', '精灵刺客'];
   const DEFAULT_AC_CORES = ['魅影', '高渐离', '黑无常'];
   const MINION_SPECIES = [
@@ -38,8 +38,8 @@
     dtAutoClaimReward: true,
     dtCoreHeroes: DEFAULT_DT_HEROES.join(','),
     dtRefreshForCore: true,
-    dtMaxRefreshPerWave: 2,
-    dtTargetTowerLv: 4,
+    dtMaxRefreshPerWave: 1,
+    dtTargetTowerLv: 3,
     // 3. 战宠塔防
     mnOpenerSummons: 4,
     mnOpenerRabbitCoin: 480,
@@ -68,6 +68,11 @@
   try {
     const saved = JSON.parse(w.localStorage.getItem(KEY) || '{}');
     if (saved && typeof saved === 'object') Object.assign(cfg, saved);
+    if (cfg.dtCoreHeroes === '爱丽丝,伊斯塔尔,阿波罗,希尔芙') {
+      cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(',');
+      if(cfg.dtTargetTowerLv == 4) cfg.dtTargetTowerLv=3;
+      if(cfg.dtMaxRefreshPerWave == 2) cfg.dtMaxRefreshPerWave=1;
+    }
   } catch (_) {}
   function saveCfg() { try { w.localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (_) {} }
 
@@ -456,7 +461,7 @@
       return;
     }
 
-    // 3. 局内运营：优先核心卡（默认 爱丽丝/伊斯塔尔/阿波罗/希尔芙），未命中可刷新，金币够自动升塔
+    // 3. 局内运营：优先核心卡（默认 斯巴达/敖丙/尼德霍格），未命中可刷新，金币够自动升塔
     const layer = findView('DefenceTowerBattleLayer');
     if (layer) {
       const coreNames = parseNameList(cfg.dtCoreHeroes);
@@ -472,7 +477,7 @@
         const lv = bdm && typeof bdm.GetTowerLevel === 'function' ? Number(bdm.GetTowerLevel(1)) || 1 : 1;
         const lvCosts = g.Config && g.Config.TowerDefenseBaseConfig && g.Config.TowerDefenseBaseConfig.LevelUpCost;
         const rawUpgradeCost = lvCosts && Number(lvCosts[lv - 1]) || 0;
-        const targetLv = Math.max(1, Math.min(6, Math.floor(Number(cfg.dtTargetTowerLv) || 4)));
+        const targetLv = Math.max(1, Math.min(6, Math.floor(Number(cfg.dtTargetTowerLv) || 3)));
         const upgradeCost = lv < targetLv ? rawUpgradeCost : 0;
         const isTowerFull = maxCount > 0 && curCount >= maxCount;
 
@@ -540,7 +545,7 @@
             }
 
             // 若候选里完全没有核心卡（包括等格子的核心卡）且未达刷新上限，才花金币刷新
-            if (!acted && !hasPickableCore && !waitingCoreForSlot && cfg.dtRefreshForCore && coreNames.length > 0 && state.dtRefreshCount < (Number(cfg.dtMaxRefreshPerWave) || 2) && typeof layer.OnRefreshClick === 'function') {
+            if (!acted && !hasPickableCore && !waitingCoreForSlot && cfg.dtRefreshForCore && coreNames.length > 0 && state.dtRefreshCount < (Number(cfg.dtMaxRefreshPerWave) || 1) && typeof layer.OnRefreshClick === 'function') {
               const refCost = bdm && typeof bdm.GetHeroRefreshCostNum === 'function' ? Number(bdm.GetHeroRefreshCostNum()) : 999999;
               if (coin >= refCost && (!isTowerFull || upgradeCost <= 0)) {
                 state.dtRefreshCount++;
@@ -1719,11 +1724,11 @@
               return '<label style="display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:6px;cursor:pointer;font-size:12px;border:1px solid ' + (checked ? '#7fc8ff' : '#2d4759') + ';background:' + (checked ? '#1d3b52' : '#101d26') + '">' +
                 '<input type="checkbox" data-dt-hero="' + u.name + '"' + (checked ? ' checked' : '') + '> ' + u.name + ' ' + qBadge(u.maxQ) + '</label>';
             }).join('')
-          : '<div style="font-size:11px;color:#95b1c4">暂未读取到魂卡表，可先点开一次双塔奇兵界面或点击「恢复默认4核」</div>';
+          : '<div style="font-size:11px;color:#95b1c4">暂未读取到魂卡表，可先点开一次双塔奇兵界面或点击「恢复默认3核」</div>';
         extraHtml =
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
             '<span>勾选核心优先卡（同名卡自动优先选超凡）：</span>' +
-            '<button data-preset-dt type="button" style="padding:3px 8px;border:1px solid #5987a8;border-radius:6px;background:#193142;color:#b8e1ff;cursor:pointer;font-size:11px">恢复默认4核</button>' +
+            '<button data-preset-dt type="button" style="padding:3px 8px;border:1px solid #5987a8;border-radius:6px;background:#193142;color:#b8e1ff;cursor:pointer;font-size:11px">恢复默认3核</button>' +
           '</div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;max-height:130px;overflow:auto;padding:6px;border:1px solid #223847;border-radius:8px;background:#0a1217">' + chipsHtml + '</div>' +
           '<div style="font-size:11px;color:#8ec5e8;margin-top:4px">当前已选：' + (Array.from(dtSelected).join(' / ') || '未选（按品质自动选）') + '</div>' +
@@ -1845,7 +1850,7 @@
       const bResetMn = bodyEl.querySelector('[data-mn-reset-stats]');
       if (bResetMn) bResetMn.onclick = () => { mnStats = defaultMnStats(); saveMnStats(); renderStatus(); log('战宠塔防：已清零累计战绩记录'); };
       const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
-      if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); saveCfg(); renderTab(); };
+      if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); cfg.dtTargetTowerLv=3; cfg.dtMaxRefreshPerWave=1; saveCfg(); renderTab(); };
       const bPresetAc = bodyEl.querySelector('[data-preset-ac]');
       if (bPresetAc) bPresetAc.onclick = () => { cfg.acTargetCards = DEFAULT_AC_CARDS.join(','); cfg.acCoreCards = DEFAULT_AC_CORES.join(','); cfg.acPivotRound = 6; saveCfg(); renderTab(); };
 
@@ -1868,7 +1873,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v25',
+    version: 'arena-pvp-v26',
     openPanel,
     startMode,
     stop,

@@ -14,6 +14,15 @@ for(const group of [0,1]){
    assert.equal(starts.length,0);buttons[0].click();
  }
 }
+assert.equal(w.YDNativeModes.arena.towerDefaults.join(','),'斯巴达,敖丙,尼德霍格');
+w.GameGlobalYDXZ.Config={TowerDefenseHeroConfig:{1:{name:'阿波罗',quality:7},2:{name:'阿波罗',quality:6}}};
+list(1);buttons.find(b=>b.label.text.startsWith('双塔奇兵')).click();
+assert(buttons.some(b=>b.label.text==='目标人口 · 3'));
+assert.equal(buttons.filter(b=>b.label.text==='阿波罗').length,1);
+buttons.find(b=>b.label.text==='阿波罗').click();
+assert(buttons.some(b=>b.label.text==='✓ 阿波罗'));
+buttons.find(b=>b.label.text==='恢复默认三核').click();
+assert.equal(buttons.filter(b=>b.label.text.startsWith('✓ ')).length,3);
 const base=fs.readFileSync('android/app-base.js','utf8');assert(base.includes('全分类礼包')&&base.includes('当前版本暂无自动化功能'));
 for(const mode of ['crossSports','cardWar','autoChess','defenceTower','minionTower']){
  const context={window:{},clearTimeout:()=>{},setInterval:()=>0,setTimeout:()=>0,console};

@@ -8,7 +8,7 @@ module.exports=function(read){
  }
  function prefix(s,b){return cut(s,'(function',b)}
  const a=read('arena_pvp.js'),d=read('dragontd.js'),b=read('bulwark.js'),c=read('chess-runner.js'),s=read('console.js');
- const api=(name,body)=>`w.YDNativeModes.${name}={stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
+ const api=(name,body)=>`w.YDNativeModes.${name}={${name==='arena'?'towerDefaults:DEFAULT_DT_HEROES.slice(),towerChoices:()=>listDtSelectableHeroes(w.GameGlobalYDXZ),':''}stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
    if(state.running||state.busy)throw Error("上一轮仍在结算");
    cfg=Object.assign(defaults(),opts);
    ${body}
@@ -33,5 +33,11 @@ module.exports=function(read){
  `+cut(s,'      var g=window.GameGlobalYDXZ,am=g&&g.OpenBoxActivityModel;\n      var act=am&&typeof am.GetActivityDataByType==="function"?am.GetActivityDataByType(64)','    }catch(e){\n      st.textContent="海底寻宝出错')
  .replaceAll('STOP.starWish','(!alive())').replace('if(it.payId>0){','if(it.payId>0){if(!opts.allowPacks)continue;')+'};';
  const pet=cut(read('pet-growth.js'),'  function rechargeModel(game)','  return {create:create,packs:PACKS');
- return ['window.YDNativeModes={};','(function(){'+pet+'window.YDPetGrowth={rechargeModel};})();',arena,dragon,ancient,chess,star,read('activity-draw.js')].join('\n;');
+ const secret="(function(window){"+cut(s,'  function collectSecret648GiftRows()', '  function openSecret648GiftPanel()')
+   .replace('STOP[kind]||!ACTIVE[kind]||!__consoleAllowed()||!featureAllowed("secret648Gift")','!kind.alive()')
+   .replaceAll('uiLog(', 'kind.log(').replace('try{renderConsole();}catch{}','')
+   .replaceAll('yd_secret_648_receipt:', 'jq_secret_648_receipt:')
+   .replace('signal:AbortSignal.timeout(30000)','signal:typeof AbortSignal!=="undefined"&&AbortSignal.timeout?AbortSignal.timeout(30000):undefined')+
+   "window.YDNativeModes.secret={identity:secretIdentity,units:secretUnits,refill:refillSecret648,busy:()=>secret648Busy};})(window);";
+ return ['window.YDNativeModes={};',secret,'(function(){'+pet+'window.YDPetGrowth={rechargeModel};})();',arena,dragon,ancient,chess,star,read('activity-draw.js')].join('\n;');
 };
