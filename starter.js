@@ -10244,7 +10244,9 @@
   }
 
   function getRarityPackDefs(g) {
-    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({...d,defEn:true}));
+    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({
+      ...d, defEn:true, defBatch:Number(d.cash)===648?10:1, defTimes:10
+    }));
   }
 
   function buildPackPlans(defs, savedMap) {
@@ -12663,7 +12665,7 @@
     var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
     var advTokenId = (drawCosts[1] && Number(drawCosts[1].id)) || (drawCosts[0] && Number(drawCosts[0].id)) || 0;
     var packQty = 0;
-    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 0);
+    // E5 按每档 maxTimes 分别限次，旧配置的全局批次不再截断各档。
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
@@ -12680,7 +12682,7 @@
 
     async function tryBuyRarityPack(reason) {
       if(blocked() || !dailyTaskStillAlive(token) || recruitCapReached(g,"rarity") ||
-         !cfg.buyLimitPack || packDisabled || batchesBought>=maxBatches)return false;
+         !cfg.buyLimitPack || packDisabled)return false;
       const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason);
       if(!r.ok){addLog("秘宝招募："+(r.reason||"无已勾选可购高级令礼包"),"info");return false;}
       batchesBought++; packQty+=Number(r.qty)||0;
