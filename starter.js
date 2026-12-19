@@ -9366,7 +9366,7 @@
     const configured=campSettings(g).meritIds||[];
     const targetIds=[...new Set([...chestIds,...configured])];
     const exchanged=[];
-    for(const id of targetIds){
+    meritOrder: for(const id of targetIds){
       if(!alive())break;
       const row=rows.find(v=>v.id===id);
       if(!row){addLog("功勋：商品 #"+id+" 不可用，跳过","warn");continue;}
@@ -9376,7 +9376,7 @@
         if(left<=0)break;
         const balance=Number(ob.getItemCountById(currency)||0);
         const count=Math.min(left,Math.floor(balance/row.price),99999);
-        if(!(count>0))break;
+        if(!(count>0)){if(!boughtTotal)break meritOrder;break;}
         const result=await gameRpc(ob,10020,{index:id,count},15000);
         if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
         if(Number(ob.getBuyItemCount(id)||0)===bought)ob.recordGoodsId(id,count);
@@ -9387,6 +9387,7 @@
       if(boughtTotal>0){
         exchanged.push(row.name+"×"+boughtTotal);
         addLog("功勋兑换："+row.name+" ×"+boughtTotal);
+        if(Number(ob.getBuyItemCount(id)||0)<row.limit)break;
       }
     }
     const leftMerit=Number(ob.getItemCountById(currency)||0);
@@ -9405,8 +9406,7 @@
     const matches=(model?.mythicJackpotInfos||[]).filter(e=>{
       const map=c.KnightsMythicsMapConfig?.[e.mapId], item=c.KnightsItemConfig?.[map?.itemID];
       if(!map?.itemID || e===hp)return false;
-      const text=[map.name,map.desc,item?.name,item?.desc].map(x=>{try{return window.OpenBoxUtil?.ConvertLanguageToText(x)||translatedText(x,"");}catch(_){return translatedText(x,"");}}).join(" ");
-      return /连击符文/.test(text)||(/连击/.test(text)&&/攻击力?提高|提升.{0,6}攻击/.test(text)&&/不再触发连击/.test(text));
+      return [map.name,item?.name].some(v=>translatedText(v,"").trim()==="连击符文");
     });
     if(matches.length!==1)return addLog("三军：未唯一识别连击符文，保留当前符文","warn");
     const e=matches[0], id=+c.KnightsMythicsMapConfig[e.mapId].itemID;
@@ -10132,10 +10132,12 @@
     { id: 400036, name: "群雄升星礼包3", cash: 648, desc: "12高级令+60材料+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
   ];
 
+
+
   var RARITY_PACK_DEFS = [
-    { id: 546021, name: "秘宝培养礼包1", cash: 68,  desc: "4高级寻宝令+10石+680钻",  defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
-    { id: 546022, name: "秘宝培养礼包2", cash: 198, desc: "12高级寻宝令+25石+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
-    { id: 546023, name: "秘宝培养礼包3", cash: 648, desc: "40高级寻宝令+80石+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
+    { id: 546021, name: "秘宝培养礼包1", cash: 68,  desc: "4星淬晶+10石+680钻",  defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546022, name: "秘宝培养礼包2", cash: 198, desc: "12星淬晶+25石+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546023, name: "秘宝培养礼包3", cash: 648, desc: "40星淬晶+80石+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
   ];
 
   var PARTNER_FRUIT_PACK_DEFS = [
@@ -10191,7 +10193,7 @@
         var nm = iid === 10300000 ? "钻"
           : (iid === 15500001 ? "高级招募令"
           : (iid === 15500000 ? "普通招募令"
-          : (iid === 16100004 ? "高级寻宝令"
+          : (iid === 16100000 ? "高级寻宝令"
           : (iid === 16100003 ? "普通寻宝令"
           : (iid === 16100001 ? "秘宝石"
           : translatedText((itemTbl[iid] && itemTbl[iid].name) || "", String(iid)))))));
@@ -10242,8 +10244,7 @@
   }
 
   function getRarityPackDefs(g) {
-    // 实时读取游戏服务端全部秘宝限时礼包（含 ¥648=6480钻+120高级寻宝令+200培养石）+ 秘宝培养礼包
-    return getDynamicPackDefsForItem(g, 16100004, RARITY_PACK_DEFS, 0);
+    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({...d,defEn:false}));
   }
 
   function buildPackPlans(defs, savedMap) {
@@ -10650,14 +10651,21 @@
           var w=r.warcraft;
           if(!w || Number(w.uid)!==uid || Number(w.passiveIndex||0)!==page || !Array.isArray(w.passiveSkillList)) { finish(new Error("魔兽洗练响应不完整，请刷新游戏核对"));return; }
           pm.replacePet(uid,w);
-          try { g.MessageCenter.dispatch(tag===11409?237:238,false); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
+          try { g.MessageCenter.dispatch(tag===11409?237:238,!!payload.giveup); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
           finish(null,w);
         },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
       });
     }
-    if(growthPetRefineHits(pet.passiveSkillList)===4) { log("当前技能已命中4/4，无需洗练");return; }
+    async function keepCurrent() {
+      const p=checkedPet();
+      if(!alive()||!p.refiningSkillList?.length)return;
+      const kept=await rpc(11410,{uid:uid,giveup:true});
+      if(kept.refiningSkillList?.length || signature(kept.passiveSkillList)!==current)throw Error("保留原技能未确认");
+      log("已保留原技能，清除待处理洗练结果");
+    }
+    if(growthPetRefineHits(pet.passiveSkillList)===4) { await keepCurrent(); log("当前技能已命中4/4，无需洗练");return; }
     log("开始洗练出战魔兽；金币模式，命中任意3种替换并继续，4种齐全即停");
-    while(alive() && attempts < limit) {
+    while(alive()) {
       pet=checkedPet();
       var preview=pet.refiningSkillList||[];
       if(growthPetRefineHits(preview)>=3) {
@@ -10670,11 +10678,12 @@
         if(hits===4||!alive())return;
         pet=checkedPet();
       }
+      if(attempts>=limit){await keepCurrent();break;}
       var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
-      if(row && Number(row.quality)<6 && pet.passiveSkillList.length<4){log("当前品质不足四个技能位，停止金币洗练");return;}
+      if(row && Number(row.quality)<6 && pet.passiveSkillList.length<4){await keepCurrent();log("当前品质不足四个技能位，停止金币洗练");return;}
       var costs=quality&&quality.trainingCost;
       if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
-      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
+      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { await keepCurrent();log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
       var before=Number(pet.refineCount)||0;
       var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
       if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
@@ -11531,12 +11540,14 @@
           var pEnough = pCosts.every(function (c) {
             return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
           });
-          if (!pEnough) break;
+          if (!pEnough) {addLog("魔兽被动 "+curPLv+"/"+maxPLv+"，魔晶不足","info");break;}
           try {
-            pm.sendWarcraftPassiveSkillUpgradeRequest(battleUid);
+            if(Number(pm.petSlot?.uid)!==Number(battleUid))break;
+            await artifactDailyNative(pm,"sendWarcraftPassiveSkillUpgradeRequest",[battleUid],11408,{timeoutMs:15000});
+            if(!(pm.getPassiveTotalLv(battleUid)>curPLv))throw Error("被动等级未增加");
             passiveUpCnt++;
             await sleep(240);
-          } catch (e) { break; }
+          } catch (e) { addLog("魔兽被动暂停："+errorText(e),"warn"); break; }
         }
         if (passiveUpCnt > 0) {
           var endPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(battleUid) || 0) : 0;
@@ -12651,83 +12662,47 @@
     var selectedPool = Number(cfg.poolId) === 102 ? 102 : 101;
     var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
     var advTokenId = (drawCosts[1] && Number(drawCosts[1].id)) || (drawCosts[0] && Number(drawCosts[0].id)) || 0;
-    var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
-    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
+    var packQty = 0;
+    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 0);
     var batchesBought = 0;
     var packDisabled = false;
     var diaSpent = 0;
-    var maxDia = (Number(recruitPowerCaps && recruitPowerCaps.rarityWan) || 0) > 0 ? 999999999 : Math.max(0, Number(cfg.maxDiamond) || 0);
+    var maxDia = Math.max(0, Number(cfg.maxDiamond) || 0);
     var drawTotal = 0;
 
     var rarityDefs = getRarityPackDefs(g);
     var rarityPlans = buildPackPlans(rarityDefs, cfg.packPlans);
     var hasRarityCap = (Number(recruitPowerCaps && recruitPowerCaps.rarityWan) || 0) > 0;
-    if (hasRarityCap) Object.keys(rarityPlans).forEach(function (k) { if (rarityPlans[k] && rarityPlans[k].enabled) rarityPlans[k].maxTimes = 999999; });
+    // 仅允许用含高级寻宝令的礼包补令，星淬晶礼包不能补令。
+    rarityDefs=rarityDefs.filter(d=>g.Config.KnightsPackageConfig?.[d.id]?.item?.includes(advTokenId));
     var rarityUsed = {};
     var rarityFailed = {};
 
-    var packRetryAt = 0, rarityProbeAt = 0;
     async function tryBuyRarityPack(reason) {
-      if(recruitCapReached(g,"rarity"))return false;
-      if (!cfg.buyLimitPack || packDisabled) return false;
-      var activeMapR = getActiveLimitPackMap(g);
-      var hasLiveR = rarityDefs.some(function (d) { return d && d.isLimit && activeMapR[d.id] && !rarityFailed[d.id]; }) ||
-        !!(advTokenId && findLimitPackPayIdForItem(g, advTokenId, []));
-      if (!hasLiveR && Date.now() < packRetryAt) return false;
-      if(blocked())return false;
-      var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
-      if (r.ok) {
-        batchesBought++;
+      if(blocked() || !dailyTaskStillAlive(token) || recruitCapReached(g,"rarity") ||
+         !cfg.buyLimitPack || packDisabled || batchesBought>=maxBatches)return false;
+      const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason);
+      if(!r.ok){addLog("秘宝招募："+(r.reason||"无已勾选可购高级令礼包"),"info");return false;}
+      batchesBought++; packQty+=Number(r.qty)||0;
+      return true;
+    }
+
+    async function poolAction(refreshType,poolId) {
+      if(!dailyTaskStillAlive(token)||blocked())return false;
+      const method=refreshType?(rm.sendPoolRefreshRequest?"sendPoolRefreshRequest":"sendRefresh"):
+        (rm.sendPoolDrawRequest?"sendPoolDrawRequest":"sendDraw");
+      const args=refreshType?[refreshType,0,0,poolId]:[poolId,1];
+      try {
+        const result=await artifactDailyNative(rm,method,args,refreshType?15005:15006,{timeoutMs:15000});
+        const state=refreshType?result.poolData:result.pool;
+        if(+state?.poolId!==+poolId || !Array.isArray(state.pool))throw Error("回包卡池不匹配");
         return true;
+      } catch(e) {
+        const reason=(refreshType?"刷新":"抽取")+"未确认："+errorText(e)+"，已确认×"+drawTotal;
+        setDailyStopReason("rarity_auto_recruit","停："+reason,"#ffd27a");
+        addLog("秘宝招募："+reason,"warn");
+        return false;
       }
-      // 兜底：若存在动态触发的秘宝限时弹窗礼包也顺便买
-      var livePackId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
-      if (livePackId && batchesBought < maxBatches) {
-        addLog("秘宝招募：" + reason + "，购买已触发秘宝限时礼包（payId=" + livePackId + "）×" + packBatch, "success");
-        if(blocked())return false;
-        var res = await voucherPayOnce(livePackId, packBatch, "秘宝限时礼包");
-        if (res.ok) {
-          batchesBought++;
-          await sleep(450);
-          return true;
-        }
-        if (/不足|余额/.test(res.reason || "")) {
-          packDisabled = true;
-          addLog("秘宝招募：代金券不足，本轮停止购买秘宝礼包", "warn");
-          return false;
-        }
-      }
-      // 很多秘宝限时礼包需要点一次招募才会由服务端弹出：主动发 1 次招募请求触发弹窗后立刻重检购入
-      var probeDrawFn = rm.sendPoolDrawRequest || rm.sendDraw;
-      if (!hasLiveR && Date.now() - rarityProbeAt >= 30000 && typeof probeDrawFn === "function") {
-        rarityProbeAt = Date.now();
-        try {
-          addLog("秘宝招募：当前未检测到已弹出的限时礼包，主动发 1 次招募请求触发弹窗…", "info");
-          if(blocked())return false;
-          probeDrawFn.call(rm, selectedPool, 1);
-          await sleep(900);
-          if(blocked())return false;
-          var r2 = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason + "·触发后");
-          if (r2.ok) { batchesBought++; return true; }
-          var livePackId2 = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
-          if (livePackId2 && batchesBought < maxBatches) {
-            addLog("秘宝招募：触发后检测到秘宝限时礼包（payId=" + livePackId2 + "）×" + packBatch, "success");
-            if(blocked())return false;
-            var res2 = await voucherPayOnce(livePackId2, packBatch, "秘宝限时礼包");
-            if (res2.ok) { batchesBought++; await sleep(450); return true; }
-            if (/不足|余额/.test(res2.reason || "")) { packDisabled = true; addLog("秘宝招募：代金券不足，本轮停止购包", "warn"); return false; }
-          }
-          if (r2 && /不足|余额/.test(r2.reason || "")) { packDisabled = true; addLog("秘宝招募：代金券不足，本轮停止购包", "warn"); return false; }
-        } catch (_) {}
-      }
-      if (r && /不足|余额/.test(r.reason || "")) {
-        packDisabled = true;
-        addLog("秘宝招募：代金券不足，本轮停止购包", "warn");
-      } else {
-        packRetryAt = Date.now() + 30000;
-        addLog("秘宝招募：暂无可买秘宝礼包（检测到新弹包会立刻购入，否则30秒后重检），先用已有道具/钻石继续", "info");
-      }
-      return false;
     }
 
     var maxRaritySteps = hasRarityCap ? 50000 : 600;
@@ -12762,7 +12737,7 @@
         if (!refFn) break;
         if (canAbandon || canTimedFree) {
           if(blocked())return;
-          refFn.call(rm, 1, 0, 0, pool.poolId);
+          if(!await poolAction(1,pool.poolId))return;
           await sleep(360);
           continue;
         }
@@ -12779,14 +12754,14 @@
           break;
         }
         if(blocked())return;
-        refFn.call(rm, 2, 0, 0, pool.poolId);
+        if(!await poolAction(2,pool.poolId))return;
         await sleep(360);
         continue;
       }
 
       var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
       var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
-      var diaCost = diaCosts[drawnCount] || diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      var diaCost = diaCosts[drawnCount];
       if (!cost) break;
 
       var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
@@ -12812,26 +12787,17 @@
           }
         }
         if (!useDia) {
-          addLog("秘宝招募：寻宝令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批）", "success");
-          break;
+          const missing=Number(cost.id)===advTokenId?"高级寻宝令":"普通寻宝令";
+          setDailyStopReason("rarity_auto_recruit","停："+missing+" "+haveCost+"/"+cost.count+(diaCost?"，钻石补抽不可用":"，本抽不支持钻石")+"，已确认×"+drawTotal,"#ffd27a");
+          addLog("秘宝招募："+missing+" "+haveCost+"/"+cost.count+"，停止，已确认×"+drawTotal,"info");
+          return;
         }
       }
       if(recruitCapReached(g,"rarity"))return;
       if(blocked())return;
       var drawFn = rm.sendPoolDrawRequest || rm.sendDraw;
       if (!drawFn) break;
-      const beforeDraw=Number(pool.drawCount)||pool.pool.filter(p=>Number(p.status)===1).length;
-      drawFn.call(rm, pool.poolId, 1);
-      let confirmed=false;
-      for(let i=0;i<25 && dailyTaskStillAlive(token);i++){
-        await sleep(200);
-        const data=rm.getPoolData(selectedPool), current=data?.poolData||data;
-        if(current && (Number(current.drawCount)>beforeDraw || current.pool?.filter(p=>Number(p.status)===1).length>beforeDraw)){confirmed=true;break;}
-      }
-      if(!confirmed){
-        setDailyStopReason("rarity_auto_recruit","停：卡池未确认，已确认×"+drawTotal,"#ffd27a");
-        return;
-      }
+      if(!await poolAction(0,pool.poolId))return;
       drawTotal++;
       if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
       if (drawTotal === 1 || drawTotal % 20 === 0) {
@@ -12839,8 +12805,8 @@
       }
       await sleep(320);
     }
-    addLog("秘宝招募完成（卡池 " + selectedPool + "）：共招募 " + drawTotal + " 次，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
-    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["rarity_auto_recruit"]) {
+    addLog("秘宝招募完成（卡池 " + selectedPool + "）：共招募 " + drawTotal + " 次，购限时礼包 " + packQty + " 份，耗钻 " + diaSpent, "success");
+    if (dailyTaskStillAlive(token) && (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["rarity_auto_recruit"])) {
       setDailyStopReason("rarity_auto_recruit", "停：寻宝令/钻上限耗尽(抽×" + drawTotal + ")", "#a8df9b");
     }
   }
@@ -13189,6 +13155,19 @@
   }
 
   // E8: 背包全自动开箱（动态识别新ID：资源随机包 + 碎片合成 + 魔兽/魂卡随机包 + 外观/神器/二选一自选箱）
+  function bestCollectionReward(g,rewards) {
+    const c=g.Config;
+    const choices=rewards.map(({id},index)=>{
+      const title=c.KnightsTitleConfig?.[id], row=title||c.KnightsAvatarFrameConfig?.[id];
+      if(!row || !Array.isArray(row.TitleAttributeValue))return null;
+      const owned=title?g.OpenBoxTitleModel?.getHasTitle?.(+id):g.HeadFrameModel?.isHasFrame?.(+id);
+      const score=row.TitleAttributeValue.reduce((n,v)=>n+Number(v),0);
+      return owned==null || !Number.isFinite(score)?null:{index,owned:!!owned,score};
+    });
+    if(choices.some(x=>!x))return -1;
+    return choices.sort((a,b)=>Number(a.owned)-Number(b.owned)||b.score-a.score)[0]?.index??-1;
+  }
+
   async function runBackpackAutoOpen(g, token) {
     var ob = g && g.OpenBoxModel;
     var pm = g && g.PetModel;
@@ -13504,6 +13483,12 @@
           });
           if (pickIdx < 0) pickIdx = 0;
         }
+        else if (Number(bit.id)===15308553) {
+          category="称号/头像框自选箱";
+          if(!cfg.openCosmeticSelect)continue;
+          pickIdx=bestCollectionReward(g,rewards);
+          if(pickIdx<0){if(!pass)addLog("典藏称号自选包：属性或拥有状态未同步，跳过","warn");continue;}
+        }
         // 3g. 活动称号 / 头像框自选箱（末尾含红包 15300044：优先补未拥有称号/头像框，全拥有选红包）
         else if (rewards.some(function (r) { return Number(r.id) === 15300044; })) {
           category = "称号/头像框自选箱";
@@ -13541,7 +13526,8 @@
             category === "外观/坐骑自选箱" || category === "神器自选箱" ||
             category === "群雄阵营随机包自选" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044);
           var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
-          await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
+          const opened=await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
+          if(!rpcSucceeded(opened))throw Error(responseMessage(opened,"开箱未确认"));
           stat.sel += openCnt;
           passActed++;
           addLog("背包开箱[" + category + "]：【" + bnm + "】(" + bit.id + ") ×" + openCnt +
@@ -14011,7 +13997,7 @@
   // 等待原生回调完成，保留原生库存、体力、矿脉等状态更新。
   function artifactDailyNative(model, method, args, tag, options) {
     options=options||{};
-    var prefix=Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
+    var prefix=Number(tag)===15005||Number(tag)===15006?"秘宝":Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
     return new Promise(function(resolve,reject) {
       var original=model.Rpc,captured=false,done=false,applied=false;
       var timeoutMs=Math.max(1000,Number(options.timeoutMs)||45000);
@@ -17236,7 +17222,7 @@
       defaultChecked: true,
       configBtn: "e3",
       title: "E3. 群雄招募（阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）",
-      desc: "点击右侧「⚙ 配置」可配指定武将优先级（默认吕布/司马懿/周瑜/诸葛亮）；阵营自选令按1.5:1.5:1.5:1择低，允许耗钻，缺令买限时礼包×10。",
+      desc: "点击右侧「⚙ 配置」可配指定武将优先级（默认吕布/司马懿/周瑜/诸葛亮）；阵营自选令按1.5:1.5:1.5:1择低，允许耗钻，按配置补高级令。",
       run: async function (g, tok) { await runWarlordAutoRecruit(g, tok); }
     },
     {
@@ -17256,7 +17242,7 @@
       defaultChecked: true,
       configBtn: "e5",
       title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
-      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令自动买限时礼包（每批10个）。",
+      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令时只购买勾选的礼包。",
       run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
     },
     {
@@ -18182,7 +18168,7 @@
         "<label><input id='ys_e5_dia_en' type='checkbox' " + (cfg.allowDiamond !== false ? "checked" : "") + "> 允许消耗钻石招募</label>" +
         "<label>钻石消耗上限：<input id='ys_e5_dia' type='number' min='0' step='10000' value='" + (Number(cfg.maxDiamond) || 0) + "' style='width:140px;margin-left:6px;padding:4px;background:#16241b;color:#fff;border:1px solid #587064'></label>" +
         "<label><input id='ys_e5_pack_en' type='checkbox' " + (cfg.buyLimitPack !== false ? "checked" : "") + "> 高级寻宝令不足时花代金自动购买下方勾选的秘宝礼包</label>" +
-        renderPackPlanTable(rDefs, rPlans, "ys_e5_pk", "秘宝礼包（实时读取服务端全部档位）") +
+        renderPackPlanTable(rDefs, rPlans, "ys_e5_pk", "高级寻宝令礼包（默认不勾选）") +
         "<button id='ys_e5_save' type='button' style='padding:8px;border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font-weight:bold'>保存秘宝招募配置</button>" +
       "</div>";
     openDailySubModal("E5 秘宝招募配置", html, function (m) {
@@ -18196,8 +18182,7 @@
           maxDiamond: Math.max(0, Number(m.querySelector("#ys_e5_dia").value) || 0),
           buyLimitPack: !!m.querySelector("#ys_e5_pack_en").checked,
           packPlans: nextPlans,
-          packBatch: (nextPlans[546023] && nextPlans[546023].batch) || 10,
-          maxPackBatches: (nextPlans[546023] && nextPlans[546023].maxTimes) || 10
+          maxPackBatches: Object.values(nextPlans).reduce((n,x)=>n+(x.enabled?Number(x.maxTimes)||0:0),0)
         };
         saveDailyAdvCfg(adv);
         addLog("已保存 E5 秘宝招募配置", "success");
@@ -22004,7 +21989,7 @@
       var g=window.GameGlobalYDXZ,act=g&&g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(52),base=act&&g.Config.KnightsActivityType52BaseConfig&&g.Config.KnightsActivityType52BaseConfig[act.id],pack=act&&findActivity648Pack(g,act,"KnightsActivityType52ShopConfig",Number(base&&base.cost&&base.cost.id)||15400001);
       return WARLORD_PACK_DEFS.concat([{id:Number(pack&&pack.payId)||520007,name:"幸运扭蛋648礼包（补玉符）",cash:648,desc:"扭蛋券→奖励箱→传奇玉符",defEn:false}]);
     }
-    if(type==="rarity")return RARITY_PACK_DEFS;
+    if(type==="rarity")return RARITY_PACK_DEFS.concat(getRarityPackDefs(window.GameGlobalYDXZ));
     if(type==="pet")return PET_LIMIT_PACK_DEFS.concat(PET_ENHANCE_ORE_PACK_DEFS);
     throw new Error("未知专项类型");
   }

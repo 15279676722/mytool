@@ -5,9 +5,9 @@ let calls=[],count=0,coins=4999,bought={},hp={level:30},rune={mapId:2,level:1,fr
 let current=1,alive=true;
 const ob={info:{rechargeinfo:{records:[]}},getBuyItemCount:id=>bought[id]||0,recordGoodsId:(id,n)=>bought[id]=(bought[id]||0)+n,getItemCountById:id=>id===16000000?count:coins};
 const g={Config:{KnightsCampWarBaseConfig:{rewardItem:16000001,actionItem:16000000,campDailyPack:[820001,820002]},
- KnightsShopConfig:{8001:{goods:[8101,8102]}},KnightsShopGoodsConfig:{},KnightsPackageConfig:{},KnightsCampWarMapConfig:[1,4,5,6].map(id=>({id,monsterId:11,score:id})),KnightsMythicsMapConfig:{2:{name:'满血增伤',itemID:55}}},
+ KnightsShopConfig:{8001:{goods:[8101,8102]}},KnightsShopGoodsConfig:{},KnightsPackageConfig:{},KnightsCampWarMapConfig:[1,4,5,6].map(id=>({id,monsterId:11,score:id})),KnightsMythicsMapConfig:{2:{name:'连击符文',itemID:55},3:{name:'转化连击符文',itemID:56}}},
  OpenBoxModel:ob,CampWarModel:{checkShopOpen:()=>true,checkSeasonOpen:()=>true,isFighting:()=>true,onCampWarInfo(){},GetSelfCityId:()=>current,GetCityIsProhibit:id=>id===6,IsCanSiegeCity:()=>true,idolumBattleUpdate:(r,id)=>current=id},
- MythicModel:{mythicJackpotInfos:[rune],getAttrs:e=>e!==hp&&e.level<2,getLvUpCost:e=>e===hp?0:5,mythicInfo:{}}};
+ MythicModel:{mythicJackpotInfos:[rune,{mapId:3}],getAttrs:e=>e!==hp&&e.level<2,getLvUpCost:e=>e===hp?0:5,mythicInfo:{}}};
 for(const id of [820001,820002]){
  g.Config.KnightsPackageConfig[id]={ShopGoodsId:id,item:[16000000]};
  g.Config.KnightsShopGoodsConfig[id]={switch:1,limit:1,payId:id};
