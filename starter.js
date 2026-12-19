@@ -9406,30 +9406,29 @@
       const map=c.KnightsMythicsMapConfig?.[e.mapId], item=c.KnightsItemConfig?.[map?.itemID];
       if(!map?.itemID || e===hp)return false;
       const text=[map.name,map.desc,item?.name,item?.desc].map(x=>{try{return window.OpenBoxUtil?.ConvertLanguageToText(x)||translatedText(x,"");}catch(_){return translatedText(x,"");}}).join(" ");
-      return /满血|满生命|生命值?为?满|生命值?为?100%/.test(text)&&/增伤|伤害提升|提高伤害|伤害增加|造成.{0,12}伤害/.test(text)&&!/减伤|受到的伤害降低/.test(text);
+      return /连击符文/.test(text)||(/连击/.test(text)&&/攻击力?提高|提升.{0,6}攻击/.test(text)&&/不再触发连击/.test(text));
     });
-    if(matches.length!==1)return addLog("三军：未唯一识别满血增伤符文，保留当前符文","warn");
+    if(matches.length!==1)return addLog("三军：未唯一识别连击符文，保留当前符文","warn");
     const e=matches[0], id=+c.KnightsMythicsMapConfig[e.mapId].itemID;
-    const full=hp?.level>0 && !model.getAttrs(hp,true) && Number(model.getLvUpCost(hp))===0;
-    for(let i=0;i<60 && alive() && (full||!e.level);i++){
+    for(let i=0;i<60 && alive();i++){
       const cost=Number(model.getLvUpCost(e)), have=Number(e.fragments||0);
-      if(!model.getAttrs(e,true)||!(cost>0)||have+(full&&e.level?mythicUniversalFragments():0)<cost)break;
+      if(!model.getAttrs(e,true)||!(cost>0)||have+(e.level?mythicUniversalFragments():0)<cost)break;
       const old=+e.level||0, r=await gameRpc(model,10802,{id},15000);
       if(!rpcSucceeded(r)||!(r.level>old))break;
       e.level=+r.level;
       e.fragments=Number(r.fragments??Math.max(0,have-cost));
-      addLog("满血增伤符文升级至 "+e.level+" 级");
+      addLog("连击符文升级至 "+e.level+" 级（可用百变符文）");
       await sleep(350);
     }
     if(!equip||!alive())return;
-    if(!e.level)return addLog("三军：满血增伤未激活，沿用现有符文","warn");
+    if(!e.level)return addLog("三军：连击符文未激活，沿用现有符文","warn");
     if(+model.mythicInfo.equipId!==id){
       const r=await gameRpc(model,10803,{id},15000);
-      if(!rpcSucceeded(r))throw Error("满血增伤切换未确认");
+      if(!rpcSucceeded(r))throw Error("连击符文切换未确认");
       model.mythicInfo.equipId=id;
       model.drawMythicInfo=e;
     }
-    addLog("三军：已装备满血增伤");
+    addLog("三军：已装备连击符文（Lv."+e.level+"）");
   }
 
   let campBusy=false, campManual=null;
@@ -12272,7 +12271,7 @@
       return /吕布|司马懿|周瑜|诸葛亮/.test(nm);
     }
 
-    if(recruitCapReached(g,"warlord","train"))return;
+    if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
     var activated = 0;
     var starred = 0;
     var upgraded = 0;
@@ -12400,7 +12399,7 @@
     // 1~2. 循环培养：激活 + 升星 + 升级；若群雄招募(E3)仍在并行运行，则等待新碎片继续培养+分解换令，直到 E3 结束且无剩余可培养项
     var waitNoticeLogged = false;
     for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
-      if(recruitCapReached(g,"warlord","train"))return;
+      if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
       var did = false;
       // 激活可激活武将
       var list0 = wm.getWarlordList() || [];
@@ -12415,7 +12414,7 @@
           canAct = !!tk && Number(tk.status) === 10;
         }
         if (canAct) {
-          if(recruitCapReached(g,"warlord","train"))return;
+          if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
           await artifactDailyNative(wm,"sendWarlordActive",[w0.id],13400);
           activated++;
           did = true;
@@ -12467,7 +12466,7 @@
             canStar = hasEnough(w.getStarUpCost());
           }
           if (canStar) {
-            if(recruitCapReached(g,"warlord","train"))return;
+            if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
             var okS = await safeWarlordStep("sendWarlordStarUp", w.uid, 13402, function(){ return Number(w.star||0)+":"+Number(w.lv||w.level||0); });
             if (okS) { starred++; did = true; await sleep(150); }
             break;
@@ -12476,7 +12475,7 @@
         // 其次升级
         if (typeof w.IsLimitMaxLevel === "function" && !w.IsLimitMaxLevel() && typeof w.getLevelUpCost === "function") {
           if (hasEnough(w.getLevelUpCost())) {
-            if(recruitCapReached(g,"warlord","train"))return;
+            if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
             var okU = await safeWarlordStep("sendWarlordUpgrade", w.uid, 13401, function(){ return Number(w.star||0)+":"+Number(w.lv||w.level||0); });
             if (okU) { upgraded++; did = true; await sleep(120); }
             break;
@@ -12512,8 +12511,56 @@
       break;
     }
     addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次" + (yufuState.boughtPacks > 0 ? ("，扭蛋补玉符购648×" + yufuState.boughtPacks) : ""), "success");
+    await ensureWarlordPreferredOutbound(g, token);
     await disbandAndExchangeWarlordShop(g, token);
     setDailyStopReason("warlord_auto_train", "停：无可用碎片/玉符(活" + activated + " 星" + starred + " 级" + upgraded + (yufuState.boughtPacks > 0 ? (" 补包" + yufuState.boughtPacks) : "") + ")", "#a8df9b");
+  }
+
+  // 群雄自动按序出战：1号位典韦、2号位周瑜、3号位小乔
+  async function ensureWarlordPreferredOutbound(g, token) {
+    var wm = g && g.WarlordModel;
+    var cfgTbl = (g && g.Config && g.Config.WarlordHeroConfig) || {};
+    if (!wm || typeof wm.sendWarlordOutbound !== "function" || typeof wm.getWarlordList !== "function") return;
+    var wanted = ["典韦", "周瑜", "小乔"];
+    var list = wm.getWarlordList() || [];
+    function heroName(w) {
+      var hc = w && (w.config || cfgTbl[w.id]);
+      if (!hc) return "";
+      try {
+        return String((window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText(hc.name)) || translatedText(hc.name, "") || hc.name || "").trim();
+      } catch (_) { return String(hc.name || "").trim(); }
+    }
+    function curSlotOf(uid) {
+      if (typeof wm.getIndexByUid === "function") return Number(wm.getIndexByUid(uid)) || 0;
+      var ob = wm.Outbounds || (wm._warlordInfo && wm._warlordInfo.outbounds) || {};
+      for (var s = 1; s <= 3; s++) if (Number(ob[s]) === Number(uid)) return s;
+      return 0;
+    }
+    function uidAtSlot(slot) {
+      var ob = wm.Outbounds || (wm._warlordInfo && wm._warlordInfo.outbounds) || {};
+      return Number(ob[slot]) || 0;
+    }
+    var changed = [];
+    for (var i = 0; i < wanted.length && dailyTaskStillAlive(token); i++) {
+      var targetName = wanted[i], slot = i + 1;
+      var hero = list.find(function (w) { return w && Number(w.uid) > 0 && Number(w.Status) === 2 && heroName(w) === targetName; });
+      if (!hero) continue;
+      var curSlot = curSlotOf(hero.uid);
+      if (curSlot === slot) continue;
+      if (curSlot > 0) {
+        try { wm.sendWarlordOutbound(0, curSlot); await sleep(260); } catch (_) {}
+      }
+      var occupy = uidAtSlot(slot);
+      if (occupy > 0 && occupy !== Number(hero.uid)) {
+        try { wm.sendWarlordOutbound(0, slot); await sleep(260); } catch (_) {}
+      }
+      try {
+        wm.sendWarlordOutbound(hero.uid, slot);
+        changed.push(slot + "号位:" + targetName);
+        await sleep(300);
+      } catch (_) {}
+    }
+    if (changed.length) addLog("群雄出战：已按序上阵 " + changed.join("、"), "success");
   }
 
   // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
@@ -12603,9 +12650,11 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
+    var packRetryAt = 0;
     async function tryBuyRarityPack(reason) {
       if(recruitCapReached(g,"rarity"))return false;
       if (!cfg.buyLimitPack || packDisabled) return false;
+      if (Date.now() < packRetryAt) return false;
       var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
       if (r.ok) {
         batchesBought++;
@@ -12621,16 +12670,26 @@
           await sleep(450);
           return true;
         }
+        if (/不足|余额/.test(res.reason || "")) {
+          packDisabled = true;
+          addLog("秘宝招募：代金券不足，本轮停止购买秘宝礼包", "warn");
+          return false;
+        }
       }
-      packDisabled = true;
-      addLog("秘宝招募：已勾选的秘宝礼包均已买完或无已触发限时礼包，本轮不再购包，改用已有道具/钻石继续", "info");
+      if (r && /不足|余额/.test(r.reason || "")) {
+        packDisabled = true;
+        addLog("秘宝招募：代金券不足，本轮停止购包", "warn");
+      } else {
+        packRetryAt = Date.now() + 60000;
+        addLog("秘宝招募：暂无可买秘宝礼包（60秒后自动重检是否新弹出限时礼包），先用现有道具/钻石继续", "info");
+      }
       return false;
     }
 
-    var maxRaritySteps = hasRarityCap ? 5000 : 600;
+    var maxRaritySteps = hasRarityCap ? 50000 : 600;
     for (var step = 0; step < maxRaritySteps && dailyTaskStillAlive(token); step++) {
-      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.rarityWan)>0)await runRarityAutoTrain(g,token);
-      if(recruitCapReached(g,"rarity"))return;
+      if(step>0&&((specialistState&&specialistState.running&&step%10===0)||(hasRarityCap&&step%100===0)))await runRarityAutoTrain(g,token);
+      if(recruitCapReached(g,"rarity")){await ensureRarityPreferredOutbound(g,token);return;}
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
       var pool = rawPool && (rawPool.poolData || rawPool);
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
@@ -12742,7 +12801,7 @@
       if (!Array.isArray(list) || !list.length) return false;
       return list.every(function (c) { return Number(ob.getItemCountById(c.costId || c.id)) >= Number(c.costCount || c.count || 0); });
     }
-    if(recruitCapReached(g,"rarity","train"))return;
+    if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
     var activated = 0;
     var starred = 0;
     var upgraded = 0;
@@ -12752,7 +12811,7 @@
 
     var waitNoticeLoggedR = false;
     for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
-      if(recruitCapReached(g,"rarity","train"))return;
+      if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
       var rows = Object.keys(rm.rarityDataMap || {}).map(function (k) { return rm.rarityDataMap[k]; })
         .filter(Boolean)
         .sort(function (a, b) { return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id)); });
@@ -12760,7 +12819,7 @@
       for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
         var p = rows[i];
         if (!p.isActive && fnAct && typeof p.getActiveCostDataList === "function" && enoughCostList(p.getActiveCostDataList())) {
-          if(recruitCapReached(g,"rarity","train"))return;
+          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
           await artifactDailyNative(rm,rm.sendActiveRequest===fnAct?"sendActiveRequest":"sendActive",[p.id],null);
           activated++;
           did = true;
@@ -12773,7 +12832,7 @@
         var p2 = rows[j];
         if (p2.isActive && fnStar && typeof p2.isMaxStar === "function" && !p2.isMaxStar() &&
           typeof p2.getStarUpCostDataList === "function" && enoughCostList(p2.getStarUpCostDataList())) {
-          if(recruitCapReached(g,"rarity","train"))return;
+          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
           await artifactDailyNative(rm,rm.sendStarUpRequest===fnStar?"sendStarUpRequest":"sendStarUp",[p2.id],null);
           starred++;
           did = true;
@@ -12782,7 +12841,7 @@
         }
         if (p2.isActive && fnUp && typeof p2.isMaxLevel === "function" && !p2.isMaxLevel() &&
           typeof p2.getLevelUpCostDataList === "function" && enoughCostList(p2.getLevelUpCostDataList())) {
-          if(recruitCapReached(g,"rarity","train"))return;
+          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
           await artifactDailyNative(rm,rm.sendUpgradeRequest===fnUp?"sendUpgradeRequest":"sendUpgrade",[p2.id],null);
           upgraded++;
           did = true;
@@ -12809,8 +12868,61 @@
       break;
     }
     addLog("秘宝培养完成：激活 " + activated + " 件，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
+    await ensureRarityPreferredOutbound(g, token);
     await disbandAndExchangeRarityShop(g, token);
     setDailyStopReason("rarity_auto_train", "停：无可用碎片/材料(活" + activated + " 星" + starred + " 级" + upgraded + ")", "#a8df9b");
+  }
+
+  // 秘宝自动按序出战：1号位恶来双斧、2号位定军弓、3号位潇湘扇
+  async function ensureRarityPreferredOutbound(g, token) {
+    var rm = g && g.RarityModel;
+    var rcTbl = (g && g.Config && g.Config.RarityConfig) || {};
+    if (!rm || typeof rm.sendOutbound !== "function" || !rm.rarityDataMap) return;
+    var wanted = ["恶来双斧", "定军弓", "潇湘扇"];
+    function rarityName(id) {
+      var rc = rcTbl[id];
+      if (!rc) return "";
+      try {
+        return String((window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText(rc.name)) || translatedText(rc.name, "") || rc.name || "").trim();
+      } catch (_) { return String(rc.name || "").trim(); }
+    }
+    function readOutbounds() {
+      var ob = rm.outbounds || {};
+      var map = {};
+      if (Array.isArray(ob)) {
+        for (var i = 0; i < ob.length; i++) if (Number(ob[i]) > 0) map[i + 1] = Number(ob[i]);
+      } else {
+        for (var s = 1; s <= 3; s++) if (Number(ob[s]) > 0) map[s] = Number(ob[s]);
+      }
+      return map;
+    }
+    var ownedIds = Object.keys(rm.rarityDataMap).map(Number).filter(function (id) {
+      var d = rm.rarityDataMap[id];
+      return id > 0 && d && (Number(d.level || d.lv || 0) > 0 || Number(d.star || 0) > 0 || d.active || d.status === 2);
+    });
+    var changed = [];
+    for (var i = 0; i < wanted.length && dailyTaskStillAlive(token); i++) {
+      var targetName = wanted[i], slot = i + 1;
+      var rid = ownedIds.find(function (id) { return rarityName(id) === targetName; });
+      if (!rid) continue;
+      var curMap = readOutbounds();
+      if (Number(curMap[slot]) === Number(rid)) continue;
+      for (var s = 1; s <= 3; s++) {
+        if (Number(curMap[s]) === Number(rid) && s !== slot) {
+          try { rm.sendOutbound(0, s, 1); await sleep(260); } catch (_) {}
+        }
+      }
+      curMap = readOutbounds();
+      if (Number(curMap[slot]) > 0 && Number(curMap[slot]) !== Number(rid)) {
+        try { rm.sendOutbound(0, slot, 1); await sleep(260); } catch (_) {}
+      }
+      try {
+        rm.sendOutbound(rid, slot, 1);
+        changed.push(slot + "号位:" + targetName);
+        await sleep(300);
+      } catch (_) {}
+    }
+    if (changed.length) addLog("秘宝出战：已按序上阵 " + changed.join("、"), "success");
   }
 
   // 辅助：秘宝满星多余碎片自动分解 + 秘宝商店优先换普通寻宝令（11002 半价限100 → 11001 无限）
