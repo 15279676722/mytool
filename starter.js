@@ -12143,7 +12143,7 @@
 
     var maxWarlordSteps = hasWarlordCap ? 50000 : 600;
     for (var step = 0; step < maxWarlordSteps && dailyTaskStillAlive(token); step++) {
-      if(step>0&&((specialistState&&specialistState.running&&step%10===0)||(hasWarlordCap&&step%100===0)))await runWarlordAutoTrain(g,token);
+      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.warlordWan)>0)await runWarlordAutoTrain(g,token,true);
       if(recruitCapReached(g,"warlord")){await ensureWarlordPreferredOutbound(g,token);return;}
       var pool = wm.warlordPoolData;
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
@@ -12271,7 +12271,7 @@
   }
 
   // E4: 群雄培养（激活全部武将 + 优先升级/升星吕布、司马懿、周瑜、诸葛亮，再培养其余武将）
-  async function runWarlordAutoTrain(g, token) {
+  async function runWarlordAutoTrain(g, token, oneShot) {
     var wm = g && g.WarlordModel;
     var ob = g && g.OpenBoxModel;
     if (!wm || !ob || typeof wm.getWarlordList !== "function") {
@@ -12521,7 +12521,7 @@
       }
       // 当前无碎片可培养：顺手分解溢满碎片换普通令反哺招募
       await disbandAndExchangeWarlordShop(g, token);
-      if (dailyBatchState.runningFlags && dailyBatchState.runningFlags["warlord_auto_recruit"]) {
+      if (!oneShot && dailyBatchState.runningFlags && dailyBatchState.runningFlags["warlord_auto_recruit"]) {
         if (!waitNoticeLogged) {
           waitNoticeLogged = true;
           updateDailyRowBadge("warlord_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
@@ -12732,7 +12732,7 @@
 
     var maxRaritySteps = hasRarityCap ? 50000 : 600;
     for (var step = 0; step < maxRaritySteps && dailyTaskStillAlive(token); step++) {
-      if(step>0&&((specialistState&&specialistState.running&&step%10===0)||(hasRarityCap&&step%100===0)))await runRarityAutoTrain(g,token);
+      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.rarityWan)>0)await runRarityAutoTrain(g,token,true);
       if(recruitCapReached(g,"rarity")){await ensureRarityPreferredOutbound(g,token);return;}
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
       var pool = rawPool && (rawPool.poolData || rawPool);
@@ -12830,7 +12830,7 @@
   }
 
   // E6: 秘宝培养（激活 + 升星 + 升级，高品质优先）
-  async function runRarityAutoTrain(g, token) {
+  async function runRarityAutoTrain(g, token, oneShot) {
     var rm = g && g.RarityModel;
     var ob = g && g.OpenBoxModel;
     if (!rm || !ob || !rm.rarityDataMap) {
@@ -12901,7 +12901,7 @@
         continue;
       }
       await disbandAndExchangeRarityShop(g, token);
-      if (dailyBatchState.runningFlags && dailyBatchState.runningFlags["rarity_auto_recruit"]) {
+      if (!oneShot && dailyBatchState.runningFlags && dailyBatchState.runningFlags["rarity_auto_recruit"]) {
         if (!waitNoticeLoggedR) {
           waitNoticeLoggedR = true;
           updateDailyRowBadge("rarity_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
