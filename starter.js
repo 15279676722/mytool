@@ -10857,6 +10857,7 @@
     var totalFed = 0;
     var totalExpMerged = 0;
     var totalPulledFromBag = 0;
+    const parkedPets = new Set();
     var feedTargetMaxLogged = false, lastFeedUid = null;
 
     function findFirstEmptyPetSlot() {
@@ -10888,14 +10889,16 @@
           var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
             (Number(wc.quality) < 8 || (!has4B && Number(wc.quality) === 8 && Number(wc.star) === 0));
           if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
+          if(parkedPets.has(Number(bp.uid))) continue;
           var emptyIdx = findFirstEmptyPetSlot();
           if (emptyIdx < 0) break;
           try {
             pm.sendWarcraftPutBagRequest(bp.uid, false, emptyIdx);
+            await waitPetChange(()=>Number(pm.slotInfoList[emptyIdx]?.uid)===Number(bp.uid),"仓库取出");
             pulled++;
             totalPulledFromBag++;
-            await sleep(150);
-          } catch (e) { break; }
+            if(isExp) break;
+          } catch(e) { throw e; }
         }
       return pulled;
     }
@@ -10985,7 +10988,7 @@
       return acted;
     }
 
-    await handleExpSpirits(true);
+
 
     // 3. 保留 4 底子（雷神/德古拉/史矛格/月之祭司）+ 觉醒辅助（提前定义以便合成腾格时直接调用）
     function getBaseTypeKey(p) {
@@ -11245,54 +11248,25 @@
         var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
         var bagHasLowOrExp = (Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []).some(function (bp) {
           var bwc = bp && wcMap[bp.id];
-          return bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
+          return !parkedPets.has(Number(bp?.uid)) && bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
         });
-        if (emptySlots <= 0 && ((fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone) || bagHasLowOrExp)) {
-          if (typeof pm.sendWarcraftPutBagRequest === "function") {
-            var baggable = (pm.petList || []).filter(function (p) {
-              var wc = p && wcMap[p.id];
-              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) < 8) return false;
-              if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
-              if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-              if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-              return true;
-            }).slice(0, 6);
-            if (baggable.length) {
-              var baggedCnt = 0;
-              for (var bi = 0; bi < baggable.length && dailyTaskStillAlive(token); bi++) {
-                try {
-                  pm.sendWarcraftPutBagRequest(Number(baggable[bi].uid), true, -2);
-                  baggedCnt++;
-                  await sleep(180);
-                } catch (e) { break; }
-              }
-              if (baggedCnt > 0) {
-                addLog("魔兽步骤2[入背包腾位]：将多余完美/超凡/璀璨魔兽 ×" + baggedCnt + " 存入魔兽背包腾位开蛋喂助战", "info");
-                await sleep(250);
-                emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-                if (emptySlots > 0) continue;
-              }
-            }
-          }
-          if (emptySlots <= 0 && typeof pm.sendDecompose === "function") {
-            var lowSingles = (pm.petList || []).filter(function (p) {
-              var wc = p && wcMap[p.id];
-              if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 7) return false;
-              if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
-              if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-              if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-              if (isTrained(p)) return false;
-              return true;
-            }).sort(function (a, b) { return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0); }).slice(0, 2);
-            if (lowSingles.length) {
-              try {
-                pm.sendDecompose(lowSingles.map(function (p) { return Number(p.uid); }));
-                addLog("魔兽步骤2[清低阶散卡]：分解无法合成的低品阶单卡 ×" + lowSingles.length + " 腾位继续开蛋", "info");
-                await sleep(350);
-                emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
-                if (emptySlots > 0) continue;
-              } catch (e) {}
-            }
+        if (emptySlots<=0 && bagHasLowOrExp && typeof pm.sendWarcraftPutBagRequest==="function") {
+          const needsExp=pm._inBagPetList.some(p=>p&&!p.lock&&Number(wcMap[p.id]?.type)===2);
+          const spare=(pm.petList||[]).filter(p=>{
+            const uid=Number(p?.uid), w=wcMap[p?.id];
+            return uid>0 && Number(w?.type)===1 && !p.lock && !p.inBag && !isTrained(p) &&
+              Number(pm.slotInfoList?.[p.slot]?.uid)===uid && Number(pm.petSlot?.uid)!==uid &&
+              Number(cfg.feedUid)!==uid && Number(cfg.targetUid)!==uid &&
+              !pm.checkIsAssist?.(uid) && !(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid) &&
+              (Number(w.quality)>=8 || needsExp);
+          }).sort((x,y)=>Number(wcMap[y.id].quality)-Number(wcMap[x.id].quality))[0];
+          if(spare){
+            const uid=Number(spare.uid);
+            pm.sendWarcraftPutBagRequest(uid,true,-2);
+            await waitPetChange(()=>pm._inBagPetList.some(p=>Number(p.uid)===uid)&&findFirstEmptyPetSlot()>=0,"寄存腾位");
+            parkedPets.add(uid);
+            addLog("魔兽：已寄存闲置魔兽 #"+uid+"，腾出1格","info");
+            continue;
           }
         }
         if (emptySlots <= 0) {
@@ -11601,7 +11575,8 @@
       }
     }
 
-    await runPetEggPipeline(false);
+    try { await handleExpSpirits(true); await runPetEggPipeline(false); }
+    catch(e) { eggPipeStop=errorText(e); inventoryPass=true; addLog("魔兽库存暂停："+eggPipeStop,"warn"); }
     await ensureBestPetEquipped("达标前检查");
     // 无论是否已达 4璀璨+25/主500/助战达标，都先完成出战魔兽的技能洗练 + 魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬
     await runPetSkillAndSwallow(Number(pm.petSlot && pm.petSlot.uid) || 0, "强化前");
@@ -12636,7 +12611,27 @@
   }
 
   // E5: 秘宝招募（允许耗钻 + 缺高级寻宝令买限时礼包×10）
+  let crystalTable, crystalId;
+  function rarityCrystalBlock(g) {
+    const table=g?.Config?.KnightsItemConfig;
+    if (!table || !g.OpenBoxModel?.getItemCountById) return "星淬晶库存未同步";
+    if (table!==crystalTable || !crystalId) {
+      crystalTable=table;
+      crystalId=Number(Object.keys(table).find(k=>translatedText(table[k]?.name,"").trim()==="星淬晶"));
+    }
+    if (!crystalId) return "未识别星淬晶，暂停招募";
+    const n=g.OpenBoxModel.getItemCountById(crystalId);
+    if (n==null || !Number.isFinite(+n)) return "星淬晶库存未同步";
+    return +n<10 ? "星淬晶剩"+n+"个，不足10个" : "";
+  }
+
   async function runRarityAutoRecruit(g, token) {
+    function blocked(){
+      const reason=rarityCrystalBlock(g);
+      if(reason) setDailyStopReason("rarity_auto_recruit","停："+reason,"#ffd27a");
+      return !!reason;
+    }
+    if(blocked())return;
     var rm = g && g.RarityModel;
     var ob = g && g.OpenBoxModel;
     var base = g && g.Config && g.Config.RarityBaseConfig;
@@ -12679,6 +12674,7 @@
       var hasLiveR = rarityDefs.some(function (d) { return d && d.isLimit && activeMapR[d.id] && !rarityFailed[d.id]; }) ||
         !!(advTokenId && findLimitPackPayIdForItem(g, advTokenId, []));
       if (!hasLiveR && Date.now() < packRetryAt) return false;
+      if(blocked())return false;
       var r = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason);
       if (r.ok) {
         batchesBought++;
@@ -12688,6 +12684,7 @@
       var livePackId = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
       if (livePackId && batchesBought < maxBatches) {
         addLog("秘宝招募：" + reason + "，购买已触发秘宝限时礼包（payId=" + livePackId + "）×" + packBatch, "success");
+        if(blocked())return false;
         var res = await voucherPayOnce(livePackId, packBatch, "秘宝限时礼包");
         if (res.ok) {
           batchesBought++;
@@ -12706,13 +12703,16 @@
         rarityProbeAt = Date.now();
         try {
           addLog("秘宝招募：当前未检测到已弹出的限时礼包，主动发 1 次招募请求触发弹窗…", "info");
+          if(blocked())return false;
           probeDrawFn.call(rm, selectedPool, 1);
           await sleep(900);
+          if(blocked())return false;
           var r2 = await buyNextConfiguredPack(g, rarityDefs, rarityPlans, rarityUsed, rarityFailed, "秘宝招募", reason + "·触发后");
           if (r2.ok) { batchesBought++; return true; }
           var livePackId2 = advTokenId ? findLimitPackPayIdForItem(g, advTokenId, []) : 0;
           if (livePackId2 && batchesBought < maxBatches) {
             addLog("秘宝招募：触发后检测到秘宝限时礼包（payId=" + livePackId2 + "）×" + packBatch, "success");
+            if(blocked())return false;
             var res2 = await voucherPayOnce(livePackId2, packBatch, "秘宝限时礼包");
             if (res2.ok) { batchesBought++; await sleep(450); return true; }
             if (/不足|余额/.test(res2.reason || "")) { packDisabled = true; addLog("秘宝招募：代金券不足，本轮停止购包", "warn"); return false; }
@@ -12732,6 +12732,7 @@
 
     var maxRaritySteps = hasRarityCap ? 50000 : 600;
     for (var step = 0; step < maxRaritySteps && dailyTaskStillAlive(token); step++) {
+      if(blocked())return;
       if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.rarityWan)>0)await runRarityAutoTrain(g,token,true);
       if(recruitCapReached(g,"rarity")){await ensureRarityPreferredOutbound(g,token);return;}
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
@@ -12760,6 +12761,7 @@
         var refFn = rm.sendPoolRefreshRequest || rm.sendRefresh;
         if (!refFn) break;
         if (canAbandon || canTimedFree) {
+          if(blocked())return;
           refFn.call(rm, 1, 0, 0, pool.poolId);
           await sleep(360);
           continue;
@@ -12776,6 +12778,7 @@
           setDailyStopReason("rarity_auto_recruit", "停：刷新令/高级令不足(抽×" + drawTotal + ")", "#ffd27a");
           break;
         }
+        if(blocked())return;
         refFn.call(rm, 2, 0, 0, pool.poolId);
         await sleep(360);
         continue;
@@ -12801,6 +12804,7 @@
       if (haveCost < Number(cost.count || 0)) {
         if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
+            if(blocked())return;
             await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
           }
           if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
@@ -12813,9 +12817,21 @@
         }
       }
       if(recruitCapReached(g,"rarity"))return;
+      if(blocked())return;
       var drawFn = rm.sendPoolDrawRequest || rm.sendDraw;
       if (!drawFn) break;
+      const beforeDraw=Number(pool.drawCount)||pool.pool.filter(p=>Number(p.status)===1).length;
       drawFn.call(rm, pool.poolId, 1);
+      let confirmed=false;
+      for(let i=0;i<25 && dailyTaskStillAlive(token);i++){
+        await sleep(200);
+        const data=rm.getPoolData(selectedPool), current=data?.poolData||data;
+        if(current && (Number(current.drawCount)>beforeDraw || current.pool?.filter(p=>Number(p.status)===1).length>beforeDraw)){confirmed=true;break;}
+      }
+      if(!confirmed){
+        setDailyStopReason("rarity_auto_recruit","停：卡池未确认，已确认×"+drawTotal,"#ffd27a");
+        return;
+      }
       drawTotal++;
       if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
       if (drawTotal === 1 || drawTotal % 20 === 0) {
@@ -17240,7 +17256,7 @@
       defaultChecked: true,
       configBtn: "e5",
       title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
-      desc: "点击右侧「⚙ 配置」可选常驻/限时卡池与预算；允许耗钻补抽，缺高级寻宝令自动买限时礼包（每批10个）。",
+      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令自动买限时礼包（每批10个）。",
       run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
     },
     {
@@ -22571,7 +22587,7 @@
           }
           // 3. 秘宝未达上限则自动拉起续跑
           if (!recruitCapReached(gCap, "rarity")) {
-            if (selCap["rarity_auto_recruit"] !== false && !isTaskRunning("rarity_auto_recruit")) toResume.push({ id: "rarity_auto_recruit", name: "秘宝招募", fn: runRarityAutoRecruit });
+            if (selCap["rarity_auto_recruit"] !== false && !isTaskRunning("rarity_auto_recruit") && !rarityCrystalBlock(gCap)) toResume.push({ id: "rarity_auto_recruit", name: "秘宝招募", fn: runRarityAutoRecruit });
             if (selCap["rarity_auto_train"] !== false && !isTaskRunning("rarity_auto_train")) toResume.push({ id: "rarity_auto_train", name: "秘宝培养", fn: runRarityAutoTrain });
           }
           // 4. 战魂未达当前洗练目标则自动拉起续跑
