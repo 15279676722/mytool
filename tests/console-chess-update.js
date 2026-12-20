@@ -52,14 +52,14 @@ const tests=async()=>{
   const old=window.ChessPuzzleActiviyData;window.ChessPuzzleActiviyData=null;
   const empty=document.createElement('div');document.body.append(empty);
   YDChessRunner.mount(empty,{});
-  check(yd_strategy.checked&&yd_save.offsetWidth&&empty.querySelector('button'),'modes before activity');
+  check(yd_max.checked&&yd_save.offsetWidth&&empty.querySelector('button'),'modes before activity');
   window.ChessPuzzleActiviyData=old;empty.querySelector('button').click();
   check(empty.querySelector('#yd_play'),'retry after open');empty.remove();
   YDChessRunner.mount(document.body,{start(){},stop(){},alive:()=>true,ready:()=>true,log:(t,l)=>logs.push([t,l])});
-  check(yd_strategy.checked,'default high score');
+  check(yd_max.checked,'default high score');
   yd_save.click();
   check(localStorage.getItem('yd_chess_strategy')==='save','remember mode');
-  yd_strategy.click();
+  yd_max.click();
   yd_buy.click();yd_packs.querySelectorAll('input').forEach(x=>x.click());
   await yd_play.onclick();
   check(done&&pay===1&&taps===1,'game '+yd_chess_log.innerText);

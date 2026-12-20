@@ -19,6 +19,10 @@ const {plan,secondStep}=w.YDChessRunner;
 const choices={...board,MoveType:8,Round:100,EnemyChessPieces:{1:piece(1,1),9:piece(9,7)},
  getAimPosByType(p){return p.side===1&&p.index===8?[pos(9)]:[]}};
 const points={1:8,6:40,7:100},main={checkCanMove:()=>true};
+for(const Round of [940,970,997,998,999]){
+  const loneKing={...choices,Round,MoveType:1,EnemyChessPieces:{1:piece(1,7)},getAimPosByType:()=>[]};
+  assert.equal(plan(loneKing,L,points,false,'max')[0].index,1,'capture lone king at '+Round);
+}
 assert.equal(plan(choices,L,points,false)[0].index,8);
 assert.equal(secondStep(choices,L,points,main).index,1);
 choices.EnemyChessPieces[8]=piece(8,6);

@@ -30,9 +30,6 @@
     const maxRound=Number(w.GameGlobalYDXZ?.Config?.ChessBaseConfig?.round||1000);
     const lastRound=Number(f.Round)>=maxRound-1;
     const endgame=Number(f.Round)>=maxRound-20;
-    const holdKingWindow=maxMode&&Number(f.Round)>=maxRound-60&&Number(f.Round)<=maxRound-3;
-    const eatKingRound=maxMode&&Number(f.Round)===maxRound-2;
-    const hasOtherThanKing=Object.values(enemies).some(e=>e&&e.type!==7);
     const seen=new Set();
     function consider(pos,skill,hits,via,secondHits=0){
       const index=ix(pos),key=skill+'/'+via+'/'+index+'/'+hits.join(',');
@@ -70,8 +67,7 @@
         if(hits.length&&Object.keys(sim._enemyChessPieces).length===0)clearBonus=200;
       }
       const zeroPenalty=(!lastRound&&!hits.length)?-45:0;
-      const kingAdj=holdKingWindow&&ateKing?-5000:(eatKingRound&&boost?600:(boost&&!holdKingWindow?140:0));
-      const maxScore=(risk&&!lastRound?-100000:0)+zeroPenalty+(endgame&&!lastRound?(value*2.5+hits.length*45+edgeBonus+clearBonus+future*0.3):(value+(lastRound?0:future*0.65)+(hits.length>=2?hits.length*28:0)))+kingAdj+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
+      const maxScore=(risk&&!lastRound?-100000:0)+zeroPenalty+(endgame&&!lastRound?(value*2.5+hits.length*45+edgeBonus+clearBonus+future*0.3):(value+(lastRound?0:future*0.65)+(hits.length>=2?hits.length*28:0)))+(boost?140:0)+(lastRound?0:exits?Math.min(8,exits)*1.5:-60);
       let approach=0;
       if((sweep||maxMode)&&!risk&&!hits.length&&!future&&(skill===8||skill===4||f.MoveType===8)){
         const remain=Object.values(sim._enemyChessPieces).filter(e=>e?.pos);
