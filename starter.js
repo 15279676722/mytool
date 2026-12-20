@@ -10869,6 +10869,11 @@
     var totalExpMerged = 0;
     var totalPulledFromBag = 0;
     const parkedPets = new Set();
+    let parkFailures=0,parkAfter=0,blockedBagSize=0;
+    async function waitForWarehouse(){
+      for(let wait=0;wait<60&&Date.now()<parkAfter&&dailyTaskStillAlive(token);wait++)await sleep(500);
+      parkAfter=0;
+    }
     var feedTargetMaxLogged = false, lastFeedUid = null;
 
     // 游戏的计数有时把出战位也算为空格。仓库取出、开蛋只使用已解锁的实际格子。
@@ -11286,24 +11291,50 @@
           var bwc = bp && wcMap[bp.id];
           return !parkedPets.has(Number(bp?.uid)) && bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
         });
-        if (emptySlots<=0 && (bagHasLowOrExp || pickEggToHatch()) && typeof pm.sendWarcraftPutBagRequest==="function") {
-          const needsExp=(pm._inBagPetList||[]).some(p=>p&&!p.lock&&Number(wcMap[p.id]?.type)===2);
+        if (typeof pm.sendWarcraftPutBagRequest==="function" && Array.isArray(pm._inBagPetList)) {
+          const hasFour=fourBrilliantGoal().has4;
+          const needSlot=emptySlots<=0 && (bagHasLowOrExp || pickEggToHatch());
+          const keepBases=new Set(splitBasesAndFodders().bases.map(p=>Number(p.uid)));
           const spare=(pm.petList||[]).filter(p=>{
             const uid=Number(p?.uid), w=wcMap[p?.id];
-            return uid>0 && Number(w?.type)===1 && !p.lock && !p.inBag && !isTrained(p) &&
-              Number(pm.slotInfoList?.[p.slot]?.uid)===uid && Number(pm.petSlot?.uid)!==uid &&
-              Number(cfg.feedUid)!==uid && Number(cfg.targetUid)!==uid &&
-              !pm.checkIsAssist?.(uid) && !(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid) &&
-              (Number(w.quality)>=8 || needsExp || (bagHasLowOrExp && !parkedPets.has(uid)));
+            if(!(uid>0)||Number(w?.type)!==1||p.lock||p.inBag||isTrained(p)||parkedPets.has(uid)||
+               Number(pm.slotInfoList?.[p.slot]?.uid)!==uid||Number(pm.petSlot?.uid)===uid||
+               Number(cfg.feedUid)===uid||Number(cfg.targetUid)===uid||Number(fodderForUid)===uid||
+               pm.checkIsAssist?.(uid)||(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid))return false;
+            if(Number(w.quality)<8)return needSlot&&bagHasLowOrExp;
+            // 四璀璨前保留培养底子和待觉醒的材料。达标后主动清出闲置高阶魔兽。
+            if(!hasFour)return !keepBases.has(uid)&&(needSlot||Number(w.quality)>8||Number(w.star)>0);
+            return Number(w.quality)<9||!keepBases.has(uid);
           }).sort((x,y)=>Number(wcMap[y.id].quality)-Number(wcMap[x.id].quality))[0];
           if(spare){
-            const uid=Number(spare.uid);
-            pm.sendWarcraftPutBagRequest(uid,true,-2);
-            await waitPetChange(()=>pm._inBagPetList.some(p=>Number(p.uid)===uid)&&findFirstEmptyPetSlot()>=0,"寄存腾位");
-            parkedPets.add(uid);
-            addLog("魔兽：已寄存闲置魔兽 #"+uid+"，腾出1格","info");
-            continue;
-          }
+            if(parkFailures && (pm._inBagPetList.length<blockedBagSize || Date.now()>=parkAfter))parkAfter=0;
+            if(parkAfter && !(emptySlots>0&&bagHasLowOrExp)){
+              await waitForWarehouse();
+              continue; // 重新选择，避免对等待期间已上阵或锁定的魔兽发请求
+            }
+            if(!parkAfter){
+              const uid=Number(spare.uid),slot=spare.slot;
+              try{
+                await artifactDailyNative(pm,"sendWarcraftPutBagRequest",[uid,true,-2],11416,{timeoutMs:10000});
+              }catch(e){
+                const reason=String(e?.message||e);
+                if(!/warcraft_(?:bag_|warehouse_)?(?:capacity_)?full|(?:仓库|背包|容量).{0,6}(?:满|不足)/i.test(reason))throw e;
+                if(++parkFailures>=3){
+                  eggPipeStop="魔兽仓库仍满，已重试2次，暂停开蛋，保留库存";
+                  addLog(eggPipeStop,"warn");break;
+                }
+                blockedBagSize=pm._inBagPetList.length;
+                parkAfter=Date.now()+30000;
+                addLog("魔兽仓库已满，先处理可用库存，腾出位置或30秒后重试寄存（"+parkFailures+"/2）","info");
+                continue;
+              }
+              await waitPetChange(()=>pm._inBagPetList.some(p=>Number(p.uid)===uid)&&Number(pm.slotInfoList[slot]?.uid)!==uid,"寄存腾位");
+              parkFailures=parkAfter=0;
+              parkedPets.add(uid);
+              addLog("魔兽：已寄存闲置魔兽 #"+uid+"，腾出1格","info");
+              continue;
+            }
+          }else{parkFailures=parkAfter=0;}
         }
         if (emptySlots <= 0) {
           eggPipeStop = "魔兽格子已满(无空位)";
@@ -11318,6 +11349,7 @@
           continue;
         }
 
+        if(parkAfter){await waitForWarehouse();continue;}
         if((pm.petList||[]).length>=2000){
           if(pickEggToHatch()&&await releasePetCapacity())continue;
           eggPipeStop="魔兽总容量已满（"+pm.petList.length+"只），无可安全处理的组合，暂停开蛋";

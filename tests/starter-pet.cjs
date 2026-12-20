@@ -66,6 +66,24 @@ pets.push({uid:8,id:11},{uid:9,id:11});
  assert.equal(attempts,1);assert.equal(stock[301000001],1);
  assert.equal(pets.length,2000);
  console.log('PASS full field, incorrect free count, warehouse feeding, merge, capacity and locks');
+ // 主动寄存，不要求场上已满。仓库满后延迟重试，重试前重新核对锁定状态。
+ pets.splice(4);stock[301000001]=0;
+ const extra={uid:9901,id:13,slot:0,lv:1};
+ pets.push(extra);pm._inBagPetList=[];pm.slotInfoList=[{uid:9901},{uid:-1}];
+ const store=pm.sendWarcraftPutBagRequest;
+ let tries=0;
+ pm.sendWarcraftPutBagRequest=(...args)=>{
+   if(++tries===1)throw Error('warcraft_bag_full');
+   store(...args);
+ };
+ await api.runPetAutoEnhance(g,5);
+ assert.equal(tries,2);assert(extra.inBag);
+ extra.inBag=false;extra.slot=0;pm.slotInfoList[0].uid=9901;pm._inBagPetList=[];
+ tries=0;pm.sendWarcraftPutBagRequest=()=>{tries++;throw Error('warcraft_capacity_full')};
+ await api.runPetAutoEnhance(g,6);assert.equal(tries,3);assert(!extra.inBag);
+ tries=0;pm.sendWarcraftPutBagRequest=()=>{tries++;extra.lock=true;throw Error('仓库已满')};
+ await api.runPetAutoEnhance(g,7);assert.equal(tries,1);assert(!extra.inBag);
+ console.log('PASS proactive parking, retry, retry limit, lock recheck');
  const block=Function('translatedText',part('  let crystalTable','  async function runRarityAutoRecruit')+';return rarityCrystalBlock')(x=>x);
  g.Config.KnightsItemConfig={123:{name:'星淬晶'}};
  stock[123]=10;assert.equal(block(g),'');
