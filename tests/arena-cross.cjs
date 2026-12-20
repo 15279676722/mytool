@@ -41,6 +41,18 @@ function fixture(){
   w.GameServer.serverTime=102;await step();
   assert.deepEqual(calls,['refresh','refresh','refresh']);assert.equal(state.stats.refreshes,3);
   w.GameServer.serverTime=103;await step();assert.match(state.stop,/用完/);
+  const fallback=fixture();
+  fallback.cfg.csFightLowest=true;fallback.cfg.csMaxRefresh=3;
+  fallback.data.challengelist=[130,110,96,0,119].map((power,i)=>({power,dbid:i+2}));
+  fallback.model.GetArenaChallengeTime=id=>id===4?200000:0;
+  fallback.ob.StartSeverPVPFight=(mode,id)=>fallback.calls.push([mode,id]);
+  for(let i=0;i<=3;i++){fallback.w.GameServer.serverTime=100+i;await fallback.step()}
+  assert.deepEqual(fallback.calls,['refresh','refresh','refresh',[109,3]]);
+  assert.equal(fallback.state.stats.refreshes,0);
+  const normal=fixture();normal.cfg.csFightLowest=true;normal.state.stats.refreshes=1;
+  normal.data.challengelist=[{dbid:2,power:90,rankNum:30},{dbid:3,power:80,rankNum:10}];
+  normal.ob.StartSeverPVPFight=(mode,id)=>normal.calls.push(id);
+  await normal.step();assert.deepEqual(normal.calls,[2]);
   const fast=fixture();fast.data.challengelist[0].power=110;await fast.step();
   fast.data.challengelist=[{dbid:4,power:90}];fast.w.GameServer.serverTime=101;
   await fast.step();assert.deepEqual(fast.calls,['refresh','fight']);

@@ -32,6 +32,7 @@
     csTargetRank: 10,
     csAllowDiamondRefresh: true,
     csMaxRefresh: 3,
+    csFightLowest: false,
     csGuardEnabled: false,
     csGuardMinutes: 10,
     // 2. 双塔奇兵
@@ -384,13 +385,18 @@
       .filter((op) => op.power > 0 && op.power <= maxPower)
       .sort((a, b) => b.rankNum - a.rankNum || a.power - b.power);
 
-    const target = beatable[0];
+    const cap = Math.max(0, Number(cfg.csMaxRefresh ?? 3));
+    let target = beatable[0];
+    if (!target && cfg.csFightLowest && cfg.csAllowDiamondRefresh && cap > 0 && state.stats.refreshes >= cap) {
+      target = valid.filter(op => Number.isFinite(op.power) && op.power > 0)
+        .sort((a, b) => a.power - b.power)[0];
+      if (target) log('巅峰角斗场：刷新次数已用完，解除本场战力限制，挑战可选对手中战力最低者');
+    }
     if (!target) {
       const lowest = Math.min(...valid.filter(o => o.power > 0).map(o => o.power));
       const reason = Number.isFinite(lowest)
         ? '对手战力偏高（自身 ' + Math.round(myPower / 10000) + '万，最低对手 ' + Math.round(lowest / 10000) + '万）'
         : '暂无可挑战对手';
-      const cap = Math.max(0, Number(cfg.csMaxRefresh ?? 3));
       if (!cfg.csAllowDiamondRefresh || state.stats.refreshes >= cap) {
         stop('巅峰角斗场：没有符合战力限制的对手，' + (cfg.csAllowDiamondRefresh ? '刷新次数已用完' : '未开启刷新') + '，停止挑战');
         return;
@@ -1775,6 +1781,7 @@
             '<label>目标排名 ≤ <input data-f="csTargetRank" type="number" min="0" max="9999" style="width:62px">（0不限）</label>' +
           '</div>' +
           '<div style="margin-top:6px"><label><input data-f="csAllowDiamondRefresh" type="checkbox"> 打不过自动20钻刷新（最多 <input data-f="csMaxRefresh" type="number" min="0" max="20" style="width:45px"> 次）</label></div>' +
+          '<div style="margin-top:6px"><label><input data-f="csFightLowest" type="checkbox"> 刷新次数用完后挑战最低战力对手 <span style="color:#ffd27a">（允许超过战力上限）</span></label></div>' +
           '<div style="margin-top:6px"><label><input data-f="csGuardEnabled" type="checkbox"> 达标后开启定时守榜（每 <input data-f="csGuardMinutes" type="number" min="1" max="120" style="width:45px"> 分钟巡检）</label></div>';
       } else if (cur === 'defenceTower') {
         const dtSelected = new Set(parseNameList(cfg.dtCoreHeroes));
@@ -1950,7 +1957,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v28',
+    version: 'arena-pvp-v29',
     openPanel,
     startMode,
     stop,
