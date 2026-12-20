@@ -33,15 +33,17 @@ function fixture(){
     assert(logs.at(-1).includes(win?'胜利':'失败'));assert.match(logs.at(-1),/2 → 1，剩余券 1/);
     await step();assert.match(state.stop,/上限/);
   }
-  const {calls,state,data,w,step}=fixture();
-  data.challengelist[0].power=96;data.refreshtime=101;
-  await step();assert.deepEqual(calls,[]);
-  w.GameServer.serverTime=102;await step();await step();
-  assert.deepEqual(calls,['refresh']);assert.equal(state.stats.refreshes,0);
-  data.refreshtime=110;await step();await step();assert.equal(state.stats.refreshes,0);
-  w.GameServer.serverTime=111;await step();
-  data.challengelist=[{dbid:3,power:120}];await step();await step();
-  assert.equal(state.stats.refreshes,1);assert.deepEqual(calls,['refresh','refresh']);assert.match(state.stop,/用完/);
+  const {calls,state,data,w,step,cfg}=fixture();
+  cfg.csMaxRefresh=3;
+  data.challengelist[0].power=110;data.refreshtime=160;
+  await step();await step();assert.deepEqual(calls,['refresh']);
+  w.GameServer.serverTime=101;await step();await step();
+  w.GameServer.serverTime=102;await step();
+  assert.deepEqual(calls,['refresh','refresh','refresh']);assert.equal(state.stats.refreshes,3);
+  w.GameServer.serverTime=103;await step();assert.match(state.stop,/用完/);
+  const fast=fixture();fast.data.challengelist[0].power=110;await fast.step();
+  fast.data.challengelist=[{dbid:4,power:90}];fast.w.GameServer.serverTime=101;
+  await fast.step();assert.deepEqual(fast.calls,['refresh','fight']);
   const zero=fixture();zero.cfg.csMaxRefresh=0;zero.data.challengelist[0].power=101;
   await zero.step();assert.deepEqual(zero.calls,[]);
   const slow=fixture();await slow.step();slow.state.csPending.deadline=1;await slow.step();

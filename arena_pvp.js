@@ -246,7 +246,7 @@
   }
 
   function csBlocked(g, model, data, tickets) {
-    const pending = state.csPending;
+    let pending = state.csPending;
     const layer = findView(['CkServerFightingLayer','CkServerFightingTestLayer']);
     const result = findView('CkServerPvPFightingEndWin');
     const now = Date.now();
@@ -255,17 +255,14 @@
       return true;
     }
     if (pending?.phase === '刷新') {
-      // The game replaces the list on success, but can update only the timer on rejection.
-      if (!data) return true;
-      if (data === pending.data && Array.isArray(data.challengelist) && data.challengelist !== pending.list) {
-        state.stats.refreshes++;
-        state.csPending = null;
-        log('巅峰角斗场：对手列表已更新（第 ' + state.stats.refreshes + ' 次）');
-      } else if (data === pending.data && Number(data.refreshtime) > pending.before && Number(data.refreshtime) * 1000 > csClock()) {
-        state.csPending = null;
-        log('巅峰角斗场：刷新冷却中，本次不计数');
-      } else state.action = '巅峰角斗场：等待刷新确认…';
-      return true;
+      if (csClock() < pending.next || !data) return true;
+      state.csPending = null;
+      if (Array.isArray(data.challengelist) && data.challengelist !== pending.list) {
+        log('巅峰角斗场：对手列表已更新');
+      } else {
+        log('巅峰角斗场：' + (Number(data.refreshtime) * 1000 > csClock() ? '游戏提示冷却中' : '尚未确认换人') + '，本次已计入尝试次数');
+      }
+      pending = null;
     }
     if (result || layer) {
       if (pending) pending.quietSince = 0;
@@ -389,23 +386,22 @@
 
     const target = beatable[0];
     if (!target) {
+      const lowest = Math.min(...valid.filter(o => o.power > 0).map(o => o.power));
+      const reason = Number.isFinite(lowest)
+        ? '对手战力偏高（自身 ' + Math.round(myPower / 10000) + '万，最低对手 ' + Math.round(lowest / 10000) + '万）'
+        : '暂无可挑战对手';
       const cap = Math.max(0, Number(cfg.csMaxRefresh ?? 3));
       if (!cfg.csAllowDiamondRefresh || state.stats.refreshes >= cap) {
         stop('巅峰角斗场：没有符合战力限制的对手，' + (cfg.csAllowDiamondRefresh ? '刷新次数已用完' : '未开启刷新') + '，停止挑战');
-        return;
-      }
-      const refreshAt = Number(data.refreshtime) || 0;
-      const remaining = Math.ceil((refreshAt * 1000 - nowMs) / 1000);
-      if (remaining > 0) {
-        state.action = '巅峰角斗场：刷新冷却剩余 ' + remaining + ' 秒';
         return;
       }
       if (!g.OpenBoxModel.checkItemEnough(10300000, 20, false)) {
         stop('巅峰角斗场：钻石不足，停止刷新');
         return;
       }
-      state.csPending = { phase:'刷新', data, list:data.challengelist, before:refreshAt, deadline:Date.now()+15000 };
-      log('巅峰角斗场：申请刷新对手（20钻），等待确认');
+      state.csPending = { phase:'刷新', list:data.challengelist, next:nowMs+1000, deadline:Date.now()+15000 };
+      state.stats.refreshes++;
+      log('巅峰角斗场：' + reason + '，尝试20钻刷新（第 ' + state.stats.refreshes + '/' + cap + ' 次）');
       model.sendRefreshArenaTopChanllengeList();
       return;
     }
@@ -1954,7 +1950,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v27',
+    version: 'arena-pvp-v28',
     openPanel,
     startMode,
     stop,
