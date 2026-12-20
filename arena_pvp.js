@@ -234,34 +234,114 @@
   }
 
   // ==================== 1. 巅峰角斗场 (OpenBoxCrossSportsModel) ====================
+  function csRank(g, model, data) {
+    const id = g.actorModel?.actorID;
+    const index = id == null ? -1 : (data.ranklist || []).findIndex(row => String(row.dbid) === String(id));
+    return index >= 0 ? index + 1 : Number(model.GetArenaRank?.() || data.myRank) || 0;
+  }
+
+  function csClock() {
+    const clock = w.GameServer || w.DateUtil;
+    return Number(clock?.serverTimeMilli) || Number(clock?.serverTime) * 1000 || Date.now();
+  }
+
+  function csBlocked(g, model, data, tickets) {
+    const pending = state.csPending;
+    const layer = findView(['CkServerFightingLayer','CkServerFightingTestLayer']);
+    const result = findView('CkServerPvPFightingEndWin');
+    const now = Date.now();
+    if (pending && now > pending.deadline) {
+      stop('巅峰角斗场：' + pending.phase + '超时，已停止，避免重复挑战或扣钻');
+      return true;
+    }
+    if (pending?.phase === '刷新') {
+      // The game replaces the list on success, but can update only the timer on rejection.
+      if (!data) return true;
+      if (data === pending.data && Array.isArray(data.challengelist) && data.challengelist !== pending.list) {
+        state.stats.refreshes++;
+        state.csPending = null;
+        log('巅峰角斗场：对手列表已更新（第 ' + state.stats.refreshes + ' 次）');
+      } else if (data === pending.data && Number(data.refreshtime) > pending.before && Number(data.refreshtime) * 1000 > csClock()) {
+        state.csPending = null;
+        log('巅峰角斗场：刷新冷却中，本次不计数');
+      } else state.action = '巅峰角斗场：等待刷新确认…';
+      return true;
+    }
+    if (result || layer) {
+      if (pending) pending.quietSince = 0;
+      const battle = (result || layer).battleData;
+      if (Number(battle?.type) !== 109 || battle.isVcr) {
+        state.action = '等待其他战斗退出…';
+        return true;
+      }
+      if (result) {
+        if (pending && pending.phase === '战斗') {
+          pending.win = battle.win;
+          pending.settled = true;
+        }
+        // The official close button also notifies the battle layer to leave.
+        if (state.csClosed !== result && tapBtn(result.closeBtn)) state.csClosed = result;
+        state.action = '巅峰角斗场：结算完成，正在退场…';
+      } else if (!layer.isSkip && !layer.isFinish && layer.closeBtn?.visible) {
+        tapBtn(layer.closeBtn);
+      }
+      return true;
+    }
+    state.csClosed = null;
+    if (g.CkFightingModel?.isInFight) {
+      if (pending) pending.quietSince = 0;
+      state.action = '巅峰角斗场战斗中，等待结算…';
+      return true;
+    }
+    if (closeCommonRewardOrResultPopups()) return true;
+    if (!pending) return false;
+    if (pending.phase === '战斗') {
+      const last = g.CkFightingModel?.lastFightData;
+      if (!pending.settled) {
+        if (!last || last === pending.last || Number(last.type) !== 109 || last.isVcr || tickets >= pending.tickets) return true;
+        if (!pending.quietSince) pending.quietSince = now;
+        if (now - pending.quietSince < 2000) return true;
+        pending.win = last.win;
+      }
+      if (model._arenaTopRequestPending) return true;
+      pending.phase = '战后同步';
+      pending.data = data;
+      pending.deadline = now + 15000;
+      state.action = '巅峰角斗场：同步排名、挑战券和对手…';
+      model.requestArenaTopInfo(!findView(['OpenBoxCrossSportsRankPanel','OpenBoxCrossSportsPanel']), false);
+      return true;
+    }
+    if (!data || data === pending.data || model._arenaTopRequestPending || !Array.isArray(data.challengelist) || tickets >= pending.tickets) return true;
+    state.csPending = null;
+    const rank = csRank(g, model, data);
+    const outcome = pending.win == null ? '已结算' : Number(pending.win) === 1 ? '胜利' : '失败';
+    if (pending.win != null) state.stats[Number(pending.win) === 1 ? 'wins' : 'fails']++;
+    log('巅峰角斗场第 ' + state.stats.games + ' 场：' + outcome + '，排名 ' + (pending.rank || '未上榜') + ' → ' + (rank || '未上榜') + '，剩余券 ' + tickets);
+    return true;
+  }
+
   async function tickCrossSports(g, token) {
     const model = g.OpenBoxCrossSportsModel;
     if (!model) throw Error('未读取到巅峰角斗场模块');
-    if (g.CkFightingModel && g.CkFightingModel.isInFight) {
-      state.action = '巅峰角斗场战斗中，等待结算…';
-      renderStatus();
+    const data = model.getArenaTopData?.();
+    const tickets = Number(g.OpenBoxModel?.getItemCountById(10500002));
+    if (!Number.isFinite(tickets)) throw Error('巅峰角斗场：未读到挑战券数量');
+    if (csBlocked(g, model, data, tickets)) return;
+    if (cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
+      stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
       return;
     }
-    if (closeCommonRewardOrResultPopups()) {
-      await sleep(300);
-      return;
-    }
-
-    const data = model.getArenaTopData && model.getArenaTopData();
-    if (!data) {
-      if (typeof model.requestArenaTopInfo === 'function') model.requestArenaTopInfo(false, false);
+    if (!data || model._arenaTopRequestPending) {
+      if (!model._arenaTopRequestPending) model.requestArenaTopInfo(false, false);
       state.action = '正在同步巅峰角斗场数据…';
-      renderStatus();
       return;
     }
-
-    const tickets = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(10500002)) || 0;
     if (tickets <= Math.max(0, Number(cfg.keepTickets) || 0)) {
       stop('巅峰角斗场：挑战券已达保留下限（剩余 ' + tickets + ' 张），停止');
       return;
     }
 
-    const myRank = Number(typeof model.GetArenaRank === 'function' ? model.GetArenaRank() : (data.myRank || 0)) || 0;
+    const myRank = csRank(g, model, data);
     if (cfg.csTargetRank > 0 && myRank > 0 && myRank <= Number(cfg.csTargetRank)) {
       if (cfg.csGuardEnabled) {
         state.action = '巅峰守榜中：当前第 ' + myRank + ' 名（达标 ≤' + cfg.csTargetRank + '），稍后自动巡检';
@@ -293,9 +373,10 @@
         isRobot
       };
     }).filter(Boolean);
-    const nowMs = (w.DateUtil && w.DateUtil.serverTimeMilli) || Date.now();
+    const nowMs = csClock();
     const myPower = getMyPower(g);
-    const maxPower = myPower > 0 ? myPower * (Number(cfg.csMaxPowerRatio) || 95) / 100 : Infinity;
+    if (!(myPower > 0)) { stop('巅峰角斗场：未读到自身战力，暂停挑战'); return; }
+    const maxPower = myPower * Number(cfg.csMaxPowerRatio ?? 95) / 100;
 
     const valid = list.filter((op) => {
       const cd = typeof model.GetArenaChallengeTime === 'function' ? Number(model.GetArenaChallengeTime(op.playerId)) || 0 : 0;
@@ -303,33 +384,32 @@
     });
 
     const beatable = valid
-      .filter((op) => op.power <= maxPower)
+      .filter((op) => op.power > 0 && op.power <= maxPower)
       .sort((a, b) => b.rankNum - a.rankNum || a.power - b.power);
 
-    let target = beatable[0] || null;
+    const target = beatable[0];
     if (!target) {
-      const serverSec = Math.floor(nowMs / 1000);
-      const refreshAt = Number(data.refreshtime) || 0;
-      const lowestOpPower = valid.length ? Math.min(...valid.map((o) => Number(o.power) || 0)) : 0;
-      if (cfg.csAllowDiamondRefresh && state.stats.refreshes < (Number(cfg.csMaxRefresh) || 3) && refreshAt <= serverSec) {
-        if (g.OpenBoxModel && g.OpenBoxModel.checkItemEnough(10300000, 20, false)) {
-          state.stats.refreshes++;
-          log('巅峰角斗场：当前对手战力偏高（自身 ' + Math.round(myPower / 10000) + '万，最低对手 ' + Math.round(lowestOpPower / 10000) + '万），消耗20钻刷新列表（第 ' + state.stats.refreshes + ' 次）');
-          model.sendRefreshArenaTopChanllengeList();
-          await sleep(1000);
-          return;
-        }
-      }
-      if (valid.length && state.stats.refreshes >= (Number(cfg.csMaxRefresh) || 3)) {
-        target = valid.slice().sort((a, b) => (Number(a.power) || 0) - (Number(b.power) || 0))[0];
-      } else {
-        state.action = '巅峰角斗场：等待对手刷新冷却…';
-        renderStatus();
+      const cap = Math.max(0, Number(cfg.csMaxRefresh ?? 3));
+      if (!cfg.csAllowDiamondRefresh || state.stats.refreshes >= cap) {
+        stop('巅峰角斗场：没有符合战力限制的对手，' + (cfg.csAllowDiamondRefresh ? '刷新次数已用完' : '未开启刷新') + '，停止挑战');
         return;
       }
+      const refreshAt = Number(data.refreshtime) || 0;
+      const remaining = Math.ceil((refreshAt * 1000 - nowMs) / 1000);
+      if (remaining > 0) {
+        state.action = '巅峰角斗场：刷新冷却剩余 ' + remaining + ' 秒';
+        return;
+      }
+      if (!g.OpenBoxModel.checkItemEnough(10300000, 20, false)) {
+        stop('巅峰角斗场：钻石不足，停止刷新');
+        return;
+      }
+      state.csPending = { phase:'刷新', data, list:data.challengelist, before:refreshAt, deadline:Date.now()+15000 };
+      log('巅峰角斗场：申请刷新对手（20钻），等待确认');
+      model.sendRefreshArenaTopChanllengeList();
+      return;
     }
-
-    if (!target) return;
+    state.csPending = { phase:'战斗', tickets, rank:myRank, last:g.CkFightingModel?.lastFightData, deadline:Date.now()+120000 };
     state.stats.refreshes = 0;
     state.stats.games++;
     log('巅峰角斗场第 ' + state.stats.games + ' 场：挑战 ' + (target.name || target.playerId) + '（战力 ' + Math.round((Number(target.power) || 0) / 10000) + '万，剩余券 ' + tickets + '）');
@@ -356,7 +436,6 @@
     } catch (e) {
       throw Error('发起巅峰挑战失败：' + (e && e.message || e));
     }
-    await sleep(1500);
   }
 
   // ==================== 2. 双塔奇兵 (DefenceTowerModel · 核心卡组策略) ====================
@@ -1554,7 +1633,7 @@
           state.disconnectSince = 0;
         }
         const g0 = w.GameGlobalYDXZ;
-        const inAnyBattle = !!findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || !!(g0 && g0.CkFightingModel && g0.CkFightingModel.isInFight);
+        const inAnyBattle = !!state.csPending || !!findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || !!(g0 && g0.CkFightingModel && g0.CkFightingModel.isInFight);
         const restartMin = Math.max(0, Number(cfg.mnRestartMinutes) || 0);
         if (state.pendingSafeRestart && !inAnyBattle) {
           triggerAutoReload('本局已结束，执行到点安全重启');
@@ -1576,7 +1655,7 @@
       const g = w.GameGlobalYDXZ;
       if (!g) throw Error('游戏尚未就绪');
 
-      if (cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
+      if (state.mode !== 'crossSports' && cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
         const inBattle = findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || (g.CkFightingModel && g.CkFightingModel.isInFight);
         if (!inBattle) {
           stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
@@ -1602,6 +1681,8 @@
   function startMode(modeKey) {
     if (state.running || state.busy) { log('请先停止当前运行中的模式'); return; }
     if (!MODE_META[modeKey]) return;
+    state.csPending = null;
+    state.csClosed = null;
     state.mode = modeKey;
     state.running = true;
     state.stats = { games: 0, wins: 0, fails: 0, refreshes: 0 };
@@ -1873,7 +1954,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v26',
+    version: 'arena-pvp-v27',
     openPanel,
     startMode,
     stop,
