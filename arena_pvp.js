@@ -33,6 +33,8 @@
     csAllowDiamondRefresh: true,
     csMaxRefresh: 3,
     csFightLowest: false,
+    csBuyTickets: false,
+    csFast: false,
     csGuardEnabled: false,
     csGuardMinutes: 10,
     // 2. 双塔奇兵
@@ -246,6 +248,32 @@
     return Number(clock?.serverTimeMilli) || Number(clock?.serverTime) * 1000 || Date.now();
   }
 
+  function csTicketOffer(g) {
+    const index = Number(g?.Config?.KnightItemShopGoodsConfig?.[10500002]?.goodsId);
+    const item = g?.Config?.KnightsShopGoodsConfig?.[index];
+    const count = 100 / Number(item?.count);
+    const price = Number(item?.costCount?.[0]);
+    if (!Number.isSafeInteger(index) || index <= 0 || !Number.isInteger(count) || count < 1 ||
+        Number(item?.switch) !== 1 || Number(item.showAwardType) !== 10500002 || Number(item.payId || 0) !== 0 ||
+        item.costId?.length !== 1 || Number(item.costId[0]) !== 10300000 || item.costCount?.length !== 1 ||
+        !Number.isSafeInteger(price) || price <= 0) return null;
+    return { index, count, total: price * count, limit: Number(item.limit) || 0 };
+  }
+
+  function csBuyBatch(g, tickets) {
+    const offer = csTicketOffer(g), ob = g.OpenBoxModel;
+    if (!offer || typeof ob.sendBuyItem !== 'function') return stop('巅峰角斗场：无法确认钻石购券商品，停止购买');
+    const { index, count, total, limit } = offer;
+    if (limit > 0 && (typeof ob.getRechargeRecordInfo !== 'function' ||
+        limit - Number(ob.getRechargeRecordInfo(index)?.count || 0) < count)) {
+      return stop('巅峰角斗场：可购额度不足100张，停止购买');
+    }
+    if (!(Number(ob.getItemCountById(10300000)) >= total)) return stop('巅峰角斗场：购买100张需要' + total + '钻，余额不足');
+    state.csPending = { phase:'购券', tickets, deadline:Date.now()+15000 };
+    log('巅峰角斗场：申请购买100张挑战券，共' + total + '钻，等待到账');
+    ob.sendBuyItem(index, count);
+  }
+
   function csBlocked(g, model, data, tickets) {
     let pending = state.csPending;
     const layer = findView(['CkServerFightingLayer','CkServerFightingTestLayer']);
@@ -254,6 +282,18 @@
     if (pending && now > pending.deadline) {
       stop('巅峰角斗场：' + pending.phase + '超时，已停止，避免重复挑战或扣钻');
       return true;
+    }
+    if (pending?.phase === '购券') {
+      closeCommonRewardOrResultPopups();
+      if (tickets >= pending.tickets + 100) {
+        state.csPending = null;
+        log('巅峰角斗场：100张挑战券已到账，当前' + tickets + '张');
+      }
+      return true;
+    }
+    if (pending?.phase === '极速挑战') {
+      if (now < pending.next || tickets >= pending.tickets) return true;
+      state.csPending = pending = null;
     }
     if (pending?.phase === '刷新') {
       if (csClock() < pending.next || !data) return true;
@@ -264,6 +304,10 @@
         log('巅峰角斗场：' + (Number(data.refreshtime) * 1000 > csClock() ? '游戏提示冷却中' : '尚未确认换人') + '，本次已计入尝试次数');
       }
       pending = null;
+    }
+    if (cfg.csFast && !pending) {
+      const battle = (result || layer)?.battleData;
+      if (!result && !layer || Number(battle?.type) === 109 && !battle?.isVcr) return false;
     }
     if (result || layer) {
       if (pending) pending.quietSince = 0;
@@ -323,7 +367,7 @@
     if (!model) throw Error('未读取到巅峰角斗场模块');
     const data = model.getArenaTopData?.();
     const tickets = Number(g.OpenBoxModel?.getItemCountById(10500002));
-    if (!Number.isFinite(tickets)) throw Error('巅峰角斗场：未读到挑战券数量');
+    if (!Number.isInteger(tickets) || tickets < 0) throw Error('巅峰角斗场：未读到挑战券数量');
     if (csBlocked(g, model, data, tickets)) return;
     if (cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
       stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
@@ -334,7 +378,8 @@
       state.action = '正在同步巅峰角斗场数据…';
       return;
     }
-    if (tickets <= Math.max(0, Number(cfg.keepTickets) || 0)) {
+    const needsTickets = tickets <= Math.max(0, Number(cfg.keepTickets) || 0);
+    if (needsTickets && !cfg.csBuyTickets) {
       stop('巅峰角斗场：挑战券已达保留下限（剩余 ' + tickets + ' 张），停止');
       return;
     }
@@ -405,13 +450,20 @@
         stop('巅峰角斗场：钻石不足，停止刷新');
         return;
       }
+      if (needsTickets && !(Number(g.OpenBoxModel.getItemCountById(10300000)) >= csTicketOffer(g)?.total + 20)) {
+        stop('巅峰角斗场：无法确认刷新后仍能买足100张券，停止刷新');
+        return;
+      }
       state.csPending = { phase:'刷新', list:data.challengelist, next:nowMs+1000, deadline:Date.now()+15000 };
       state.stats.refreshes++;
       log('巅峰角斗场：' + reason + '，尝试20钻刷新（第 ' + state.stats.refreshes + '/' + cap + ' 次）');
       model.sendRefreshArenaTopChanllengeList();
       return;
     }
-    state.csPending = { phase:'战斗', tickets, rank:myRank, last:g.CkFightingModel?.lastFightData, deadline:Date.now()+120000 };
+    if (needsTickets) return csBuyBatch(g, tickets);
+    state.csPending = cfg.csFast
+      ? { phase:'极速挑战', tickets, next:Date.now()+1500, deadline:Date.now()+15000 }
+      : { phase:'战斗', tickets, rank:myRank, last:g.CkFightingModel?.lastFightData, deadline:Date.now()+120000 };
     state.stats.refreshes = 0;
     state.stats.games++;
     log('巅峰角斗场第 ' + state.stats.games + ' 场：挑战 ' + (target.name || target.playerId) + '（战力 ' + Math.round((Number(target.power) || 0) / 10000) + '万，剩余券 ' + tickets + '）');
@@ -1775,7 +1827,10 @@
       const meta = MODE_META[cur];
       let extraHtml = '';
       if (cur === 'crossSports') {
+        const offer = csTicketOffer(w.GameGlobalYDXZ);
         extraHtml =
+          '<div style="margin-top:6px"><label><input data-f="csFast" type="checkbox"> 极速模式（不退场，不等动画，画面可能滞后）</label></div>' +
+          '<div style="margin-top:6px"><label><input data-f="csBuyTickets" type="checkbox"> 允许钻石买券（到保留量时每次买100张，' + (offer ? '每批' + offer.total + '钻' : '按商店价格') + '，可重复购买）</label></div>' +
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">' +
             '<label>只打战力≤自身 <input data-f="csMaxPowerRatio" type="number" min="50" max="200" style="width:58px"> %</label>' +
             '<label>目标排名 ≤ <input data-f="csTargetRank" type="number" min="0" max="9999" style="width:62px">（0不限）</label>' +
@@ -1957,7 +2012,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v29',
+    version: 'arena-pvp-v30',
     openPanel,
     startMode,
     stop,

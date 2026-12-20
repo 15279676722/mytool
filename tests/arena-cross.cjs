@@ -60,5 +60,28 @@ function fixture(){
   await zero.step();assert.deepEqual(zero.calls,[]);
   const slow=fixture();await slow.step();slow.state.csPending.deadline=1;await slow.step();
   assert.match(slow.state.stop,/超时/);assert.deepEqual(slow.calls,['fight']);
+  function shop(){
+    const f=fixture();
+    f.cfg.csBuyTickets=true;f.cfg.keepTickets=2;
+    f.g.Config={KnightItemShopGoodsConfig:{10500002:{goodsId:19}},KnightsShopGoodsConfig:{
+      19:{switch:1,showAwardType:10500002,count:1,costId:[10300000],costCount:[10],limit:0}}};
+    f.ob.getItemCountById=id=>id===10300000?1000:f.ob.tickets;
+    f.ob.sendBuyItem=(id,count)=>f.calls.push([id,count]);
+    return f;
+  }
+  const buy=shop();await buy.step();await buy.step();buy.ob.tickets=101;await buy.step();
+  assert.deepEqual(buy.calls,[[19,100]]);
+  buy.ob.tickets=102;await buy.step();await buy.step();assert.deepEqual(buy.calls,[[19,100],'fight']);
+  for(const change of [{costId:[1]},{costCount:[11]},{limit:99},{payId:100},{showAwardType:1}]){
+    const f=shop();Object.assign(f.g.Config.KnightsShopGoodsConfig[19],change);await f.step();
+    assert(f.state.stop);assert.deepEqual(f.calls,[]);
+  }
+  const done=shop();done.cfg.csTargetRank=2;await done.step();assert.deepEqual(done.calls,[]);
+  const quick=fixture();quick.cfg.csFast=true;quick.cfg.maxGames=2;
+  await quick.step();quick.stage.$children=[{name:'CkServerFightingLayer',battleData:{type:109}}];
+  quick.g.CkFightingModel.isInFight=true;quick.state.csPending.next=0;await quick.step();
+  assert.deepEqual(quick.calls,['fight']);quick.ob.tickets--;await quick.step();
+  assert.deepEqual(quick.calls,['fight','fight']);
+  console.log('PASS fast mode and 100-ticket purchase guards');
   console.log('PASS arena settlement, final fight, data sync, refresh cooldown, power cap and timeout');
 })()
