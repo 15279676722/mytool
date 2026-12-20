@@ -32,6 +32,40 @@ pets.push({uid:8,id:11},{uid:9,id:11});
  };
  await api.runPetAutoEnhance(g,2);
  assert.deepEqual(moves,[41,42]);assert.equal(pets[1].lv,300);
+ // 16 occupied positions plus main, warehouse 1983. The client still reports one free slot.
+ pets.splice(4);moves.length=0;
+ const field=Array.from({length:16},(_,slot)=>({uid:100+slot,slot,lv:1,id:slot===1?12:13,lock:slot>1}));
+ wc[13]={type:1,quality:8,star:1};
+ const bag=Array.from({length:1983},(_,i)=>({uid:200+i,slot:-2,lv:1,id:i===0?11:i===1?12:13,inBag:true,lock:i>1}));
+ for(let i=1;i<=3;i++){pets[i].slot=i+12;field[i+12]=pets[i]}
+ pets.push(...field.slice(0,13),...bag);
+ pm.slotInfoList=field.map(p=>({uid:p.uid}));pm._inBagPetList=bag;
+ pm.checkEmptySlotCount=()=>1;
+ const oldComp=pm.sendWarcraftCompRequest;
+ pm.sendWarcraftCompRequest=(a,b,comp)=>{
+   const material=pets.find(p=>p.uid===b);
+   pm.slotInfoList[material.slot].uid=-1;
+   oldComp(a,b,comp);
+ };
+ pets[1].lv=298;
+ stock[301000001]=1;
+ let attempts=0;
+ pm.sendWarcraftSummonRequest=id=>{
+   assert(pets.length<2000);assert(pm.slotInfoList.some(p=>p.uid<0));
+   attempts++;stock[id]--;
+ };
+ await api.runPetAutoEnhance(g,3);
+ assert.deepEqual(moves,[100,200,201]);assert.equal(pets[1].lv,299);
+ assert.equal(pets.length,1998);assert.equal(attempts,1);
+ for(const uid of [8881,8882]){
+   const lock={uid,inBag:true,lock:true,slot:-2,lv:1,id:13};
+   pets.push(lock);pm._inBagPetList.push(lock);
+ }
+ stock[301000001]=1;
+ await api.runPetAutoEnhance(g,4);
+ assert.equal(attempts,1);assert.equal(stock[301000001],1);
+ assert.equal(pets.length,2000);
+ console.log('PASS full field, incorrect free count, warehouse feeding, merge, capacity and locks');
  const block=Function('translatedText',part('  let crystalTable','  async function runRarityAutoRecruit')+';return rarityCrystalBlock')(x=>x);
  g.Config.KnightsItemConfig={123:{name:'星淬晶'}};
  stock[123]=10;assert.equal(block(g),'');

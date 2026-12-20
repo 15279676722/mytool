@@ -10850,7 +10850,7 @@
     }
 
     // 启动总览日志（便于核对初始资源与格子）
-    var initEmpty = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+    var initEmpty = realEmptySlots();
     var initExpCnt = (pm.petList || []).filter(function (p) { return p && wcMap[p.id] && Number(wcMap[p.id].type) === 2 && !p.inBag; }).length;
     var initFeedPet = getFeedTargetPet();
     addLog("魔兽自动化启动：宠物=" + (pm.petList || []).length + "，空格=" + initEmpty +
@@ -10871,6 +10871,20 @@
     const parkedPets = new Set();
     var feedTargetMaxLogged = false, lastFeedUid = null;
 
+    // 游戏的计数有时把出战位也算为空格。仓库取出、开蛋只使用已解锁的实际格子。
+    function realEmptySlots() {
+      if (Array.isArray(pm.slotInfoList) && pm.slotInfoList.length)
+        return pm.slotInfoList.filter(s=>s&&!s.isSlotClose&&Number(s.uid)<=0).length;
+      return Number(pm.checkEmptySlotCount?.()||0);
+    }
+    function canPairFromBag(bp,field) {
+      const b=wcMap[bp.id],a=wcMap[field.id];
+      if (!a||!b||+a.type!==1||+b.type!==1||+a.quality!==+b.quality||+a.quality>=8||
+          +a.star>0||+b.star>0||field.lock||field.inBag||+field.slot<0||isTrained(field)||
+          +field.uid===+pm.petSlot?.uid||pm.checkIsAssist?.(field.uid)||+qMap[a.quality]?.canCompose!==1)return false;
+      const key=Math.min(bp.id,field.id)+"_"+Math.max(bp.id,field.id);
+      return !!compMap[key]?.composeId?.length;
+    }
     function findFirstEmptyPetSlot() {
       var slots = Array.isArray(pm.slotInfoList) ? pm.slotInfoList : [];
       for (var i = 0; i < slots.length; i++) {
@@ -10881,37 +10895,29 @@
 
     async function pullFromPetWarehouse(onlyExp) {
       if (typeof pm.sendWarcraftPutBagRequest !== "function") return 0;
-      var bagList = Array.isArray(pm._inBagPetList) ? pm._inBagPetList.slice() : [];
-      if (!bagList.length) return 0;
-      var pulled = 0;
-        // 优先取出经验精灵和超凡以下(quality < 8)的魔兽回场上喂养/合成，直到背包只剩超凡及以上魔兽
-        bagList.sort(function (a, b) {
-          var wa = a && wcMap[a.id], wb = b && wcMap[b.id];
-          var ea = wa && Number(wa.type) === 2 ? 0 : 1;
-          var eb = wb && Number(wb.type) === 2 ? 0 : 1;
-          return ea - eb || (Number(wa && wa.quality || 0) - Number(wb && wb.quality || 0));
-        });
-        for (var i = 0; i < bagList.length && dailyTaskStillAlive(token); i++) {
-          var bp = bagList[i];
-          var wc = bp && wcMap[bp.id];
-          if (!wc || bp.lock || Number(bp.uid) <= 0) continue;
-          var isExp = Number(wc.type) === 2;
-          var has4B = fourBrilliantGoal().has4;
-          var isUsableBattle = Number(wc.type) === 1 && !isTrained(bp) &&
-            (Number(wc.quality) < 8 || (!has4B && Number(wc.quality) === 8 && Number(wc.star) === 0));
-          if (onlyExp ? !isExp : (!isExp && !isUsableBattle)) continue;
-          if(parkedPets.has(Number(bp.uid))) continue;
-          var emptyIdx = findFirstEmptyPetSlot();
-          if (emptyIdx < 0) break;
-          try {
-            pm.sendWarcraftPutBagRequest(bp.uid, false, emptyIdx);
-            await waitPetChange(()=>Number(pm.slotInfoList[emptyIdx]?.uid)===Number(bp.uid),"仓库取出");
-            pulled++;
-            totalPulledFromBag++;
-            if(isExp) break;
-          } catch(e) { throw e; }
-        }
-      return pulled;
+      const emptyIdx=findFirstEmptyPetSlot();
+      if(emptyIdx<0)return 0;
+      const bag=pm._inBagPetList;
+      if(!Array.isArray(bag)||!bag.length)return 0;
+      const field=onlyExp?[]:(pm.petList||[]).filter(p=>p&&!p.inBag&&Number(p.slot)>=0);
+      const ranks=new Map(),has4=!onlyExp&&fourBrilliantGoal().has4;
+      let best=null,rank=Infinity;
+      for(const bp of bag){
+        const wc=bp&&wcMap[bp.id];
+        if(!wc||bp.lock||!(Number(bp.uid)>0)||parkedPets.has(Number(bp.uid)))continue;
+        if(Number(wc.type)===2){best=bp;break;}
+        if(onlyExp||Number(wc.type)!==1||isTrained(bp))continue;
+        const q=Number(wc.quality);
+        if(!(q<8||(!has4&&q===8&&Number(wc.star)===0)))continue;
+        if(!ranks.has(bp.id))ranks.set(bp.id,q+(field.some(f=>canPairFromBag(bp,f))?0:10));
+        if(ranks.get(bp.id)<rank){rank=ranks.get(bp.id);best=bp;}
+      }
+      if(!best||!dailyTaskStillAlive(token))return 0;
+      const uid=Number(best.uid);
+      pm.sendWarcraftPutBagRequest(uid,false,emptyIdx);
+      await waitPetChange(()=>Number(pm.slotInfoList[emptyIdx]?.uid)===uid,"仓库取出");
+      totalPulledFromBag++;
+      return 1;
     }
 
     async function waitPetChange(changed,label){
@@ -10993,7 +10999,7 @@
       }
       if (verbose) {
         addLog("魔兽步骤1[经验精灵处理]：喂养 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
-          "，当前空格=" + (typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0),
+          "，当前空格=" + (realEmptySlots()),
           acted > 0 ? "success" : "info");
       }
       return acted;
@@ -11161,6 +11167,25 @@
 
     let inventoryPass=false;
     var eggPipeStop = "";
+    async function releasePetCapacity(){
+      // 已完成四璀璨时，仅允许按游戏配方用两只未培养的零星超凡腾出一个名额。
+      const goal=fourBrilliantGoal(),cost=awakeMap[8]?.[0];
+      if(!goal.has4||goal.assistsDone||!cfg.autoAwake||typeof pm.sendAwakening!=="function"||
+         Number(cost?.enhanceLevel)!==0||JSON.stringify(cost?.awakeCost)!=="[[8,0]]")return false;
+      const candidates=(pm.petList||[]).filter(p=>{
+        const w=wcMap[p?.id],uid=Number(p?.uid);
+        return uid>0&&+w?.type===1&&+w.quality===8&&+w.star===0&&!p.lock&&!isTrained(p)&&
+          uid!==+pm.petSlot?.uid&&uid!==+cfg.targetUid&&uid!==+cfg.feedUid&&!pm.checkIsAssist?.(uid)&&
+          !(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid);
+      });
+      if(candidates.length<2||!dailyTaskStillAlive(token))return false;
+      const [base,mat]=candidates;
+      await artifactDailyNative(pm,"sendAwakening",[base.uid,[mat.uid]],11419,{timeoutMs:10000});
+      await waitPetChange(()=>!getPetByUid(mat.uid),"容量清理");
+      addLog("魔兽总容量已满，已觉醒一组闲置零星超凡，释放1个名额","success");
+      return true;
+    }
+
     async function runPetEggPipeline(forceRun, fodderForUid) {
       eggPipeStop = "";
       if(fourBrilliantGoal().ready){
@@ -11255,21 +11280,21 @@
           if (awMid > 0) continue;
         }
 
-        // 2d. 检查空格：若格子满且（4璀璨已齐助战未达标 或 仓库里还有待合成的低阶魔兽/经验精灵），先把非出战/非助战的多余超凡及以上魔兽(q>=8)存入背包腾位
-        var emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        // 2d. 先寄存闲置高阶魔兽，腾出周转位。寄存不会降低总数量。
+        var emptySlots = realEmptySlots();
         var bagHasLowOrExp = (Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []).some(function (bp) {
           var bwc = bp && wcMap[bp.id];
           return !parkedPets.has(Number(bp?.uid)) && bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
         });
-        if (emptySlots<=0 && bagHasLowOrExp && typeof pm.sendWarcraftPutBagRequest==="function") {
-          const needsExp=pm._inBagPetList.some(p=>p&&!p.lock&&Number(wcMap[p.id]?.type)===2);
+        if (emptySlots<=0 && (bagHasLowOrExp || pickEggToHatch()) && typeof pm.sendWarcraftPutBagRequest==="function") {
+          const needsExp=(pm._inBagPetList||[]).some(p=>p&&!p.lock&&Number(wcMap[p.id]?.type)===2);
           const spare=(pm.petList||[]).filter(p=>{
             const uid=Number(p?.uid), w=wcMap[p?.id];
             return uid>0 && Number(w?.type)===1 && !p.lock && !p.inBag && !isTrained(p) &&
               Number(pm.slotInfoList?.[p.slot]?.uid)===uid && Number(pm.petSlot?.uid)!==uid &&
               Number(cfg.feedUid)!==uid && Number(cfg.targetUid)!==uid &&
               !pm.checkIsAssist?.(uid) && !(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid) &&
-              (Number(w.quality)>=8 || needsExp);
+              (Number(w.quality)>=8 || needsExp || (bagHasLowOrExp && !parkedPets.has(uid)));
           }).sort((x,y)=>Number(wcMap[y.id].quality)-Number(wcMap[x.id].quality))[0];
           if(spare){
             const uid=Number(spare.uid);
@@ -11293,6 +11318,11 @@
           continue;
         }
 
+        if((pm.petList||[]).length>=2000){
+          if(pickEggToHatch()&&await releasePetCapacity())continue;
+          eggPipeStop="魔兽总容量已满（"+pm.petList.length+"只），无可安全处理的组合，暂停开蛋";
+          addLog(eggPipeStop,"warn");break;
+        }
         // 5 个超凡碎片（303000001）
         var shardItem = itemsCfg[303000001];
         var shardNeed = (shardItem && exchMap[shardItem.useArg] && Number(exchMap[shardItem.useArg].need)) || 5;
@@ -11328,7 +11358,7 @@
         }
 
         // 开背包里的红蛋 / 蓝蛋 / 绿蛋（必须先确认背包已无超凡以下/经验精灵，且场上仍有空位）
-        emptySlots = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+        emptySlots = realEmptySlots();
         if (emptySlots <= 0) continue;
         var eggId = pickEggToHatch();
         if (eggId && typeof pm.sendWarcraftSummonRequest === "function") {
@@ -11340,31 +11370,10 @@
               break;
             } catch (e) {
               lastEggErr = errorText(e);
-              if (/warcraft_capacity_full/i.test(lastEggErr) && fourBrilliantGoal().has4 && !fourBrilliantGoal().assistsDone && typeof pm.sendAwakening === "function") {
-                var allPool = (Array.isArray(pm.petList) ? pm.petList : []).concat(Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []);
-                var seenD = {};
-                var zeroTrans = allPool.filter(function (p) {
-                  if (!p || !p.uid || seenD[p.uid]) return false;
-                  seenD[p.uid] = true;
-                  var wc = wcMap[p.id];
-                  if (!wc || Number(wc.type) !== 1 || Number(wc.quality) !== 8 || Number(wc.star) !== 0) return false;
-                  if (p.lock || Number(p.uid) <= 0) return false;
-                  if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
-                  if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
-                  return true;
-                });
-                var mergedCnt = 0;
-                for (var zi = 0; zi + 1 < zeroTrans.length && mergedCnt < 3 && dailyTaskStillAlive(token); zi += 2) {
-                  try {
-                    await artifactDailyNative(pm, "sendAwakening", [Number(zeroTrans[zi].uid), [Number(zeroTrans[zi + 1].uid)]], 11419, { timeoutMs: 10000 });
-                    mergedCnt++;
-                    await sleep(200);
-                  } catch (ae) { break; }
-                }
-                if (mergedCnt > 0) {
-                  addLog("魔兽步骤2[总容量已满]：将多余 0 星超凡两两觉醒升 1 星 ×" + mergedCnt + "，腾出总容量继续开蛋", "info");
-                  continue;
-                }
+              if (/warcraft_capacity_full/i.test(lastEggErr)) {
+                if(eAtt<3&&await releasePetCapacity())continue;
+                lastEggErr="总容量已满，暂无可安全合成或喂养的魔兽";
+                break;
               }
               if (/action_rate_limited/i.test(lastEggErr)) {
                 await sleep(1500);
@@ -11393,7 +11402,7 @@
         }
 
         // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
-        if (fourBrilliantGoal().ready) break;
+        if (fourBrilliantGoal().has4) break;
         // 若钻石 > 100万且魔兽尚未达标：先跑循环秘境消耗钻石至 < 100万，再继续买蛋
         var curDiaBeforeEgg = Number(ob.getItemCountById(10300000)) || 0;
         if (curDiaBeforeEgg > 1000000 && !(dailyBatchState.runningFlags && dailyBatchState.runningFlags["secret_roll"])) {
