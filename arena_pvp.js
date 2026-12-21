@@ -54,6 +54,16 @@
     mnEmergencySlots: 1,
     mnMinKeepCount: 8,
     mnShieldTriggerPct: 90,
+    mnPetLoadout: {
+      1: { career: '', skillIndex: '' },
+      2: { career: '', skillIndex: '' },
+      3: { career: '', skillIndex: '' },
+      4: { career: '', skillIndex: '' }
+    },
+    mnSkillBuffMinUnits: 4,
+    mnSkillDebuffMinMonsters: 6,
+    mnSkillDmgMinMonsters: 8,
+    mnSkillDmgProgressPct: 60,
     mnOvernightGuard: true,
     mnRestartMinutes: 60,
     mnDisconnectSec: 25,
@@ -1259,19 +1269,27 @@
       }
     }
 
-    // 4. 战斗外：开打前自动把兔切为经济技能(skillIndex=1)、猫切为升级/发育技能(skillIndex=0)，再走官方匹配
+    // 4. 战斗外：按面板配置的职业与主动技能切换（未指定时保持游戏当前配置，不再强制切经济兔/升级猫）
     try {
       const obList = model._towerInfo && model._towerInfo.outboundList;
-      if (Array.isArray(obList) && typeof model.sendMinionChangeSkillIndex === 'function') {
-        if (obList[1] && Number(obList[1].skillIndex) !== 1) {
-          model.sendMinionChangeSkillIndex(2, 1);
-          log('战宠塔防：已自动切换【兔】为经济技能（爆金币）');
-          await sleep(250);
-        }
-        if (obList[3] && Number(obList[3].skillIndex) !== 0) {
-          model.sendMinionChangeSkillIndex(4, 0);
-          log('战宠塔防：已自动切换【猫】为经济/升级技能');
-          await sleep(250);
+      const loadout = (cfg.mnPetLoadout && typeof cfg.mnPetLoadout === 'object') ? cfg.mnPetLoadout : {};
+      if (Array.isArray(obList)) {
+        for (let idx = 0; idx < MINION_SPECIES.length; idx++) {
+          const spType = MINION_SPECIES[idx].type;
+          const spName = MINION_SPECIES[idx].name;
+          const slot = obList[spType - 1];
+          const want = loadout[spType] || {};
+          if (!slot) continue;
+          if (want.skillIndex !== '' && want.skillIndex != null && Number(slot.skillIndex) !== Number(want.skillIndex) && typeof model.sendMinionChangeSkillIndex === 'function') {
+            model.sendMinionChangeSkillIndex(spType, Number(want.skillIndex));
+            log('战宠塔防：已按配置切换【' + spName + '】主动技能为 #' + want.skillIndex);
+            await sleep(250);
+          }
+          if (want.career !== '' && want.career != null && Number(slot.career) !== Number(want.career) && typeof model.sendMinionChangeCareer === 'function') {
+            model.sendMinionChangeCareer(spType, Number(want.career));
+            log('战宠塔防：已按配置切换【' + spName + '】职业为 ' + want.career);
+            await sleep(250);
+          }
         }
       }
     } catch (_) {}
@@ -1879,7 +1897,64 @@
       } else if (cur === 'minionTower') {
         const keepSet = new Set((cfg.mnKeepTypes || [3, 4]).map(Number));
         const mergeSet = new Set((cfg.mnMergeTypes || [1, 2]).map(Number));
+        const loadoutCfg = (cfg.mnPetLoadout && typeof cfg.mnPetLoadout === 'object') ? cfg.mnPetLoadout : {};
+        const gNow = w.GameGlobalYDXZ || {};
+        const mnModel = gNow.MinionModel || null;
+        const obList = (mnModel && mnModel._towerInfo && Array.isArray(mnModel._towerInfo.outboundList)) ? mnModel._towerInfo.outboundList : [];
+        const skTbl = (gNow.Config && gNow.Config.MinionUniqueSkillConfig) || {};
+        const ptTbl = (gNow.Config && gNow.Config.MinionPartnerConfig) || {};
+        const loadoutRows = MINION_SPECIES.map((s) => {
+          const slot = obList[s.type - 1] || null;
+          const want = loadoutCfg[s.type] || {};
+          const careerOpts = [{ v: '', label: '保持当前' }];
+          const skillOpts = [{ v: '', label: '保持当前' }];
+          try {
+            const seenCar = new Set();
+            const hid = slot && (slot.heroId || slot.id);
+            const carMap = (hid && ptTbl[hid]) ? ptTbl[hid] : null;
+            if (carMap && typeof carMap === 'object') {
+              Object.keys(carMap).forEach((ck) => {
+                if (seenCar.has(ck)) return;
+                seenCar.add(ck);
+                const row = carMap[ck];
+                const nm = row && row.name != null ? langText(row.name) : ('职业 ' + ck);
+                careerOpts.push({ v: String(ck), label: nm });
+              });
+            } else if (slot && slot.career != null) {
+              careerOpts.push({ v: String(slot.career), label: '当前(' + slot.career + ')' });
+            }
+            const skList = (slot && Array.isArray(slot.skillList)) ? slot.skillList : (slot && Array.isArray(slot.skills) ? slot.skills : null);
+            if (skList && skList.length) {
+              skList.forEach((skId, idx) => {
+                const row = skTbl[Number(skId)];
+                const nm = row && row.name != null ? langText(row.name) : ('技能#' + skId);
+                skillOpts.push({ v: String(idx), label: '#' + idx + ' ' + nm });
+              });
+            } else if (slot && slot.skillIndex != null) {
+              skillOpts.push({ v: String(slot.skillIndex), label: '当前(#' + slot.skillIndex + ')' });
+            }
+          } catch (_) {}
+          const curCarVal = want.career != null ? String(want.career) : '';
+          const curSkVal = want.skillIndex != null ? String(want.skillIndex) : '';
+          const selStyle = 'background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:4px;padding:2px 4px;font-size:11px';
+          return '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:11px">' +
+            '<span style="width:24px;color:#b6e68a">' + s.name + '</span>' +
+            '<label>职业:<select data-mn-career="' + s.type + '" style="' + selStyle + '">' +
+              careerOpts.map((o) => '<option value="' + esc(o.v) + '"' + (curCarVal === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+            '</select></label>' +
+            '<label>主动:<select data-mn-skill="' + s.type + '" style="' + selStyle + '">' +
+              skillOpts.map((o) => '<option value="' + esc(o.v) + '"' + (curSkVal === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+            '</select></label>' +
+          '</div>';
+        }).join('');
         extraHtml =
+          '<div style="margin-top:8px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">' +
+              '<span style="font-size:11px;color:#9ed0ff">战宠职业与主动技能（动态读取游戏配置）</span>' +
+              '<button data-mn-refresh-loadout type="button" style="padding:1px 6px;border:1px solid #3c596e;border-radius:4px;background:#102230;color:#d6ecff;cursor:pointer;font-size:10px">刷新列表</button>' +
+            '</div>' +
+            loadoutRows +
+          '</div>' +
           '<div style="margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<span>尽量保留打伤害：</span>' +
             MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-keep="' + s.type + '"' + (keepSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
@@ -1889,7 +1964,7 @@
             MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-merge="' + s.type + '"' + (mergeSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
           '</div>' +
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
-            '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级战宠）</label>' +
+            '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级/增益）</label>' +
             '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放（护盾危急自动开）</label>' +
           '</div>' +
           '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
@@ -1901,7 +1976,7 @@
             '<span data-mn-stats style="color:#ffd97d;font-size:11px">' + fmtMnStatsLine() + '</span>' +
             '<button data-mn-reset-stats type="button" style="padding:2px 8px;border:1px solid #594141;border-radius:5px;background:#2a1919;color:#ffb4b4;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
-          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 按当前兔技能等级自动算满额攒币（Lv1:200 / Lv2:250 / Lv3:300 / Lv4:400 / Lv5:400 / Lv6:480）→ 放兔爆金 → 优先合成/清理勾选的腾位宠，保底保护勾选的保留宠。</div>';
+          '<div style="margin-top:4px;font-size:11px;color:#93b3c7">开局自动4抽 → 携带经济兔时自动算满额攒币爆金 → 否则直接进入召唤合成与技能释放循环（未指定职业/技能时保持游戏当前配置）。</div>';
       } else if (cur === 'cardWar') {
         extraHtml =
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
@@ -1956,6 +2031,28 @@
           saveCfg();
         };
       });
+
+      // 战宠职业与主动技能下拉绑定
+      bodyEl.querySelectorAll('select[data-mn-career]').forEach((sel) => {
+        sel.onchange = () => {
+          const tp = Number(sel.dataset.mnCareer);
+          if (!cfg.mnPetLoadout || typeof cfg.mnPetLoadout !== 'object') cfg.mnPetLoadout = {};
+          if (!cfg.mnPetLoadout[tp]) cfg.mnPetLoadout[tp] = { career: '', skillIndex: '' };
+          cfg.mnPetLoadout[tp].career = sel.value;
+          saveCfg();
+        };
+      });
+      bodyEl.querySelectorAll('select[data-mn-skill]').forEach((sel) => {
+        sel.onchange = () => {
+          const tp = Number(sel.dataset.mnSkill);
+          if (!cfg.mnPetLoadout || typeof cfg.mnPetLoadout !== 'object') cfg.mnPetLoadout = {};
+          if (!cfg.mnPetLoadout[tp]) cfg.mnPetLoadout[tp] = { career: '', skillIndex: '' };
+          cfg.mnPetLoadout[tp].skillIndex = sel.value;
+          saveCfg();
+        };
+      });
+      const bRefreshMn = bodyEl.querySelector('[data-mn-refresh-loadout]');
+      if (bRefreshMn) bRefreshMn.onclick = () => renderTab();
 
       // 战宠保留/合成多选绑定
       bodyEl.querySelectorAll('input[data-mn-keep]').forEach((cb) => {
