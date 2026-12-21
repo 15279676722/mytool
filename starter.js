@@ -132,7 +132,8 @@
     { code: "JQYDBCM1", label: "至尊神石" },
     { code: "JXLBM121", label: "代金卷" },
     { code: "JQYD129", label: "跃动主宰永久动态称号" },
-    { code: "JQYD131", label: "多倍挑战" }
+    { code: "JQYD131", label: "多倍挑战" },
+    { code: "JQYDDZFLM", label: "冬至兑换码" }    
   ];
 
   function errorText(error) {
