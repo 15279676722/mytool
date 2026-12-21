@@ -135,7 +135,14 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
             const i=sks.findIndex(x=>x.idx===curSk.idx);lo.skillIndex=sks[(i+1)%sks.length].idx;repaint();
           });
         });
-        text(596,82,'点击下方按钮切换四宠职业与主动技能；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
+        let ms={started:0,finished:0,wins:0,losses:0,totalDurMs:0};
+        try{ms=Object.assign(ms,JSON.parse(win.localStorage?.getItem('yd_arena_pvp_mn_stats_v1')||'{}'));}catch(_){}
+        const avgSec=ms.finished>0&&ms.totalDurMs>0?Math.round(ms.totalDurMs/ms.finished/1000):0;
+        const avgTxt=avgSec>0?(avgSec>=60?(Math.floor(avgSec/60)+'分'+String(avgSec%60).padStart(2,'0')+'秒'):(avgSec+'秒')):'-';
+        const winRate=(ms.wins+ms.losses)>0?((ms.wins/(ms.wins+ms.losses)*100).toFixed(1)+'%'):'-';
+        text(594,68,'战绩：开'+ms.started+' · 结'+ms.finished+' · 胜'+ms.wins+'/负'+ms.losses+' ('+winRate+') · 均'+avgTxt,16,0xffd97d);
+        button(440,584,138,40,'清零战绩',()=>{try{win.localStorage?.removeItem('yd_arena_pvp_mn_stats_v1');}catch(_){}repaint();},2);
+        text(634,82,'点击下方按钮切换四宠职业与主动技能；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
       }
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
