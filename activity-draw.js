@@ -109,9 +109,9 @@
     <label>648 券礼包最多 <input type="number" value="0" min="0" max="200" style="width:56px"> 份 <small data-cost></small></label>
     <div style="margin:6px 0"><button data-all>全选可兑</button> <button data-none>清空</button> <span></span></div>
     <section style="max-height:23vh;overflow:auto"></section>
-    <div style="margin:8px 0"><button data-run style="background:#216142">开始抽取</button> <button data-stop>停止</button> <button data-reset hidden>已核对上笔订单</button></div>
+    <div style="margin:8px 0;display:flex;gap:6px;flex-wrap:wrap"><button data-run style="background:#216142">开始抽取</button>${type===52?' <button data-pure style="background:#285578">纯扭蛋（买礼包连抽）</button>':''} <button data-stop>停止</button> <button data-reset hidden>已核对上笔订单</button></div>
     <div data-log style="white-space:pre-wrap;max-height:90px;overflow:auto;color:#9ed9ee"></div></div>`;
-    const q=s=>root.querySelector(s),list=q('section'),limit=q('input'),go=q('[data-run]'),stop=q('[data-stop]'),reset=q('[data-reset]'),out=q('[data-log]');
+    const q=s=>root.querySelector(s),list=q('section'),limit=q('input'),go=q('[data-run]'),pure=q('[data-pure]'),stop=q('[data-stop]'),reset=q('[data-reset]'),out=q('[data-log]');
     let c,key,receipt,running=false,chosen=new Set(),controls=[];
     function log(text){h.log(text);out.textContent=(new Date().toLocaleTimeString()+" "+text+"\n"+out.textContent).slice(0,4000)}
     function update(){
@@ -127,7 +127,7 @@
     }
     function save(){localStorage.setItem(key,JSON.stringify([...chosen]));update()}
     function load(){
-      list.replaceChildren();controls=[];go.disabled=true;c=null;
+      list.replaceChildren();controls=[];go.disabled=true;if(pure)pure.disabled=true;c=null;
       try{
         c=context(type);key="yd-shop-"+c.sid+"-"+c.actor+"-"+c.a.id+"-"+type;
         receipt="yd-draw-pending-"+c.sid+"-"+c.actor+"-"+c.a.id;
@@ -138,28 +138,33 @@
           input.type="checkbox";input.onchange=()=>{if(input.checked)chosen.add(r.key);else chosen.delete(r.key);save()};
           txt.textContent=r.title;txt.append(document.createElement("br"),desc);el.append(input,txt);list.append(el);controls.push([r,input,desc]);
         }
-        update();go.disabled=false;
+        update();go.disabled=false;if(pure)pure.disabled=false;
       }catch(e){q('strong').textContent=e.message}
     }
     limit.oninput=update;stop.disabled=true;stop.onclick=()=>{h.stop();log("已请求停止，等待本次操作结束")};
     reset.onclick=()=>{if(!running&&confirm("请确认已核对代金券和道具。清除待核对记录？")){localStorage.removeItem(receipt);update()}};
     q('[data-r]').onclick=load;q('[data-all]').onclick=()=>{if(!c)return;chosen=new Set(c.shop.filter(r=>r.left()>0).map(r=>r.key));save()};
     q('[data-none]').onclick=()=>{if(c){chosen.clear();save()}};
-    go.onclick=async()=>{
+    async function runDraw(pureMode){
       if(running||!c?.valid())return log("请刷新活动");
-      const max=Number(limit.value);if(!chosen.size&&max&& !confirm("没有勾选兑换商品，将只抽奖，最多消耗 "+max*648+" 券。继续？"))return;
+      const max=Number(limit.value);
       if(!Number.isInteger(max)||max<0||max>200)return log("请输入 0～200 的整数份数");
+      if(pureMode&&max<=0)return log("纯扭蛋模式请先输入大于 0 的 648 礼包份数");
+      if(!pureMode&&!chosen.size&&max&&!confirm("没有勾选兑换商品，将只抽奖，最多消耗 "+max*648+" 券。继续？"))return;
       if(max&&!c.pack)return log("未找到可用的 648 档礼包");
       if(max&&localStorage.getItem(receipt))return log("请先核对上笔订单");
       if(!h.start())return log("该抽奖已在运行或功能未开启");
       running=true;
+      const items=pureMode?[]:c.shop.filter(r=>chosen.has(r.key));
       try{
         root.querySelectorAll("button,input").forEach(x=>x.disabled=true);stop.disabled=false;
-        log("开始 · 兑换 "+chosen.size+" 项 · 预算上限 "+max*648+" 券");
-        await execute(c,c.shop.filter(r=>chosen.has(r.key)),max,h.alive,t=>{log(t);update()});
+        log((pureMode?"开始纯扭蛋 · 不兑换":"开始 · 兑换 "+items.length+" 项")+" · 预算上限 "+max*648+" 券");
+        await execute(c,items,max,h.alive,t=>{log(t);update()});
       }catch(e){log("停止 · "+(e.message||e.errInfo||String(e)))}
       finally{running=false;h.end();root.querySelectorAll("button,input").forEach(x=>x.disabled=false);stop.disabled=true;update()}
-    };
+    }
+    go.onclick=()=>runDraw(false);
+    if(pure)pure.onclick=()=>runDraw(true);
     load();
   }
   w.YDActivityDraw={mount,context,execute};
