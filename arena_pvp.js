@@ -55,10 +55,10 @@
     mnMinKeepCount: 8,
     mnShieldTriggerPct: 90,
     mnPetLoadout: {
-      1: { career: '', skillIndex: '' },
-      2: { career: '', skillIndex: '' },
-      3: { career: '', skillIndex: '' },
-      4: { career: '', skillIndex: '' }
+      1: { career: '102', skillIndex: '0' },
+      2: { career: '203', skillIndex: '0' },
+      3: { career: '301', skillIndex: '0' },
+      4: { career: '402', skillIndex: '0' }
     },
     mnSkillBuffMinUnits: 4,
     mnSkillDebuffMinMonsters: 6,
@@ -1999,13 +1999,13 @@
           '</div>';
         }).join('');
         extraHtml =
-          '<div style="margin-top:8px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">' +
-              '<span style="font-size:11px;color:#9ed0ff">战宠职业与主动技能（动态读取游戏配置）</span>' +
+          '<details style="margin-top:8px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e">' +
+            '<summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;list-style:none;font-size:11px;color:#9ed0ff">' +
+              '<span>▸ 战宠职业与主动技能（默认：猪102/#0 · 兔203/#0 · 狗301/#0 · 猫402/#0）</span>' +
               '<button data-mn-refresh-loadout type="button" style="padding:1px 6px;border:1px solid #3c596e;border-radius:4px;background:#102230;color:#d6ecff;cursor:pointer;font-size:10px">刷新列表</button>' +
-            '</div>' +
-            loadoutRows +
-          '</div>' +
+            '</summary>' +
+            '<div style="margin-top:6px">' + loadoutRows + '</div>' +
+          '</details>' +
           '<div style="margin-top:8px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<span>尽量保留打伤害：</span>' +
             MINION_SPECIES.map((s) => '<label><input type="checkbox" data-mn-keep="' + s.type + '"' + (keepSet.has(s.type) ? ' checked' : '') + '> ' + s.name + '</label>').join('') +
@@ -2103,7 +2103,7 @@
         };
       });
       const bRefreshMn = bodyEl.querySelector('[data-mn-refresh-loadout]');
-      if (bRefreshMn) bRefreshMn.onclick = () => renderTab();
+      if (bRefreshMn) bRefreshMn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); renderTab(); };
 
       // 战宠保留/合成多选绑定
       bodyEl.querySelectorAll('input[data-mn-keep]').forEach((cb) => {
@@ -2160,7 +2160,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v34',
+    version: 'arena-pvp-v35',
     openPanel,
     startMode,
     stop,
