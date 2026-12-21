@@ -48,7 +48,7 @@
     mnOpenerRabbitCoin: 480,
     mnKeepTypes: [1, 3],   // 默认保留 猪(1) + 狗(3) 打伤害
     mnMergeTypes: [2, 4],  // 默认优先合成 兔(2) + 猫(4)
-    mnMinRabbitKeep: 3,    // 辅助兔尽量保留 3 只（给 3 位队友加状态）
+    mnMinRabbitKeep: 2,    // 辅助兔硬保留 2 只
     mnCatMergeEnemyLv: 3,  // 干扰猫优先在对面出现 >=3 星战宠时合成降级
     mnAutoCatSkill: true,
     mnAutoDogPigSkill: true,
@@ -1211,17 +1211,13 @@
             }
             const canSummonNow = summonCost === 0 || coin >= summonCost;
             const minKeep = cfg.mnMinKeepCount == null || isNaN(Number(cfg.mnMinKeepCount)) ? 8 : Math.max(0, Math.min(15, Math.floor(Number(cfg.mnMinKeepCount))));
-            const minRabbitKeep = cfg.mnMinRabbitKeep == null ? 3 : Math.max(0, Math.min(10, Math.floor(Number(cfg.mnMinRabbitKeep))));
+            const minRabbitKeep = cfg.mnMinRabbitKeep == null ? 2 : Math.max(0, Math.min(10, Math.floor(Number(cfg.mnMinRabbitKeep))));
             const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
-            // 卖位候选：尽量保留至少 minRabbitKeep 只辅助兔
+            // 卖位候选：硬保留至少 minRabbitKeep 只辅助兔（绝不主动卖出）
             const sellableMergeUnits = allMergeUnits
-              .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()))
-              .sort((a, b) => {
-                const aProt = (a.spType === 2 && rabbitUnitCount <= minRabbitKeep) ? 1 : 0;
-                const bProt = (b.spType === 2 && rabbitUnitCount <= minRabbitKeep) ? 1 : 0;
-                return (aProt - bProt) || (b.lv - a.lv);
-              });
-            // 优先1：合成腾位宠（对面已有>=3星战宠时最优先合干扰猫降级；辅助兔保留>=3只）
+              .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()) && !(u.spType === 2 && rabbitUnitCount <= minRabbitKeep))
+              .sort((a, b) => b.lv - a.lv);
+            // 优先1：合成腾位宠（对面已有>=3星战宠时最优先合干扰猫降级；硬保留至少2只辅助兔）
             mergePairs.sort((a, b) => {
               const aCatPrio = (a.spType === 4 && enemyHasHighPet) ? 0 : 1;
               const bCatPrio = (b.spType === 4 && enemyHasHighPet) ? 0 : 1;
@@ -1229,8 +1225,8 @@
             });
             for (let i = 0; i < mergePairs.length && !merged; i++) {
               const p = mergePairs[i];
-              // 兔(2)辅助保护：非满格紧急情况下，合成后不足 minRabbitKeep 只则暂缓
-              if (p.spType === 2 && rabbitUnitCount - 1 < minRabbitKeep && emptySits > emSlots) continue;
+              // 兔(2)硬保护：合成后不足 minRabbitKeep 只则绝不合成
+              if (p.spType === 2 && rabbitUnitCount - 1 < minRabbitKeep) continue;
               // 猫(4)干扰等待：对面尚未出现 >=3 星战宠且空位充足时，暂缓合成留待降级
               if (p.spType === 4 && !enemyHasHighPet && emptySits > emSlots) continue;
               if (em.heroCompUp(p.uids[0], p.uids[1])) {
@@ -1307,30 +1303,50 @@
       }
     }
 
-    // 4. 战斗外：按面板配置的职业与主动技能切换（未指定时保持游戏当前配置，不再强制切经济兔/升级猫）
+    // 4. 战斗外：严格校验并切换职业与主动技能，等待回包生效后再匹配
     try {
       const obList = model._towerInfo && model._towerInfo.outboundList;
       const loadout = (cfg.mnPetLoadout && typeof cfg.mnPetLoadout === 'object') ? cfg.mnPetLoadout : {};
       if (Array.isArray(obList)) {
+        let needWait = false;
         for (let idx = 0; idx < MINION_SPECIES.length; idx++) {
           const spType = MINION_SPECIES[idx].type;
           const spName = MINION_SPECIES[idx].name;
           const slot = obList[spType - 1];
           const want = loadout[spType] || {};
           if (!slot) continue;
-          if (want.skillIndex !== '' && want.skillIndex != null && Number(slot.skillIndex) !== Number(want.skillIndex) && typeof model.sendMinionChangeSkillIndex === 'function') {
-            model.sendMinionChangeSkillIndex(spType, Number(want.skillIndex));
-            log('战宠塔防：已按配置切换【' + spName + '】主动技能为 #' + want.skillIndex);
-            await sleep(250);
+          if (want.career !== '' && want.career != null && Number(slot.career) !== Number(want.career)) {
+            if (typeof model.sendMinionChangeCareer === 'function') {
+              log('战宠塔防：检测到【' + spName + '】当前职业 ' + slot.career + ' ≠ 配置 ' + want.career + '，正在切换…');
+              model.sendMinionChangeCareer(spType, Number(want.career));
+              needWait = true;
+              for (let wTry = 0; wTry < 6; wTry++) {
+                await sleep(250);
+                if (Number(obList[spType - 1] && obList[spType - 1].career) === Number(want.career)) break;
+              }
+            } else {
+              log('战宠塔防：无法切换【' + spName + '】职业（未找到 sendMinionChangeCareer 接口）');
+            }
           }
-          if (want.career !== '' && want.career != null && Number(slot.career) !== Number(want.career) && typeof model.sendMinionChangeCareer === 'function') {
-            model.sendMinionChangeCareer(spType, Number(want.career));
-            log('战宠塔防：已按配置切换【' + spName + '】职业为 ' + want.career);
-            await sleep(250);
+          if (want.skillIndex !== '' && want.skillIndex != null && Number(slot.skillIndex) !== Number(want.skillIndex)) {
+            if (typeof model.sendMinionChangeSkillIndex === 'function') {
+              log('战宠塔防：检测到【' + spName + '】当前技能 #' + slot.skillIndex + ' ≠ 配置 #' + want.skillIndex + '，正在切换…');
+              model.sendMinionChangeSkillIndex(spType, Number(want.skillIndex));
+              needWait = true;
+              for (let wTry = 0; wTry < 6; wTry++) {
+                await sleep(250);
+                if (Number(obList[spType - 1] && obList[spType - 1].skillIndex) === Number(want.skillIndex)) break;
+              }
+            } else {
+              log('战宠塔防：无法切换【' + spName + '】技能（未找到 sendMinionChangeSkillIndex 接口）');
+            }
           }
         }
+        if (needWait) await sleep(300);
       }
-    } catch (_) {}
+    } catch (e) {
+      log('战宠塔防：开局前校验/切换职业技能异常：' + (e && e.message || e));
+    }
 
     if (typeof model.checkRankOpen === 'function' && !model.checkRankOpen(false)) {
       stop('战宠塔防：当前不在排位开放时间，已停止');
@@ -2198,7 +2214,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v36',
+    version: 'arena-pvp-v37',
     openPanel,
     startMode,
     stop,
