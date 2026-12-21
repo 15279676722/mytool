@@ -91,7 +91,13 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
         button(195,630,205,52,'恢复默认三核',()=>{o.heroPage=0;o.dtTargetTowerLv=3;setHeroes(preset)});
         button(410,630,167,52,'下一页',()=>{o.heroPage=(page+1)%pages;repaint()});
       }
-      if(id==='minionTower'){field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);field('开盾血量 %','mnShieldTriggerPct',[50,60,70,80,90])}
+      if(id==='minionTower'){
+        field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);
+        field('开盾进度 %','mnShieldTriggerPct',[50,60,70,80,90]);
+        field('硬保留兔','mnMinRabbitKeep',[0,1,2,3,4]);
+        field('猫等敌星','mnCatMergeEnemyLv',[1,2,3,4,5]);
+        text(510,82,'默认配装：猪102/#0·兔203/#0·狗301/#1·猫402/#0；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
+      }
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
     } else if(id==='ancient'){
