@@ -7769,7 +7769,7 @@
       if (Object.keys(fam25).length >= 4) return "四种璀璨魔兽已全部强化+25，不再购买魔能矿礼包";
     }
     if (!monsterPurchaseGoalReached(g, true)) return "";
-    if (isEggPack) return "已集齐四种璀璨且3只助战均达300级，不再购买魔兽蛋";
+    if (isEggPack) return "已集齐四种璀璨且3只助战均达"+(Number(recruitPowerCaps.petAssistLv)||300)+"级，不再购买魔兽蛋";
     if (!monsterPurchaseGoalReached(g, false)) return "";
     var petItem = function (item) { return (Number(item) >= 301000001 && Number(item) <= 304999999); };
     var petPack = /魔兽/.test(String(label || "") + String(pay.nameCN || ""));
@@ -7780,7 +7780,7 @@
       if ((pkg.item || []).some(petItem)) petPack = true;
     });
     var direct = packs[id] || {}; if ((direct.item || []).some(petItem)) petPack = true;
-    return petPack ? "四种璀璨+25且3只助战均达300级，禁止购买魔兽礼包" : "";
+    return petPack ? "四种璀璨+25且3只助战均达"+(Number(recruitPowerCaps.petAssistLv)||300)+"级，禁止购买魔兽礼包" : "";
   }
 
   function voucherPayOnce(payId, count, label, guard) {
@@ -10817,16 +10817,16 @@
       var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
       var eqPet = eqUid ? getPetByUid(eqUid) : null;
       if (eqPet && notMax(eqPet) && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
-      // 3只助战魔兽按等级从低到高平均喂养，先全部拉到 300 级！
+      // 3只助战魔兽按等级从低到高平均喂养，按总控助战目标喂养。
       var assistPets = (pm.petAssistList || []).map(function (uid) { return getPetByUid(uid); }).filter(function (p) {
         return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1;
       });
-      var under300 = assistPets.filter(function (p) {
-        return Number(p.lv || 0) < Math.min(300, getPetLevelLimit(g, p));
+      var underTarget = assistPets.filter(function (p) {
+        return Number(p.lv || 0) < Math.min(Number(recruitPowerCaps.petAssistLv)||300, getPetLevelLimit(g, p));
       }).sort(function (a, b) {
         return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
       });
-      if (under300.length) return under300[0];
+      if (underTarget.length) return underTarget[0];
       if (fourBrilliantGoal().ready) return null;
       var otherAssists = assistPets.filter(notMax).sort(function (a, b) {
         return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
@@ -11435,10 +11435,21 @@
         }
 
         // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
-        if (fourBrilliantGoal().has4) break;
+        const goal = fourBrilliantGoal();
+        if (goal.has4 && goal.assistsDone) break;
+        if (goal.has4) {
+          const canFeedAssist = (pm.petAssistList || []).slice(0,3).some(uid => {
+            const pet = getPetByUid(uid);
+            return pet && !pet.inBag && Number(wcMap[pet.id]?.type)===1 &&
+              Number(pet.lv||0)<Math.min(goal.targetAssistLv,getPetLevelLimit(g,pet));
+          });
+          if (!canFeedAssist) { eggPipeStop="暂无可升级助战，请检查助战位和等级上限"; break; }
+          if (cfg.hatchAllEggs===false) { eggPipeStop="未开启全部开蛋，停止补买"; break; }
+        }
+        if (!cfg.buyDiamondEgg && !cfg.buyPackEgg) { eggPipeStop="未开启买蛋"; break; }
         // 若钻石 > 100万且魔兽尚未达标：先跑循环秘境消耗钻石至 < 100万，再继续买蛋
         var curDiaBeforeEgg = Number(ob.getItemCountById(10300000)) || 0;
-        if (curDiaBeforeEgg > 1000000 && !(dailyBatchState.runningFlags && dailyBatchState.runningFlags["secret_roll"])) {
+        if (!goal.has4 && curDiaBeforeEgg > 1000000 && !(dailyBatchState.runningFlags && dailyBatchState.runningFlags["secret_roll"])) {
           var act36 = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType ? g.OpenBoxActivityModel.GetActivityDataByType(36) : null;
           if (act36 && typeof act36.getBaseConfig === "function") {
             addLog("魔兽养成：当前钻石 " + curDiaBeforeEgg + " > 100万，先跑循环秘境把钻石消耗到 100万以下再继续买蛋", "info");
@@ -11488,7 +11499,7 @@
             var pp = packPlans[pd.id];
             if (!pp || !pp.enabled) continue;
             if (packFailedMap[pd.id]) continue;
-            if (!needPetGoal && (pp.maxTimes <= 0 || (packUsedMap[pd.id] || 0) >= pp.maxTimes)) continue;
+            if (pp.maxTimes <= 0 || (packUsedMap[pd.id] || 0) >= pp.maxTimes) continue;
             pickedDef = pd;
             pickedPlan = pp;
             break;
@@ -11517,12 +11528,10 @@
             }
           }
         }
-        var needPetGoal = !fourBrilliantGoal().ready;
-        var effMaxDiaEgg = 999999999;
-        if (cfg.buyDiamondEgg && diaSpentEgg < effMaxDiaEgg) {
+        if (cfg.buyDiamondEgg && diaSpentEgg < maxDiaEgg) {
           var eggPrice = 150;
           var haveDia = Number(ob.getItemCountById(10300000)) || 0;
-          var canAfford = Math.floor(Math.min(haveDia, effMaxDiaEgg - diaSpentEgg) / eggPrice);
+          var canAfford = Math.floor(Math.min(haveDia, maxDiaEgg - diaSpentEgg) / eggPrice);
           var buyCnt = Math.min(canAfford, 200);
           if (buyCnt > 0) {
             addLog("魔兽步骤2[钻石买蛋]：购买蓝蛋(301000002) ×" + buyCnt + "（耗钻 " + (buyCnt * eggPrice) + "）", "success");
@@ -11537,6 +11546,8 @@
             }
           }
         }
+        if (goal.has4) eggPipeStop = !cfg.buyDiamondEgg ? "无可购买礼包" :
+          maxDiaEgg-diaSpentEgg < 150 ? "达到钻石买蛋上限" : haveDia < 150 ? "钻石不足" : "买蛋未成功";
         break;
       }
       addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含橙蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
@@ -13268,8 +13279,11 @@
       } catch (e) { return 50; }
     }
 
+    var pickedInRun = Object.create(null);
+
     function isOwnedCosmeticOrArtifact(itemId) {
       var id = Number(itemId);
+      if (pickedInRun[id]) return true;
       if (Number(ob.getItemCountById(id)) > 0) return true;
       try {
         var skinM = g.OpenBoxEquipmentSkinModel;
@@ -13277,7 +13291,37 @@
       } catch (e) {}
       try {
         var hm = g.HorseModel;
-        if (hm && Array.isArray(hm.horseList) && hm.horseList.some(function (h) { return Number(h.id) === id; })) return true;
+        if (hm) {
+          if (hm.drawHorseInfo && Number(hm.drawHorseInfo.id) === id) return true;
+          if (Array.isArray(hm.horseInfos) && hm.horseInfos.some(function (h) { return h && !h.isLock && Number(h.id) === id; })) return true;
+          if (Array.isArray(hm.horseList) && hm.horseList.some(function (h) { return h && !h.isLock && Number(h.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var em = g.ElfinModel;
+        if (em) {
+          if (em.elfinInfo && Number(em.elfinInfo.id) === id) return true;
+          if (Array.isArray(em.elfinSelectInfos) && em.elfinSelectInfos.some(function (e) { return e && !e.isLock && Number(e.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var wm = g.WingModel;
+        if (wm) {
+          if (wm.drawWingInfo && Number(wm.drawWingInfo.id) === id) return true;
+          if (typeof wm.isHasWing === "function" && wm.isHasWing(id)) return true;
+          if (typeof wm.getHasWing === "function" && wm.getHasWing(id)) return true;
+          if (Array.isArray(wm.wingInfos) && wm.wingInfos.some(function (w) { return w && !w.isLock && Number(w.id) === id; })) return true;
+          if (Array.isArray(wm.wingList) && wm.wingList.some(function (w) { return w && !w.isLock && Number(w.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var am = g.ArtifactModel;
+        if (am) {
+          if (typeof am.isHasArtifact === "function" && am.isHasArtifact(id)) return true;
+          if (typeof am.getHasArtifact === "function" && am.getHasArtifact(id)) return true;
+          if (Array.isArray(am.artifactInfos) && am.artifactInfos.some(function (a) { return a && !a.isLock && Number(a.id) === id; })) return true;
+          if (Array.isArray(am.artifactList) && am.artifactList.some(function (a) { return a && !a.isLock && Number(a.id) === id; })) return true;
+        }
       } catch (e) {}
       return false;
     }
@@ -13572,6 +13616,9 @@
           var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
           const opened=await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
           if(!rpcSucceeded(opened))throw Error(responseMessage(opened,"开箱未确认"));
+          if (category === "外观/坐骑自选箱" || category === "神器自选箱" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044)) {
+            pickedInRun[Number(chosenR.id)] = true;
+          }
           stat.sel += openCnt;
           passActed++;
           addLog("背包开箱[" + category + "]：【" + bnm + "】(" + bit.id + ") ×" + openCnt +
