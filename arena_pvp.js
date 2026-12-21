@@ -59,7 +59,7 @@
     mnPetLoadout: {
       1: { career: '102', skillIndex: '0' },
       2: { career: '203', skillIndex: '0' },
-      3: { career: '301', skillIndex: '0' },
+      3: { career: '301', skillIndex: '1' },
       4: { career: '402', skillIndex: '0' }
     },
     mnSkillBuffMinUnits: 4,
@@ -2020,11 +2020,13 @@
             }
 
             // 从 MinionUniqueSkillConfig 按 type*1000 + skillIndex*100 + lv 提取该宠所有主动技能
+            // 注意：狗(type=3)游戏内真实 skillIndex 与 ID 百位相反：#0=剑如雨下(3101)，#1=正义守护(3001)
             const skByIdx = {};
             Object.keys(skTbl).forEach((skId) => {
               const idNum = Number(skId);
               if (!(idNum >= 1000) || Math.floor(idNum / 1000) !== s.type) return;
-              const sIdx = Math.floor((idNum % 1000) / 100);
+              let sIdx = Math.floor((idNum % 1000) / 100);
+              if (s.type === 3 && (sIdx === 0 || sIdx === 1)) sIdx = sIdx === 0 ? 1 : 0;
               const row = skTbl[skId];
               if (!skByIdx[sIdx] || Number(row && row.lv || 0) < Number(skByIdx[sIdx].lv || 999)) {
                 skByIdx[sIdx] = { idx: sIdx, name: row && row.name != null ? langText(row.name) : ('技能#' + sIdx), lv: Number(row && row.lv || 0) };
@@ -2055,7 +2057,7 @@
         extraHtml =
           '<details style="margin-top:8px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e">' +
             '<summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;list-style:none;font-size:11px;color:#9ed0ff">' +
-              '<span>▸ 战宠职业与主动技能（默认：猪102/#0 · 兔203/#0 · 狗301/#0 · 猫402/#0）</span>' +
+              '<span>▸ 战宠职业与主动技能（默认：猪102/#0 · 兔203/#0 · 狗301/#1 · 猫402/#0）</span>' +
               '<button data-mn-refresh-loadout type="button" style="padding:1px 6px;border:1px solid #3c596e;border-radius:4px;background:#102230;color:#d6ecff;cursor:pointer;font-size:10px">刷新列表</button>' +
             '</summary>' +
             '<div style="margin-top:6px">' + loadoutRows + '</div>' +
@@ -2214,7 +2216,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v37',
+    version: 'arena-pvp-v38',
     openPanel,
     startMode,
     stop,
