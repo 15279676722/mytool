@@ -79,7 +79,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
           try{win.localStorage?.setItem(key,JSON.stringify(arr))}catch{}
           repaint();
         }
-        field('目标人口','dtTargetTowerLv',[1,2,3,4,5,6]);flag('领取首达奖励','dtAutoClaimReward');
+        field('目标人口','dtTargetTowerLv',[1,2,3,4,5,6]);flag('领取首达奖励','dtAutoClaimReward');flag('自动买10票','dtBuyTickets');
         const pages=Math.ceil(names.length/15), page=(o.heroPage||0)%pages;
         text(261,66,'核心卡 · '+chosen.join(' / '),16);
         names.slice(page*15,page*15+15).forEach((name,i)=>{
@@ -100,6 +100,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
         field('开盾进度 %','mnShieldTriggerPct',[50,60,70,80,90]);
         field('硬保留兔','mnMinRabbitKeep',[0,1,2,3,4]);
         field('猫等敌星','mnCatMergeEnemyLv',[1,2,3,4,5]);
+        flag('自动买10票','mnBuyTickets');
         const gNow=game()||{},mnM=gNow.MinionModel||null,cfg=gNow.Config||{};
         const lang=cfg.KnightsLangConfig||{},t=k=>String(lang[k]||k||'');
         const skTbl=cfg.MinionUniqueSkillConfig||{},carTbl=cfg.MinionCareerConfig||{};

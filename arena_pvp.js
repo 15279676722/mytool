@@ -43,7 +43,9 @@
     dtRefreshForCore: true,
     dtMaxRefreshPerWave: 1,
     dtTargetTowerLv: 3,
+    dtBuyTickets: false,
     // 3. 战宠塔防
+    mnBuyTickets: false,
     mnOpenerSummons: 4,
     mnOpenerRabbitCoin: 480,
     mnKeepTypes: [1, 3],   // 默认保留 猪(1) + 狗(3) 打伤害
@@ -284,6 +286,66 @@
     state.csPending = { phase:'购券', tickets, deadline:Date.now()+15000 };
     log('巅峰角斗场：申请购买100张挑战券，共' + total + '钻，等待到账');
     ob.sendBuyItem(index, count);
+  }
+
+  async function buyModeTickets10(g, label, multi, token) {
+    const ob = g && g.OpenBoxModel;
+    if (!ob || typeof ob.sendBuyItem !== 'function') {
+      stop(label + '：无法找到购券接口，已停止');
+      return false;
+    }
+    const itemMap = (g.Config && g.Config.KnightItemShopGoodsConfig) || {};
+    const goodsMap = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    let ticketId = Number(
+      (multi && (multi.ticketItemId || multi.costItemId || multi.costId || multi.itemId || multi._costId)) ||
+      (multi && multi.config && (multi.config.costId || multi.config.itemId)) ||
+      0
+    );
+    if (!ticketId) {
+      const kw = label.indexOf('双塔') >= 0 ? /双塔|塔防|defence/i : /战宠|塔防|minion/i;
+      const ic = (g.Config && g.Config.KnightsItemConfig) || {};
+      const lang = (g.Config && g.Config.KnightsLangConfig) || {};
+      for (const tid in itemMap) {
+        const it = ic[tid];
+        const nm = it && it.name != null ? String(lang[it.name] || it.name) : '';
+        if (/挑战券|门票/.test(nm) && kw.test(nm)) { ticketId = Number(tid); break; }
+      }
+    }
+    const goodsId = ticketId && itemMap[ticketId] ? Number(itemMap[ticketId].goodsId) : 0;
+    const item = goodsId ? goodsMap[goodsId] : null;
+    if (!ticketId || !item || Number(item.switch) !== 1 || Number(item.payId || 0) !== 0 ||
+        !Array.isArray(item.costId) || Number(item.costId[0]) !== 10300000 ||
+        !Array.isArray(item.costCount) || !(Number(item.costCount[0]) > 0)) {
+      stop(label + '：无法确认自动购券商品，请手动购票');
+      return false;
+    }
+    const perPack = Math.max(1, Number(item.count) || 1);
+    const count = Math.max(1, Math.round(10 / perPack));
+    const total = Number(item.costCount[0]) * count;
+    const limit = Number(item.limit) || 0;
+    if (limit > 0 && typeof ob.getRechargeRecordInfo === 'function' &&
+        limit - Number(ob.getRechargeRecordInfo(goodsId)?.count || 0) < count) {
+      stop(label + '：今日可购挑战券额度不足10张，已停止');
+      return false;
+    }
+    const diamonds = Number(ob.getItemCountById(10300000)) || 0;
+    if (diamonds < total) {
+      stop(label + '：购买' + (count * perPack) + '张挑战券需要' + total + '钻，余额不足(' + diamonds + ')');
+      return false;
+    }
+    const before = Number(ob.getItemCountById(ticketId)) || 0;
+    log(label + '：挑战券不足，自动购买 ' + (count * perPack) + ' 张（消耗 ' + total + ' 钻）…');
+    ob.sendBuyItem(goodsId, count);
+    for (let i = 0; i < 24 && alive(token); i++) {
+      await sleep(250);
+      const after = Number(ob.getItemCountById(ticketId)) || 0;
+      if (after > before) {
+        log(label + '：购券成功，当前 ' + after + ' 张');
+        return true;
+      }
+    }
+    stop(label + '：购券未确认到账，已停止避免重复扣钻');
+    return false;
   }
 
   function csBlocked(g, model, data, tickets) {
@@ -741,8 +803,13 @@
     // 4. 战斗外：检查门票并通过官方匹配弹窗进入排位（不能裸发 sendRankBattleStart，否则无监听不会进局）
     const multi = model.multipleChallengeData;
     if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
-      stop('双塔奇兵：挑战券不足，已停止');
-      return;
+      if (!cfg.dtBuyTickets) { stop('双塔奇兵：挑战券不足，已停止'); return; }
+      const bought = await buyModeTickets10(g, '双塔奇兵', multi, token);
+      if (!bought) return;
+      if (typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
+        stop('双塔奇兵：购券后仍不足，已停止');
+        return;
+      }
     }
     state.stats.games++;
     const teamId = typeof model.GetBattleTeamId === 'function' ? model.GetBattleTeamId() : 1;
@@ -1357,8 +1424,13 @@
     }
     const multi = model.multipleChallengeData;
     if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
-      stop('战宠塔防：挑战券不足，已停止');
-      return;
+      if (!cfg.mnBuyTickets) { stop('战宠塔防：挑战券不足，已停止'); return; }
+      const bought = await buyModeTickets10(g, '战宠塔防', multi, token);
+      if (!bought) return;
+      if (typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
+        stop('战宠塔防：购券后仍不足，已停止');
+        return;
+      }
     }
     state.stats.games++;
     const mult = (multi && Number(multi.multiple)) || 1;
@@ -1950,7 +2022,7 @@
             '<label>目标人口(1-6)：<input data-f="dtTargetTowerLv" type="number" min="1" max="6" style="width:44px">（到指定人口后不再扩建，全力刷星）</label>' +
             '<label><input data-f="dtRefreshForCore" type="checkbox"> 没出核心卡先花金币刷新（单波最多 <input data-f="dtMaxRefreshPerWave" type="number" min="0" max="10" style="width:42px"> 次）</label>' +
           '</div>' +
-          '<div style="margin-top:6px"><label><input data-f="dtAutoClaimReward" type="checkbox"> 结算后自动领取段位首达奖励</label></div>';
+          '<div style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap"><label><input data-f="dtAutoClaimReward" type="checkbox"> 结算后自动领取段位首达奖励</label><label><input data-f="dtBuyTickets" type="checkbox"> 挑战券不足自动买10票</label></div>';
       } else if (cur === 'minionTower') {
         const keepSet = new Set((cfg.mnKeepTypes || [3, 4]).map(Number));
         const mergeSet = new Set((cfg.mnMergeTypes || [1, 2]).map(Number));
@@ -2076,6 +2148,7 @@
           '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
             '<label><input data-f="mnAutoCatSkill" type="checkbox"> 猫技能好了直接放（升级/增益）</label>' +
             '<label><input data-f="mnAutoDogPigSkill" type="checkbox"> 狗/猪技能找机会放（护盾危急自动开）</label>' +
+            '<label><input data-f="mnBuyTickets" type="checkbox"> 挑战券不足自动买10票</label>' +
           '</div>' +
           '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
             '<label>空位 ≤ <input data-f="mnEmergencySlots" type="number" min="0" max="6" style="width:44px"> 时合低星保留宠(默认1)</label>' +
@@ -2219,7 +2292,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v40',
+    version: 'arena-pvp-v41',
     openPanel,
     startMode,
     stop,
