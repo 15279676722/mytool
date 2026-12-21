@@ -21,6 +21,23 @@ const ok=(v,n)=>{if(!v)throw Error(n)};
 ok(byId('tbody').rows.length===10,'page');
 byId('fleetAll').click();byId('nextPage').click();byId('tbody').querySelector('input').click();
 ok(checkedFleetIds().length===11,'selected '+checkedFleetIds().length);
+lastData.config.accounts=lastData.items.map(({id,account})=>({id,account,server:'9',password:'test'}));
+for(const count of [3,5,10,20,7]){
+ byId('randomGroupSize').value=count;randomFleetGroups();
+ ok(byId('planRows').children.length===Math.ceil(11/count),'group count '+count);
+ byId('planAgain').click();byId('planClose').click();
+}
+const simulatedGroups=shuffleBatches(lastData.config.accounts,5,'测试');
+ok(new Set(simulatedGroups.flatMap(b=>b.accountIds)).size===23,'no missing accounts');
+lastData.config.restartBatches=simulatedGroups;
+ok(!JSON.stringify(fleetTransferFile(true)).includes('password'),'batch export excludes passwords');
+ok(fleetTransferFile(false).accounts.length===23,'full export');
+lastData.config.restartBatches=[];
+const fetchBefore=fleetFetch;let changes106=0;
+fleetFetch=async(url,init)=>{const p=JSON.parse(init.body);if(!p.preview)changes106++;return {json:async()=>({ok:true,quote:{actor:p.id,old:'UUID',amount:0}})}};
+await randomFleetNames();
+ok(!changes106&&byId('planRows').textContent.includes('UUID'),'preview only');
+byId('planAgain').click();byId('planClose').click();fleetFetch=fetchBefore;
 byId('powerOrder').value='-1';setPage(1);
 ok(byId('tbody').querySelector('input').dataset.fleetAccount==='id22','power');
 ok(byId('tbody').rows[0].textContent.includes('上次记录')&&byId('tbody').rows[0].textContent.includes('代金券 500'),'history');

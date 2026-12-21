@@ -27,5 +27,28 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  ctx.checkDisconnects(now);await flush();assert.equal(loads,4);
  const e=create('e');config.recoverStalled=false;assert(!ctx.netEligible(e,now));config.recoverStalled=true;
  e.snapshot.specialist={running:true};assert(!ctx.netEligible(e,now));
+ const kicked=id=>{
+   const inst=create(id);
+   inst.page.window.egret.MainContext.instance.stage={text:'您的账号已在其他设备登录'};
+   return inst;
+ };
+ await flush();
+ const f=kicked('f');await flush();
+ ctx.observeDisconnect(f,f.snapshot,now);await flush();
+ assert.equal(f.netReason,'remote');
+ ctx.batchRotation={running:true,currentBatchId:'b'};
+ config.restartBatches=[{id:'b',accountIds:['f']}];
+ f.health.seen=now+1770000;
+ assert(!ctx.netEligible(f,now+1769999));assert(ctx.netEligible(f,now+1770000));
+ f.health.seen=now;config.remoteLoginMinutes=-1;assert(!ctx.netEligible(f,now));
+ config.remoteLoginMinutes=0;f.netCancelled=true;assert(!ctx.netEligible(f,now));
+ f.netCancelled=false;ctx.batchRotation.switching=true;assert(!ctx.netEligible(f,now));
+ ctx.batchRotation.switching=false;const before=loads;
+ ctx.checkDisconnects(now);await flush();assert.equal(loads,before+1);
+ assert(f.remoteCooldown>now);assert(f.snapshot.loggedIn);
+ const other=kicked('g');await flush();ctx.observeDisconnect(other,other.snapshot,now);await flush();assert(!ctx.netEligible(other,now));
+ config.restartBatches[0].accountIds.push('g');other.netStopped=true;assert(!ctx.netEligible(other,now));
+ other.netStopped=false;config.remoteLoginMinutes=-1;other.netManual=true;
+ ctx.checkDisconnects(now);await flush();assert.equal(loads,before+2);
  console.log('PASS disconnect debounce, batch, retry, resume, close, manual login and guards');
 })()

@@ -1,6 +1,9 @@
 const fs=require('fs'),assert=require('assert/strict'),s=fs.readFileSync('starter.js','utf8');
 const part=(a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)));
-const deps={recruitPowerCaps:{petAssistLv:299},errorText:e=>{throw e},artifactDailyNative:async(m,k,a)=>m[k](...a),runGrowthPetSkillRefine:async()=>{},dailyTaskStillAlive:()=>true,loadDailyAdvCfg:()=>({e2:{buyDiamondEgg:true,buyPackEgg:true}}),addLog:()=>{},setDailyStopReason:()=>{},sleep:async()=>{},getPetDisplayName:()=>'',getPetPackPlans:()=>({}),updateDailyRowBadge:()=>{}};
+const purchases=[],eggConfig={buyDiamondEgg:true,buyPackEgg:true};
+const deps={buildPackPlans:()=>({}),PET_ENHANCE_ORE_PACK_DEFS:[],specialistState:null,gameRpc:async(m,op,p)=>{
+ assert.equal(op,11407);purchases.push(p.count);stock[p.itemId]+=p.count;
+},recruitPowerCaps:{petAssistLv:299},errorText:e=>{throw e},artifactDailyNative:async(m,k,a)=>m[k](...a),runGrowthPetSkillRefine:async()=>{},dailyTaskStillAlive:()=>true,loadDailyAdvCfg:()=>({e2:eggConfig}),addLog:()=>{},setDailyStopReason:()=>{},sleep:async()=>{},getPetDisplayName:()=>'',getPetPackPlans:()=>({}),updateDailyRowBadge:()=>{}};
 const api=Function(...Object.keys(deps),part('  function monsterAssistsGoalReached','  function voucherPayOnce(')+part('  function isPetEnhanceUnlocked','  function getPetDisplayName')+part('  async function runPetAutoEnhance','  // 辅助：读取卡池奖励品质')+';return {runPetAutoEnhance,monsterPurchaseDenied}')( ...Object.values(deps));
 const pets=[1,2,3,4].map(uid=>({id:70000+uid*100,uid,enhanceLv:25,lv:uid===1?500:299}));
 const wc={11:{type:2},12:{type:1,quality:2},...Object.fromEntries(pets.map(p=>[p.id,{type:1,quality:9}]))};
@@ -13,8 +16,19 @@ const g={PetModel:pm,OpenBoxModel:{getItemCountById:id=>stock[id]||0},Config:{Kn
 pets.push({uid:8,id:11},{uid:9,id:11});
 (async()=>{
  assert(api.monsterPurchaseDenied(g,400044,'强化'));
+ deps.recruitPowerCaps.petAssistLv=300;
  await api.runPetAutoEnhance(g,1);
  assert.deepEqual(log,[2,3,'compose',4]);assert.deepEqual(Object.values(stock),[0,0,0]);
+ // A fourth brilliant pet must not stop purchases before the configured assist goal.
+ stock[10300000]=9000;
+ Object.assign(eggConfig,{buyPackEgg:false,maxDiamondEgg:150});
+ deps.recruitPowerCaps.petAssistLv=301;
+ await api.runPetAutoEnhance(g,1);
+ assert.deepEqual(purchases,[1]);
+ deps.recruitPowerCaps.petAssistLv=300;
+ await api.runPetAutoEnhance(g,1);
+ assert.deepEqual(purchases,[1]);
+ delete stock[10300000];
  pets.splice(4);
  const spare={uid:41,id:12,slot:0,lv:1}, spirit={uid:42,id:11,inBag:true,slot:-2};
  pets.push(spare,spirit);
@@ -47,6 +61,7 @@ pets.push({uid:8,id:11},{uid:9,id:11});
    pm.slotInfoList[material.slot].uid=-1;
    oldComp(a,b,comp);
  };
+ deps.recruitPowerCaps.petAssistLv=299;
  pets[1].lv=298;
  stock[301000001]=1;
  let attempts=0;
