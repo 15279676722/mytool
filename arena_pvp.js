@@ -2109,7 +2109,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v30',
+    version: 'arena-pvp-v31',
     openPanel,
     startMode,
     stop,
