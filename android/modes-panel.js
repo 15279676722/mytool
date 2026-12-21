@@ -92,11 +92,15 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
         button(410,630,167,52,'下一页',()=>{o.heroPage=(page+1)%pages;repaint()});
       }
       if(id==='minionTower'){
+        if(o.mnMinRabbitKeep==null)o.mnMinRabbitKeep=2;
+        if(o.mnCatMergeEnemyLv==null)o.mnCatMergeEnemyLv=3;
+        if(o.mnRabbitSkill==null)o.mnRabbitSkill=0;
         field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);
         field('开盾进度 %','mnShieldTriggerPct',[50,60,70,80,90]);
         field('硬保留兔','mnMinRabbitKeep',[0,1,2,3,4]);
         field('猫等敌星','mnCatMergeEnemyLv',[1,2,3,4,5]);
-        text(510,82,'默认配装：猪102/#0·兔203/#0·狗301/#1·猫402/#0；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
+        field('兔主动','mnRabbitSkill',[0,1],['灾厄降临','钱能生钱']);
+        text(560,82,'默认配装：猪102/#0·狗301/#1·猫402/#0；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
       }
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
@@ -157,6 +161,14 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
             const key=group?'__YD_ARENA_PVP_HOST__':id==='dragon'?'__YD_DRAGONT_CONSOLE_HOST__':'__YD_BULWARK_CONSOLE_HOST__';
             win[key]={canRun:alive,onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
             try{
+              if(id==='minionTower'){
+                opts.mnPetLoadout={
+                  1:{career:'102',skillIndex:'0'},
+                  2:{career:'203',skillIndex:String(opts.mnRabbitSkill??0)},
+                  3:{career:'301',skillIndex:'1'},
+                  4:{career:'402',skillIndex:'0'}
+                };
+              }
               controller.start(opts);
               while(controller.status().running&&alive())await new Promise(r=>setTimeout(r,350));
             }finally{if(controller.status().running)controller.stop('任务停止');delete win[key]}
