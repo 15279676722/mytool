@@ -94,13 +94,47 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
       if(id==='minionTower'){
         if(o.mnMinRabbitKeep==null)o.mnMinRabbitKeep=2;
         if(o.mnCatMergeEnemyLv==null)o.mnCatMergeEnemyLv=3;
-        if(o.mnRabbitSkill==null)o.mnRabbitSkill=0;
+        const defaults={1:{career:'102',skillIndex:'0'},2:{career:'203',skillIndex:'1'},3:{career:'301',skillIndex:'1'},4:{career:'402',skillIndex:'0'}};
+        if(!o.mnPetLoadout)o.mnPetLoadout=JSON.parse(JSON.stringify(defaults));
         field('起手召唤','mnOpenerSummons',[2,3,4,5,6]);
         field('开盾进度 %','mnShieldTriggerPct',[50,60,70,80,90]);
         field('硬保留兔','mnMinRabbitKeep',[0,1,2,3,4]);
         field('猫等敌星','mnCatMergeEnemyLv',[1,2,3,4,5]);
-        field('兔主动','mnRabbitSkill',[0,1],['灾厄降临','钱能生钱']);
-        text(560,82,'默认配装：猪102/#0·狗301/#1·猫402/#0；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
+        const gNow=game()||{},mnM=gNow.MinionModel||null,cfg=gNow.Config||{};
+        const lang=cfg.KnightsLangConfig||{},t=k=>String(lang[k]||k||'');
+        const skTbl=cfg.MinionUniqueSkillConfig||{},carTbl=cfg.MinionCareerConfig||{};
+        const carMap={1:'控制',2:'输出',3:'干扰',4:'辅助',5:'增益',101:'控制',102:'输出',103:'干扰',201:'输出',202:'辅助',203:'增益',301:'输出',302:'控制',303:'干扰',401:'辅助',402:'增益',403:'干扰'};
+        const spNames={1:'猪',2:'兔',3:'狗',4:'猫'};
+        const carLabel=(ck)=>{const cc=carTbl[ck]||carTbl[Number(ck)];if(cc&&cc.name!=null)return t(cc.name)+'('+ck+')';return (carMap[Number(ck)]||carMap[Number(ck)%100]||'职业')+'('+ck+')';};
+        [1,2,3,4].forEach((sp,idx)=>{
+          const lo=o.mnPetLoadout[sp]||(o.mnPetLoadout[sp]=Object.assign({},defaults[sp]));
+          let cars=[];
+          try{
+            const raw=(mnM&&typeof mnM.getCareerListById==='function'?mnM.getCareerListById(sp):null)||[];
+            raw.forEach(item=>{const ck=String((item&&typeof item==='object')?(item.career!=null?item.career:item.id):item);if(ck&&ck!=='undefined'&&!cars.includes(ck))cars.push(ck);});
+          }catch(_){}
+          if(!cars.length)cars=[String(sp*100+1),String(sp*100+2),String(sp*100+3)];
+          if(!cars.includes(String(lo.career)))cars.push(String(lo.career));
+          const skByIdx={};
+          Object.keys(skTbl).forEach(skId=>{
+            const n=Number(skId);if(!(n>=1000)||Math.floor(n/1000)!==sp)return;
+            let sIdx=Math.floor((n%1000)/100);
+            if(sp===3&&(sIdx===0||sIdx===1))sIdx=sIdx===0?1:0;
+            const r=skTbl[skId];
+            if(!skByIdx[sIdx]||Number(r&&r.lv||0)<Number(skByIdx[sIdx].lv||999))skByIdx[sIdx]={idx:String(sIdx),name:r&&r.name!=null?t(r.name):('#'+sIdx),lv:Number(r&&r.lv||0)};
+          });
+          let sks=Object.values(skByIdx).sort((a,b)=>Number(a.idx)-Number(b.idx));
+          if(!sks.length)sks=[{idx:'0',name:'#0'},{idx:'1',name:'#1'}];
+          const curSk=sks.find(x=>x.idx===String(lo.skillIndex))||sks[0];
+          const y=334+idx*60;
+          button(18,y,272,52,spNames[sp]+'职业 · '+carLabel(lo.career),()=>{
+            const i=cars.indexOf(String(lo.career));lo.career=cars[(i+1)%cars.length];repaint();
+          });
+          button(306,y,272,52,spNames[sp]+'主动 · #'+curSk.idx+' '+curSk.name,()=>{
+            const i=sks.findIndex(x=>x.idx===curSk.idx);lo.skillIndex=sks[(i+1)%sks.length].idx;repaint();
+          });
+        });
+        text(596,82,'点击下方按钮切换四宠职业与主动技能；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
       }
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
@@ -161,14 +195,6 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
             const key=group?'__YD_ARENA_PVP_HOST__':id==='dragon'?'__YD_DRAGONT_CONSOLE_HOST__':'__YD_BULWARK_CONSOLE_HOST__';
             win[key]={canRun:alive,onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
             try{
-              if(id==='minionTower'){
-                opts.mnPetLoadout={
-                  1:{career:'102',skillIndex:'0'},
-                  2:{career:'203',skillIndex:String(opts.mnRabbitSkill??0)},
-                  3:{career:'301',skillIndex:'1'},
-                  4:{career:'402',skillIndex:'0'}
-                };
-              }
               controller.start(opts);
               while(controller.status().running&&alive())await new Promise(r=>setTimeout(r,350));
             }finally{if(controller.status().running)controller.stop('任务停止');delete win[key]}

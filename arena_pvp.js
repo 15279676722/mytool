@@ -58,7 +58,7 @@
     mnShieldTriggerPct: 90,
     mnPetLoadout: {
       1: { career: '102', skillIndex: '0' },
-      2: { career: '203', skillIndex: '0' },
+      2: { career: '203', skillIndex: '1' },
       3: { career: '301', skillIndex: '1' },
       4: { career: '402', skillIndex: '0' }
     },
@@ -2060,7 +2060,7 @@
         extraHtml =
           '<details style="margin-top:8px;padding:6px 8px;border:1px solid #2b4459;border-radius:6px;background:#0a151e">' +
             '<summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;list-style:none;font-size:11px;color:#9ed0ff">' +
-              '<span>▸ 战宠职业与主动技能（默认：猪102/#0 · 兔203/#0 · 狗301/#1 · 猫402/#0）</span>' +
+              '<span>▸ 战宠职业与主动技能（默认：猪102/#0 · 兔203/#1 · 狗301/#1 · 猫402/#0）</span>' +
               '<button data-mn-refresh-loadout type="button" style="padding:1px 6px;border:1px solid #3c596e;border-radius:4px;background:#102230;color:#d6ecff;cursor:pointer;font-size:10px">刷新列表</button>' +
             '</summary>' +
             '<div style="margin-top:6px">' + loadoutRows + '</div>' +
@@ -2219,7 +2219,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v39',
+    version: 'arena-pvp-v40',
     openPanel,
     startMode,
     stop,
