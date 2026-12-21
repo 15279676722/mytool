@@ -1937,13 +1937,14 @@
           const curCarVal = want.career != null ? String(want.career) : '';
           const curSkVal = want.skillIndex != null ? String(want.skillIndex) : '';
           const selStyle = 'background:#0b1318;color:#eaf4fb;border:1px solid #3c596e;border-radius:4px;padding:2px 4px;font-size:11px';
+          const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
           return '<div style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:11px">' +
             '<span style="width:24px;color:#b6e68a">' + s.name + '</span>' +
             '<label>职业:<select data-mn-career="' + s.type + '" style="' + selStyle + '">' +
-              careerOpts.map((o) => '<option value="' + esc(o.v) + '"' + (curCarVal === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+              careerOpts.map((o) => '<option value="' + escHtml(o.v) + '"' + (curCarVal === o.v ? ' selected' : '') + '>' + escHtml(o.label) + '</option>').join('') +
             '</select></label>' +
             '<label>主动:<select data-mn-skill="' + s.type + '" style="' + selStyle + '">' +
-              skillOpts.map((o) => '<option value="' + esc(o.v) + '"' + (curSkVal === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') +
+              skillOpts.map((o) => '<option value="' + escHtml(o.v) + '"' + (curSkVal === o.v ? ' selected' : '') + '>' + escHtml(o.label) + '</option>').join('') +
             '</select></label>' +
           '</div>';
         }).join('');
@@ -2109,7 +2110,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v31',
+    version: 'arena-pvp-v32',
     openPanel,
     startMode,
     stop,
