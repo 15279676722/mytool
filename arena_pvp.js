@@ -1910,23 +1910,37 @@
           const skillOpts = [{ v: '', label: '保持当前' }];
           try {
             const seenCar = new Set();
+            const carCfgTbl = (gNow.Config && gNow.Config.MinionCareerConfig) || {};
+            const carTypeMap = {
+              1: '控制', 2: '输出', 3: '干扰', 4: '辅助', 5: '增益',
+              101: '控制', 102: '输出', 103: '干扰',
+              201: '输出', 202: '辅助', 203: '增益',
+              301: '输出', 302: '控制', 303: '干扰',
+              401: '辅助', 402: '增益', 403: '干扰'
+            };
+            const resolveCareerLabel = (ck, row) => {
+              const cc = carCfgTbl[ck] || carCfgTbl[Number(ck)];
+              if (cc && cc.name != null) return langText(cc.name) + '(' + ck + ')';
+              if (row && row.careerName != null) return langText(row.careerName) + '(' + ck + ')';
+              if (row && row.jobName != null) return langText(row.jobName) + '(' + ck + ')';
+              const sub = Number(ck) % 100;
+              const nm = carTypeMap[Number(ck)] || carTypeMap[sub] || ('职业' + ck);
+              return nm + '(' + ck + ')';
+            };
             const rawCars = (mnModel && typeof mnModel.getCareerListById === 'function' ? mnModel.getCareerListById(s.type) : null) || [];
-            const carRows = [];
             if (Array.isArray(rawCars) && rawCars.length) {
               rawCars.forEach((item) => {
                 const ck = String((item && typeof item === 'object') ? (item.career != null ? item.career : item.id) : item);
                 if (!ck || ck === 'undefined' || seenCar.has(ck)) return;
                 seenCar.add(ck);
-                let nm = (item && typeof item === 'object' && item.name != null) ? langText(item.name) : '';
-                if (!nm && ptTbl) {
+                let row = (item && typeof item === 'object') ? item : null;
+                if (!row && ptTbl) {
                   for (const pk in ptTbl) {
                     const sub = ptTbl[pk];
-                    if (sub && sub[ck] && sub[ck].name != null) { nm = langText(sub[ck].name); break; }
+                    if (sub && sub[ck]) { row = sub[ck]; break; }
                   }
                 }
-                const carMap = { 1: '战士', 2: '射手', 3: '法师', 4: '辅助' };
-                const fallbackNm = nm || (carMap[Number(ck) % 100] ? (carMap[Number(ck) % 100] + '(' + ck + ')') : ('职业 ' + ck));
-                careerOpts.push({ v: ck, label: fallbackNm });
+                careerOpts.push({ v: ck, label: resolveCareerLabel(ck, row) });
               });
             }
             if (careerOpts.length === 1 && ptTbl) {
@@ -1937,20 +1951,18 @@
                   const row = sub[ck];
                   if (!row || Number(row.type) !== s.type || seenCar.has(ck)) return;
                   seenCar.add(ck);
-                  const nm = row.name != null ? langText(row.name) : ('职业 ' + ck);
-                  careerOpts.push({ v: String(ck), label: nm + '(' + ck + ')' });
+                  careerOpts.push({ v: String(ck), label: resolveCareerLabel(ck, row) });
                 });
               });
             }
             if (careerOpts.length === 1) {
               [1, 2, 3].forEach((subIdx) => {
                 const ck = String(s.type * 100 + subIdx);
-                const carMap = { 1: '战士', 2: '射手', 3: '法师', 4: '辅助' };
-                careerOpts.push({ v: ck, label: (carMap[subIdx] || '职业') + '(' + ck + ')' });
+                careerOpts.push({ v: ck, label: resolveCareerLabel(ck, null) });
               });
             }
             if (slot && slot.career != null && !careerOpts.some((o) => o.v === String(slot.career))) {
-              careerOpts.push({ v: String(slot.career), label: '当前(' + slot.career + ')' });
+              careerOpts.push({ v: String(slot.career), label: resolveCareerLabel(slot.career, null) });
             }
 
             // 从 MinionUniqueSkillConfig 按 type*1000 + skillIndex*100 + lv 提取该宠所有主动技能
@@ -2148,7 +2160,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v33',
+    version: 'arena-pvp-v34',
     openPanel,
     startMode,
     stop,
