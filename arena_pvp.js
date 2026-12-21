@@ -1213,10 +1213,13 @@
             const minKeep = cfg.mnMinKeepCount == null || isNaN(Number(cfg.mnMinKeepCount)) ? 8 : Math.max(0, Math.min(15, Math.floor(Number(cfg.mnMinKeepCount))));
             const minRabbitKeep = cfg.mnMinRabbitKeep == null ? 2 : Math.max(0, Math.min(10, Math.floor(Number(cfg.mnMinRabbitKeep))));
             const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
-            // 卖位候选：硬保留至少 minRabbitKeep 只辅助兔（绝不主动卖出）
+            // 卖位候选：优先卖兔子(仅当场上兔 > 3 时可卖)，再卖猫；均按星级从低到高卖
             const sellableMergeUnits = allMergeUnits
-              .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()) && !(u.spType === 2 && rabbitUnitCount <= minRabbitKeep))
-              .sort((a, b) => b.lv - a.lv);
+              .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()) && !(u.spType === 2 && rabbitUnitCount <= 3))
+              .sort((a, b) => {
+                const spPrio = (t) => (t === 2 ? 0 : (t === 4 ? 1 : 2));
+                return (spPrio(a.spType) - spPrio(b.spType)) || (a.lv - b.lv);
+              });
             // 优先1：合成腾位宠（对面已有>=3星战宠时最优先合干扰猫降级；硬保留至少2只辅助兔）
             mergePairs.sort((a, b) => {
               const aCatPrio = (a.spType === 4 && enemyHasHighPet) ? 0 : 1;
@@ -2216,7 +2219,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v38',
+    version: 'arena-pvp-v39',
     openPanel,
     startMode,
     stop,
