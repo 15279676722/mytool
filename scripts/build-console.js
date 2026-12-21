@@ -11,7 +11,7 @@ new vm.Script(shared);
 const source=shared+'\n'+files.map(f=>{const s=fs.readFileSync(path.join(root,f),'utf8');new vm.Script(s,{filename:f});return s;}).join('\n;\n');
 const local=process.argv.includes('--local');
 if(local && process.argv.includes('--push')) throw Error('Cannot push a local build');
-const build=new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+label;
+const build=new Date(Date.now()+8*3600000).toISOString().slice(0,19).replace('T',' ');
 const result=ob.obfuscate('window.__YD_RUNTIME_BUILD__='+JSON.stringify(build)+';\n'+source,{target:'browser',compact:true,simplify:true,renameGlobals:false,identifierNamesGenerator:'hexadecimal',stringArray:true,stringArrayEncoding:['base64'],stringArrayThreshold:0.75,controlFlowFlattening:false,deadCodeInjection:false,selfDefending:false,debugProtection:false}).getObfuscatedCode();
 new vm.Script(result);
 const output=local?path.join(root,'build','console-app'):dist;
