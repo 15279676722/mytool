@@ -1910,27 +1910,65 @@
           const skillOpts = [{ v: '', label: '保持当前' }];
           try {
             const seenCar = new Set();
-            const hid = slot && (slot.heroId || slot.id);
-            const carMap = (hid && ptTbl[hid]) ? ptTbl[hid] : null;
-            if (carMap && typeof carMap === 'object') {
-              Object.keys(carMap).forEach((ck) => {
-                if (seenCar.has(ck)) return;
+            const rawCars = (mnModel && typeof mnModel.getCareerListById === 'function' ? mnModel.getCareerListById(s.type) : null) || [];
+            const carRows = [];
+            if (Array.isArray(rawCars) && rawCars.length) {
+              rawCars.forEach((item) => {
+                const ck = String((item && typeof item === 'object') ? (item.career != null ? item.career : item.id) : item);
+                if (!ck || ck === 'undefined' || seenCar.has(ck)) return;
                 seenCar.add(ck);
-                const row = carMap[ck];
-                const nm = row && row.name != null ? langText(row.name) : ('职业 ' + ck);
-                careerOpts.push({ v: String(ck), label: nm });
+                let nm = (item && typeof item === 'object' && item.name != null) ? langText(item.name) : '';
+                if (!nm && ptTbl) {
+                  for (const pk in ptTbl) {
+                    const sub = ptTbl[pk];
+                    if (sub && sub[ck] && sub[ck].name != null) { nm = langText(sub[ck].name); break; }
+                  }
+                }
+                const carMap = { 1: '战士', 2: '射手', 3: '法师', 4: '辅助' };
+                const fallbackNm = nm || (carMap[Number(ck) % 100] ? (carMap[Number(ck) % 100] + '(' + ck + ')') : ('职业 ' + ck));
+                careerOpts.push({ v: ck, label: fallbackNm });
               });
-            } else if (slot && slot.career != null) {
+            }
+            if (careerOpts.length === 1 && ptTbl) {
+              Object.keys(ptTbl).forEach((pk) => {
+                const sub = ptTbl[pk];
+                if (!sub || typeof sub !== 'object') return;
+                Object.keys(sub).forEach((ck) => {
+                  const row = sub[ck];
+                  if (!row || Number(row.type) !== s.type || seenCar.has(ck)) return;
+                  seenCar.add(ck);
+                  const nm = row.name != null ? langText(row.name) : ('职业 ' + ck);
+                  careerOpts.push({ v: String(ck), label: nm + '(' + ck + ')' });
+                });
+              });
+            }
+            if (careerOpts.length === 1) {
+              [1, 2, 3].forEach((subIdx) => {
+                const ck = String(s.type * 100 + subIdx);
+                const carMap = { 1: '战士', 2: '射手', 3: '法师', 4: '辅助' };
+                careerOpts.push({ v: ck, label: (carMap[subIdx] || '职业') + '(' + ck + ')' });
+              });
+            }
+            if (slot && slot.career != null && !careerOpts.some((o) => o.v === String(slot.career))) {
               careerOpts.push({ v: String(slot.career), label: '当前(' + slot.career + ')' });
             }
-            const skList = (slot && Array.isArray(slot.skillList)) ? slot.skillList : (slot && Array.isArray(slot.skills) ? slot.skills : null);
-            if (skList && skList.length) {
-              skList.forEach((skId, idx) => {
-                const row = skTbl[Number(skId)];
-                const nm = row && row.name != null ? langText(row.name) : ('技能#' + skId);
-                skillOpts.push({ v: String(idx), label: '#' + idx + ' ' + nm });
-              });
-            } else if (slot && slot.skillIndex != null) {
+
+            // 从 MinionUniqueSkillConfig 按 type*1000 + skillIndex*100 + lv 提取该宠所有主动技能
+            const skByIdx = {};
+            Object.keys(skTbl).forEach((skId) => {
+              const idNum = Number(skId);
+              if (!(idNum >= 1000) || Math.floor(idNum / 1000) !== s.type) return;
+              const sIdx = Math.floor((idNum % 1000) / 100);
+              const row = skTbl[skId];
+              if (!skByIdx[sIdx] || Number(row && row.lv || 0) < Number(skByIdx[sIdx].lv || 999)) {
+                skByIdx[sIdx] = { idx: sIdx, name: row && row.name != null ? langText(row.name) : ('技能#' + sIdx), lv: Number(row && row.lv || 0) };
+              }
+            });
+            Object.keys(skByIdx).sort((a, b) => Number(a) - Number(b)).forEach((k) => {
+              const it = skByIdx[k];
+              skillOpts.push({ v: String(it.idx), label: '#' + it.idx + ' ' + it.name });
+            });
+            if (skillOpts.length === 1 && slot && slot.skillIndex != null) {
               skillOpts.push({ v: String(slot.skillIndex), label: '当前(#' + slot.skillIndex + ')' });
             }
           } catch (_) {}
@@ -2110,7 +2148,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v32',
+    version: 'arena-pvp-v33',
     openPanel,
     startMode,
     stop,
