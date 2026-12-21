@@ -46,8 +46,10 @@
     // 3. 战宠塔防
     mnOpenerSummons: 4,
     mnOpenerRabbitCoin: 480,
-    mnKeepTypes: [3, 4],   // 默认尽量保留 狗(3) + 猫(4)
-    mnMergeTypes: [1, 2],  // 默认直接合成 猪(1) + 兔(2)
+    mnKeepTypes: [1, 3],   // 默认保留 猪(1) + 狗(3) 打伤害
+    mnMergeTypes: [2, 4],  // 默认优先合成 兔(2) + 猫(4)
+    mnMinRabbitKeep: 3,    // 辅助兔尽量保留 3 只（给 3 位队友加状态）
+    mnCatMergeEnemyLv: 3,  // 干扰猫优先在对面出现 >=3 星战宠时合成降级
     mnAutoCatSkill: true,
     mnAutoDogPigSkill: true,
     mnEmergencyEmptySlots: 1,
@@ -1133,15 +1135,22 @@
             phaseText += ' · 预留CD护盾';
           }
 
-          // 2.3 猫的技能好了直接用（随机升级宠物等级）；2.5 狗和猪找机会放
-          // 若狗带的是护盾（正义守护）且场上已有怪逼近基地（holdCdForShield），先憋住30s公用CD留给狗开护盾
+          // 2.3 技能释放优先级：狗护盾危急 > 兔【灾厄降临】(怪≥8/Boss/进度≥55%) > 猫【磨爪】 > 猪【重伤意志】
           let skillUsed = emergencyShieldUsed;
           const holdForShield = !!(danger && danger.holdCdForShield);
+          if (!skillUsed && hasRabbitInPool && !rabbitEco.isEconomy && !holdForShield) {
+            const c1Monsters = getCamp1Monsters(em);
+            const hasBoss = c1Monsters.some((m) => !!(m.isBoss || (m.data && (m.data.isBoss || Number(m.data.monsterType || m.data.type) >= 2))));
+            const maxProg = danger ? danger.maxProgress : assessMinionDanger(g, em, bdm).maxProgress;
+            if (c1Monsters.length >= 8 || hasBoss || maxProg >= 0.55) {
+              const reason = hasBoss ? 'Boss出场' : (c1Monsters.length >= 8 ? ('怪潮' + c1Monsters.length + '只') : ('进度' + Math.round(maxProg * 100) + '%'));
+              skillUsed = tryCastMinionSkill(g, bp, em, bdm, 2, '灾厄降临-' + reason);
+            }
+          }
           if (!skillUsed && cfg.mnAutoCatSkill && !holdForShield) {
-            skillUsed = tryCastMinionSkill(g, bp, em, bdm, 4, '随机升级场上战宠');
+            skillUsed = tryCastMinionSkill(g, bp, em, bdm, 4, '随机升级/磨爪');
           }
           if (!skillUsed && cfg.mnAutoDogPigSkill && !holdForShield) {
-            // 有怪物在场时再放狗(3,非护盾)/猪(1)技能；护盾版狗仅在局势危险时由上方触发
             const hasEnemy = getCamp1Monsters(em).length > 0 || summonCount >= 6;
             if (hasEnemy) {
               skillUsed = (!dogIsShield && tryCastMinionSkill(g, bp, em, bdm, 3, '狗技能输出')) || tryCastMinionSkill(g, bp, em, bdm, 1, '猪技能控场/爆发');
@@ -1157,8 +1166,21 @@
             const keepPairs = [];
             const allMergeUnits = [];
             let keepUnitCount = 0;
+            let rabbitUnitCount = 0;
             const buckets = {};
             const maxMergeLv = Number(g.Config && g.Config.MinionSettingConfig && g.Config.MinionSettingConfig.maxMergeLevel) || 7;
+            // 检测对面(camp=2)是否已有 >=3 星战宠（供干扰猫决定是否立即合成降级）
+            const catTargetLv = cfg.mnCatMergeEnemyLv == null ? 3 : Math.max(1, Number(cfg.mnCatMergeEnemyLv) || 3);
+            let enemyHasHighPet = false;
+            try {
+              const eUids = em.getHeroUidsByCamp(2) || [];
+              for (let ei = 0; ei < eUids.length; ei++) {
+                const eEnt = em.getEntityByUid(eUids[ei]);
+                if (!eEnt || !eEnt.data) continue;
+                const eLv = Number(eEnt.compLv || eEnt.data.compLv || eEnt.data.lv || eEnt.lv || 1);
+                if (eLv >= catTargetLv) { enemyHasHighPet = true; break; }
+              }
+            } catch (_) {}
             for (let i = 0; i < uids.length; i++) {
               const ent = em.getEntityByUid(uids[i]);
               if (!ent || !ent.data) continue;
@@ -1167,6 +1189,7 @@
               const lv = Number(ent.compLv || ent.data.compLv || ent.data.lv || ent.lv || 1);
               const car = Number(ent.career || 0);
               const spType = getMinionEntityType(g, ent);
+              if (spType === 2) rabbitUnitCount++;
               if (mergeTypes.includes(spType)) {
                 allMergeUnits.push({ ent, uid: uids[i], lv, spType });
               } else if (keepTypes.includes(spType)) {
@@ -1188,19 +1211,35 @@
             }
             const canSummonNow = summonCost === 0 || coin >= summonCost;
             const minKeep = cfg.mnMinKeepCount == null || isNaN(Number(cfg.mnMinKeepCount)) ? 8 : Math.max(0, Math.min(15, Math.floor(Number(cfg.mnMinKeepCount))));
+            const minRabbitKeep = cfg.mnMinRabbitKeep == null ? 3 : Math.max(0, Math.min(10, Math.floor(Number(cfg.mnMinRabbitKeep))));
+            const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
+            // 卖位候选：尽量保留至少 minRabbitKeep 只辅助兔
             const sellableMergeUnits = allMergeUnits
               .filter((u) => u.ent && typeof u.ent.sell === 'function' && (typeof u.ent.isActivate !== 'function' || u.ent.isActivate()))
-              .sort((a, b) => b.lv - a.lv);
-            // 优先1：合成全等级猪/兔（低星优先，50%概率赌变猫狗）
-            mergePairs.sort((a, b) => a.lv - b.lv);
+              .sort((a, b) => {
+                const aProt = (a.spType === 2 && rabbitUnitCount <= minRabbitKeep) ? 1 : 0;
+                const bProt = (b.spType === 2 && rabbitUnitCount <= minRabbitKeep) ? 1 : 0;
+                return (aProt - bProt) || (b.lv - a.lv);
+              });
+            // 优先1：合成腾位宠（对面已有>=3星战宠时最优先合干扰猫降级；辅助兔保留>=3只）
+            mergePairs.sort((a, b) => {
+              const aCatPrio = (a.spType === 4 && enemyHasHighPet) ? 0 : 1;
+              const bCatPrio = (b.spType === 4 && enemyHasHighPet) ? 0 : 1;
+              return (aCatPrio - bCatPrio) || (a.lv - b.lv);
+            });
             for (let i = 0; i < mergePairs.length && !merged; i++) {
               const p = mergePairs[i];
+              // 兔(2)辅助保护：非满格紧急情况下，合成后不足 minRabbitKeep 只则暂缓
+              if (p.spType === 2 && rabbitUnitCount - 1 < minRabbitKeep && emptySits > emSlots) continue;
+              // 猫(4)干扰等待：对面尚未出现 >=3 星战宠且空位充足时，暂缓合成留待降级
+              if (p.spType === 4 && !enemyHasHighPet && emptySits > emSlots) continue;
               if (em.heroCompUp(p.uids[0], p.uids[1])) {
                 merged = true;
-                log('战宠塔防：合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + '）');
+                const reason = p.spType === 4 && enemyHasHighPet ? ' · 对面有≥' + catTargetLv + '星宠干扰降级' : '';
+                log('战宠塔防：合成【' + spLabel(p.spType) + '】' + p.lv + '星 → ' + (p.lv + 1) + '星（空位 ' + emptySits + reason + '）');
               }
             }
-            // 优先2（猫狗保底保护）：场上猫狗数量不足保底且满格+金币够召唤时，优先卖最高星占坑猪/兔腾位，绝不牺牲猫狗对子
+            // 优先2（保留宠保底保护）：场上保留宠不足保底且满格+金币够召唤时，优先卖占坑腾位宠（优先非保护兔）
             if (!merged && emptySits === 0 && canSummonNow && keepUnitCount < minKeep && sellableMergeUnits.length > 0) {
               const victim = sellableMergeUnits[0];
               try {
@@ -1211,8 +1250,7 @@
                 log('战宠塔防：保保留宠卖出异常：' + (e && e.message || e));
               }
             }
-            // 优先3：猫狗数量已达保底（或场上已无猪/兔可卖）且空位紧缺时，才合成低星猫/狗腾位升星
-            const emSlots = cfg.mnEmergencySlots == null || isNaN(Number(cfg.mnEmergencySlots)) ? 1 : Math.max(0, Math.min(6, Math.floor(Number(cfg.mnEmergencySlots))));
+            // 优先3：保留宠数量已达保底（或已无腾位宠可卖）且空位紧缺时，才合成低星保留宠腾位升星
             if (!merged && emptySits <= emSlots && keepPairs.length > 0 && (keepUnitCount >= minKeep || sellableMergeUnits.length === 0)) {
               keepPairs.sort((a, b) => a.lv - b.lv);
               for (let i = 0; i < keepPairs.length && !merged; i++) {
@@ -2160,7 +2198,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v35',
+    version: 'arena-pvp-v36',
     openPanel,
     startMode,
     stop,
