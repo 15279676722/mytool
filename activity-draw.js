@@ -32,7 +32,7 @@
       if(r?.pending||Number(r?.result??0)!==0)throw Error(r?.errInfo||"活动请求失败 "+r?.result);
     }finally{clearTimeout(timer)}
   }
-  async function execute(c,selected,max,alive,log){
+  async function execute(c,selected,max,alive,log,batch=1){
     const {g,ob,m,a,egg,base,count,tickets,pack,actor,sid,user}=c;
     let bought=0,drawn=0,orders=0,last=0;
     const receipt="yd-draw-pending-"+sid+"-"+actor+"-"+a.id;
@@ -56,15 +56,16 @@
         if(tickets()>0)return;
         if(localStorage.getItem(receipt))throw Error("上笔订单待核对，请核对到账后再解锁");
         const payId=pack.payId,before=count(base.cost.id);
+        const qty=Math.max(1,Math.min(Number(batch)||1,max-bought,Number.isFinite(pack.left())?pack.left():(Number(batch)||1)));
         localStorage.setItem(receipt,String(payId));last=lastPayAt=Date.now();
-        log("补购 648 券礼包 ×1 · 第 "+(bought+1)+"/"+max+" 份");
-        const r=await fetch(w.VOUCHER_API,{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(30000),body:JSON.stringify({action:"pay",key:w.VOUCHER_KEY||"",username:user,playerId:actor,payId,count:1,serverId:sid})});
+        log("补购 648 券礼包 ×"+qty+" · 第 "+(bought+1)+"~"+(bought+qty)+"/"+max+" 份");
+        const r=await fetch(w.VOUCHER_API,{method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(30000),body:JSON.stringify({action:"pay",key:w.VOUCHER_KEY||"",username:user,playerId:actor,payId,count:qty,serverId:sid})});
         const reply=await r.json(),d=reply.data;
         if(reply.ok===false&&/余额不足/.test(reply.msg)){localStorage.removeItem(receipt);throw Error("代金券不足")}
-        if(!r.ok||!reply.ok||!c.valid()||Number(d?.payId)!==payId||Number(d.count)!==1||Number(d.cost)!==648||String(d.playerId)!==actor)throw Error("购买未确认，请核对订单");
-        recharge.applyVoucherPayResult(d,payId,1);bought++;
+        if(!r.ok||!reply.ok||!c.valid()||Number(d?.payId)!==payId||Number(d.count)!==qty||Number(d.cost)!==648*qty||String(d.playerId)!==actor)throw Error("购买未确认，请核对订单");
+        recharge.applyVoucherPayResult(d,payId,qty);bought+=qty;
         await verify(()=>count(base.cost.id)>before);
-        localStorage.removeItem(receipt);log("道具已到账 · 累计 "+bought*648+" 券");
+        localStorage.removeItem(receipt);log("道具已到账 · 本次 "+qty+" 份 · 累计 "+bought*648+" 券");
       }finally{release();}
     }
     while(true){
@@ -106,12 +107,12 @@
     <div class="ydlot"><strong style="color:#ffda90"></strong> <button data-r>刷新</button>
     <div>每轮抽取后兑换，勾选项兑完即停。未勾选只抽取。</div>
     <small>${type===52?"自动开启扭蛋宝箱，最多三连，保底单抽":"月光宝盒（时光宝盒）· 优先十连，候选领取第 1 项"}</small>
-    <label>648 券礼包最多 <input type="number" value="0" min="0" max="200" style="width:56px"> 份 <small data-cost></small></label>
+    <label>648 券礼包最多 <input type="number" data-max value="0" min="0" max="200" style="width:52px"> 份 · 单次买 <input type="number" data-batch value="1" min="1" max="50" style="width:44px"> 份 <small data-cost></small></label>
     <div style="margin:6px 0"><button data-all>全选可兑</button> <button data-none>清空</button> <span></span></div>
     <section style="max-height:23vh;overflow:auto"></section>
     <div style="margin:8px 0;display:flex;gap:6px;flex-wrap:wrap"><button data-run style="background:#216142">开始抽取</button>${type===52?' <button data-pure style="background:#285578">纯扭蛋（买礼包连抽）</button>':''} <button data-stop>停止</button> <button data-reset hidden>已核对上笔订单</button></div>
     <div data-log style="white-space:pre-wrap;max-height:90px;overflow:auto;color:#9ed9ee"></div></div>`;
-    const q=s=>root.querySelector(s),list=q('section'),limit=q('input'),go=q('[data-run]'),pure=q('[data-pure]'),stop=q('[data-stop]'),reset=q('[data-reset]'),out=q('[data-log]');
+    const q=s=>root.querySelector(s),list=q('section'),limit=q('[data-max]'),batchInput=q('[data-batch]'),go=q('[data-run]'),pure=q('[data-pure]'),stop=q('[data-stop]'),reset=q('[data-reset]'),out=q('[data-log]');
     let c,key,receipt,running=false,chosen=new Set(),controls=[];
     function log(text){h.log(text);out.textContent=(new Date().toLocaleTimeString()+" "+text+"\n"+out.textContent).slice(0,4000)}
     function update(){
@@ -147,8 +148,9 @@
     q('[data-none]').onclick=()=>{if(c){chosen.clear();save()}};
     async function runDraw(pureMode){
       if(running||!c?.valid())return log("请刷新活动");
-      const max=Number(limit.value);
+      const max=Number(limit.value),batch=Number(batchInput.value);
       if(!Number.isInteger(max)||max<0||max>200)return log("请输入 0～200 的整数份数");
+      if(!Number.isInteger(batch)||batch<1||batch>50)return log("单次购买份数请输入 1～50 的整数");
       if(pureMode&&max<=0)return log("纯扭蛋模式请先输入大于 0 的 648 礼包份数");
       if(!pureMode&&!chosen.size&&max&&!confirm("没有勾选兑换商品，将只抽奖，最多消耗 "+max*648+" 券。继续？"))return;
       if(max&&!c.pack)return log("未找到可用的 648 档礼包");
@@ -158,8 +160,8 @@
       const items=pureMode?[]:c.shop.filter(r=>chosen.has(r.key));
       try{
         root.querySelectorAll("button,input").forEach(x=>x.disabled=true);stop.disabled=false;
-        log((pureMode?"开始纯扭蛋 · 不兑换":"开始 · 兑换 "+items.length+" 项")+" · 预算上限 "+max*648+" 券");
-        await execute(c,items,max,h.alive,t=>{log(t);update()});
+        log((pureMode?"开始纯扭蛋 · 不兑换":"开始 · 兑换 "+items.length+" 项")+" · 预算上限 "+max*648+" 券 · 单次买 "+batch+" 份");
+        await execute(c,items,max,h.alive,t=>{log(t);update()},batch);
       }catch(e){log("停止 · "+(e.message||e.errInfo||String(e)))}
       finally{running=false;h.end();root.querySelectorAll("button,input").forEach(x=>x.disabled=false);stop.disabled=true;update()}
     }
