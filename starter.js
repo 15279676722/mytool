@@ -9358,8 +9358,6 @@
   }
 
   async function exchangeCampMerit(g,alive) {
-    const bj=new Date(Date.now()+28800000), wd=bj.getUTCDay(), hr=bj.getUTCHours();
-    if(wd>=1 && wd<=4 && hr<21){addLog("功勋：周一至周四晚21:00结算后再兑换，当前暂不兑换");return "功勋：待晚21:00结算后兑换";}
     const ob=g.OpenBoxModel, currency=g.Config.KnightsCampWarBaseConfig.rewardItem;
     if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return "功勋商店未开放";
     const rows=campShopRows(g);
@@ -9433,6 +9431,37 @@
   }
 
   let campBusy=false, campManual=null;
+  let campSettlement=null;
+  function cancelCampSettlement(){
+    if(campSettlement)clearTimeout(campSettlement.timer);
+    campSettlement=null;
+  }
+  function scheduleCampSettlement(g){
+    const role=campKey(g),now=Date.now(),day=Math.floor((now+28800000)/86400000);
+    const due=day*86400000+13*3600000+60000; // 北京时间 21:01，留出结算同步时间
+    if(!role||now>=due||campSettlement?.role===role&&campSettlement.day===day)return;
+    cancelCampSettlement();
+    const job=campSettlement={role,day};
+    const valid=()=>campSettlement===job&&window.__YD_STARTER_GENERATION__===starterGeneration&&
+      !islandOnlyMode&&campKey(window.GameGlobalYDXZ)===role&&campKey(g)===role&&
+      Math.floor((Date.now()+28800000)/86400000)===day&&loadDailySelection().camp_war;
+    async function check(){
+      try{
+        if(!valid())return;
+        if(campBusy||specialistState?.running||!alreadyInGame()||!g.CampWarModel.checkShopOpen()||!g.OpenBoxModel.info?.rechargeinfo?.records){
+          job.timer=setTimeout(check,60000);return;
+        }
+        const alive=()=>valid()&&!specialistState?.running&&alreadyInGame()&&checkFleetZone()!==false;
+        if(!alive())return;
+        campBusy=true;
+        try{
+          const note=await exchangeCampMerit(g,alive);
+          addLog("三军晚间补兑："+note,"info");
+        }finally{campBusy=false;}
+      }catch(e){addLog("三军晚间补兑异常："+errorText(e),"warn");}
+    }
+    job.timer=setTimeout(check,due-now);
+  }
   function campKey(g){
     const id=g?.actorModel?.actorID;
     return id && String(id)!=="0"?"yd_camp_role_"+id:"";
@@ -9455,7 +9484,7 @@
       if(!key){body.textContent="进入主城后重新展开，读取当前角色配置";return;}
       const cfg=campSettings(g),order=cfg.meritIds.slice(),rows=campShopRows(g);
       const line=()=>body.appendChild(document.createElement("div"));
-      line().textContent="只打可达城池。功勋按顺序兑完，余额不足留到下次。";
+      line().textContent="只打可达城池。功勋按顺序即时兑换，在线时21:01补兑，余额不足留到下次。";
       const select=document.createElement("select"),bar=line();
       bar.append(select);
       function button(host,text,fn){
@@ -9512,6 +9541,7 @@
     const alive=()=>campKey(g)===role && (manual?(!manual.stop&&!islandOnlyMode&&window.__YD_STARTER_GENERATION__===generation&&checkFleetZone()!==false):dailyTaskStillAlive(token)&&(selected||campSettings(g).campEnabled));
     if(campBusy)return addLog("三军：已有攻城任务");
     if(!alive()||!m||!base)return;
+    if(!manual)scheduleCampSettlement(g);
     campBusy=true;
     const tickets=()=>Number(ob.getItemCountById(base.actionItem)||0);
     async function refresh(){
@@ -10345,7 +10375,7 @@
     return next;
   }
 
-  async function buyNextConfiguredPack(g, defs, plans, usedMap, failedMap, logPrefix, reason) {
+  async function buyNextConfiguredPack(g, defs, plans, usedMap, failedMap, logPrefix, reason, guard) {
     var ob = g && g.OpenBoxModel;
     var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
     var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
@@ -10377,12 +10407,13 @@
       }
       addLog(logPrefix + "：" + reason + "，购买【" + d.name + "】(" + d.id + ") ×" + buyQty +
         "（¥" + (d.cash * buyQty) + "，第 " + (used + 1) + "/" + p.maxTimes + " 次）", "success");
-      var res = await voucherPayOnce(d.id, buyQty, d.name);
+      var res = await voucherPayOnce(d.id, buyQty, d.name, guard);
       if (res.ok) {
         usedMap[d.id] = used + 1;
         await sleep(450);
         return { ok: true, def: d, qty: buyQty };
       } else {
+        if(guard)return {ok:false,reason:res.reason||"付款未确认"};
         failedMap[d.id] = true;
         addLog(logPrefix + "：购买【" + d.name + "】(" + d.id + ")失败（跳过该档）：" + res.reason, "error");
       }
@@ -12748,13 +12779,43 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    async function tryBuyRarityPack(reason) {
-      if(blocked() || !dailyTaskStillAlive(token) || recruitCapReached(g,"rarity") ||
-         !cfg.buyLimitPack || packDisabled)return false;
-      const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason);
-      if(!r.ok){addLog("秘宝招募："+(r.reason||"无已勾选可购高级令礼包"),"info");return false;}
-      batchesBought++; packQty+=Number(r.qty)||0;
-      return true;
+    let packNote="";
+    const role=g.actorModel?.actorID;
+    async function tryBuyRarityPack(reason,need) {
+      const count=()=>Number(ob.getItemCountById(advTokenId));
+      const active=()=>dailyTaskStillAlive(token)&&g.actorModel?.actorID===role&&
+        (!window.GameGlobalYDXZ||window.GameGlobalYDXZ===g)&&!blocked()&&!recruitCapReached(g,"rarity");
+      const fail=msg=>{packNote=msg;addLog("秘宝招募："+msg,"warn");return false;};
+      if(!cfg.buyLimitPack)return fail("未开启代金券购包");
+      if(packDisabled)return false;
+      if(advTokenId!==16100000||!Number.isSafeInteger(need)||need<=0)return fail("高级令配置不匹配");
+      const enabled=rarityDefs.filter(d=>rarityPlans[d.id]?.enabled&&rarityPlans[d.id].maxTimes>0);
+      if(!enabled.length)return fail(rarityDefs.length?"无已勾选且有次数的高级令礼包":"未识别高级令礼包");
+      while(active()){
+        const before=count();
+        if(!Number.isSafeInteger(before)||before<0)return fail("高级令库存未同步");
+        if(before>=need)return true;
+        const available=enabled.filter(d=>(rarityUsed[d.id]||0)<rarityPlans[d.id].maxTimes&&!rarityFailed[d.id]);
+        if(!available.length)return fail("高级令礼包已达购买上限");
+        const ready=()=>{const live=getActiveLimitPackMap(g);return available.some(d=>!d.isLimit||live[d.id]);};
+        for(let i=0;i<5&&!ready()&&active();i++)await sleep(400);
+        if(!active())return false;
+        if(count()!==before)continue;
+        if(!ready())return fail("已勾选的高级令限时礼包未触发或已过期");
+        const guard=()=>active()&&count()===before;
+        const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason,guard);
+        if(!r.ok){
+          if(r.reason)packDisabled=true;
+          return fail(r.reason?"高级令购包未成功："+r.reason:"无可购高级令礼包（限购或未开放）");
+        }
+        batchesBought++;packQty+=Number(r.qty)||0;
+        for(let i=0;i<20&&active()&&!(count()>before);i++)await sleep(250);
+        if(!active())return false;
+        if(!(count()>before)){packDisabled=true;return fail("已付款，高级令到账未确认，暂停补购");}
+        packNote="已购"+batchesBought+"批，高级令"+count()+"/"+need;
+        addLog("秘宝招募："+packNote,"success");
+      }
+      return false;
     }
 
     async function poolAction(refreshType,poolId) {
@@ -12814,14 +12875,16 @@
         }
         var refCosts = Array.isArray(base.refreshCost) ? base.refreshCost : [];
         var canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
-        if (!canRef && advTokenId && refCosts.some(function (c) { return Number(c.id) === advTokenId; })) {
-          if (await tryBuyRarityPack("刷新卡池缺少高级寻宝令")) {
+        const advRefresh=refCosts.find(c=>Number(c.id)===advTokenId);
+        if (!canRef && advRefresh && refCosts.every(c=>c===advRefresh||Number(ob.getItemCountById(c.id))>=Number(c.count))) {
+          if (await tryBuyRarityPack("刷新卡池缺少高级寻宝令",Number(advRefresh.count))) {
             canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
           }
         }
+        if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
         if (!canRef) {
           addLog("秘宝招募：刷新材料不足，停止（共招募 " + drawTotal + " 次）", "info");
-          setDailyStopReason("rarity_auto_recruit", "停：刷新令/高级令不足(抽×" + drawTotal + ")", "#ffd27a");
+          setDailyStopReason("rarity_auto_recruit", "停：刷新令/高级令不足 "+packNote+"(抽×" + drawTotal + ")", "#ffd27a");
           break;
         }
         if(blocked())return;
@@ -12842,13 +12905,13 @@
         if (exRBought > 0) haveCost = Number(ob.getItemCountById(cost.id)) || 0;
       }
       if (haveCost < Number(cost.count || 0) && advTokenId && Number(cost.id) === advTokenId) {
-        if (await tryBuyRarityPack("高级寻宝令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
-          haveCost = Number(ob.getItemCountById(cost.id)) || 0;
-        }
+        await tryBuyRarityPack("高级寻宝令不足",Number(cost.count));
+        if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+        haveCost = Number(ob.getItemCountById(cost.id)) || 0;
       }
       var useDia = false;
       if (haveCost < Number(cost.count || 0)) {
-        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
+        if (!packDisabled && cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
             if(blocked())return;
             await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
@@ -12859,9 +12922,9 @@
         }
         if (!useDia) {
           const missing=Number(cost.id)===advTokenId?"高级寻宝令":"普通寻宝令";
-          const why=!cfg.allowDiamond?"未开启钻石补抽":!diaCost?"本抽不支持钻石":
+          const why=packDisabled?"暂停后续消费":!cfg.allowDiamond?"未开启钻石补抽":!diaCost?"本抽不支持钻石":
             diaSpent+Number(diaCost.count)>maxDia?"钻石预算不足（已用"+diaSpent+"/"+maxDia+"）":"钻石余额不足";
-          setDailyStopReason("rarity_auto_recruit","停："+missing+" "+haveCost+"/"+cost.count+"，"+why+"，已确认×"+drawTotal,"#ffd27a");
+          setDailyStopReason("rarity_auto_recruit","停："+missing+" "+haveCost+"/"+cost.count+"，"+(Number(cost.id)===advTokenId&&packNote?packNote+"，":"")+why+"，已确认×"+drawTotal,"#ffd27a");
           addLog("秘宝招募："+missing+" "+haveCost+"/"+cost.count+"，停止，已确认×"+drawTotal,"info");
           return;
         }
@@ -17062,7 +17125,7 @@
     {
       id:"camp_war",group:"voucher",costTag:"代金券",configBtn:"camp",
       title:"三军攻城与功勋商店",
-      desc:"有可达城池时购买三军日礼包（30＋68券），只攻城，用完可用票后按顺序兑换。取消勾选不执行。",
+      desc:"有可达城池时购买三军日礼包（30＋68券），只攻城，开始和结束时兑换功勋，在线时北京时间21:01补兑。取消勾选不执行。",
       smartDefault:function(){return campSettings(window.GameGlobalYDXZ).campEnabled;},
       run:async function(g,tok){return runCampStartup(g,tok,null,true);}
     },
@@ -17364,7 +17427,7 @@
       defaultChecked: true,
       configBtn: "e5",
       title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
-      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令时只购买勾选的礼包。",
+      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令时用代金券按勾选档位逐批补足，到账未确认时暂停补购。",
       run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
     },
     {
@@ -19018,6 +19081,7 @@
     renderDailyLiveBox();
     box.querySelector("#ys_daily_run").onclick = function () {
       if (dailyBatchState.running) {
+        cancelCampSettlement();
         saveResume({daily:false,handled:true,pending:[],inflight:[]});
         dailyBatchState.running = false;
         dailyBatchState.token += 1;
@@ -21308,6 +21372,7 @@
           return;
         }
         stopReason = "用户点击停止";
+        cancelCampSettlement();
         saveResume({main:false});
         runToken++;
         running = false;
@@ -21374,6 +21439,7 @@
 
     panel.querySelector("#ys_close").onclick = function () {
       stopReason = "面板已关闭";
+      cancelCampSettlement();
         saveResume({main:false});
       runToken++;
       running = false;
@@ -22782,6 +22848,7 @@
       return { ok: true };
     }
     if (action === "stop_starter") {
+      cancelCampSettlement();
       if (running) {
         stopReason = "总控台远程停止";
         saveResume({main:false});
@@ -22803,6 +22870,7 @@
       return { ok: true };
     }
     if (action === "stop_daily") {
+      cancelCampSettlement();
       if (dailyBatchState.running) {
         saveResume({daily:false,handled:true,pending:[],inflight:[]});
         dailyBatchState.running = false;
@@ -23025,6 +23093,7 @@
     checkFleetZone:checkFleetZone,
     dispose:function(){
       zoneDisposed=true;clearTimeout(legacyTimer);
+      cancelCampSettlement();
       islandLoginState.token++;islandLoginState.running=false;
       if(islandAutoSpeed.timer)clearInterval(islandAutoSpeed.timer);islandAutoSpeed.timer=0;
       running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;
