@@ -1815,8 +1815,8 @@
     const deck = [];
     const used = new Map();
     const wantShu = Math.min(totalShuCap, Math.max(minMain, Math.round(targetCount * 0.62))); // 24张配约15蜀+9群雄
-    const maxLowCost = Math.ceil(targetCount * 0.42);
-    const maxHighCost = Math.ceil(targetCount * 0.34);
+    const maxLowCost = Math.ceil(targetCount * 0.50);   // 24张允许最多12张2~3费，彻底解决1~2回合空过
+    const maxHighCost = Math.floor(targetCount * 0.25); // 24张精简至最多6张>=6费顶级大哥（关羽/貂蝉/吕布/诸葛亮/张飞）
     let lowCnt = 0, highCnt = 0, shuCnt = 0;
 
     const tryAdd = (item, limitCopies, relaxCurve) => {
@@ -1836,16 +1836,16 @@
       return true;
     };
 
-    // 1. 先保证 2~3 费平滑曲线（严格排除纯白板兵）
+    // 1. 先保证 2~3 费平滑曲线（24张保底 6张2费 + 5~6张3费 = 11~12张低费，严格排除纯白板兵）
     const twoCostSeeds = owned.filter((x) => x.cost <= 2 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of twoCostSeeds) {
-      if (lowCnt >= Math.max(5, Math.round(targetCount * 0.22))) break;
+      if (lowCnt >= Math.max(6, Math.round(targetCount * 0.25))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.maxTake, false);
     }
     const lowSeeds = owned.filter((x) => x.cost === 3 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
-      if (lowCnt >= Math.max(8, Math.round(targetCount * 0.35))) break;
+      if (lowCnt >= Math.max(11, Math.round(targetCount * 0.46))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
@@ -2420,14 +2420,21 @@
           return best;
         }
 
-        // 专属9：核心后排光环/成长卡（刘备/孙尚香/黄月英/白晶晶/蔡文姬/西门吹雪/秦琼/花无缺/张良/黄忠/孟获）强制藏后排盾后
+        // 专属9：核心后排光环/成长卡强制藏后排盾后，且严禁摆到敌方关羽/吕布/马超等致命行送死
         if (isBacklineProtect(bid)) {
           let best = null, bestSc = -1e9;
           for (const pos of empties) {
             let sc = pos.col * 90;
-            const hasFront = pos.col >= 1 && !!getLiveRole(pos.row, pos.col - 1, true, virtualSelf);
+            const frontRole = pos.col >= 1 ? getLiveRole(pos.row, pos.col - 1, true, virtualSelf) : null;
+            const hasFront = !!frontRole;
             if (hasFront) sc += 120;
-            if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] >= Number(card.hp || meta.hp || 1)) sc -= 110;
+            if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] >= Number(card.hp || meta.hp || 1)) sc -= 140;
+            const eRowPred = getEnemyRowWithPred(pos.row);
+            const hasKiller = eRowPred.some((er) => {
+              const ebid = baseIdOf(er);
+              return ebid === 107105 || ebid === 107405 || ebid === 407104 || ebid === 107103 || Number(er.overDamage || 0) > 0;
+            });
+            if (hasKiller && (!hasFront || Number(frontRole.hp || 0) <= 4)) sc -= 320;
             if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: (hasFront ? 45 : 0) + (bid === 108101 ? 120 : 0) }; }
           }
           return best;
@@ -2806,6 +2813,9 @@
           firstCards = handPop._cardList;
         }
         const pickedIdx = Array.isArray(firstCards) && firstCards.length ? chooseCardWarMulliganIndices(firstCards) : [];
+        const pickedDesc = pickedIdx.length
+          ? pickedIdx.map((i) => firstCards[i] ? (firstCards[i].cost + '费') : ('#' + i)).join('、')
+          : '保留全手';
         if (Array.isArray(handPop._changeIdxList)) {
           handPop._changeIdxList.length = 0;
           for (const idx of pickedIdx) handPop._changeIdxList.push(idx);
@@ -2821,8 +2831,7 @@
         } else if (typeof handPop.CloseSelf === 'function') {
           handPop.CloseSelf();
         }
-        log('群雄天梯：已完成蜀国智能起手换牌（换 ' + pickedIdx.length + ' 张：' +
-          (pickedIdx.length ? pickedIdx.map((i) => firstCards[i] ? (firstCards[i].cost + '费') : ('#' + i)).join('、') : '保留全手') + '）');
+        log('群雄天梯：已完成蜀国智能起手换牌（换 ' + pickedIdx.length + ' 张：' + pickedDesc + '）');
       } catch (_) {}
       await sleep(500);
       return;
@@ -3772,7 +3781,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v52',
+    version: 'arena-pvp-v53',
     openPanel,
     startMode,
     stop,
