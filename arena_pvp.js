@@ -1794,10 +1794,20 @@
     };
     dfs(0, selfCost, 0, []);
 
-    const pickPositionForCard = (card, virtualSelf) => {
+    // 辅助：卡牌基 ID（屏蔽 1~6 级后缀，所有等级通用）
+    const baseIdOf = (c) => Math.floor(Number((c && c.id) || 0) / 100);
+    const hasBaGuaNow = typeof bm.isHaveBaGuaZhen === 'function' ? !!bm.isHaveBaGuaZhen(true) : false;
+    const isBaGuaOpener = (bid) => bid === 107107 || bid === 107407; // 诸葛亮 / 周一仙
+    const isBacklineProtect = (bid) => [108101, 107104, 106106, 106406, 106102, 107102, 406107, 406105, 406405, 406102, 406402].includes(bid);
+    const totalEnemyCount = [0, 1, 2].reduce((s, r) => s + getRowRoles(r, false, null).length, 0);
+    const totalSelfBaseCount = baseSelfRowCount[0] + baseSelfRowCount[1] + baseSelfRowCount[2];
+
+    const pickPositionForCard = (card, virtualSelf, comboState) => {
       const meta = cfgTbl[card.id] || {};
+      const bid = baseIdOf(card);
       const strat = Number(meta.layStrategy || 5);
       const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+      const curSelfCount = totalSelfBaseCount + virtualSelf.size;
 
       if (!isMagic) {
         const empties = [];
@@ -1808,7 +1818,130 @@
         }
         if (!empties.length) return null;
 
-        // 10: rowFirstWord（如蜀国入场对同行首位打伤/沉默/减速的强卡）
+        // 专属1：楚留香(407103)/韩信(407403) —— 入场消灭横排双方单位，严防炸死己方主力
+        if (bid === 407103 || bid === 407403) {
+          let best = null, bestNet = -1e9;
+          for (const pos of empties) {
+            const eVal = getRowRoles(pos.row, false, null).reduce((s, er) => s + Number(er.cost || 2) * 20 + getDangerVal(er) * 25, 0);
+            const sVal = getRowRoles(pos.row, true, virtualSelf).reduce((s, sr) => s + Number(sr.cost || 2) * 22 + getDangerVal(sr) * 25, 0);
+            const net = eVal - sVal + (pos.col === 0 ? 15 : 0);
+            if (net > bestNet) { bestNet = net; best = { ...pos, exScore: net }; }
+          }
+          return bestNet >= 40 ? best : null;
+        }
+
+        // 专属2：吕布(407104) —— 攻击前消灭敌方横排首位，专吃敌方最肉/最高费前排
+        if (bid === 407104) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null);
+            const front = eRoles[0];
+            const killVal = front ? (Number(front.hp || 0) * 18 + Number(front.armor || 0) * 25 + Number(front.cost || 0) * 22 + getDangerVal(front) * 30) : 0;
+            const colScore = (cols - 1 - pos.col) * 20;
+            const sc = killVal + colScore;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.round(killVal * 0.6) }; }
+          }
+          if (best) return best;
+        }
+
+        // 专属3：赵云(107101) —— 入场横排全体打4，优先清最多 hp<=4 的敌方横排
+        if (bid === 107101) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+            let val = 0;
+            for (const er of eRoles) {
+              const effHp = Number(er.hp || 0);
+              val += effHp <= 4 ? (getDangerVal(er) * 45 + Number(er.cost || 2) * 25 + 60) : (getDangerVal(er) * 20 + 25);
+            }
+            const colScore = (cols - 1 - pos.col) * 18;
+            const sc = val + colScore;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.round(val * 0.5) }; }
+          }
+          if (best) return best;
+        }
+
+        // 专属4：法正(106101) —— 入场对方横排全部回手，专解高费/多怪大排，空场/单小兵不浪费
+        if (bid === 106101) {
+          let best = null, bestVal = -1;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+            if (!eRoles.length) continue;
+            const rowCost = eRoles.reduce((s, er) => s + Number(er.cost || 2), 0);
+            const rowDanger = eRoles.reduce((s, er) => s + getDangerVal(er), 0);
+            if (rowCost < 5 && eRoles.length < 2) continue;
+            const val = rowCost * 35 + rowDanger * 30 + eRoles.length * 40 + pos.col * 10;
+            if (val > bestVal) { bestVal = val; best = { ...pos, exScore: Math.round(val * 0.55) }; }
+          }
+          return best;
+        }
+
+        // 专属5：幻术师(104306) —— 入场横排全部休整1回合，专废敌方总攻最高行
+        if (bid === 104306) {
+          let best = null, bestAtk = -1;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.slow || 0) > 0));
+            const rowAtk = eRoles.reduce((s, er) => s + Number(er.atk || 0) * Math.max(1, Number(er.atkCnt || 1)), 0);
+            const sc = rowAtk * 35 + eRoles.length * 20 + pos.col * 10;
+            if (sc > bestAtk) { bestAtk = sc; best = { ...pos, exScore: rowAtk * 25 }; }
+          }
+          if (best && bestAtk > 0) return best;
+        }
+
+        // 专属6：庞统(107108) —— 亡语传火：必须有其他友军才下，放前排对敌方高攻怪送死
+        if (bid === 107108) {
+          if (curSelfCount <= 0) return null;
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eAtk = baseEnemyRowAtk[pos.row];
+            const canDie = eAtk >= Number(card.hp || meta.hp || 2) ? 120 : 0;
+            const sc = (cols - 1 - pos.col) * 70 + canDie + eAtk * 15;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: canDie ? 90 : 20 }; }
+          }
+          return best;
+        }
+
+        // 专属7：貂蝉(407105) —— 亡语策反：敌方有单位时放前排送死策反，空场不下
+        if (bid === 407105) {
+          if (totalEnemyCount <= 0) return null;
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eAtk = baseEnemyRowAtk[pos.row];
+            const sc = (cols - 1 - pos.col) * 75 + eAtk * 22;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: totalEnemyCount >= 1 ? 85 : 0 }; }
+          }
+          return best;
+        }
+
+        // 专属8：傅红雪(406103)/廉颇(406403) —— 亡语对敌横排打3，放前排对敌横排 hp<=3 最多行
+        if (bid === 406103 || bid === 406403) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null).filter(isTargetable);
+            const kills = eRoles.filter((er) => Number(er.hp || 0) <= 3).length;
+            const sc = (cols - 1 - pos.col) * 65 + kills * 90 + eRoles.length * 30;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: kills * 55 + eRoles.length * 15 }; }
+          }
+          return best;
+        }
+
+        // 专属9：核心后排光环/成长卡（刘备/孙尚香/黄月英/白晶晶/蔡文姬/西门吹雪/秦琼/花无缺/张良/黄忠/孟获）强制藏后排盾后
+        if (isBacklineProtect(bid)) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            let sc = pos.col * 90;
+            const hasFront = pos.col >= 1 && !!getLiveRole(pos.row, pos.col - 1, true, virtualSelf);
+            if (hasFront) sc += 120;
+            if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] >= Number(card.hp || meta.hp || 1)) sc -= 110;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: (hasFront ? 45 : 0) + (bid === 108101 ? 120 : 0) }; }
+          }
+          return best;
+        }
+
+        // 专属10：姜维(107109) —— 八卦阵联动（场上有八卦阵或本回合已预摆诸葛亮/周一仙时获得巨额联动加分）
+        const jiangweiBonus = (bid === 107109 && (hasBaGuaNow || comboState.openedBaGua)) ? 240 : 0;
+
+        // 10: rowFirstWord（其他入场对同行首位打伤/沉默/减速的强卡）
         if (strat === 10) {
           let best = null, bestSc = -1e9;
           for (const pos of empties) {
@@ -1819,18 +1952,17 @@
             const isTank = hp >= atk * 1.4 || Number(card.armor || meta.armor || 0) >= 2;
             const colScore = isTank ? (2 - pos.col) * 12 : pos.col * 12;
             const sc = rowDanger * 30 + firstBonus + colScore;
-            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: rowDanger * 25 }; }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: rowDanger * 25 + jiangweiBonus }; }
           }
           if (best) return best;
         }
 
-        // 3: combo（连击核心位，如蜀国 6 费 7/6、8 费诸葛亮，使用我方视角 getComboCntByPos）
+        // 3: combo（连击核心位，如关羽/菩提老祖/诸葛亮/周一仙，使用我方视角 getComboCntByPos）
         if (strat === 3) {
           let best = null, bestSc = -1e9;
           for (const pos of empties) {
             let comboCnt = 0;
             try { if (typeof bm.getComboCntByPos === 'function') comboCnt = Number(bm.getComboCntByPos(pos.row, pos.col, true)) || 0; } catch (_) {}
-            // 同时计算本回合刚预摆的相邻友军贡献
             const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
             for (const [dr, dc] of dirs) {
               const nr = pos.row + dr, nc = pos.col + dc;
@@ -1840,7 +1972,7 @@
             const protectBonus = (pos.col >= 1 && getLiveRole(pos.row, pos.col - 1, true, virtualSelf)) ? 18 : 0;
             const leakBonus = (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) ? baseEnemyRowAtk[pos.row] * 14 : 0;
             const sc = comboCnt * 120 + (isTank ? (2 - pos.col) * 15 : pos.col * 15) + protectBonus + leakBonus;
-            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: comboCnt * 45 }; }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: comboCnt * 45 + (isBaGuaOpener(bid) ? 140 : 0) }; }
           }
           if (best) return best;
         }
@@ -1857,7 +1989,7 @@
               if (pos.col + 1 < cols && getLiveRole(pos.row, pos.col + 1, true, virtualSelf)) sc += 55;
               if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 30;
             }
-            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.max(0, Math.round(sc / 4)) }; }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.max(0, Math.round(sc / 4)) + jiangweiBonus }; }
           }
           return best;
         }
@@ -1873,10 +2005,9 @@
               if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 65;
               if (selfHpLow && isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) sc += 55;
             } else {
-              // 纯后排辅助尽量避开敌方无阻挡强攻行
               if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] >= Number(card.hp || meta.hp || 1)) sc -= 60;
             }
-            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: hasFront ? 35 : 0 }; }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: (hasFront ? 35 : 0) + jiangweiBonus }; }
           }
           return best;
         }
@@ -1893,12 +2024,12 @@
           }
           if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 40;
           if (!isTank && pos.col >= 1 && getLiveRole(pos.row, pos.col - 1, true, virtualSelf)) sc += 40;
-          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: 0 }; }
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: jiangweiBonus }; }
         }
         return best;
       }
 
-      // ===== 法术卡：按我方视角严格匹配目标阵营和 12 种策略 =====
+      // ===== 法术卡：按我方视角严格匹配目标阵营、专属联动和 12 种策略 =====
       const tType = typeof bm.checkCardTargetUseType === 'function' ? Number(bm.checkCardTargetUseType(card.id)) : 2;
       const sides = tType === 103 ? [false, true] : (tType === 2 || tType === 102) ? [false] : [true];
       const needRole = ai && typeof ai.checkCardNeedOrderRole === 'function' && ai.checkCardNeedOrderRole(card.id);
@@ -1913,12 +2044,70 @@
       }
       if (!validPositions.length) return null;
 
-      // 7: aoeDamage（行 AOE 伤害：优先击杀最多 danger，其次打最高 danger 行，无合法目标不空放）
+      // 专属法术A：万箭齐发(104201) —— 敌方全场打2，按敌方全部3行计算总击杀与压血收益
+      if (bid === 104201) {
+        const dmg = 2 + selfSpellPower;
+        let killVal = 0, hitVal = 0, cnt = 0;
+        for (let r = 0; r < rows; r++) {
+          for (const er of getRowRoles(r, false, null).filter(isTargetable)) {
+            cnt++;
+            const dg = getDangerVal(er) + 1;
+            hitVal += dg;
+            if (Number(er.hp || 0) <= dmg) killVal += dg;
+          }
+        }
+        if (killVal >= 3 || cnt >= 3) return { row: 1, col: 1, posIsSelf: false, exScore: killVal * 55 + hitVal * 15 };
+        return null;
+      }
+
+      // 专属法术B：提振士气(103202) —— 目标+0/+1，若目标有护甲额外得霸体！强制优先贴护甲友军
+      if (bid === 103202) {
+        let best = null, bestSc = -1;
+        for (const pos of validPositions) {
+          if (!pos.posIsSelf) continue;
+          const sr = getLiveRole(pos.row, pos.col, true, virtualSelf);
+          if (!isTargetable(sr)) continue;
+          const hasArmor = Number(sr.armor || (cfgTbl[sr.id] && cfgTbl[sr.id].armor) || 0) > 0;
+          const sc = (hasArmor ? 220 : 0) + getDangerVal(sr) * 8 + Number(sr.atk || 0) * 6 + Number(sr.hp || 0) * 4;
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: hasArmor ? 160 : 25 }; }
+        }
+        return best;
+      }
+
+      // 专属法术C：连续攻击(104204) —— 给高攻/溢出伤害友军加连击1
+      if (bid === 104204) {
+        let best = null, bestSc = -1;
+        for (const pos of validPositions) {
+          if (!pos.posIsSelf) continue;
+          const sr = getLiveRole(pos.row, pos.col, true, virtualSelf);
+          if (!isTargetable(sr) || Number(sr.slow || 0) > 0) continue;
+          const overBonus = Number(sr.overDamage || (cfgTbl[sr.id] && cfgTbl[sr.id].overDamage) || 0) > 0 ? 80 : 0;
+          const sc = Number(sr.atk || 0) * 20 + overBonus + Number(sr.hp || 0) * 5;
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.min(180, Math.round(sc * 0.6)) }; }
+        }
+        return best;
+      }
+
+      // 专属法术D：集结力量(104203) —— 全场友军+1/+1，己方人数多额外+1/+1
+      if (bid === 104203) {
+        if (curSelfCount < 2) return null;
+        const outnumber = curSelfCount > totalEnemyCount;
+        return { row: 1, col: 1, posIsSelf: true, exScore: curSelfCount * (outnumber ? 75 : 35) };
+      }
+
+      // 专属法术E：后备增援(404202) —— 抽2牌+船血+2，手牌>=9不爆牌
+      if (bid === 404202) {
+        if (hand.length >= 9) return null;
+        const urgent = (selfHp <= 14 ? 90 : 0) + (hand.length <= 4 ? 70 : 0);
+        return { row: 1, col: 1, posIsSelf: true, exScore: urgent };
+      }
+
+      // 7: aoeDamage（行 AOE 如炬石轰 404201：优先击杀最多 danger，其次打最高 danger 行，无合法目标不空放）
       if (strat === 7) {
-        let baseDmg = 0;
+        let baseDmg = bid === 404201 ? 3 : 0;
         try {
           const p = typeof bm.getBuffEffectParam === 'function' ? bm.getBuffEffectParam(card.id, 2) : null;
-          if (Array.isArray(p) && p.length) baseDmg = Number(p[0]) || 0;
+          if (Array.isArray(p) && p.length) baseDmg = Number(p[0]) || baseDmg;
         } catch (_) {}
         const dmg = baseDmg + selfSpellPower;
         let bestKill = null, bestKillSc = 0;
@@ -1993,10 +2182,8 @@
           if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.min(180, sc * 5) }; }
         }
         if (best) return best;
-        // 群体 buff（needRole=false，如 10420301）要求我方场上至少有 2 个友军才释放
-        if (!needRole) {
-          const totalSelf = [0, 1, 2].reduce((sum, r) => sum + getRowRoles(r, true, virtualSelf).length, 0);
-          if (totalSelf >= 2) return { row: 1, col: 1, posIsSelf: true, exScore: totalSelf * 45 };
+        if (!needRole && curSelfCount >= 2) {
+          return { row: 1, col: 1, posIsSelf: true, exScore: curSelfCount * 45 };
         }
         return null;
       }
@@ -2015,32 +2202,46 @@
         return best;
       }
 
-      // 其他法术（如 10320101 召唤双小兵、10420401 等）
+      // 其他法术（如 103201 援军召唤2步兵）
       if (needRole) return validPositions[0];
-      return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0], exScore: 0 };
+      return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0], exScore: bid === 103201 ? 35 : 0 };
+    };
+
+    const cardPlayOrderRank = (c) => {
+      const bid = baseIdOf(c);
+      if (bid === 108101) return 10; // 刘备最先下，光环给同回合后续蜀国卡+1/+1
+      if (isBaGuaOpener(bid)) return 20; // 诸葛亮/周一仙先开八卦阵，再下姜维
+      if (bid === 103201 || bid === 104305) return 30; // 援军/民兵统领先铺场凑人数优势
+      const isMagic = typeof c.checkIsMagic === 'function' && c.checkIsMagic();
+      if (!isMagic && bid !== 107109) return 40; // 普通武将（先于姜维和增益法术）
+      if (bid === 107109) return 50; // 姜维在八卦阵之后入场
+      if (bid === 104203) return 80; // 集结力量在铺场后施放
+      return isMagic ? 70 : 45;
     };
 
     let bestRecords = [];
     let bestTotalScore = -1e12;
 
     for (const combo of combos) {
-      // 武将先于法术摆放（这样单体/群体 Buff 法术能作用到本回合新上阵的武将）
+      // 按专属联动顺序排序（刘备 → 诸葛亮/周一仙 → 铺场/武将 → 姜维 → 增益/群体法术）
       const ordered = combo.slice().sort((a, b) => {
-        const am = (typeof a.checkIsMagic === 'function' && a.checkIsMagic()) ? 1 : 0;
-        const bm2 = (typeof b.checkIsMagic === 'function' && b.checkIsMagic()) ? 1 : 0;
-        if (am !== bm2) return am - bm2;
+        const ra = cardPlayOrderRank(a), rb = cardPlayOrderRank(b);
+        if (ra !== rb) return ra - rb;
         return Number(b.cost || 0) - Number(a.cost || 0);
       });
       const virtualSelf = new Map();
+      const comboState = { openedBaGua: false };
       const recs = [];
       let score = 0;
       let costUsed = 0;
 
       for (const card of ordered) {
-        const pos = pickPositionForCard(card, virtualSelf);
+        const pos = pickPositionForCard(card, virtualSelf, comboState);
         if (!pos) continue;
         const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+        const bid = baseIdOf(card);
         if (!isMagic) virtualSelf.set(pos.row + '_' + pos.col, card);
+        if (isBaGuaOpener(bid)) comboState.openedBaGua = true;
         costUsed += Number(card.cost || 0);
         score += getUseScoreVal(card) + (Number(pos.exScore) || 0);
         recs.push({ uid: card.uid, row: pos.row, col: pos.col, isSelf: true, posIsSelf: pos.posIsSelf });
@@ -2829,7 +3030,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v42',
+    version: 'arena-pvp-v43',
     openPanel,
     startMode,
     stop,

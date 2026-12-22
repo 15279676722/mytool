@@ -11,6 +11,10 @@ const cardCfg = {
   10710501: { id: 10710501, type: 1, camp: 1, quality: 7, cost: 6, atk: 7, hp: 6, combo: 2, protect: 1, overDamage: 1, layStrategy: 3, danger: 4, baseValue: 680 },
   10710801: { id: 10710801, type: 1, camp: 1, quality: 7, cost: 4, atk: 4, hp: 2, layStrategy: 1, danger: 2, baseValue: 480 },
   10710901: { id: 10710901, type: 1, camp: 1, quality: 7, cost: 3, atk: 3, hp: 2, combo: 1, firstAtk: 1, layStrategy: 4, danger: 4, baseValue: 380 },
+  10810101: { id: 10810101, type: 1, camp: 1, quality: 8, cost: 4, atk: 4, hp: 4, layStrategy: 5, danger: 1, baseValue: 460 },
+  10610101: { id: 10610101, type: 1, camp: 1, quality: 6, cost: 5, atk: 1, hp: 1, layStrategy: 10, danger: 1, baseValue: 550 },
+  40710401: { id: 40710401, type: 1, camp: 4, quality: 7, cost: 7, atk: 5, hp: 7, layStrategy: 1, danger: 6, baseValue: 780 },
+  40710301: { id: 40710301, type: 1, camp: 4, quality: 7, cost: 10, atk: 9, hp: 8, layStrategy: 10, danger: 4, baseValue: 1080 },
   20710101: { id: 20710101, type: 1, camp: 2, quality: 7, cost: 5, atk: 6, hp: 2, layStrategy: 4, danger: 6, baseValue: 580 }
 };
 
@@ -118,4 +122,70 @@ assert.equal(r4[1].uid, 13);
 assert.equal(r4[1].row, r4[0].row);
 assert.equal(r4[1].col, r4[0].col);
 
-console.log('PASS cardwar-shu P0+P1');
+// 6. 刘备最先下且藏后排 col=2
+const bm5 = {
+  selfCost: 7, selfPlayerHp: 20, otherPlayerHp: 20,
+  selfHandCardDataList: [mkCard(20, 10710901), mkCard(21, 10810101)],
+  selfSetCardDataMap: {},
+  otherSetCardDataMap: {},
+  getSpellPower: () => 0
+};
+const r5 = planSelfCardWarRecords(bm5, { checkCardNeedOrderRole: () => false });
+assert.equal(r5[0].uid, 21);
+assert.equal(r5[0].col, 2);
+
+// 7. 提振士气优先贴给有护甲友军（白嫖霸体）
+const bm6 = {
+  selfCost: 2, selfPlayerHp: 20, otherPlayerHp: 20,
+  selfHandCardDataList: [mkCard(22, 10320201)],
+  selfSetCardDataMap: {
+    0: { 0: [mkCard(30, 10710901, { armor: 0, atk: 5, hp: 4, row: 0, col: 0 })] },
+    1: { 0: [mkCard(31, 10330201, { armor: 1, atk: 1, hp: 2, row: 1, col: 0 })] }
+  },
+  otherSetCardDataMap: {},
+  getSpellPower: () => 0,
+  checkCardTargetUseType: () => 1
+};
+const r6 = planSelfCardWarRecords(bm6, { checkCardNeedOrderRole: () => true });
+assert.equal(r6.length, 1);
+assert.equal(r6[0].row, 1);
+
+// 8. 吕布专吃敌方高血高费首位大怪所在行 (row=2)
+const bm7 = {
+  selfCost: 7, selfPlayerHp: 20, otherPlayerHp: 20,
+  selfHandCardDataList: [mkCard(23, 40710401)],
+  selfSetCardDataMap: {},
+  otherSetCardDataMap: {
+    0: { 0: [mkCard(40, 10330201, { cost: 2, hp: 2, danger: 1, row: 0, col: 0 })] },
+    2: { 0: [mkCard(41, 20710101, { cost: 8, hp: 10, armor: 2, danger: 6, row: 2, col: 0 })] }
+  },
+  getSpellPower: () => 0
+};
+const r7 = planSelfCardWarRecords(bm7, { checkCardNeedOrderRole: () => false });
+assert.equal(r7[0].row, 2);
+
+// 9. 楚留香严防炸死己方主力：选敌方重排 row=2 而非我方有大怪的 row=0
+const bm8 = {
+  selfCost: 10, selfPlayerHp: 20, otherPlayerHp: 20,
+  selfHandCardDataList: [mkCard(24, 40710301)],
+  selfSetCardDataMap: { 0: { 0: [mkCard(50, 10710501, { cost: 6, danger: 6, row: 0, col: 0 })] } },
+  otherSetCardDataMap: {
+    0: { 0: [mkCard(51, 20710101, { cost: 5, danger: 4, row: 0, col: 0 })] },
+    2: { 0: [mkCard(52, 20710101, { cost: 7, danger: 6, row: 2, col: 0 })] }
+  },
+  getSpellPower: () => 0
+};
+const r8 = planSelfCardWarRecords(bm8, { checkCardNeedOrderRole: () => false });
+assert.equal(r8[0].row, 2);
+
+// 10. 庞统空场不下；法正对面仅1个2费小兵不下
+const bm9 = {
+  selfCost: 5, selfPlayerHp: 20, otherPlayerHp: 20,
+  selfHandCardDataList: [mkCard(25, 10710801), mkCard(26, 10610101)],
+  selfSetCardDataMap: {},
+  otherSetCardDataMap: { 0: { 0: [mkCard(60, 10330201, { cost: 2, danger: 1, row: 0, col: 0 })] } },
+  getSpellPower: () => 0
+};
+assert.equal(planSelfCardWarRecords(bm9, { checkCardNeedOrderRole: () => false }).length, 0);
+
+console.log('PASS cardwar-shu P0+P1+synergy');
