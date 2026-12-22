@@ -12691,6 +12691,21 @@
     return +n<10 ? "星淬晶剩"+n+"个，不足10个" : "";
   }
 
+  function rarityStockText(g){
+    const reason=rarityCrystalBlock(g);
+    if(reason)return reason.split("，")[0];
+    return "星淬晶"+Number(g.OpenBoxModel.getItemCountById(crystalId));
+  }
+
+  function rarityProgressNote(g){
+    const reasons=dailyBatchState.stopReasons||{},flags=dailyBatchState.runningFlags||{};
+    const train=flags.rarity_auto_train?"培养中":reasons.rarity_auto_train?.text;
+    const draw=flags.rarity_auto_recruit?"招募中":reasons.rarity_auto_recruit?.text;
+    let stock="星淬晶库存未同步";
+    try{stock=rarityStockText(g);}catch{}
+    return [stock,train?.split(" · ")[0],draw].filter(Boolean).join(" · ");
+  }
+
   async function runRarityAutoRecruit(g, token) {
     function blocked(){
       const reason=rarityCrystalBlock(g);
@@ -12768,6 +12783,7 @@
       var rawPool = typeof rm.getPoolData === "function" ? rm.getPoolData(selectedPool) : null;
       var pool = rawPool && (rawPool.poolData || rawPool);
       if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
+        setDailyStopReason("rarity_auto_recruit","卡池数据未同步","#ffd27a");
         addLog("秘宝招募：秘宝卡池(" + selectedPool + ")数据未同步，请先打开一次秘宝界面", "warn");
         break;
       }
@@ -12843,7 +12859,9 @@
         }
         if (!useDia) {
           const missing=Number(cost.id)===advTokenId?"高级寻宝令":"普通寻宝令";
-          setDailyStopReason("rarity_auto_recruit","停："+missing+" "+haveCost+"/"+cost.count+(diaCost?"，钻石补抽不可用":"，本抽不支持钻石")+"，已确认×"+drawTotal,"#ffd27a");
+          const why=!cfg.allowDiamond?"未开启钻石补抽":!diaCost?"本抽不支持钻石":
+            diaSpent+Number(diaCost.count)>maxDia?"钻石预算不足（已用"+diaSpent+"/"+maxDia+"）":"钻石余额不足";
+          setDailyStopReason("rarity_auto_recruit","停："+missing+" "+haveCost+"/"+cost.count+"，"+why+"，已确认×"+drawTotal,"#ffd27a");
           addLog("秘宝招募："+missing+" "+haveCost+"/"+cost.count+"，停止，已确认×"+drawTotal,"info");
           return;
         }
@@ -12862,7 +12880,7 @@
     }
     addLog("秘宝招募完成（卡池 " + selectedPool + "）：共招募 " + drawTotal + " 次，购限时礼包 " + packQty + " 份，耗钻 " + diaSpent, "success");
     if (dailyTaskStillAlive(token) && (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["rarity_auto_recruit"])) {
-      setDailyStopReason("rarity_auto_recruit", "停：寻宝令/钻上限耗尽(抽×" + drawTotal + ")", "#a8df9b");
+      setDailyStopReason("rarity_auto_recruit", "停："+(step>=maxRaritySteps?"达到招募轮次上限":"抽取配置或接口不可用")+"(抽×" + drawTotal + ")", "#a8df9b");
     }
   }
 
@@ -12878,83 +12896,96 @@
       addLog("秘宝培养：秘宝系统尚未解锁", "warn");
       return;
     }
-    function enoughCostList(list) {
-      if (!Array.isArray(list) || !list.length) return false;
-      return list.every(function (c) { return Number(ob.getItemCountById(c.costId || c.id)) >= Number(c.costCount || c.count || 0); });
-    }
-    if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
-    var activated = 0;
-    var starred = 0;
-    var upgraded = 0;
-    var fnAct = rm.sendActiveRequest || rm.sendActive;
-    var fnStar = rm.sendStarUpRequest || rm.sendStarUp;
-    var fnUp = rm.sendUpgradeRequest || rm.sendUpgrade;
-
-    var waitNoticeLoggedR = false;
-    for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+    const totals = {激活:0,升星:0,升级:0};
+    const method = {
+      激活:rm.sendActiveRequest?"sendActiveRequest":"sendActive",
+      升星:rm.sendStarUpRequest?"sendStarUpRequest":"sendStarUp",
+      升级:rm.sendUpgradeRequest?"sendUpgradeRequest":"sendUpgrade"
+    };
+    const summary=()=> "激活"+totals.激活+" 升星"+totals.升星+" 升级"+totals.升级;
+    const finish=reason=>{
+      const text=reason+" · "+rarityStockText(g)+" · "+summary();
+      setDailyStopReason("rarity_auto_train",text,"#ffd27a");
+      addLog("秘宝培养："+text,"info");
+    };
+    const progress=p=>JSON.stringify([p?.isActive,p?.star,p?.starLv,p?.lv,p?.level,p?.starLevel]);
+    let waiting=false,finalCheck=false;
+    while(dailyTaskStillAlive(token)){
       if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
-      var rows = Object.keys(rm.rarityDataMap || {}).map(function (k) { return rm.rarityDataMap[k]; })
-        .filter(Boolean)
-        .sort(function (a, b) { return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id)); });
-      var did = false;
-      for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
-        var p = rows[i];
-        if (!p.isActive && fnAct && typeof p.getActiveCostDataList === "function" && enoughCostList(p.getActiveCostDataList())) {
-          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
-          await artifactDailyNative(rm,rm.sendActiveRequest===fnAct?"sendActiveRequest":"sendActive",[p.id],null);
-          activated++;
-          did = true;
-          await sleep(220);
-          break;
+      const rows=Object.values(rm.rarityDataMap||{}).filter(Boolean)
+        .sort((a,b)=>(Number(b.quality)||0)-(Number(a.quality)||0)||Number(a.id)-Number(b.id));
+      const missing=new Map();
+      let action=null,incomplete=false;
+      function consider(p,kind,getCosts){
+        if(typeof rm[method[kind]]!=="function"||typeof p[getCosts]!=="function"){incomplete=true;return;}
+        const list=p[getCosts]();
+        if(!Array.isArray(list)||!list.length){incomplete=true;return;}
+        const costs=list.map(c=>{
+          const id=Number(c.costId||c.id),need=Number(c.costCount??c.count);
+          const have=Number(ob.getItemCountById(id));
+          return {id,need,have};
+        });
+        if(costs.some(c=>!(c.id>0)||!(c.need>0)||!Number.isFinite(c.have))){incomplete=true;return;}
+        const short=costs.filter(c=>c.have<c.need);
+        if(!short.length){action={p,kind,costs};return;}
+        if(!missing.has(kind)){
+          const c=short[0],name=translatedText(g.Config?.KnightsItemConfig?.[c.id]?.name,"")||"材料#"+c.id;
+          missing.set(kind,kind+"缺"+name+" "+c.have+"/"+c.need);
         }
       }
-      if (did) { waitNoticeLoggedR = false; continue; }
-      for (var j = 0; j < rows.length && dailyTaskStillAlive(token); j++) {
-        var p2 = rows[j];
-        if (p2.isActive && fnStar && typeof p2.isMaxStar === "function" && !p2.isMaxStar() &&
-          typeof p2.getStarUpCostDataList === "function" && enoughCostList(p2.getStarUpCostDataList())) {
-          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
-          await artifactDailyNative(rm,rm.sendStarUpRequest===fnStar?"sendStarUpRequest":"sendStarUp",[p2.id],null);
-          starred++;
-          did = true;
-          await sleep(220);
-          break;
-        }
-        if (p2.isActive && fnUp && typeof p2.isMaxLevel === "function" && !p2.isMaxLevel() &&
-          typeof p2.getLevelUpCostDataList === "function" && enoughCostList(p2.getLevelUpCostDataList())) {
-          if(recruitCapReached(g,"rarity","train")){await ensureRarityPreferredOutbound(g,token);return;}
-          await artifactDailyNative(rm,rm.sendUpgradeRequest===fnUp?"sendUpgradeRequest":"sendUpgrade",[p2.id],null);
-          upgraded++;
-          did = true;
-          await sleep(200);
-          break;
-        }
+      for(const p of rows){
+        if(!p.isActive)consider(p,"激活","getActiveCostDataList");
+        if(action)break;
       }
-      if (did) {
-        waitNoticeLoggedR = false;
-        if ((activated + starred + upgraded) % 10 === 0) {
-          updateDailyRowBadge("rarity_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+      for(const p of rows){
+        if(action)break;
+        if(!p.isActive)continue;
+        if(typeof p.isMaxStar==="function"&&!p.isMaxStar())consider(p,"升星","getStarUpCostDataList");
+        if(!action&&typeof p.isMaxLevel==="function"&&!p.isMaxLevel())consider(p,"升级","getLevelUpCostDataList");
+        if(typeof p.isMaxStar!=="function"||typeof p.isMaxLevel!=="function")incomplete=true;
+      }
+      if(action){
+        if(!dailyTaskStillAlive(token)||recruitCapReached(g,"rarity","train"))return;
+        const {p,kind,costs}=action,before=progress(p);
+        const key=Object.keys(rm.rarityDataMap).find(k=>rm.rarityDataMap[k]===p);
+        try{await artifactDailyNative(rm,method[kind],[p.id],null);}
+        catch(e){if(dailyTaskStillAlive(token))finish(kind+"未确认："+errorText(e));return;}
+        let changed=false;
+        for(let poll=0;poll<10&&dailyTaskStillAlive(token);poll++){
+          await sleep(220);
+          const current=rm.rarityDataMap[key];
+          if((current&&progress(current)!==before)||costs.some(c=>Number(ob.getItemCountById(c.id))<c.have)){
+            changed=true;break;
+          }
         }
+        if(!dailyTaskStillAlive(token))return;
+        if(!changed){finish(kind+"后状态和库存未变化，暂停重复请求（秘宝"+p.id+"）");return;}
+        totals[kind]++;
+        waiting=finalCheck=false;
+        if((totals.激活+totals.升星+totals.升级)%10===0)updateDailyRowBadge("rarity_auto_train",summary(),"#9fd8ff");
         continue;
       }
-      await disbandAndExchangeRarityShop(g, token);
-      if (!oneShot && dailyBatchState.runningFlags && dailyBatchState.runningFlags["rarity_auto_recruit"]) {
-        if (!waitNoticeLoggedR) {
-          waitNoticeLoggedR = true;
-          updateDailyRowBadge("rarity_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
-        }
+      if(!oneShot&&dailyBatchState.runningFlags?.rarity_auto_recruit){
+        if(!waiting)updateDailyRowBadge("rarity_auto_train","等待招募补充碎片 · "+summary(),"#9fd8ff");
+        waiting=true;
+        await disbandAndExchangeRarityShop(g,token);
         await sleep(1500);
         continue;
       }
-      break;
+      if(!finalCheck){
+        finalCheck=true;
+        await disbandAndExchangeRarityShop(g,token);
+        await sleep(600);
+        continue;
+      }
+      if(!dailyTaskStillAlive(token))return;
+      await ensureRarityPreferredOutbound(g,token);
+      if(!dailyTaskStillAlive(token)||recruitCapReached(g,"rarity","train"))return;
+      finish(missing.size?Array.from(missing.values()).join("；"):(!rows.length||incomplete?"培养数据或材料清单不完整":"全部秘宝已满星满级"));
+      return;
     }
-    addLog("秘宝培养完成：激活 " + activated + " 件，升星 " + starred + " 次，升级 " + upgraded + " 次", "success");
-    await ensureRarityPreferredOutbound(g, token);
-    await disbandAndExchangeRarityShop(g, token);
-    setDailyStopReason("rarity_auto_train", "停：无可用碎片/材料(活" + activated + " 星" + starred + " 级" + upgraded + ")", "#a8df9b");
   }
 
-  // 秘宝自动按序出战：1号位恶来双斧、2号位定军弓、3号位潇湘扇
   async function ensureRarityPreferredOutbound(g, token) {
     var rm = g && g.RarityModel;
     var rcTbl = (g && g.Config && g.Config.RarityConfig) || {};
@@ -21737,7 +21768,7 @@
       return [
         {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战 "+(aLvs.length?aLvs.map(lv=>lv?"Lv."+lv:"未读取").join("、"):"未上阵或未读取")+" · 达到 Lv."+tAssist+"："+achieved+"/3"},
         {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
-        {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&rlNow>=rlWan)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件）"},
+        {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&Number(m.rarityPower)>=rlWan*10000)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件） · "+rarityProgressNote(g)},
         {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel+attackNote}
       ];
     }catch(e){return [];}

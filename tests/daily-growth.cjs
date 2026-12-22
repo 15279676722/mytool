@@ -1,7 +1,7 @@
 const fs=require('fs'), assert=require('node:assert/strict');
 const s=fs.readFileSync('starter.js','utf8');
 const src=s.slice(s.indexOf('  const dailyChecks='),s.indexOf('  function getFleetSnapshot()'));
-const {buildGrowthProgress,auditDaily,dailyChecks}=Function('collectAccountDetailedMetrics','recruitPowerCaps',src+';return {buildGrowthProgress,auditDaily,dailyChecks}')(()=>({}),{});
+const {buildGrowthProgress,auditDaily,dailyChecks}=Function('rarityProgressNote','collectAccountDetailedMetrics','recruitPowerCaps',src+';return {buildGrowthProgress,auditDaily,dailyChecks}')(()=>'',()=>({}),{});
 const pm={petSlot:{uid:9,id:1,lv:500,enhanceLv:25},petList:[449,300,126,1,1,1].map((lv,i)=>({lv,uid:i+1})),petAssistList:[1,2,3],getAssistPetList(){throw Error('bag should not be read')}};
 const g={PetModel:pm,Config:{KnightsWarcraftConfig:{1:{quality:9}}}};
 const pet=()=>buildGrowthProgress(g)[0];
@@ -24,5 +24,5 @@ g.GrangeModel={getDailyTasks:()=>[{status:20}]};
 g.OpenBoxGuildModel={isJoinGuild:()=>true};
 for(const id of ['smashing_eggs39','back_old2101','addup_recharge','mysterious_gift50'])assert.equal(auditDaily(id,g).done,false,id);
 act.recordList=[1];act.getCurId=()=>2;
-for(const id of Object.keys(dailyChecks).slice(7))assert.equal(auditDaily(id,g).done,true,id);
+for(const id of ['grange_auto_growth',...Object.keys(dailyChecks).slice(8)])assert.equal(auditDaily(id,g).done,true,id);
 console.log('PASS active assists, bag exclusion, nine daily audits');
