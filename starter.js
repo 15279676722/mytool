@@ -12783,7 +12783,48 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    let packNote="",offerRequested=false,triggerDrawTried=false;
+    let packNote="",offerRequested=false,triggerDrawTried=false,secret648Tried=false;
+    async function buyOneSecret648ForRarity(diaId, needDia) {
+      if(secret648Tried)return false;
+      secret648Tried=true;
+      const act36=g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(36);
+      const shop36=(act36&&g.Config&&g.Config.KnightsActivityType36ShopConfig&&g.Config.KnightsActivityType36ShopConfig[act36.id])||{};
+      const payTbl36=(g.Config&&g.Config.PayItemsConfig)||{};
+      const sgTbl36=(g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+      const cands36=Object.keys(shop36).map(k=>shop36[k]).filter(row=>{
+        if(!row||!row.shopId)return false;
+        const sg=sgTbl36[row.shopId]||{};
+        const pid=Number(sg.payId||row.shopId);
+        return payTbl36[pid]&&Number(payTbl36[pid].cash)===648;
+      }).sort((a,b)=>Number(b.shopId)-Number(a.shopId));
+      const curDia=Number(ob.getItemCountById(diaId)||0);
+      if(!act36||!cands36.length){
+        addLog("秘宝招募：钻石不足("+curDia+"/"+needDia+")，且未找到可购的秘境寻宝648礼包","warn");
+        return false;
+      }
+      const tgt=cands36[0];
+      const sgRow=sgTbl36[tgt.shopId]||{};
+      const pid=Number(sgRow.payId||tgt.shopId);
+      const lim=Number(tgt.limit||sgRow.limit||0);
+      let bought=0;
+      try{bought=Number(act36.getBuyCount(tgt.shopId))||0;}catch(e){}
+      if(lim>0&&bought>=lim){
+        addLog("秘宝招募：秘境寻宝648礼包已达限购("+bought+"/"+lim+")，无法补钻","warn");
+        return false;
+      }
+      addLog("秘宝招募：首抽缺钻("+curDia+"/"+needDia+")，购买秘境寻宝648礼包（payId="+pid+"）×1 补钻","success");
+      const pRes=await voucherPayOnce(pid,1,"秘境寻宝648礼包",()=>dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity"));
+      if(!pRes.ok){
+        packDisabled=true;
+        addLog("秘宝招募：秘境寻宝648礼包购买未成功："+(pRes.reason||"未知原因"),"warn");
+        return false;
+      }
+      for(let i=0;i<20&&dailyTaskStillAlive(token)&&!blocked()&&!(Number(ob.getItemCountById(diaId))>curDia);i++)await sleep(250);
+      if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return false;
+      const afterDia=Number(ob.getItemCountById(diaId)||0);
+      addLog("秘宝招募：秘境寻宝648礼包已购，当前钻石 "+afterDia+"/"+needDia,"info");
+      return afterDia>=needDia;
+    }
     function groupOffers(){
       const group=g.Config?.KnightsPopupPackagesConfig?.[39]?.packages;
       const list=ob.getActivityInfo?.()?.activity_limitpackage;
@@ -12984,42 +13025,8 @@
             let canFirstDia=diaWithinBudget&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
             if(!canFirstToken&&!canFirstDia&&diaWithinBudget){
               triggerDrawTried=true;
-              const act36=g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(36);
-              const shop36=(act36&&g.Config&&g.Config.KnightsActivityType36ShopConfig&&g.Config.KnightsActivityType36ShopConfig[act36.id])||{};
-              const payTbl36=(g.Config&&g.Config.PayItemsConfig)||{};
-              const sgTbl36=(g.Config&&g.Config.KnightsShopGoodsConfig)||{};
-              const cands36=Object.keys(shop36).map(k=>shop36[k]).filter(row=>{
-                if(!row||!row.shopId)return false;
-                const sg=sgTbl36[row.shopId]||{};
-                const pid=Number(sg.payId||row.shopId);
-                return payTbl36[pid]&&Number(payTbl36[pid].cash)===648;
-              }).sort((a,b)=>Number(b.shopId)-Number(a.shopId));
-              if(!act36||!cands36.length){
-                addLog("秘宝招募：钻石不足("+Number(ob.getItemCountById(firstDia.id)||0)+"/"+firstDia.count+")，且未找到可购的秘境寻宝648礼包，无法触发第39组礼包","warn");
-              }else{
-                const tgt=cands36[0];
-                const sgRow=sgTbl36[tgt.shopId]||{};
-                const pid=Number(sgRow.payId||tgt.shopId);
-                const lim=Number(tgt.limit||sgRow.limit||0);
-                let bought=0;
-                try{bought=Number(act36.getBuyCount(tgt.shopId))||0;}catch(e){}
-                if(lim>0&&bought>=lim){
-                  addLog("秘宝招募：秘境寻宝648礼包已达限购("+bought+"/"+lim+")，无法补钻触发第39组礼包","warn");
-                }else{
-                  const beforeDia=Number(ob.getItemCountById(firstDia.id))||0;
-                  addLog("秘宝招募：首抽缺钻("+beforeDia+"/"+firstDia.count+")，购买秘境寻宝648礼包（payId="+pid+"）×1 补钻触发第39组礼包","success");
-                  const pRes=await voucherPayOnce(pid,1,"秘境寻宝648礼包",()=>dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity"));
-                  if(!pRes.ok){
-                    packDisabled=true;
-                    addLog("秘宝招募：秘境寻宝648礼包购买未成功："+(pRes.reason||"未知原因"),"warn");
-                  }else{
-                    for(let i=0;i<20&&dailyTaskStillAlive(token)&&!blocked()&&!(Number(ob.getItemCountById(firstDia.id))>beforeDia);i++)await sleep(250);
-                    if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
-                    canFirstDia=Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
-                    addLog("秘宝招募：秘境寻宝648礼包已购，当前钻石 "+Number(ob.getItemCountById(firstDia.id)||0)+"/"+firstDia.count,"info");
-                  }
-                }
-              }
+              canFirstDia=await buyOneSecret648ForRarity(firstDia.id,firstDia.count);
+              if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
             }
             if(canFirstToken||canFirstDia){
               triggerDrawTried=true;
@@ -13071,7 +13078,13 @@
         if (!packDisabled && cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
             if(blocked())return;
-            await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
+            if(Number(cost.id)===16100003&&drawnCount===0&&!secret648Tried){
+              await buyOneSecret648ForRarity(diaCost.id,diaCost.count);
+              if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+            }
+            if(!packDisabled&&Number(ob.getItemCountById(diaCost.id))<Number(diaCost.count||0)){
+              await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
+            }
           }
           if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
             useDia = true;
