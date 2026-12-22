@@ -1705,16 +1705,10 @@
     } catch (_) {}
   }
 
-  // 纯白板及实战低收益卡黑名单（常规选卡阶段排除，仅卡池极缺时兜底）
-  const AUTO_DECK_VANILLA_BAN = new Set([
-    403301, 403302, 403303, 404303, 103301, // 纯白板兵
-    104301, // 蜀国百夫长（中后期偏弱）
-    406107, // 蔡文姬
-    406102, 406402, // 花无缺 / 张良
-    406103, 406403, // 傅红雪 / 廉颇
-    407101, 407401, // 陆小凤 / 白起
-    407103, 407403  // 楚留香 / 韩信
-  ]);
+  // 纯白板及实战低收益蜀国卡黑名单（常规选卡阶段排除）
+  const AUTO_DECK_VANILLA_BAN = new Set([103301, 104301]);
+  // 群雄卡严格白名单：只允许 吕布(407104)、荆轲/李寻欢(407402/407102)、狄青/叶孤城(406404/406104)、貂蝉(407105)，其余群雄全部不上
+  const NEUTRAL_DECK_WHITELIST = new Set([407104, 407402, 407102, 406404, 406104, 407105]);
   const SHU_AUTO_DECK_PRIORITY = {
     // 蜀国 T0 核心（光环/马谡永动弓手/八卦阵/护甲体系/横排解阵/终结）
     108101: 990, // 刘备
@@ -1812,16 +1806,17 @@
     if (!owned.length) return null;
 
     const shuPool = owned.filter((x) => x.camp === 1).sort((a, b) => b.score - a.score || a.cost - b.cost);
-    const neuPool = owned.filter((x) => x.camp === 4).sort((a, b) => b.score - a.score || a.cost - b.cost);
+    const neuPool = owned.filter((x) => x.camp === 4 && NEUTRAL_DECK_WHITELIST.has(x.bid)).sort((a, b) => b.score - a.score || a.cost - b.cost);
     const totalShuCap = shuPool.reduce((s, x) => s + x.maxTake, 0);
     const totalAllCap = totalShuCap + neuPool.reduce((s, x) => s + x.maxTake, 0);
     if (totalShuCap < minMain || totalAllCap < targetCount) return null;
 
     const deck = [];
     const used = new Map();
-    const wantShu = Math.min(totalShuCap, Math.max(minMain, Math.round(targetCount * 0.72))); // 24张配约17蜀+7精选群雄
-    const maxLowCost = Math.ceil(targetCount * 0.42);   // 24张控制在9~10张2~3费，留足卡位给后期顶级大哥
-    const maxHighCost = Math.ceil(targetCount * 0.34);  // 24张稳定带满7~8张顶级大哥（关羽/诸葛亮/张飞/吕布/荆轲/狄青/貂蝉）
+    const wantNeu = Math.min(4, neuPool.length); // 群雄只带白名单内的吕布/荆轲/狄青/貂蝉，最多4张
+    const wantShu = Math.min(totalShuCap, targetCount - wantNeu);
+    const maxLowCost = Math.ceil(targetCount * 0.42);
+    const maxHighCost = Math.ceil(targetCount * 0.42); // 允许带满蜀国+群雄核心后期大哥
     let lowCnt = 0, highCnt = 0, shuCnt = 0;
 
     const tryAdd = (item, limitCopies, relaxCurve) => {
@@ -1841,23 +1836,26 @@
       return true;
     };
 
-    // 1. 先保证 2~3 费平滑曲线（24张保底 5~6张2费 + 4张3费 = 9~10张低费，严格排除黑名单）
-    const twoCostSeeds = owned.filter((x) => x.cost <= 2 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
+    // 1. 先放入群雄白名单核心（吕布/荆轲/狄青/貂蝉，最多4张）
+    for (const it of neuPool) {
+      if (deck.length - shuCnt >= wantNeu) break;
+      tryAdd(it, 1, true);
+    }
+
+    // 2. 先保证蜀国 2~3 费平滑曲线（排除黑名单）
+    const shuNonVanilla = shuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
+    const twoCostSeeds = shuNonVanilla.filter((x) => x.cost <= 2).sort((a, b) => b.score - a.score);
     for (const it of twoCostSeeds) {
-      if (lowCnt >= Math.max(5, Math.round(targetCount * 0.22))) break;
-      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
+      if (lowCnt >= Math.max(4, Math.round(targetCount * 0.18))) break;
       tryAdd(it, it.maxTake, false);
     }
-    const lowSeeds = owned.filter((x) => x.cost === 3 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
+    const lowSeeds = shuNonVanilla.filter((x) => x.cost === 3).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
       if (lowCnt >= Math.max(9, Math.round(targetCount * 0.38))) break;
-      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
 
-    // 2. 填满蜀国目标核心张数（排除纯白板，先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
-    const shuNonVanilla = shuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
-    const neuNonVanilla = neuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
+    // 3. 填满蜀国目标核心张数（先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
     for (const it of shuNonVanilla) {
       if (shuCnt >= wantShu) break;
       tryAdd(it, 1, false);
@@ -1867,30 +1865,14 @@
       tryAdd(it, it.maxTake, false);
     }
 
-    // 3. 填入群雄百搭 T0 神卡（排除纯白板）
-    for (const it of neuNonVanilla) {
+    // 4. 兜底补齐：仅从蜀国池补满 targetCount（绝不引入白名单外群雄卡）
+    for (const it of shuNonVanilla) {
       if (deck.length >= targetCount) break;
-      if (deck.length - shuCnt >= targetCount - minMain) break;
-      tryAdd(it, 1, false);
+      while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {}
     }
-    for (const it of neuNonVanilla) {
-      if (deck.length >= targetCount) break;
-      if (deck.length - shuCnt >= targetCount - minMain) break;
-      tryAdd(it, it.maxTake, false);
-    }
-
-    // 4. 兜底补齐：先确保蜀国达到 minMain，再放宽曲线从全池补满 targetCount
     for (const it of shuPool) {
-      if (shuCnt >= minMain) break;
-      while (shuCnt < minMain && tryAdd(it, it.maxTake, true)) {}
-    }
-    const allSorted = owned.slice().sort((a, b) => b.score - a.score || a.cost - b.cost);
-    for (const it of allSorted) {
       if (deck.length >= targetCount) break;
-      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
-      while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {
-        if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) break;
-      }
+      while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {}
     }
 
     if (deck.length !== targetCount || shuCnt < minMain) return null;
@@ -3830,7 +3812,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v56',
+    version: 'arena-pvp-v57',
     openPanel,
     startMode,
     stop,
