@@ -1705,61 +1705,85 @@
     } catch (_) {}
   }
 
-  // 纯白板及实战低收益蜀国卡黑名单（常规选卡阶段排除）
-  const AUTO_DECK_VANILLA_BAN = new Set([103301, 104301]);
+  // 纯白板及实战低收益卡黑名单（常规选卡阶段排除）
+  const AUTO_DECK_VANILLA_BAN = new Set([103301, 104301, 203301, 203302, 204303, 303301, 304303]);
   // 群雄卡严格白名单：只允许 吕布(407104)、荆轲/李寻欢(407402/407102)、狄青/叶孤城(406404/406104)、貂蝉(407105)，其余群雄全部不上
   const NEUTRAL_DECK_WHITELIST = new Set([407104, 407402, 407102, 406404, 406104, 407105]);
-  const SHU_AUTO_DECK_PRIORITY = {
-    // 蜀国 T0 核心（光环/马谡永动弓手/八卦阵/护甲体系/横排解阵/终结）
+  const AUTO_DECK_PRIORITY = {
+    // ===== 蜀国 (camp=1) =====
     108101: 990, // 刘备
     107107: 975, 107407: 975, // 诸葛亮 / 周一仙
-    106107: 970, // 马谡（3费3/4入场召弓手+回合结束回手，最强前期永动机）
-    107101: 965, // 赵云（横排打4）
+    106107: 970, // 马谡
+    107101: 965, // 赵云
     107105: 960, 107405: 960, // 关羽 / 菩提老祖
     107106: 955, 107406: 955, // 张飞 / 牛魔王
     107104: 950, // 孙尚香
     107108: 945, // 庞统
     107109: 940, // 姜维
-    106101: 935, // 法正（横排全回手）
+    106101: 935, // 法正
     106106: 930, 106406: 930, // 黄月英 / 白晶晶
-    107103: 920, // 马超（先攻溢出）
-    104306: 910, // 幻术师（横排休整）
-    104302: 905, // 蜀国弓手（2费直打敌船）
-    103302: 885, // 蜀国步兵（2费护甲1）
-    106104: 870, // 关银屏（3费回合开始友军+1/+1）
-    106103: 860, // 马岱（护甲3连击1）
-    103202: 850, // 提振士气
-    103201: 840, // 援军
-    104202: 830, // 战争号角
-    104203: 820, // 集结力量
-    104201: 810, // 万箭齐发
-    107102: 800, // 黄忠
-    106105: 785, // 魏延
-    104304: 775, // 蜀国重甲兵
-    104303: 750, // 蜀国弩车
-    104204: 720, // 连续攻击
-    106102: 700, // 孟获
-    // 群雄百搭核心：按实战只精选 吕布 / 荆轲 / 狄青 / 貂蝉 / 谋士（秦琼可选）
-    407104: 980, // 吕布（攻击前秒前排）
-    407102: 960, 407402: 960, // 李寻欢 / 荆轲（先攻+人少秒敌）
-    406104: 945, 406404: 945, // 叶孤城 / 狄青（入场秒敌+随机打5）
-    407105: 935, // 貂蝉（亡语策反）
-    404302: 925, // 谋士（2费抽1过牌）
-    404201: 840, // 炬石轰（3费横排打3）
-    406105: 790, 406405: 790, // 西门吹雪 / 秦琼（可选，需后排保护叠攻）
-    404202: 750, // 后备增援
-    406101: 710, 406401: 710, // 江小鱼 / 霍去病
-    407103: 700, 407403: 700, // 楚留香 / 韩信
-    404301: 680, // 太尉
-    406106: 670  // 贾诩
+    107103: 920, // 马超
+    104306: 910, // 幻术师
+    104302: 905, // 蜀国弓手
+    103302: 885, // 蜀国步兵
+    106104: 870, // 关银屏
+    106103: 860, // 马岱
+    103202: 850, 103201: 840, 104202: 830, 104203: 820, 104201: 810,
+    107102: 800, 106105: 785, 104304: 775, 104303: 750, 104204: 720, 106102: 700,
+    // ===== 吴国 (camp=2) =====
+    208101: 990, // 吴国主公光环
+    207101: 975, 207404: 975, // 5费 d6 核心橙将
+    207105: 965, 207405: 965, // 7费 6/7 霸体橙将
+    207107: 960, 207407: 960, // 9费 13/12 终结橙将
+    207102: 950, // 6费 1/11 超级前排
+    207104: 945, // 6费 2/6 后排大核
+    207103: 940, // 3费 1/4 核心
+    207106: 935, 207406: 935, // 3费 0/4 后排辅助
+    207109: 925, // 3费 3/1 先攻
+    207108: 915, // 7费 6/10
+    206106: 905, 206406: 905, // 2费 2/3 吸血
+    206104: 895, // 4费 4/8 肉盾
+    206107: 890, // 4费 3/5 吸血
+    206102: 880, // 8费 6/13
+    206101: 870, // 2费 3/2
+    206103: 860, // 6费 4/6 吸血
+    204304: 850, // 3费 3/3 护甲1
+    204306: 830, 204302: 810, 204305: 800, 204301: 790,
+    // ===== 魏国 (camp=3) =====
+    308101: 990, // 魏国主公(2费光环)
+    307108: 975, // 9费 d6 终结橙将
+    307107: 970, 307407: 970, // 10费 d6 核弹橙将
+    307103: 965, // 8费 10/10 护甲2
+    307101: 960, 307401: 960, // 5费 d5 核心
+    307102: 955, // 5费 d5 核心
+    307104: 950, // 3费 先攻+隐匿
+    307106: 945, 307406: 945, // 2费 1/4 法强2
+    307105: 935, // 6费 6/7 破甲+溢出
+    307109: 920, 307409: 920, // 6费 0/12 法强1
+    306105: 905, // 7费 4/10 d5
+    306103: 895, // 4费 3/3 d4
+    306106: 885, 306406: 885, // 4费 3/4 法强1
+    306101: 880, // 5费 4/9 溢出
+    306107: 870, // 5费 6/6
+    306104: 865, // 3费 3/2
+    304302: 855, // 2费 2/1 先攻
+    304304: 830, 304305: 820, 304301: 800,
+    // ===== 群雄白名单核心 (camp=4) =====
+    407104: 980, // 吕布
+    407102: 960, 407402: 960, // 李寻欢 / 荆轲
+    406104: 945, 406404: 945, // 叶孤城 / 狄青
+    407105: 935  // 貂蝉
   };
 
-  function buildAutoShuDeck(g, model, lineupIdx) {
+  function buildAutoShuDeck(g, model, lineupIdx, campOverride) {
     const wm = g && g.WarlordModel;
     const cfgAll = g && g.Config;
     const cardTbl = cfgAll && cfgAll.CardWarBattleCardConfig;
     const setting = (cfgAll && cfgAll.CardWarSettingConfig) || {};
     if (!wm || !cardTbl || typeof wm.getWarlordList !== 'function' || typeof model.compCardwarHeroId !== 'function') return null;
+
+    const mainCamp = [1, 2, 3].includes(Number(campOverride)) ? Number(campOverride)
+      : ([1, 2, 3].includes(Math.floor(Number(lineupIdx) / 10)) ? Math.floor(Number(lineupIdx) / 10) : 1);
 
     let targetCount = 24;
     try {
@@ -1790,34 +1814,34 @@
       const meta = cardTbl[cardId];
       if (!meta) continue;
       const camp = Number(meta.camp);
-      if (camp !== 1 && camp !== 4) continue;
+      if (camp !== mainCamp && camp !== 4) continue;
       const cost = Number(meta.cost || 0);
       if (cost <= 0 || cost >= 99) continue;
       const bid = Math.floor(cardId / 100);
       const lv = Number(meta.level || (cardId % 100) || 1);
       const maxTake = Math.max(1, Number(takeMap[meta.type] || takeMap[String(meta.type)] || 1));
-      const tier = SHU_AUTO_DECK_PRIORITY[bid] || (500 + Number(meta.quality || 3) * 25 + Number(meta.danger || 1) * 10);
-      // 严禁纯白板兵挤占核心位；兼顾卡等（lv*45），法术默认按 Lv.5 计避免吃亏
-      const effLv = Number(meta.type) === 2 ? Math.max(lv, 5) : lv;
-      const vanillaPenalty = AUTO_DECK_VANILLA_BAN.has(bid) ? -500 : 0;
-      const score = tier + effLv * 45 + Number(meta.quality || 3) * 18 + vanillaPenalty;
-      owned.push({ cardId, warlordId: Number(a.id), bid, camp, cost, type: Number(meta.type), lv, maxTake, score });
+      const tier = AUTO_DECK_PRIORITY[bid] || (500 + Number(meta.quality || 3) * 35 + Number(meta.danger || 1) * 18);
+      // 技能/法术卡按真实等级计分，且 lv < 5 禁止进入常规选卡池
+      const lowSpellBan = Number(meta.type) === 2 && lv < 5;
+      const banPenalty = (AUTO_DECK_VANILLA_BAN.has(bid) || lowSpellBan) ? -600 : 0;
+      const score = tier + lv * 45 + Number(meta.quality || 3) * 18 + banPenalty;
+      owned.push({ cardId, warlordId: Number(a.id), bid, camp, cost, type: Number(meta.type), lv, maxTake, score, lowSpellBan });
     }
     if (!owned.length) return null;
 
-    const shuPool = owned.filter((x) => x.camp === 1).sort((a, b) => b.score - a.score || a.cost - b.cost);
+    const mainPool = owned.filter((x) => x.camp === mainCamp).sort((a, b) => b.score - a.score || a.cost - b.cost);
     const neuPool = owned.filter((x) => x.camp === 4 && NEUTRAL_DECK_WHITELIST.has(x.bid)).sort((a, b) => b.score - a.score || a.cost - b.cost);
-    const totalShuCap = shuPool.reduce((s, x) => s + x.maxTake, 0);
-    const totalAllCap = totalShuCap + neuPool.reduce((s, x) => s + x.maxTake, 0);
-    if (totalShuCap < minMain || totalAllCap < targetCount) return null;
+    const totalMainCap = mainPool.reduce((s, x) => s + x.maxTake, 0);
+    const totalAllCap = totalMainCap + neuPool.reduce((s, x) => s + x.maxTake, 0);
+    if (totalMainCap < minMain || totalAllCap < targetCount) return null;
 
     const deck = [];
     const used = new Map();
     const wantNeu = Math.min(4, neuPool.length); // 群雄只带白名单内的吕布/荆轲/狄青/貂蝉，最多4张
-    const wantShu = Math.min(totalShuCap, targetCount - wantNeu);
+    const wantMain = Math.min(totalMainCap, targetCount - wantNeu);
     const maxLowCost = Math.ceil(targetCount * 0.42);
-    const maxHighCost = Math.ceil(targetCount * 0.42); // 允许带满蜀国+群雄核心后期大哥
-    let lowCnt = 0, highCnt = 0, shuCnt = 0;
+    const maxHighCost = Math.ceil(targetCount * 0.42);
+    let lowCnt = 0, highCnt = 0, mainCnt = 0;
 
     const tryAdd = (item, limitCopies, relaxCurve) => {
       if (deck.length >= targetCount) return false;
@@ -1832,60 +1856,61 @@
       used.set(item.cardId, cur + 1);
       if (item.cost <= 3) lowCnt++;
       if (item.cost >= 6) highCnt++;
-      if (item.camp === 1) shuCnt++;
+      if (item.camp === mainCamp) mainCnt++;
       return true;
     };
 
     // 1. 先放入群雄白名单核心（吕布/荆轲/狄青/貂蝉，最多4张）
     for (const it of neuPool) {
-      if (deck.length - shuCnt >= wantNeu) break;
+      if (deck.length - mainCnt >= wantNeu) break;
       tryAdd(it, 1, true);
     }
 
-    // 2. 先保证蜀国 2~3 费平滑曲线（排除黑名单）
-    const shuNonVanilla = shuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
-    const twoCostSeeds = shuNonVanilla.filter((x) => x.cost <= 2).sort((a, b) => b.score - a.score);
+    // 2. 先保证本阵营 2~3 费平滑曲线（排除纯白板兵与 lv<5 低级法术）
+    const mainClean = mainPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid) && !x.lowSpellBan);
+    const twoCostSeeds = mainClean.filter((x) => x.cost <= 2).sort((a, b) => b.score - a.score);
     for (const it of twoCostSeeds) {
       if (lowCnt >= Math.max(4, Math.round(targetCount * 0.18))) break;
       tryAdd(it, it.maxTake, false);
     }
-    const lowSeeds = shuNonVanilla.filter((x) => x.cost === 3).sort((a, b) => b.score - a.score);
+    const lowSeeds = mainClean.filter((x) => x.cost === 3).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
       if (lowCnt >= Math.max(9, Math.round(targetCount * 0.38))) break;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
 
-    // 3. 填满蜀国目标核心张数（先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
-    for (const it of shuNonVanilla) {
-      if (shuCnt >= wantShu) break;
+    // 3. 填满本阵营目标核心张数（先每张各 1 份保证多样性，再补 2 份优质兵种/高星法术）
+    for (const it of mainClean) {
+      if (mainCnt >= wantMain) break;
       tryAdd(it, 1, false);
     }
-    for (const it of shuNonVanilla) {
-      if (shuCnt >= wantShu) break;
+    for (const it of mainClean) {
+      if (mainCnt >= wantMain) break;
       tryAdd(it, it.maxTake, false);
     }
 
-    // 4. 兜底补齐：仅从蜀国池补满 targetCount（绝不引入白名单外群雄卡）
-    for (const it of shuNonVanilla) {
+    // 4. 兜底补齐：先从非低级法术/非白板本阵营池补满，实在不足再从全本阵营池补齐（绝不引入白名单外群雄卡）
+    for (const it of mainClean) {
       if (deck.length >= targetCount) break;
       while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {}
     }
-    for (const it of shuPool) {
+    for (const it of mainPool) {
       if (deck.length >= targetCount) break;
       while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {}
     }
 
-    if (deck.length !== targetCount || shuCnt < minMain) return null;
+    if (deck.length !== targetCount || mainCnt < minMain) return null;
     deck.sort((a, b) => Number(cardTbl[a].cost || 0) - Number(cardTbl[b].cost || 0) || a - b);
-    return { cardIds: deck, targetCount, shuCnt, neuCnt: deck.length - shuCnt };
+    return { cardIds: deck, targetCount, mainCamp, shuCnt: mainCnt, mainCnt, neuCnt: deck.length - mainCnt };
   }
 
   let cwAutoDeckAppliedKey = '';
-  function ensureAutoShuDeckApplied(g, model, lineupIdx, force) {
+  function ensureAutoShuDeckApplied(g, model, lineupIdx, force, campOverride) {
     if (!force && cfg.cwAutoDeck === false) return false;
     try {
-      const built = buildAutoShuDeck(g, model, lineupIdx);
+      const built = buildAutoShuDeck(g, model, lineupIdx, campOverride);
       if (!built) return false;
+      const campName = CARDWAR_CAMPS[built.mainCamp] || '蜀国';
       const curCardIds = typeof model.getCardIdLineup === 'function' ? (model.getCardIdLineup(lineupIdx) || []) : [];
       const curSorted = curCardIds.slice().sort((a, b) => a - b);
       const nextSorted = built.cardIds.slice().sort((a, b) => a - b);
@@ -1901,12 +1926,12 @@
           const v = langTbl[nm] != null ? langTbl[nm] : langTbl[String(nm)];
           return typeof v === 'string' ? v : (v && v.text) ? String(v.text) : String(id);
         }).join('、');
-        log('群雄天梯：已自动搭配并保存最优卡组 #' + lineupIdx + '（共' + built.targetCount + '张：蜀国' + built.shuCnt + '+群雄' + built.neuCnt + '｜核心：' + preview + '…）');
+        log('群雄天梯：已自动搭配并保存最优' + campName + '卡组 #' + lineupIdx + '（共' + built.targetCount + '张：' + campName + built.mainCnt + '+群雄' + built.neuCnt + '｜核心：' + preview + '…）');
         return true;
       }
       if (!cwAutoDeckAppliedKey) {
         cwAutoDeckAppliedKey = key;
-        log('群雄天梯：当前蜀国卡组 #' + lineupIdx + ' 已是最优搭配（蜀国' + built.shuCnt + '+群雄' + built.neuCnt + '）');
+        log('群雄天梯：当前' + campName + '卡组 #' + lineupIdx + ' 已是最优搭配（' + campName + built.mainCnt + '+群雄' + built.neuCnt + '）');
       }
       return false;
     } catch (_) { return false; }
@@ -2276,6 +2301,12 @@
         } else if (bid === 407104) {
           // 吕布：持续白吃前排大怪威慑
           finisherBonus += 160;
+        } else {
+          const meta = cfgTbl[c.id] || {};
+          if (Number(meta.quality || 0) >= 7 && Number(c.cost || 0) >= 7 && getDangerVal(c) >= 5) {
+            // 吴国/魏国高费核心橙将大招保底估值
+            finisherBonus += 220;
+          }
         }
       }
       return enemyKillVal * 1.15 - selfLossVal * 1.05 +
@@ -2304,7 +2335,7 @@
     const baseIdOf = (c) => Math.floor(Number((c && c.id) || 0) / 100);
     const hasBaGuaNow = typeof bm.isHaveBaGuaZhen === 'function' ? !!bm.isHaveBaGuaZhen(true) : false;
     const isBaGuaOpener = (bid) => bid === 107107 || bid === 107407; // 诸葛亮 / 周一仙
-    const isBacklineProtect = (bid) => [108101, 107104, 106106, 106406, 106102, 107102, 406107, 406105, 406405, 406102, 406402].includes(bid);
+    const isBacklineProtect = (bid) => [108101, 208101, 308101, 107104, 106106, 106406, 106102, 107102, 207106, 207406, 207104, 307106, 307406, 406107, 406105, 406405, 406102, 406402].includes(bid);
     const totalEnemyCount = [0, 1, 2].reduce((s, r) => s + getRowRoles(r, false, null).length, 0);
     const totalSelfBaseCount = baseSelfRowCount[0] + baseSelfRowCount[1] + baseSelfRowCount[2];
 
@@ -2723,7 +2754,7 @@
 
     const cardPlayOrderRank = (c) => {
       const bid = baseIdOf(c);
-      if (bid === 108101) return 10; // 刘备最先下，光环给同回合后续蜀国卡+1/+1
+      if (bid === 108101 || bid === 208101 || bid === 308101) return 10; // 三阵营主公(刘备/孙权/曹操)最先下吃光环
       if (isBaGuaOpener(bid)) return 20; // 诸葛亮/周一仙先开八卦阵，再下姜维
       if (bid === 103201 || bid === 104305) return 30; // 援军/民兵统领先铺场凑人数优势
       const isMagic = typeof c.checkIsMagic === 'function' && c.checkIsMagic();
@@ -2951,8 +2982,8 @@
     const mult = (multi && Number(multi.multiple)) || 1;
     const picked = resolveCardWarLineupIndex(g, model);
     const lineupIdx = picked.lineupIdx;
-    if (picked.camp === 1 && cfg.cwAutoDeck !== false) {
-      ensureAutoShuDeckApplied(g, model, lineupIdx, false);
+    if (cfg.cwAutoDeck !== false) {
+      ensureAutoShuDeckApplied(g, model, lineupIdx, false, picked.camp);
     }
     log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (CARDWAR_CAMPS[picked.camp] || '蜀国') + '卡组 #' + lineupIdx + '，倍率 ' + mult + '）');
     try {
@@ -3667,7 +3698,7 @@
               '<option value="2">吴国</option>' +
               '<option value="3">魏国</option>' +
             '</select></label>' +
-            '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优蜀国+群雄卡组</label>' +
+            '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优卡组(蜀/吴/魏+4群雄)</label>' +
             '<label><input data-f="cwPredictEnemy" type="checkbox"> 预判敌方上阵解阵(P2)</label>' +
             '<label><input data-f="cwBuyTickets" type="checkbox"> 挑战券不足自动买10票</label>' +
             '<button data-cw-autodeck type="button" style="padding:3px 8px;border:1px solid #59a88c;border-radius:5px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">立即自动配卡</button>' +
@@ -3785,8 +3816,8 @@
         const gNow = w.GameGlobalYDXZ, mNow = gNow && gNow.CardWarModel;
         if (!mNow) { log('群雄天梯：请先进入游戏主城', 'warn'); return; }
         const p = resolveCardWarLineupIndex(gNow, mNow);
-        const ok = ensureAutoShuDeckApplied(gNow, mNow, p.lineupIdx, true);
-        if (!ok) log('群雄天梯：当前卡组已是最优或可用蜀国/群雄卡牌不足', 'info');
+        const ok = ensureAutoShuDeckApplied(gNow, mNow, p.lineupIdx, true, p.camp);
+        if (!ok) log('群雄天梯：当前' + (CARDWAR_CAMPS[p.camp] || '') + '卡组已是最优或可用卡牌不足', 'info');
       };
       const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
       if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); cfg.dtTargetTowerLv=3; cfg.dtMaxRefreshPerWave=1; saveCfg(); renderTab(); };
@@ -3812,7 +3843,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v57',
+    version: 'arena-pvp-v58',
     openPanel,
     startMode,
     stop,

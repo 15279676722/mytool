@@ -192,12 +192,15 @@ assert.equal(planSelfCardWarRecords(bm9, { checkCardNeedOrderRole: () => false }
 const { buildAutoShuDeck, ensureAutoShuDeckApplied } = win.YDArenaPvP._testCardWar;
 const fullTbl = Object.assign({}, cardCfg, {
   10320101: { id: 10320101, type: 2, camp: 1, quality: 3, cost: 3, level: 1, warlordId: 103201 },
-  10420201: { id: 10420201, type: 2, camp: 1, quality: 4, cost: 3, level: 1, warlordId: 104202 },
+  10420201: { id: 10420201, type: 2, camp: 1, quality: 4, cost: 3, level: 5, warlordId: 104202 },
   10420301: { id: 10420301, type: 2, camp: 1, quality: 4, cost: 4, level: 1, warlordId: 104203 },
   10430201: { id: 10430201, type: 3, camp: 1, quality: 4, cost: 2, level: 6, warlordId: 104302 },
+  10430401: { id: 10430401, type: 3, camp: 1, quality: 4, cost: 4, level: 6, warlordId: 104304 },
   10430601: { id: 10430601, type: 3, camp: 1, quality: 4, cost: 4, level: 6, warlordId: 104306 },
+  10610401: { id: 10610401, type: 1, camp: 1, quality: 6, cost: 3, level: 5, warlordId: 106104 },
   10610601: { id: 10610601, type: 1, camp: 1, quality: 6, cost: 3, level: 6, warlordId: 106106 },
   10610701: { id: 10610701, type: 1, camp: 1, quality: 6, cost: 3, level: 5, warlordId: 106107 },
+  10710201: { id: 10710201, type: 1, camp: 1, quality: 7, cost: 7, level: 6, warlordId: 107102 },
   10710301: { id: 10710301, type: 1, camp: 1, quality: 7, cost: 5, level: 6, warlordId: 107103 },
   10710401: { id: 10710401, type: 1, camp: 1, quality: 7, cost: 3, level: 6, warlordId: 107104 },
   10710601: { id: 10710601, type: 1, camp: 1, quality: 7, cost: 8, level: 5, warlordId: 107106 },
@@ -221,7 +224,7 @@ const mockModel = {
   getCardIdLineup: () => [],
   sendChangeLineup: (idx, ids) => { savedDeck = { idx, ids }; }
 };
-const built = buildAutoShuDeck(mockG, mockModel, 11);
+const built = buildAutoShuDeck(mockG, mockModel, 11, 1);
 assert.ok(built);
 assert.equal(built.cardIds.length, 24);
 assert.equal(built.neuCnt, 4);
@@ -232,6 +235,9 @@ assert.ok(built.cardIds.includes(40740201)); // 荆轲
 assert.ok(built.cardIds.includes(40640401)); // 狄青
 assert.ok(built.cardIds.includes(40710501)); // 貂蝉
 assert.ok(!built.cardIds.includes(40430201)); // 白名单外群雄不上
+assert.ok(!built.cardIds.includes(10320101)); // Lv.1 法术不上
+assert.ok(!built.cardIds.includes(10420301)); // Lv.1 法术不上
+assert.ok(built.cardIds.includes(10420201));  // Lv.5 法术允许上
 const applied = ensureAutoShuDeckApplied(mockG, mockModel, 11, true);
 assert.equal(applied, true);
 assert.equal(savedDeck.idx, 11);
