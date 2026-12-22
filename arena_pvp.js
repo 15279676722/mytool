@@ -2695,8 +2695,33 @@
       if (totalScore > bestTotalScore) {
         bestTotalScore = totalScore;
         bestRecords = recs;
+        bestRecords._combatDelta = Math.round(combatDelta);
       }
     }
+    try {
+      const langTbl = (w.GameGlobalYDXZ && w.GameGlobalYDXZ.Config && w.GameGlobalYDXZ.Config.KnightsLangConfig) || {};
+      const cardNameOf = (cid) => {
+        const nm = cfgTbl[cid] && cfgTbl[cid].name;
+        const v = nm != null ? (langTbl[nm] != null ? langTbl[nm] : langTbl[String(nm)]) : null;
+        return typeof v === 'string' ? v : (v && v.text) ? String(v.text) : String(cid);
+      };
+      const colTxt = (c) => (c === 0 ? '前' : c === 2 ? '后' : '中');
+      const predList = [];
+      for (let r = 0; r < rows; r++) {
+        for (const pe of predictedEnemyByRow[r]) predList.push('行' + (r + 1) + colTxt(pe.col) + ':' + cardNameOf(pe.id));
+      }
+      const playList = bestRecords.map((rec) => {
+        const c = hand.find((x) => x && x.uid === rec.uid);
+        const side = rec.posIsSelf ? ('行' + (rec.row + 1) + colTxt(rec.col)) : ('敌行' + (rec.row + 1));
+        return side + ':' + (c ? cardNameOf(c.id) : rec.uid);
+      });
+      const delta = Number(bestRecords._combatDelta || 0);
+      const tag = delta >= 4000 ? '【斩杀】' : (predList.length ? '【P2解阵】' : '【P1战术】');
+      bestRecords._planSummary = tag +
+        (predList.length ? (' 预判敌[' + predList.join(', ') + '] →') : '') +
+        ' 我方[' + (playList.length ? playList.join(', ') : '留牌') + ']' +
+        '（模拟评 ' + (delta >= 0 ? '+' : '') + delta + '）';
+    } catch (_) {}
     return bestRecords;
   }
 
@@ -2777,18 +2802,20 @@
       if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 450) {
         state.lastActionAt = Date.now();
         let playedCount = 0;
+        let planSummary = '';
         try {
           if (typeof bm.addReadyRecordData === 'function') {
             const records = planSelfCardWarRecords(bm, ai);
+            planSummary = (records && records._planSummary) || '';
             for (const rec of records) {
               bm.addReadyRecordData(rec, true);
               playedCount++;
             }
           }
         } catch (_) {}
-        if (playedCount > 0) {
-          log('群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合自动上阵/施法 ' + playedCount + ' 张牌');
-          await sleep(260);
+        if (playedCount > 0 || planSummary) {
+          log('群雄天梯第 ' + (bm.turnCount || 1) + ' 回合：' + (planSummary || ('自动上阵/施法 ' + playedCount + ' 张牌')));
+          if (playedCount > 0) await sleep(260);
         }
         tapBtn(battlePanel.readyBtn);
         state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋｜' + cwStatsSummary();
@@ -3685,7 +3712,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v47',
+    version: 'arena-pvp-v48',
     openPanel,
     startMode,
     stop,
