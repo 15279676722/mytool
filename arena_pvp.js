@@ -1100,9 +1100,31 @@
       const score = endPop.playerScore?.data;
       const delta = Number.isFinite(score?.fvalue) ? score.fvalue : null;
       const before = Number.isFinite(score?.cvalue) ? score.cvalue : null;
+      const readMinionEnemy = (b, pop) => {
+        const info = (b && (b.enemyInfo || (typeof b.getEnemyInfo === 'function' ? b.getEnemyInfo() : null))) || null;
+        const name = (info && typeof info.name === 'string' && info.name.trim()) ||
+          (pop && pop.enemyName && typeof pop.enemyName.text === 'string' && pop.enemyName.text.trim()) || '';
+        const isAi = info ? (info.dbid == null || Number(info.dbid) === 0 || Number(info.point) < 0) : null;
+        const point = (info && Number.isFinite(Number(info.point)) && Number(info.point) > 0) ? Number(info.point) : null;
+        let ePower = null, sPower = null;
+        try {
+          if (b && typeof b.getCampPower === 'function') {
+            const ep = Number(b.getCampPower(2)), sp = Number(b.getCampPower(1));
+            if (Number.isFinite(ep) && ep > 0) ePower = ep;
+            if (Number.isFinite(sp) && sp > 0) sPower = sp;
+          }
+        } catch (_) {}
+        if (!name && point == null && ePower == null) return null;
+        return { name: name || '未知对手', isAi, point, ePower, sPower };
+      };
+      const curEnemy = readMinionEnemy(bdm0, endPop);
+      const enemy = curEnemy ? Object.assign({}, state.mnEnemy || {}, curEnemy) : (state.mnEnemy || null);
+      state.mnEnemy = null;
       mnStats.finished = (Number(mnStats.finished) || 0) + 1;
       if (!Array.isArray(mnStats.records)) mnStats.records = [];
-      mnStats.records.push({no:mnStats.finished,at:Date.now(),win:isWin,delta,before,duration:durMs});
+      const rec = { no: mnStats.finished, at: Date.now(), win: isWin, delta, before, duration: durMs };
+      if (enemy) rec.enemy = enemy;
+      mnStats.records.push(rec);
       if (isWin === true) mnStats.wins = (Number(mnStats.wins) || 0) + 1;
       else if (isWin === false) mnStats.losses = (Number(mnStats.losses) || 0) + 1;
       if (durMs > 0) {
@@ -1113,10 +1135,13 @@
       saveMnStats();
       const resTxt = (isWin === true ? '【胜】' : (isWin === false ? '【负】' : '【结】')) +
         (delta == null ? '分差未返回' : (delta>0?'+':'')+delta+'分');
+      const oppTxt = enemy ? (' · 对手 ' + enemy.name + (enemy.isAi ? '[AI]' : '') +
+        (enemy.point != null ? '(' + enemy.point + '分)' : '') +
+        (enemy.ePower != null ? ' 战力' + enemy.ePower + (enemy.sPower != null ? '/我' + enemy.sPower : '') : '')) : '';
       if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
       else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
       const avg = mnStats.finished > 0 && mnStats.totalDurMs > 0 ? fmtDur(mnStats.totalDurMs / mnStats.finished) : '-';
-      log('战宠塔防：第 ' + mnStats.finished + ' 局' + resTxt + (durMs > 0 ? ' · 耗时 ' + fmtDur(durMs) : '') + '（累计 胜' + mnStats.wins + '/负' + mnStats.losses + '，均耗时 ' + avg + '）');
+      log('战宠塔防：第 ' + mnStats.finished + ' 局' + resTxt + oppTxt + (durMs > 0 ? ' · 耗时 ' + fmtDur(durMs) : '') + '（累计 胜' + mnStats.wins + '/负' + mnStats.losses + '，均耗时 ' + avg + '）');
       await sleep(700);
       if (state.pendingSafeRestart && cfg.mnOvernightGuard) {
         triggerAutoReload('本局已结算，执行到点安全重启');
@@ -1151,6 +1176,18 @@
         state.mnSessionRef = bp;
         state.mnRabbitOpened = false;
         state.mnMatchStartAt = Date.now();
+        try {
+          const info0 = bdm && (bdm.enemyInfo || (typeof bdm.getEnemyInfo === 'function' ? bdm.getEnemyInfo() : null));
+          const ep0 = bdm && typeof bdm.getCampPower === 'function' ? Number(bdm.getCampPower(2)) : NaN;
+          const sp0 = bdm && typeof bdm.getCampPower === 'function' ? Number(bdm.getCampPower(1)) : NaN;
+          state.mnEnemy = info0 ? {
+            name: (typeof info0.name === 'string' && info0.name.trim()) || '未知对手',
+            isAi: info0.dbid == null || Number(info0.dbid) === 0 || Number(info0.point) < 0,
+            point: Number.isFinite(Number(info0.point)) && Number(info0.point) > 0 ? Number(info0.point) : null,
+            ePower: Number.isFinite(ep0) && ep0 > 0 ? ep0 : null,
+            sPower: Number.isFinite(sp0) && sp0 > 0 ? sp0 : null
+          } : null;
+        } catch (_) { state.mnEnemy = null; }
         mnStats.started = (Number(mnStats.started) || 0) + 1;
         saveMnStats();
         log('战宠塔防：累计第 ' + mnStats.started + ' 局开始计时');

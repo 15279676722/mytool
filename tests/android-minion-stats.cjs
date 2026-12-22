@@ -4,6 +4,7 @@ const store=new Map();
 function fixture(){
   const stage={$children:[]},timers=[];
   const w={__JQ_AUTOMATION_LOADED__:true,UserInfo:{ServerID:9000},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},
+    MinionBattleDataMgr:{ins:()=>({enemyInfo:{name:'测试对手',dbid:88,point:1420},getCampPower:c=>c===2?1850:1620})},
     egret:{TextField:class{},MainContext:{instance:{stage}},getQualifiedClassName:n=>n.name},
     GameGlobalYDXZ:{actorModel:{actorID:5},MinionModel:{sendMinionTowerStart(){stage.$children=[{name:'MinionBattleMatchingPanel'}]}}}};
   vm.runInNewContext(moduleText,{window:w,console,clearTimeout(){},setInterval(){},setTimeout(fn,ms){timers.push({fn,ms})}});
@@ -39,7 +40,7 @@ function fixture(){
   await f.play(false,0);assert.match(f.text(),/33\.3%/);
   const again=fixture();again.click('逐局战绩');
   assert.match(again.text(),/共 3 局/);assert.match(again.text(),/100 → 112/);
-  assert.match(again.text(),/100 → 95/);assert.match(again.text(),/负   0分/);
+  assert.match(again.text(),/100 → 95/);assert.match(again.text(),/负   0分/);assert.match(again.text(),/对手：测试对手 · 1420分 · 战力1850\/我1620/);
   again.click('清零战绩');again.click('确认清零');
   assert.equal(again.a.minionStats().finished,0);assert.equal(fixture().a.minionStats().records.length,0);
   console.log('PASS Android final match, duplicate result, live rate, +/-/zero, history and reset');

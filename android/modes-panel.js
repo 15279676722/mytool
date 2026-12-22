@@ -37,18 +37,26 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     const result=r.win===true?'胜':r.win===false?'负':'未知';
     const change=r.delta==null?'分差未知':(r.delta>0?'+':'')+r.delta+'分';
     const range=r.before!=null&&r.delta!=null?'   '+r.before+' → '+Math.max(0,r.before+r.delta):'';
-    return '#'+r.no+'   '+(time.getMonth()+1)+'/'+time.getDate()+' '+two(time.getHours())+':'+two(time.getMinutes())+'   '+result+'   '+change+range;
+    const line1='#'+r.no+'   '+(time.getMonth()+1)+'/'+time.getDate()+' '+two(time.getHours())+':'+two(time.getMinutes())+'   '+result+'   '+change+range;
+    const e=r.enemy;
+    if(!e)return line1;
+    const parts=[];
+    parts.push('对手：'+(e.name||'未知')+(e.isAi?'[AI]':''));
+    if(e.point!=null)parts.push(e.point+'分');
+    if(e.ePower!=null)parts.push('战力'+e.ePower+(e.sPower!=null?'/我'+e.sPower:''));
+    return line1+'\n   '+parts.join(' · ');
   }
   function mnHistory(backToMode,page=0,confirmReset=false){
     head('战宠塔防 · 逐局战绩',backToMode);
     const ms=modes.arena.minionStats(),rows=ms.records||[];
-    const pages=Math.max(1,Math.ceil(rows.length/10));
+    const perPage=8;
+    const pages=Math.max(1,Math.ceil(rows.length/perPage));
     text(72,38,mnSummary(ms),20,0xffd97d);
     const avg=ms.finished?Math.round(ms.totalDurMs/ms.finished/1000):0;
-    text(116,58,'开局 '+ms.started+' · 平均 '+avg+' 秒 · 胜率只计算已知胜负\n旧版累计保留，逐局明细从更新后开始。',16);
-    const end=Math.max(0,rows.length-page*10);
-    rows.slice(Math.max(0,end-10),end).reverse().forEach((r,i)=>{
-      text(184+i*49,42,mnRow(r),18,r.win===true?0x94e5a8:r.win===false?0xffad91:0xcbd5da);
+    text(116,58,'开局 '+ms.started+' · 平均 '+avg+' 秒 · 胜率只计算已知胜负\n旧版累计保留，逐局明细含对手与战力对比。',16);
+    const end=Math.max(0,rows.length-page*perPage);
+    rows.slice(Math.max(0,end-perPage),end).reverse().forEach((r,i)=>{
+      text(182+i*62,56,mnRow(r),16,r.win===true?0x94e5a8:r.win===false?0xffad91:0xcbd5da);
     });
     if(!rows.length)text(210,60,'暂无逐局记录');
     button(18,688,164,54,'上一页',()=>mnHistory(backToMode,Math.max(0,page-1)));
