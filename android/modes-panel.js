@@ -11,7 +11,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     policy.features[({egg:'eggDraw',moon:'moonDraw',chess:'chess'})[id]||'bulwarkAutomation']===true;
   let active=null, status=null, toggle=null, viewed='', owner='', options={};
   const defaults={maxGames:1,keepTickets:0,csTargetRank:10,csMaxPowerRatio:95,csAllowDiamondRefresh:false,
-    csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,cwAutoDeck:true,acPivotRound:6,dtAutoClaimReward:true,
+    csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,cwAutoDeck:true,cwBuyTickets:false,acPivotRound:6,dtAutoClaimReward:true,
     dtTargetTowerLv:3,dtBuyTickets:false,mnShieldTriggerPct:90,mnOpenerSummons:4,mnBuyTickets:false,mode:'all',maxRetries:2,useRefreshItem:true,
     speed:3,stopRound:149,autoSkill:true,autoLayout:true,autoFire:true,autoRevive:false,allowPacks:false,
     rounds:1,score_cap:0,skills:true,diamond:false,revive:false,buy:false,prices:[],max:0,chosen:[]};
@@ -105,7 +105,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
         field('战力上限','csMaxPowerRatio',[80,90,95,100,110],['80%','90%','95%','100%','110%']);
         field('目标排名','csTargetRank',[10,5,3,1,0]);flag('钻石刷新','csAllowDiamondRefresh');flag('守榜','csGuardEnabled');field('守榜间隔（分）','csGuardMinutes',[5,10,15,30]);
       }
-      if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow');flag('自动配卡','cwAutoDeck')}
+      if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow');flag('自动配卡','cwAutoDeck');flag('自动买10票','cwBuyTickets')}
       if(id==='autoChess')field('转阵回合','acPivotRound',[4,5,6,7,8]);
       if(id==='defenceTower'){
         const preset=modes.arena.towerDefaults, key='yd_app_tower_'+owner;

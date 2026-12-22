@@ -77,6 +77,8 @@
     cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
     cwAutoDeck: true,      // 蜀国出战前自动按已拥有卡牌搭配最优「蜀国+群雄百搭」卡组
+    cwBuyTickets: false,   // 挑战券不足自动买10票
+    cwPredictEnemy: true,  // P2 解阵引擎：预判敌方AI本回合上阵并逐行模拟选最优解阵
     // 5. 异界争锋
     acSmart: true,
     acUseCustomLineup: true,
@@ -1629,7 +1631,8 @@
       const m = g && g.CardWarModel;
       const head = bm._otherHeadData || (typeof bm.getHeadData === 'function' ? bm.getHeadData(false) : null) || (m && m._enemyInfo) || null;
       const enemyName = (head && typeof head.name === 'string' && head.name.trim()) ||
-        (m && m._enemyInfo && typeof m._enemyInfo.name === 'string' && m._enemyInfo.name.trim()) || '';
+        (m && m._enemyInfo && typeof m._enemyInfo.name === 'string' && m._enemyInfo.name.trim()) ||
+        (m && m._enemyInfo && m._enemyInfo.dbid != null ? ('机器人#' + m._enemyInfo.dbid + '[AI]') : '');
       const selfHp = Number(bm.selfPlayerHp ?? bm._selfPlayerHp);
       const otherHp = Number(bm.otherPlayerHp ?? bm._otherPlayerHp);
       const selfMaxHp = Number(bm.selfBasePlayerHp ?? bm._selfBasePlayerHp) || 0;
@@ -2039,7 +2042,182 @@
     const selfHpLow = selfHp <= 10 || curEnemyBoardAtk >= curSelfBoardHp + selfHp;
     const otherHpLow = otherHp <= 10;
 
-    // 枚举所有费用合法且不超我方空格数的出牌子集（手牌≤10，快速剪枝）
+    // P2：预判敌方AI本回合即将落地的牌（只读不改状态），用于精准解阵与逐行交战模拟
+    const predictedEnemyByRow = [[], [], []];
+    if (cfg.cwPredictEnemy !== false && ai && typeof ai.calcAiReadyRecordData === 'function') {
+      try {
+        const predRecs = ai.calcAiReadyRecordData() || [];
+        const oHand = Array.isArray(bm.otherHandCardDataList) ? bm.otherHandCardDataList : [];
+        for (const pr of predRecs) {
+          if (!pr || pr.posIsSelf) continue; // 敌方单位落在 posIsSelf=false
+          const ec = oHand.find((x) => x && x.uid === pr.uid);
+          if (!ec || (typeof ec.checkIsMagic === 'function' && ec.checkIsMagic())) continue;
+          const rr = Number(pr.row);
+          if (rr >= 0 && rr < rows) {
+            predictedEnemyByRow[rr].push({
+              id: ec.id, uid: ec.uid, row: rr, col: Number(pr.col || 0),
+              atk: Number(ec.atk || 0), hp: Number(ec.hp || 0), armor: Number(ec.armor || 0),
+              cost: Number(ec.cost || 0), danger: getDangerVal(ec),
+              firstAtk: Number(ec.firstAtk || 0), overDamage: Number(ec.overDamage || 0),
+              slow: Number(ec.slow || 0), atkCnt: Math.max(1, Number(ec.atkCnt || 1)),
+              avoid: Number(ec.avoid || 0), protect: Number(ec.protect || 0),
+              invincibleBody: Number(ec.invincibleBody || 0),
+              isPredicted: true
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 把预判敌方入场单位合并入每行敌方攻击力参考
+    for (let r = 0; r < rows; r++) {
+      for (const pe of predictedEnemyByRow[r]) {
+        baseEnemyRowAtk[r] += Number(pe.atk || 0) * (pe.slow > 0 ? 0 : pe.atkCnt);
+      }
+    }
+
+    // 简明逐行交战模拟器：评估我方出牌组合在本回合交锋后的净收益（阵亡价值差 + 血量差 + 核心保活）
+    const evalComboCombat = (orderedCards, virtualSelf, comboState) => {
+      const baGuaSelf = hasBaGuaNow || comboState.openedBaGua;
+      const hasLiuBei = orderedCards.some((c) => baseIdOf(c) === 108101);
+      const hasJiJie = orderedCards.some((c) => baseIdOf(c) === 104203);
+      const hasWanJian = orderedCards.some((c) => baseIdOf(c) === 104201);
+      const sCount = totalSelfBaseCount + virtualSelf.size;
+      const eCount = totalEnemyCount + predictedEnemyByRow[0].length + predictedEnemyByRow[1].length + predictedEnemyByRow[2].length;
+      const jiJieBuff = hasJiJie ? (sCount > eCount ? 2 : 1) : 0;
+
+      // 构造每行双方战斗单位拷贝（按列从前到后）
+      let faceToEnemy = 0, faceToSelf = 0, enemyKillVal = 0, selfLossVal = 0, backlineKeepBonus = 0;
+      for (let r = 0; r < rows; r++) {
+        const sUnits = [];
+        for (let c = 0; c < cols; c++) {
+          const live = readCellRoles(r, c, true)[0];
+          const virt = !live ? virtualSelf.get(r + '_' + c) : null;
+          const u = live || virt;
+          if (!u) continue;
+          const bid = baseIdOf(u);
+          const meta = cfgTbl[u.id] || {};
+          const lbBonus = (virt && hasLiuBei && Number(meta.camp) === 1 && bid !== 108101) ? 1 : 0;
+          const jwBonus = (virt && bid === 107109 && baGuaSelf) ? 3 : 0;
+          sUnits.push({
+            bid, col: c, isNew: !!virt,
+            atk: Number(u.atk || meta.atk || 0) + lbBonus + jwBonus + jiJieBuff + (baGuaSelf ? 3 : 0),
+            hp: Number(u.hp || meta.hp || 0) + lbBonus + jwBonus + jiJieBuff,
+            armor: Number(u.armor || meta.armor || 0) + (baGuaSelf ? 3 : 0),
+            firstAtk: Number(u.firstAtk || meta.firstAtk || 0),
+            overDamage: Number(u.overDamage || meta.overDamage || 0),
+            slow: Number(u.slow || meta.slow || 0),
+            invincible: Number(u.invincibleBody || meta.invincibleBody || 0) + (virt && bid === 107109 && baGuaSelf ? 1 : 0),
+            val: Number(u.cost || meta.cost || 2) * 35 + getDangerVal(u) * 30
+          });
+        }
+
+        const eUnits = [];
+        for (let c = 0; c < cols; c++) {
+          const live = readCellRoles(r, c, false)[0];
+          if (live) {
+            eUnits.push({
+              bid: baseIdOf(live), col: c,
+              atk: Number(live.atk || 0), hp: Number(live.hp || 0), armor: Number(live.armor || 0),
+              firstAtk: Number(live.firstAtk || 0), overDamage: Number(live.overDamage || 0),
+              slow: Number(live.slow || 0), avoid: Number(live.avoid || 0), protect: Number(live.protect || 0),
+              invincible: Number(live.invincibleBody || 0),
+              val: Number(live.cost || 2) * 35 + getDangerVal(live) * 30
+            });
+          }
+        }
+        for (const pe of predictedEnemyByRow[r]) {
+          if (!eUnits.some((x) => x.col === pe.col)) {
+            eUnits.push({
+              bid: baseIdOf(pe), col: pe.col,
+              atk: pe.atk, hp: pe.hp, armor: pe.armor,
+              firstAtk: pe.firstAtk, overDamage: pe.overDamage,
+              slow: pe.slow, avoid: pe.avoid, protect: pe.protect, invincible: pe.invincibleBody,
+              val: pe.cost * 35 + pe.danger * 30
+            });
+          }
+        }
+        eUnits.sort((a, b) => a.col - b.col);
+
+        // 入场即刻解阵效果：万箭齐发、赵云、法正、幻术师、楚留香/韩信
+        if (hasWanJian) {
+          for (const eu of eUnits) {
+            if (!eu.avoid && !eu.protect) eu.hp -= (2 + selfSpellPower);
+          }
+        }
+        for (const su of sUnits) {
+          if (!su.isNew) continue;
+          if (su.bid === 107101) { // 赵云横排打4
+            for (const eu of eUnits) if (!eu.avoid && !eu.protect && !eu.invincible) eu.hp -= 4;
+          } else if (su.bid === 106101) { // 法正横排全回手
+            for (const eu of eUnits) if (!eu.avoid && !eu.protect && !eu.invincible) { enemyKillVal += eu.val * 0.85; eu.hp = 0; }
+          } else if (su.bid === 104306) { // 幻术师横排休整
+            for (const eu of eUnits) if (!eu.avoid && !eu.protect) eu.slow = 1;
+          } else if (su.bid === 407103 || su.bid === 407403) { // 楚留香/韩信横排全灭
+            for (const eu of eUnits) { enemyKillVal += eu.val; eu.hp = 0; }
+            for (const su2 of sUnits) if (su2 !== su) { selfLossVal += su2.val; su2.hp = 0; }
+          }
+        }
+        // 清理入场即死的敌军
+        for (let i = eUnits.length - 1; i >= 0; i--) {
+          if (eUnits[i].hp <= 0) { enemyKillVal += eUnits[i].val; eUnits.splice(i, 1); }
+        }
+        for (let i = sUnits.length - 1; i >= 0; i--) {
+          if (sUnits[i].hp <= 0) sUnits.splice(i, 1);
+        }
+
+        // 模拟前排对撞
+        const sFront = sUnits[0], eFront = eUnits[0];
+        if (sFront && !eFront) {
+          for (const su of sUnits) if (su.slow <= 0) faceToEnemy += Math.max(0, su.atk);
+        } else if (!sFront && eFront) {
+          for (const eu of eUnits) if (eu.slow <= 0) faceToSelf += Math.max(0, eu.atk);
+        } else if (sFront && eFront) {
+          // 吕布攻击前直接消灭敌方首位
+          if (sFront.bid === 407104 && sFront.slow <= 0) {
+            enemyKillVal += eFront.val;
+            eFront.hp = 0;
+          } else if (eFront.bid === 407104 && eFront.slow <= 0) {
+            selfLossVal += sFront.val;
+            sFront.hp = 0;
+          } else {
+            const sDmg = sFront.slow <= 0 ? Math.max(0, sFront.atk - eFront.armor) : 0;
+            const eDmg = eFront.slow <= 0 ? (sFront.invincible > 0 ? 0 : Math.max(0, eFront.atk - sFront.armor)) : 0;
+            if (sFront.firstAtk > 0 && eFront.firstAtk <= 0) {
+              eFront.hp -= sDmg;
+              if (eFront.hp > 0) sFront.hp -= eDmg;
+            } else if (eFront.firstAtk > 0 && sFront.firstAtk <= 0) {
+              sFront.hp -= eDmg;
+              if (sFront.hp > 0) eFront.hp -= sDmg;
+            } else {
+              eFront.hp -= sDmg;
+              sFront.hp -= eDmg;
+            }
+            if (eFront.hp <= 0) {
+              enemyKillVal += eFront.val;
+              if (sFront.overDamage > 0 && eFront.hp < 0) faceToEnemy += Math.abs(eFront.hp);
+            }
+            if (sFront.hp <= 0) {
+              // 庞统/貂蝉/傅红雪主动送死有正收益，降低阵亡惩罚
+              const deathReward = (sFront.bid === 107108 || sFront.bid === 407105 || sFront.bid === 406103 || sFront.bid === 406403) ? 0.25 : 1.0;
+              selfLossVal += sFront.val * deathReward;
+              if (eFront.overDamage > 0 && sFront.hp < 0) faceToSelf += Math.abs(sFront.hp);
+            }
+          }
+        }
+        // 核心后排光环/成长卡存活加分
+        for (const su of sUnits) {
+          if (su.hp > 0 && isBacklineProtect(su.bid)) backlineKeepBonus += 65;
+        }
+      }
+
+      const lethal = (otherHp > 0 && faceToEnemy >= otherHp) ? 6000 : 0;
+      const selfDeadPenalty = (selfHp > 0 && faceToSelf >= selfHp) ? -4500 : 0;
+      return enemyKillVal * 1.15 - selfLossVal * 1.05 +
+        faceToEnemy * (otherHpLow ? 60 : 22) -
+        faceToSelf * (selfHpLow ? 95 : 42) +
+        backlineKeepBonus + lethal + selfDeadPenalty;
+    };
     const combos = [];
     const dfs = (idx, leftCost, heroCnt, cur) => {
       if (cur.length > 0) combos.push(cur.slice());
@@ -2511,28 +2689,9 @@
       }
       if (!recs.length) continue;
 
-      // 额外战术评估：漏行堵脸 + 斩杀检测（Lethal Check）
-      let estFaceDmg = 0;
-      let leakDefBonus = 0;
-      for (let r = 0; r < rows; r++) {
-        const sRoles = getRowRoles(r, true, virtualSelf);
-        const eRoles = getRowRoles(r, false, null);
-        if (baseSelfRowCount[r] === 0 && sRoles.length > 0 && baseEnemyRowAtk[r] > 0) {
-          leakDefBonus += baseEnemyRowAtk[r] * (selfHpLow ? 90 : 45);
-        }
-        const eFrontHp = eRoles.reduce((sum, er) => sum + Number(er.hp || 0) + Number(er.armor || 0), 0);
-        let sRowAtk = 0, hasOver = false;
-        for (const sr of sRoles) {
-          if (Number(sr.slow || 0) > 0) continue;
-          const cnt = Math.max(1, Number(sr.atkCnt || 1));
-          sRowAtk += Number(sr.atk || 0) * cnt;
-          if (Number(sr.overDamage || 0) > 0) hasOver = true;
-        }
-        if (eRoles.length === 0) estFaceDmg += sRowAtk;
-        else if (hasOver && sRowAtk > eFrontHp) estFaceDmg += (sRowAtk - eFrontHp);
-      }
-      const lethalBonus = (otherHp > 0 && estFaceDmg >= otherHp) ? 5000 : (otherHpLow ? estFaceDmg * 45 : estFaceDmg * 12);
-      const totalScore = score + leakDefBonus + lethalBonus + costUsed * 15;
+      // 额外战术评估：P2 逐行交战模拟 + 斩杀与防死评估
+      const combatDelta = evalComboCombat(ordered, virtualSelf, comboState);
+      const totalScore = score + combatDelta + costUsed * 15;
       if (totalScore > bestTotalScore) {
         bestTotalScore = totalScore;
         bestRecords = recs;
@@ -2650,8 +2809,16 @@
     }
     const multi = typeof model.multipleChallengeData === 'function' ? model.multipleChallengeData() : null;
     if (multi && typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
-      stop('群雄天梯：挑战券不足，已停止');
-      return;
+      if (!cfg.cwBuyTickets) {
+        stop('群雄天梯：挑战券不足，已停止');
+        return;
+      }
+      const bought = await buyModeTickets10(g, '群雄天梯', multi, token);
+      if (!bought) return;
+      if (typeof multi.haveEnoughTickets === 'function' && !multi.haveEnoughTickets(false)) {
+        stop('群雄天梯：购券后仍不足，已停止');
+        return;
+      }
     }
     state.stats.games++;
     const mult = (multi && Number(multi.multiple)) || 1;
@@ -3374,6 +3541,8 @@
               '<option value="3">魏国</option>' +
             '</select></label>' +
             '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优蜀国+群雄卡组</label>' +
+            '<label><input data-f="cwPredictEnemy" type="checkbox"> 预判敌方上阵解阵(P2)</label>' +
+            '<label><input data-f="cwBuyTickets" type="checkbox"> 挑战券不足自动买10票</label>' +
             '<button data-cw-autodeck type="button" style="padding:3px 8px;border:1px solid #59a88c;border-radius:5px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">立即自动配卡</button>' +
             '<button data-cw-reset-stats type="button" style="padding:3px 8px;border:1px solid #597288;border-radius:5px;background:#13212c;color:#cfe7f7;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
@@ -3516,7 +3685,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v46',
+    version: 'arena-pvp-v47',
     openPanel,
     startMode,
     stop,
