@@ -1712,7 +1712,8 @@
     406107, // 蔡文姬
     406102, 406402, // 花无缺 / 张良
     406103, 406403, // 傅红雪 / 廉颇
-    407101, 407401  // 陆小凤 / 白起
+    407101, 407401, // 陆小凤 / 白起
+    407103, 407403  // 楚留香 / 韩信
   ]);
   const SHU_AUTO_DECK_PRIORITY = {
     // 蜀国 T0 核心（光环/马谡永动弓手/八卦阵/护甲体系/横排解阵/终结）
@@ -2821,9 +2822,28 @@
     return bestRecords;
   }
 
+  function patchCardWarObjPoolGuard() {
+    try {
+      const EM = w.CardWarBattleEntityManager;
+      const proto = EM && EM.prototype;
+      if (!proto || typeof proto.addObjPoolNode !== 'function' || proto.__ydObjPoolGuarded) return;
+      const raw = proto.addObjPoolNode;
+      proto.addObjPoolNode = function (node) {
+        const bm = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
+        if (!bm || !bm.panel || !bm.panel.objPoolGr) {
+          try { if (node && typeof node.removeFromParent === 'function') node.removeFromParent(); } catch (_) {}
+          return;
+        }
+        return raw.call(this, node);
+      };
+      proto.__ydObjPoolGuarded = true;
+    } catch (_) {}
+  }
+
   async function tickCardWar(g, token) {
     const model = g.CardWarModel;
     if (!model) throw Error('未读取到群雄天梯模块');
+    patchCardWarObjPoolGuard();
     exportShuCardWarCatalog(g);
 
     // 1. 起手换牌弹窗：按蜀国费用曲线智能换牌，立刻确认
@@ -3810,7 +3830,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v55',
+    version: 'arena-pvp-v56',
     openPanel,
     startMode,
     stop,
