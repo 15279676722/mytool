@@ -12779,9 +12779,16 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    let packNote="";
+    let packNote="",probeUsed=false;
     const role=g.actorModel?.actorID;
-    async function tryBuyRarityPack(reason,need) {
+    function poolMark(p){
+      return JSON.stringify([p?.poolId,p?.drawCount,p?.lastRefreshTime,p?.pool?.map(v=>[v.id,v.status])]);
+    }
+    function currentPoolMark(){
+      const data=rm.getPoolData(selectedPool);
+      return poolMark(data?.poolData||data);
+    }
+    async function tryBuyRarityPack(reason,need,probeMark) {
       const count=()=>Number(ob.getItemCountById(advTokenId));
       const active=()=>dailyTaskStillAlive(token)&&g.actorModel?.actorID===role&&
         (!window.GameGlobalYDXZ||window.GameGlobalYDXZ===g)&&!blocked()&&!recruitCapReached(g,"rarity");
@@ -12801,8 +12808,35 @@
         for(let i=0;i<5&&!ready()&&active();i++)await sleep(400);
         if(!active())return false;
         if(count()!==before)continue;
+        if(!ready()&&probeMark&&!probeUsed&&(rm.sendPoolDrawRequest||rm.sendDraw)){
+          if(currentPoolMark()!==probeMark)return "changed";
+          probeUsed=true;
+          addLog("秘宝招募：未发现已勾选的高级令礼包，尝试单抽一次触发","info");
+          const result=await poolAction(0,selectedPool,true);
+          if(!result)return "stop";
+          if(result===true){
+            drawTotal++;
+            updateDailyRowBadge("rarity_auto_recruit","触发尝试已抽取，累计×"+drawTotal,"#ffd27a");
+            for(let i=0;i<10&&active()&&currentPoolMark()===probeMark;i++)await sleep(250);
+            if(!active())return "stop";
+            if(currentPoolMark()===probeMark){
+              setDailyStopReason("rarity_auto_recruit","已确认抽取×"+drawTotal+"，卡池未更新，暂停重复抽取","#ffd27a");
+              return "stop";
+            }
+            return "changed";
+          }
+          const message=responseMessage(result.rejectedReply,"返回码 "+result.rejectedReply.result);
+          addLog("秘宝招募：单抽未成功，检查限时礼包（"+message+"）","info");
+          for(let i=0;i<12&&active()&&!ready()&&count()<need;i++)await sleep(250);
+          if(!active())return "stop";
+          if(currentPoolMark()!==probeMark)return "changed";
+          if(count()!==before)continue;
+          if(!ready())return fail("已尝试单抽，未收到已勾选的高级令礼包（"+message+"）");
+          addLog("秘宝招募：检测到高级令礼包，按勾选计划补购","success");
+        }
         if(!ready())return fail("已勾选的高级令限时礼包未触发或已过期");
-        const guard=()=>active()&&count()===before;
+        if(probeMark&&currentPoolMark()!==probeMark)return "changed";
+        const guard=()=>active()&&count()===before&&(!probeMark||currentPoolMark()===probeMark);
         const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason,guard);
         if(!r.ok){
           if(r.reason)packDisabled=true;
@@ -12818,13 +12852,14 @@
       return false;
     }
 
-    async function poolAction(refreshType,poolId) {
+    async function poolAction(refreshType,poolId,probe=false) {
       if(!dailyTaskStillAlive(token)||blocked())return false;
       const method=refreshType?(rm.sendPoolRefreshRequest?"sendPoolRefreshRequest":"sendRefresh"):
         (rm.sendPoolDrawRequest?"sendPoolDrawRequest":"sendDraw");
       const args=refreshType?[refreshType,0,0,poolId]:[poolId,1];
       try {
-        const result=await artifactDailyNative(rm,method,args,refreshType?15005:15006,{timeoutMs:15000});
+        const result=await artifactDailyNative(rm,method,args,refreshType?15005:15006,{timeoutMs:15000,returnRejection:probe});
+        if(probe&&result?.rejectedReply)return result;
         const state=refreshType?result.poolData:result.pool;
         if(+state?.poolId!==+poolId || !Array.isArray(state.pool))throw Error("回包卡池不匹配");
         return true;
@@ -12905,7 +12940,10 @@
         if (exRBought > 0) haveCost = Number(ob.getItemCountById(cost.id)) || 0;
       }
       if (haveCost < Number(cost.count || 0) && advTokenId && Number(cost.id) === advTokenId) {
-        await tryBuyRarityPack("高级寻宝令不足",Number(cost.count));
+        const outcome=await tryBuyRarityPack("高级寻宝令不足",Number(cost.count),
+          !diaCost&&Number(pool.poolId)===selectedPool?poolMark(pool):null);
+        if(outcome==="stop")return;
+        if(outcome==="changed")continue;
         if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
         haveCost = Number(ob.getItemCountById(cost.id)) || 0;
       }
@@ -14193,6 +14231,9 @@
         captured=true;
         return original.call(this,cmd,payload,function(reply){
           var accepted=rpcSucceeded(reply)||(reply&&options.allowFailureResult===Number(reply.result)&&!reply.retryAfterMs);
+          if(!accepted&&options.returnRejection&&reply?.result!=null&&!reply.retryAfterMs&&Number.isFinite(Number(reply.result))){
+            finish(null,{rejectedReply:reply});return;
+          }
           if(!accepted){finish(new Error(prefix+"请求失败："+method+"；"+responseMessage(reply,"返回码 "+(reply&&reply.result))));return;}
           // A delayed successful reply must still update the native model after our timeout.
           try{if(!applied){applied=true;if(ok)ok(reply);}finish(null,reply);}catch(e){if(done)addLog(prefix+"延迟回包处理异常："+errorText(e),"warn");else finish(e);}
@@ -17427,7 +17468,7 @@
       defaultChecked: true,
       configBtn: "e5",
       title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
-      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令时用代金券按勾选档位逐批补足，到账未确认时暂停补购。",
+      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令且本抽不支持钻石时，若无可购礼包，每次运行最多尝试一次单抽触发。用代金券按勾选档位逐批补足，到账未确认时暂停补购。",
       run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
     },
     {
