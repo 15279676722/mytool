@@ -10236,7 +10236,8 @@
     Object.keys(pkgCfg).forEach(function (k) {
       var pid = Number(k);
       var pk = pkgCfg[k];
-      if (!pk || !Array.isArray(pk.item) || pk.item.indexOf(Number(targetItemId)) < 0) return;
+      if (!Array.isArray(pk?.item)) return;
+      if (!pk.item.includes(Number(targetItemId)) && !(targetItemId===16100000 && pk.item.includes("16100000"))) return;
       var pay = payTbl[pid];
       var cash = Number(pay && pay.cash || 0);
       if (!(cash > 0)) return;
@@ -10275,8 +10276,11 @@
   }
 
   function getRarityPackDefs(g) {
-    return getDynamicPackDefsForItem(g,16100000,[],0).map(d=>({
-      ...d, defEn:true, defBatch:Number(d.cash)===648?10:1, defTimes:10
+    const group=g?.Config?.KnightsPopupPackagesConfig?.[39]?.packages;
+    const grouped=Array.isArray(group)&&group.length>0;
+    const inGroup=d=>grouped&&group.some(id=>Number(id)===d.id);
+    return getDynamicPackDefsForItem(g,16100000,[],0).filter(d=>!grouped||!d.isLimit||inGroup(d)).map(d=>({
+      ...d, isLimit:d.isLimit||inGroup(d), defEn:true, defBatch:Number(d.cash)===648?10:1, defTimes:10
     }));
   }
 
@@ -12775,15 +12779,24 @@
     var rarityPlans = buildPackPlans(rarityDefs, cfg.packPlans);
     var hasRarityCap = (Number(recruitPowerCaps && recruitPowerCaps.rarityWan) || 0) > 0;
     // 仅允许用含高级寻宝令的礼包补令，星淬晶礼包不能补令。
-    rarityDefs=rarityDefs.filter(d=>g.Config.KnightsPackageConfig?.[d.id]?.item?.includes(advTokenId));
+    rarityDefs=rarityDefs.filter(d=>g.Config.KnightsPackageConfig?.[d.id]?.item?.some(id=>Number(id)===advTokenId));
     var rarityUsed = {};
     var rarityFailed = {};
 
     let packNote="",offerRequested=false;
+    function groupOffers(){
+      const group=g.Config?.KnightsPopupPackagesConfig?.[39]?.packages;
+      const list=ob.getActivityInfo?.()?.activity_limitpackage;
+      if(!Array.isArray(list))return [];
+      return list.filter(p=>p&&(Array.isArray(group)&&group.length?
+        group.some(id=>Number(id)===Number(p.id)):Number(p.type)===39||rarityPlans[p.id]));
+    }
     function missingOffer(){
       const entries=ob.getActivityInfo?.()?.activity_limitpackage;
       if(!Array.isArray(entries))return "限时礼包列表尚未同步";
       const live=getActiveLimitPackMap(g);
+      const unknown=groupOffers().filter(p=>live[p.id]&&!rarityDefs.some(d=>d.id===Number(p.id)));
+      if(unknown.length)return "第39组礼包未匹配高级令购买配置："+unknown.map(p=>p.id).join("、");
       const other=rarityDefs.filter(d=>live[d.id]&&!rarityPlans[d.id]?.enabled);
       if(other.length)return "已弹出但未勾选的高级令礼包："+other.map(d=>d.id).join("、");
       if(entries.some(p=>rarityPlans[p.id]?.enabled&&!live[p.id]))return "已勾选的高级令礼包已过期";
@@ -12821,19 +12834,28 @@
         if(!ready()&&probeMark&&!offerRequested){
           if(currentPoolMark()!==probeMark)return "changed";
           const live=getActiveLimitPackMap(g);
-          if(rarityDefs.some(d=>live[d.id]))return fail(missingOffer());
+          if(groupOffers().some(p=>live[p.id]))return fail(missingOffer());
           if(typeof rm.sendLimitPackageRequest!=="function")return fail("客户端缺少秘宝限时礼包接口");
           offerRequested=true;
           addLog("秘宝招募：缺高级令，请求寻宝限时礼包（15008）","info");
-          try{rm.sendLimitPackageRequest();}
-          catch(e){return fail("限时礼包请求失败："+errorText(e));}
+          let receipt="15008未收到回包";
+          // 礼包由独立通知下发；请求成功本身不能作为购买依据。
+          artifactDailyNative(rm,"sendLimitPackageRequest",[],15008,{timeoutMs:15000}).then(reply=>{
+            receipt="15008已回包（"+(reply.result??"成功")+"）";
+            if(active())addLog("秘宝招募："+receipt,"info");
+          },e=>{
+            receipt=errorText(e).includes("请求等待")?"15008未收到回包":"15008 "+errorText(e).replace(/^.*?sendLimitPackageRequest[；：]?/,"").slice(0,70);
+            if(active())addLog("秘宝招募："+receipt,"warn");
+          });
           for(let i=0;i<60&&active()&&!ready()&&count()===before&&currentPoolMark()===probeMark;i++){
             await sleep(250);
           }
           if(!active())return false;
           if(currentPoolMark()!==probeMark)return "changed";
           if(count()!==before)continue;
-          if(!ready())return fail("礼包请求后"+missingOffer());
+          const ids=groupOffers().map(p=>p.id).join("、")||"无";
+          addLog("秘宝招募："+receipt+"，第39组礼包编号："+ids,"info");
+          if(!ready())return fail(receipt+"，"+missingOffer());
           addLog("秘宝招募：检测到高级令礼包，按勾选计划补购","success");
         }
         if(!ready())return fail(missingOffer());
@@ -14220,7 +14242,7 @@
   // 等待原生回调完成，保留原生库存、体力、矿脉等状态更新。
   function artifactDailyNative(model, method, args, tag, options) {
     options=options||{};
-    var prefix=Number(tag)===15005||Number(tag)===15006?"秘宝":Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
+    var prefix=[15005,15006,15008].includes(Number(tag))?"秘宝":Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
     return new Promise(function(resolve,reject) {
       var original=model.Rpc,captured=false,done=false,applied=false;
       var timeoutMs=Math.max(1000,Number(options.timeoutMs)||45000);
