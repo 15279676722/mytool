@@ -188,4 +188,48 @@ const bm9 = {
 };
 assert.equal(planSelfCardWarRecords(bm9, { checkCardNeedOrderRole: () => false }).length, 0);
 
-console.log('PASS cardwar-shu P0+P1+synergy');
+// 11. 自动搭配最优「蜀国+群雄百搭」24张卡组并保存 13602
+const { buildAutoShuDeck, ensureAutoShuDeckApplied } = win.YDArenaPvP._testCardWar;
+const fullTbl = Object.assign({}, cardCfg, {
+  10320101: { id: 10320101, type: 2, camp: 1, quality: 3, cost: 3, level: 1, warlordId: 103201 },
+  10420201: { id: 10420201, type: 2, camp: 1, quality: 4, cost: 3, level: 1, warlordId: 104202 },
+  10420301: { id: 10420301, type: 2, camp: 1, quality: 4, cost: 4, level: 1, warlordId: 104203 },
+  10430601: { id: 10430601, type: 3, camp: 1, quality: 4, cost: 4, level: 1, warlordId: 104306 },
+  10610601: { id: 10610601, type: 1, camp: 1, quality: 6, cost: 3, level: 1, warlordId: 106106 },
+  10710401: { id: 10710401, type: 1, camp: 1, quality: 7, cost: 3, level: 1, warlordId: 107104 },
+  10710601: { id: 10710601, type: 1, camp: 1, quality: 7, cost: 8, level: 1, warlordId: 107106 },
+  10710701: { id: 10710701, type: 1, camp: 1, quality: 7, cost: 8, level: 1, warlordId: 107107 },
+  40430201: { id: 40430201, type: 3, camp: 4, quality: 4, cost: 2, level: 1, warlordId: 404302 },
+  40420101: { id: 40420101, type: 2, camp: 4, quality: 4, cost: 3, level: 1, warlordId: 404201 },
+  40610201: { id: 40610201, type: 1, camp: 4, quality: 6, cost: 3, level: 1, warlordId: 406102 },
+  40610501: { id: 40610501, type: 1, camp: 4, quality: 6, cost: 4, level: 1, warlordId: 406105 },
+  40610701: { id: 40610701, type: 1, camp: 4, quality: 6, cost: 5, level: 1, warlordId: 406107 },
+  40710501: { id: 40710501, type: 1, camp: 4, quality: 7, cost: 6, level: 1, warlordId: 407105 }
+});
+const warlordList = Object.keys(fullTbl).filter((k) => Number(k) !== 20710101).map((k, idx) => ({ uid: idx + 1, id: Math.floor(Number(k) / 100), star: 12, skinId: 0 }));
+let savedDeck = null;
+const mockG = {
+  WarlordModel: { getWarlordList: () => warlordList },
+  Config: { CardWarBattleCardConfig: fullTbl, CardWarSettingConfig: { typeTakeCount: { 1: 1, 2: 2, 3: 2 } }, KnightsLangConfig: {} }
+};
+const mockModel = {
+  getLocalIndex: () => 0,
+  getLineupCount: () => 24,
+  getMinMainCardCount: () => 12,
+  compCardwarHeroId: (wid) => wid * 100 + 1,
+  getCardIdLineup: () => [],
+  sendChangeLineup: (idx, ids) => { savedDeck = { idx, ids }; }
+};
+const built = buildAutoShuDeck(mockG, mockModel, 11);
+assert.ok(built);
+assert.equal(built.cardIds.length, 24);
+assert.ok(built.shuCnt >= 12);
+assert.ok(built.neuCnt >= 6);
+assert.ok(built.cardIds.includes(10810101)); // 刘备
+assert.ok(built.cardIds.includes(40710401)); // 吕布
+const applied = ensureAutoShuDeckApplied(mockG, mockModel, 11, true);
+assert.equal(applied, true);
+assert.equal(savedDeck.idx, 11);
+assert.equal(savedDeck.ids.length, 24);
+
+console.log('PASS cardwar-shu P0+P1+synergy+autodeck');

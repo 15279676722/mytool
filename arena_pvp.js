@@ -76,6 +76,7 @@
     // 4. 群雄天梯
     cwCampId: 1,           // 1=蜀国（默认）, 2=吴国, 3=魏国
     cwSmartRow: true,
+    cwAutoDeck: true,      // 蜀国出战前自动按已拥有卡牌搭配最优「蜀国+群雄百搭」卡组
     // 5. 异界争锋
     acUseCustomLineup: true,
     acTargetCards: DEFAULT_AC_CARDS.join(','),
@@ -1646,6 +1647,205 @@
     } catch (_) {}
   }
 
+  const SHU_AUTO_DECK_PRIORITY = {
+    // 蜀国 T0 核心（光环/八卦阵/护甲体系/横排解阵/终结）
+    108101: 980, // 刘备
+    107107: 960, 107407: 960, // 诸葛亮 / 周一仙
+    107106: 950, 107406: 950, // 张飞 / 牛魔王
+    107105: 940, 107405: 940, // 关羽 / 菩提老祖
+    107101: 930, // 赵云
+    107109: 910, // 姜维
+    107104: 900, // 孙尚香
+    107108: 880, // 庞统
+    106101: 870, // 法正
+    106106: 860, 106406: 860, // 黄月英 / 白晶晶
+    103202: 850, // 提振士气（2费贴护甲出霸体）
+    103201: 820, // 援军（3费铺2护甲步兵）
+    104202: 810, // 战争号角
+    104203: 800, // 集结力量
+    104201: 790, // 万箭齐发
+    104306: 780, // 幻术师
+    107102: 770, // 黄忠
+    107103: 760, // 马超
+    106103: 740, // 马岱
+    106104: 730, // 关银屏
+    106105: 720, // 魏延
+    104304: 710, // 蜀国重甲兵
+    104302: 690, // 蜀国弓手
+    104204: 680, // 连续攻击
+    106102: 660, // 孟获
+    106107: 650, // 马谡
+    103302: 620, // 蜀国步兵
+    // 群雄百搭 T0 核心（白吃前排/策反/减费/隐匿翻倍/过牌/横排打3）
+    407104: 955, // 吕布
+    407105: 925, // 貂蝉
+    406107: 915, // 蔡文姬
+    406105: 905, 406405: 905, // 西门吹雪 / 秦琼
+    404302: 890, // 谋士（2费过牌）
+    404201: 865, // 炬石轰（3费横排打3）
+    406102: 855, 406402: 855, // 花无缺 / 张良
+    406104: 845, 406404: 845, // 叶孤城 / 狄青
+    407101: 830, 407401: 830, // 陆小凤 / 白起（护甲魔免吸血）
+    407102: 815, 407402: 815, // 李寻欢 / 荆轲
+    406103: 795, 406403: 795, // 傅红雪 / 廉颇
+    404202: 775, // 后备增援
+    406101: 750, 406401: 750, // 江小鱼 / 霍去病
+    407103: 735, 407403: 735, // 楚留香 / 韩信
+    404301: 700, // 太尉
+    406106: 690  // 贾诩
+  };
+
+  function buildAutoShuDeck(g, model, lineupIdx) {
+    const wm = g && g.WarlordModel;
+    const cfgAll = g && g.Config;
+    const cardTbl = cfgAll && cfgAll.CardWarBattleCardConfig;
+    const setting = (cfgAll && cfgAll.CardWarSettingConfig) || {};
+    if (!wm || !cardTbl || typeof wm.getWarlordList !== 'function' || typeof model.compCardwarHeroId !== 'function') return null;
+
+    let targetCount = 24;
+    try {
+      const localIdx = typeof model.getLocalIndex === 'function' ? model.getLocalIndex(1) : 0;
+      if (typeof model.getLineupCount === 'function') targetCount = Number(model.getLineupCount(localIdx)) || 24;
+      else if (lineupIdx >= 14 && lineupIdx <= 16) targetCount = 32;
+    } catch (_) {}
+    const minMain = typeof model.getMinMainCardCount === 'function'
+      ? (Number(model.getMinMainCardCount(targetCount)) || Math.ceil(targetCount / 2))
+      : Math.max(12, Math.ceil(targetCount / 2));
+    const takeMap = setting.typeTakeCount || { 1: 1, 2: 2, 3: 2 };
+
+    const owned = [];
+    const seenWarlord = new Set();
+    for (const a of (wm.getWarlordList() || [])) {
+      if (!a || !(Number(a.uid) > 0)) continue;
+      if (seenWarlord.has(Number(a.id))) continue;
+      seenWarlord.add(Number(a.id));
+      const cardId = Number(model.compCardwarHeroId(a.id, a.star || 0, a.skinId || 0));
+      const meta = cardTbl[cardId];
+      if (!meta) continue;
+      const camp = Number(meta.camp);
+      if (camp !== 1 && camp !== 4) continue;
+      const cost = Number(meta.cost || 0);
+      if (cost <= 0 || cost >= 99) continue;
+      const bid = Math.floor(cardId / 100);
+      const lv = Number(meta.level || (cardId % 100) || 1);
+      const maxTake = Math.max(1, Number(takeMap[meta.type] || takeMap[String(meta.type)] || 1));
+      const tier = SHU_AUTO_DECK_PRIORITY[bid] || (500 + Number(meta.quality || 3) * 25 + Number(meta.danger || 1) * 10);
+      const score = tier + lv * 35 + Number(meta.quality || 3) * 15;
+      owned.push({ cardId, warlordId: Number(a.id), bid, camp, cost, type: Number(meta.type), lv, maxTake, score });
+    }
+    if (!owned.length) return null;
+
+    const shuPool = owned.filter((x) => x.camp === 1).sort((a, b) => b.score - a.score || a.cost - b.cost);
+    const neuPool = owned.filter((x) => x.camp === 4).sort((a, b) => b.score - a.score || a.cost - b.cost);
+    const totalShuCap = shuPool.reduce((s, x) => s + x.maxTake, 0);
+    const totalAllCap = totalShuCap + neuPool.reduce((s, x) => s + x.maxTake, 0);
+    if (totalShuCap < minMain || totalAllCap < targetCount) return null;
+
+    const deck = [];
+    const used = new Map();
+    const wantShu = Math.min(totalShuCap, Math.max(minMain, Math.round(targetCount * 0.62))); // 24张配约15蜀+9群雄
+    const maxLowCost = Math.ceil(targetCount * 0.42);
+    const maxHighCost = Math.ceil(targetCount * 0.34);
+    let lowCnt = 0, highCnt = 0, shuCnt = 0;
+
+    const tryAdd = (item, limitCopies, relaxCurve) => {
+      if (deck.length >= targetCount) return false;
+      const cur = used.get(item.cardId) || 0;
+      const cap = Math.min(item.maxTake, limitCopies || item.maxTake);
+      if (cur >= cap) return false;
+      if (!relaxCurve) {
+        if (item.cost <= 3 && lowCnt >= maxLowCost) return false;
+        if (item.cost >= 6 && highCnt >= maxHighCost) return false;
+      }
+      deck.push(item.cardId);
+      used.set(item.cardId, cur + 1);
+      if (item.cost <= 3) lowCnt++;
+      if (item.cost >= 6) highCnt++;
+      if (item.camp === 1) shuCnt++;
+      return true;
+    };
+
+    // 1. 先保证至少 4 张低费（2~3费）平滑前期曲线（谋士/提振士气/孙尚香/姜维/黄月英/白晶晶/援军/炬石轰）
+    const lowSeeds = owned.filter((x) => x.cost <= 3).sort((a, b) => b.score - a.score);
+    for (const it of lowSeeds) {
+      if (lowCnt >= Math.max(6, Math.round(targetCount * 0.28))) break;
+      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
+      tryAdd(it, it.type === 1 ? 1 : 2, false);
+    }
+
+    // 2. 填满蜀国目标核心张数（先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
+    for (const it of shuPool) {
+      if (shuCnt >= wantShu) break;
+      tryAdd(it, 1, false);
+    }
+    for (const it of shuPool) {
+      if (shuCnt >= wantShu) break;
+      tryAdd(it, it.maxTake, false);
+    }
+
+    // 3. 填入群雄百搭 T0 神卡
+    for (const it of neuPool) {
+      if (deck.length >= targetCount) break;
+      if (deck.length - shuCnt >= targetCount - minMain) break;
+      tryAdd(it, 1, false);
+    }
+    for (const it of neuPool) {
+      if (deck.length >= targetCount) break;
+      if (deck.length - shuCnt >= targetCount - minMain) break;
+      tryAdd(it, it.maxTake, false);
+    }
+
+    // 4. 兜底补齐：先确保蜀国达到 minMain，再放宽曲线从全池补满 targetCount
+    for (const it of shuPool) {
+      if (shuCnt >= minMain) break;
+      while (shuCnt < minMain && tryAdd(it, it.maxTake, true)) {}
+    }
+    const allSorted = owned.slice().sort((a, b) => b.score - a.score || a.cost - b.cost);
+    for (const it of allSorted) {
+      if (deck.length >= targetCount) break;
+      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
+      while (deck.length < targetCount && tryAdd(it, it.maxTake, true)) {
+        if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) break;
+      }
+    }
+
+    if (deck.length !== targetCount || shuCnt < minMain) return null;
+    deck.sort((a, b) => Number(cardTbl[a].cost || 0) - Number(cardTbl[b].cost || 0) || a - b);
+    return { cardIds: deck, targetCount, shuCnt, neuCnt: deck.length - shuCnt };
+  }
+
+  let cwAutoDeckAppliedKey = '';
+  function ensureAutoShuDeckApplied(g, model, lineupIdx, force) {
+    if (!force && cfg.cwAutoDeck === false) return false;
+    try {
+      const built = buildAutoShuDeck(g, model, lineupIdx);
+      if (!built) return false;
+      const curCardIds = typeof model.getCardIdLineup === 'function' ? (model.getCardIdLineup(lineupIdx) || []) : [];
+      const curSorted = curCardIds.slice().sort((a, b) => a - b);
+      const nextSorted = built.cardIds.slice().sort((a, b) => a - b);
+      const same = curSorted.length === nextSorted.length && curSorted.every((v, i) => Number(v) === Number(nextSorted[i]));
+      const key = lineupIdx + ':' + nextSorted.join(',');
+      if (!same && typeof model.sendChangeLineup === 'function') {
+        model.sendChangeLineup(lineupIdx, built.cardIds, false);
+        cwAutoDeckAppliedKey = key;
+        const langTbl = (g.Config && g.Config.KnightsLangConfig) || {};
+        const cardTbl = (g.Config && g.Config.CardWarBattleCardConfig) || {};
+        const preview = built.cardIds.filter((id) => Number((cardTbl[id] && cardTbl[id].type) || 0) === 1).slice(0, 8).map((id) => {
+          const nm = cardTbl[id] && cardTbl[id].name;
+          const v = langTbl[nm] != null ? langTbl[nm] : langTbl[String(nm)];
+          return typeof v === 'string' ? v : (v && v.text) ? String(v.text) : String(id);
+        }).join('、');
+        log('群雄天梯：已自动搭配并保存最优卡组 #' + lineupIdx + '（共' + built.targetCount + '张：蜀国' + built.shuCnt + '+群雄' + built.neuCnt + '｜核心：' + preview + '…）');
+        return true;
+      }
+      if (!cwAutoDeckAppliedKey) {
+        cwAutoDeckAppliedKey = key;
+        log('群雄天梯：当前蜀国卡组 #' + lineupIdx + ' 已是最优搭配（蜀国' + built.shuCnt + '+群雄' + built.neuCnt + '）');
+      }
+      return false;
+    } catch (_) { return false; }
+  }
+
   function resolveCardWarLineupIndex(g, model) {
     const wantCamp = [1, 2, 3].includes(Number(cfg.cwCampId)) ? Number(cfg.cwCampId) : 1;
     const order = [wantCamp, 1, 2, 3].filter((v, i, a) => a.indexOf(v) === i);
@@ -2366,6 +2566,9 @@
     const mult = (multi && Number(multi.multiple)) || 1;
     const picked = resolveCardWarLineupIndex(g, model);
     const lineupIdx = picked.lineupIdx;
+    if (picked.camp === 1 && cfg.cwAutoDeck !== false) {
+      ensureAutoShuDeckApplied(g, model, lineupIdx, false);
+    }
     log('群雄天梯第 ' + state.stats.games + ' 场：打开官方匹配界面（' + (CARDWAR_CAMPS[picked.camp] || '蜀国') + '卡组 #' + lineupIdx + '，倍率 ' + mult + '）');
     try {
       if (w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function') w.CardWarBattleManager.ins()._battleType = 2; // 2 = 天梯排位（battleType 为只读 getter）
@@ -2902,10 +3105,12 @@
               '<option value="2">吴国</option>' +
               '<option value="3">魏国</option>' +
             '</select></label>' +
+            '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优蜀国+群雄卡组</label>' +
+            '<button data-cw-autodeck type="button" style="padding:3px 8px;border:1px solid #59a88c;border-radius:5px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">立即自动配卡</button>' +
             '<button data-cw-reset-stats type="button" style="padding:3px 8px;border:1px solid #597288;border-radius:5px;background:#13212c;color:#cfe7f7;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
           '<div style="font-size:11px;color:#ffd6e8;margin-top:6px">累计战绩：' + cwStatsSummary() + '</div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">蜀国战术AI：智能起手换牌、我方视角12策略站位（连击/前排堵漏/后排保护/行首打击）、法术精准选目标（不空放）、斩杀检测，并自动导出蜀国卡表。</div>';
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">开战前自动按已拥有卡牌和星级搭配最优「蜀国+群雄百搭」卡组并保存；局内启用专属联动与解阵AI。</div>';
       } else if (cur === 'autoChess') {
         extraHtml =
           '<div style="margin-top:8px"><label><input data-f="acUseCustomLineup" type="checkbox"> 启用指定目标阵容（取消勾选则由官方 ProMax AI 自适应）</label></div>' +
@@ -3006,6 +3211,14 @@
       if (bResetMn) bResetMn.onclick = () => { mnStats = defaultMnStats(); saveMnStats(); renderStatus(); log('战宠塔防：已清零累计战绩记录'); };
       const bResetCw = bodyEl.querySelector('[data-cw-reset-stats]');
       if (bResetCw) bResetCw.onclick = () => { cwStats = defaultCwStats(); saveCwStats(); renderTab(); renderStatus(); log('群雄天梯：已清零累计战绩记录'); };
+      const bAutoDeckCw = bodyEl.querySelector('[data-cw-autodeck]');
+      if (bAutoDeckCw) bAutoDeckCw.onclick = () => {
+        const gNow = w.GameGlobalYDXZ, mNow = gNow && gNow.CardWarModel;
+        if (!mNow) { log('群雄天梯：请先进入游戏主城', 'warn'); return; }
+        const p = resolveCardWarLineupIndex(gNow, mNow);
+        const ok = ensureAutoShuDeckApplied(gNow, mNow, p.lineupIdx, true);
+        if (!ok) log('群雄天梯：当前卡组已是最优或可用蜀国/群雄卡牌不足', 'info');
+      };
       const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
       if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); cfg.dtTargetTowerLv=3; cfg.dtMaxRefreshPerWave=1; saveCfg(); renderTab(); };
       const bPresetAc = bodyEl.querySelector('[data-preset-ac]');
@@ -3030,13 +3243,13 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v43',
+    version: 'arena-pvp-v44',
     openPanel,
     startMode,
     stop,
     cardWarStats: () => Object.assign({}, cwStats, { summary: cwStatsSummary() }),
     exportShuCards: () => exportShuCardWarCatalog(w.GameGlobalYDXZ),
-    _testCardWar: { chooseCardWarMulliganIndices, planSelfCardWarRecords },
+    _testCardWar: { chooseCardWarMulliganIndices, planSelfCardWarRecords, buildAutoShuDeck, ensureAutoShuDeckApplied },
     dispose() { stop('脚本已更新', true); if (state.panel) state.panel.remove(); state.panel = null; },
     getStatus() { return { running: state.running, mode: state.mode, action: state.action, stats: state.stats }; }
   };
