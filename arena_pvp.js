@@ -1796,7 +1796,8 @@
       const lv = Number(meta.level || (cardId % 100) || 1);
       const maxTake = Math.max(1, Number(takeMap[meta.type] || takeMap[String(meta.type)] || 1));
       const tier = SHU_AUTO_DECK_PRIORITY[bid] || (500 + Number(meta.quality || 3) * 25 + Number(meta.danger || 1) * 10);
-      const score = tier + lv * 35 + Number(meta.quality || 3) * 15;
+      // 星级/等级权重拉高（Lv.6 比 Lv.2 多 +440 分），避免为凑纸面T0而带低级脆皮去打满级大佬
+      const score = tier + lv * 110 + Number(meta.quality || 3) * 18;
       owned.push({ cardId, warlordId: Number(a.id), bid, camp, cost, type: Number(meta.type), lv, maxTake, score });
     }
     if (!owned.length) return null;
@@ -1955,7 +1956,13 @@
       const isMagic = (typeof c.checkIsMagic === 'function' && c.checkIsMagic()) || Number(meta.type) === 2;
       if (cost <= 2) continue;
       if (cost === 3) {
-        // 3费纯增益/条件法术在无场面时偏卡手，武将全部保留
+        const bid = Math.floor(Number(c.id || 0) / 100);
+        // 若起手一张 2 费都没有，除马谡(106107)/孙尚香(107104)外其余 3 费也换掉全力找 2 费，避免第 1 回合空过
+        if (lowCount === 0 && bid !== 106107 && bid !== 107104) {
+          change.push(i);
+          continue;
+        }
+        // 3费纯增益/条件法术在无场面时偏卡手，武将保留
         if (isMagic && (Number(meta.layStrategy) === 8 || Number(meta.layStrategy) === 7)) change.push(i);
         continue;
       }
@@ -2193,7 +2200,10 @@
             enemyKillVal += eFront.val;
             eFront.hp = 0;
           } else if (eFront.bid === 407104 && eFront.slow <= 0) {
-            selfLossVal += sFront.val;
+            const isDeathTrigger = sFront.bid === 107108 || sFront.bid === 407105 || sFront.bid === 406103 || sFront.bid === 406403;
+            const feedPenalty = isDeathTrigger ? 0.15 : (sFront.val >= 220 ? 1.65 : 0.85);
+            selfLossVal += sFront.val * feedPenalty;
+            if (isDeathTrigger) enemyKillVal += eFront.val * 0.55; // 貂蝉/庞统接吕布反手血赚
             sFront.hp = 0;
           } else {
             const sDmg = sFront.slow <= 0 ? Math.max(0, sFront.atk - eFront.armor) : 0;
@@ -2213,10 +2223,32 @@
               if (sFront.overDamage > 0 && eFront.hp < 0) faceToEnemy += Math.abs(eFront.hp);
             }
             if (sFront.hp <= 0) {
-              // 庞统/貂蝉/傅红雪主动送死有正收益，降低阵亡惩罚
               const deathReward = (sFront.bid === 107108 || sFront.bid === 407105 || sFront.bid === 406103 || sFront.bid === 406403) ? 0.25 : 1.0;
               selfLossVal += sFront.val * deathReward;
               if (eFront.overDamage > 0 && sFront.hp < 0) faceToSelf += Math.abs(sFront.hp);
+            }
+          }
+          // 补算该行后排第 2、3 格单位的后续输出（连击/打穿补刀）
+          for (let ui = 1; ui < sUnits.length; ui++) {
+            const su = sUnits[ui];
+            if (su.slow > 0 || su.atk <= 0) continue;
+            const eAlive = eUnits.find((x) => x.hp > 0);
+            if (!eAlive) { faceToEnemy += su.atk; }
+            else {
+              const d2 = Math.max(0, su.atk - eAlive.armor);
+              eAlive.hp -= d2;
+              if (eAlive.hp <= 0) enemyKillVal += eAlive.val;
+            }
+          }
+          for (let ui = 1; ui < eUnits.length; ui++) {
+            const eu = eUnits[ui];
+            if (eu.slow > 0 || eu.atk <= 0) continue;
+            const sAlive = sUnits.find((x) => x.hp > 0);
+            if (!sAlive) { faceToSelf += eu.atk; }
+            else {
+              const d2 = sAlive.invincible > 0 ? 0 : Math.max(0, eu.atk - sAlive.armor);
+              sAlive.hp -= d2;
+              if (sAlive.hp <= 0) selfLossVal += sAlive.val;
             }
           }
         }
@@ -2711,7 +2743,8 @@
         if (!recs.length) continue;
 
         const combatDelta = evalComboCombat(ordered, virtualSelf, comboState);
-        const totalScore = score + combatDelta + costUsed * 15;
+        // 压低静态 baseValue 权重，让真实逐行交战模拟(combatDelta)主导决策
+        const totalScore = score * 0.4 + combatDelta + costUsed * 25;
         if (totalScore > bestTotalScore) {
           bestTotalScore = totalScore;
           bestRecords = recs;
@@ -3733,7 +3766,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v49',
+    version: 'arena-pvp-v50',
     openPanel,
     startMode,
     stop,
