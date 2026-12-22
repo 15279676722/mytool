@@ -1708,6 +1708,7 @@
   // 纯白板及实战低收益卡黑名单（常规选卡阶段排除，仅卡池极缺时兜底）
   const AUTO_DECK_VANILLA_BAN = new Set([
     403301, 403302, 403303, 404303, 103301, // 纯白板兵
+    104301, // 蜀国百夫长（中后期偏弱）
     406107, // 蔡文姬
     406102, 406402, // 花无缺 / 张良
     406103, 406403, // 傅红雪 / 廉颇
@@ -1817,9 +1818,9 @@
 
     const deck = [];
     const used = new Map();
-    const wantShu = Math.min(totalShuCap, Math.max(minMain, Math.round(targetCount * 0.75))); // 24张配约18蜀+6精选群雄，吃满刘备全蜀光环
-    const maxLowCost = Math.ceil(targetCount * 0.50);   // 24张允许最多12张2~3费，彻底解决1~2回合空过
-    const maxHighCost = Math.ceil(targetCount * 0.30);  // 24张允许最多7~8张>=6费大哥（关羽/诸葛亮/张飞/吕布/荆轲/狄青/貂蝉）
+    const wantShu = Math.min(totalShuCap, Math.max(minMain, Math.round(targetCount * 0.72))); // 24张配约17蜀+7精选群雄
+    const maxLowCost = Math.ceil(targetCount * 0.42);   // 24张控制在9~10张2~3费，留足卡位给后期顶级大哥
+    const maxHighCost = Math.ceil(targetCount * 0.34);  // 24张稳定带满7~8张顶级大哥（关羽/诸葛亮/张飞/吕布/荆轲/狄青/貂蝉）
     let lowCnt = 0, highCnt = 0, shuCnt = 0;
 
     const tryAdd = (item, limitCopies, relaxCurve) => {
@@ -1839,16 +1840,16 @@
       return true;
     };
 
-    // 1. 先保证 2~3 费平滑曲线（24张保底 6张2费 + 5~6张3费 = 11~12张低费，严格排除纯白板兵）
+    // 1. 先保证 2~3 费平滑曲线（24张保底 5~6张2费 + 4张3费 = 9~10张低费，严格排除黑名单）
     const twoCostSeeds = owned.filter((x) => x.cost <= 2 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of twoCostSeeds) {
-      if (lowCnt >= Math.max(6, Math.round(targetCount * 0.25))) break;
+      if (lowCnt >= Math.max(5, Math.round(targetCount * 0.22))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.maxTake, false);
     }
     const lowSeeds = owned.filter((x) => x.cost === 3 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
-      if (lowCnt >= Math.max(11, Math.round(targetCount * 0.46))) break;
+      if (lowCnt >= Math.max(9, Math.round(targetCount * 0.38))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
@@ -2269,10 +2270,35 @@
 
       const lethal = (otherHp > 0 && faceToEnemy >= otherHp) ? 6000 : 0;
       const selfDeadPenalty = (selfHp > 0 && faceToSelf >= selfHp) ? -4500 : 0;
+      // 补算后期核心大哥的非面板大招收益（避免8~9费时算法偏向出2张小怪而憋住诸葛亮/狄青/张飞/荆轲/关羽）
+      let finisherBonus = 0;
+      const avgEnemyVal = eCount > 0 ? 320 : 0;
+      for (const c of orderedCards) {
+        const bid = baseIdOf(c);
+        if (bid === 107107 || bid === 107407) {
+          // 诸葛亮/周一仙：抽2牌 + 3回合八卦阵全队+3伤/-3伤
+          finisherBonus += 280 + Math.max(1, sCount) * 95;
+        } else if (bid === 406104 || bid === 406404) {
+          // 叶孤城/狄青：入场直接消灭1名随机敌军 + 攻击前随机打5
+          finisherBonus += (eCount > 0 ? avgEnemyVal * 1.15 : 80) + 180;
+        } else if (bid === 107106 || bid === 107406) {
+          // 张飞/牛魔王：高血护甲站场 + 每回合全体护甲友军+1/+1+连击1
+          finisherBonus += 220 + Math.max(1, sCount) * 70;
+        } else if (bid === 407102 || bid === 407402) {
+          // 李寻欢/荆轲：先攻7/5 + 人少直接秒杀随机敌军
+          finisherBonus += (sCount < eCount ? avgEnemyVal * 0.95 : 120) + 110;
+        } else if (bid === 107105 || bid === 107405) {
+          // 关羽/菩提老祖：魔免连击2溢出终结
+          finisherBonus += 240;
+        } else if (bid === 407104) {
+          // 吕布：持续白吃前排大怪威慑
+          finisherBonus += 160;
+        }
+      }
       return enemyKillVal * 1.15 - selfLossVal * 1.05 +
         faceToEnemy * (otherHpLow ? 60 : 22) -
         faceToSelf * (selfHpLow ? 95 : 42) +
-        backlineKeepBonus + lethal + selfDeadPenalty;
+        backlineKeepBonus + finisherBonus + lethal + selfDeadPenalty;
     };
     const combos = [];
     const dfs = (idx, leftCost, heroCnt, cur) => {
@@ -3784,7 +3810,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v54',
+    version: 'arena-pvp-v55',
     openPanel,
     startMode,
     stop,
