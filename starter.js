@@ -348,6 +348,14 @@
           pendingList = model.getOpenList() || [];
         }
       } catch (e) {}
+      if(!pendingList.length&&pendingSupremeConversion?.g===g&&pendingSupremeConversion.actor===g.actorModel?.actorID&&
+         !parallelChest.independent&&dailyTaskStillAlive(token)&&loadDailySelection().daily_chest_exchange&&
+         !chestRequestRunning&&!sellRequestRunning&&!keepEquipRunning&&!equipRefineState.running&&
+         !dailyBatchState.runningFlags?.equip_auto_refine&&!dailyBatchState.runningFlags?.chest_auto_open){
+        try{await trackedDaily("daily_chest_exchange",g,token,runDailyChestConversion);}
+        catch(e){addParallelLog("chest","一键开箱："+errorText(e),"warn");}
+        return 300;
+      }
       if (!pendingList.length && await refineLowestStarBatch(token)) {
         return 80;
       }
@@ -518,163 +526,122 @@
     return null;
   }
 
-  function allEquippedSupreme(g) {
-    var model = g && g.OpenBoxModel;
-    if (!model || typeof model.getEquipByPart !== "function") return false;
-    for (var part = 1; part <= 12; part++) {
-      var equip = null;
-      try { equip = model.getEquipByPart(part); } catch (e) {}
-      if (!equip) return false;
-      var itemCfg = equippedEquipmentConfig(g, equip);
-      if (!itemCfg ||
-        Number(itemCfg.quality) < EQUIP_SUPREME_QUALITY) return false;
+  function supremeProgress(g) {
+    const missing=[];
+    for(let part=1;part<=12;part++){
+      let quality=0;
+      try{quality=Number(equippedEquipmentConfig(g,g.OpenBoxModel.getEquipByPart(part))?.quality);}catch{}
+      if(!Number.isFinite(quality)||quality<EQUIP_SUPREME_QUALITY)missing.push(part);
     }
-    return true;
+    return {complete:!missing.length,note:"至尊装备 "+(12-missing.length)+"/12"+(missing.length?"，缺部位 "+missing.join("、"):"")};
   }
+
+  function allEquippedSupreme(g) {return supremeProgress(g).complete;}
 
   function equipmentRefinePlan(g) {
-    var model = g && g.OpenBoxModel;
-    var equipModel = g && g.EquipModel;
-    var cfg = g && g.Config;
-    if (!model || !equipModel || !cfg ||
-      !cfg.KnightsRefineConfig) return [];
-    var rows = [];
-    for (var part = 1; part <= 12; part++) {
-      var equip = null;
-      try { equip = model.getEquipByPart(part); } catch (e) {}
-      if (!equip) continue;
-      var itemCfg = equippedEquipmentConfig(g, equip);
-      if (!itemCfg ||
-        Number(itemCfg.quality) < EQUIP_SUPREME_QUALITY) continue;
-      var eligible = false;
-      try {
-        eligible = !!equipModel.checkRefineOpenById(equip.id);
-      } catch (e) {}
-      if (!eligible) continue;
-      var star = 0;
-      try { star = Number(equipModel.getLvBySlot(part)) || 0; } catch (e) {}
-      var tier = cfg.KnightsRefineConfig[star];
-      var costs = (tier && tier.cost || []).filter(function (cost) {
-        return cost && Number(cost.id) > 0 && Number(cost.count) > 0;
-      });
-      if (!costs.length) continue;
-      var affordable = costs.every(function (cost) {
-        return (Number(model.getItemCountById(cost.id)) || 0) >=
-          Number(cost.count);
-      });
-      rows.push({
-        part: part,
-        star: star,
-        costs: costs,
-        affordable: affordable
-      });
+    const progress=supremeProgress(g);
+    if(!progress.complete)return {reason:progress.note+"，保留至尊神石"};
+    const ob=g.OpenBoxModel,em=g.EquipModel,table=g.Config?.KnightsRefineConfig;
+    if(!table||!em?.Rpc||!ob.updateEquipByPart)return {reason:"精炼模块未就绪"};
+    const max=Math.max(...Object.keys(table).map(Number).filter(Number.isFinite));
+    const rows=[];
+    for(let part=1;part<=12;part++){
+      const eq=ob.getEquipByPart(part);
+      if(!eq||!em.checkRefineOpenById?.(eq.id))return {reason:"部位 "+part+" 未开放精炼，保留神石"};
+      const star=Number(em.getLvBySlot(part)??NaN);
+      const costs=table[star]?.cost;
+      if(!Number.isInteger(star)||star<0||!table[star])return {reason:"部位 "+part+" 精炼数据未同步"};
+      if(star===max && !costs?.length)continue;
+      if(!Array.isArray(costs)||!costs.length||costs.some(c=>!(c?.id>0&&c.count>0)))
+        return {reason:"部位 "+part+" 精炼消耗未同步"};
+      const map=(eq.getProtoData?.()||eq).refineMap||{};
+      const sum=Object.values(map).reduce((n,v)=>n+Number(v||0),0);
+      if(!Number.isFinite(sum))return {reason:"部位 "+part+" 精炼进度未同步"};
+      rows.push({part,star,sum,costs,uid:eq.uid,id:eq.id});
     }
-    return rows.sort(function (a, b) {
-      return a.star - b.star || a.part - b.part;
-    });
+    rows.sort((a,b)=>a.star-b.star||a.sum-b.sum||a.part-b.part);
+    const target=rows[0];
+    if(!target)return {reason:"12 件至尊已全部精炼满级"};
+    const lack=target.costs.find(c=>!(Number(ob.getItemCountById(c.id))>=Number(c.count)));
+    if(lack)return {reason:"最低进度部位 "+target.part+" "+(Number(lack.id)===14600000?"至尊神石":"材料 #"+lack.id)+"不足"};
+    return {target};
   }
 
-  async function requestEquipRefine(equipModel, part) {
-    for (var attempt = 1; attempt <= 5; attempt++) {
-      var reply = null;
-      try {
-        reply = await gameRpc(equipModel, 10009, {
-          type: Number(part)
-        }, 12000);
-      } catch (error) {
-        if (attempt >= 5) throw error;
-        await sleep(500 * attempt);
+  async function requestEquipRefine(g, target, alive) {
+    const ob=g.OpenBoxModel,actor=g.actorModel?.actorID;
+    for(let attempt=0;attempt<5;attempt++){
+      if(!alive())return false;
+      if(attempt){
+        const next=equipmentRefinePlan(g).target;
+        if(!next||next.part!==target.part||next.uid!==target.uid||next.star!==target.star||next.sum!==target.sum)return false;
+      }
+      const reply=await gameRpc(g.EquipModel,10009,{type:target.part},12000);
+      if(/action_rate_limited/i.test(reply?.error||reply?.message||reply?.strMsgTxt||"")){
+        equipRefineState.gapMs=Math.min(1500,equipRefineState.gapMs+120);
+        const wait=Number(reply.retryAfterMs||reply.data?.retryAfterMs)||EQUIP_REFINE_BASE_GAP_MS*2**attempt;
+        await sleep(Math.min(60000,Math.max(equipRefineState.gapMs,wait)));
         continue;
       }
-      var message = String(
-        reply && (reply.error || reply.message || reply.strMsgTxt) || ""
-      );
-      if (/action_rate_limited/i.test(message)) {
-        equipRefineState.gapMs = Math.min(
-          1500,
-          equipRefineState.gapMs + 120
-        );
-        var retryAfter = Number(
-          reply && (reply.retryAfterMs ||
-            (reply.data && reply.data.retryAfterMs))
-        ) || (EQUIP_REFINE_BASE_GAP_MS * Math.pow(2, attempt - 1));
-        await sleep(Math.min(60000, Math.max(
-          equipRefineState.gapMs,
-          retryAfter
-        )));
-        continue;
-      }
-      return reply;
+      if(!reply?.slot||(reply.result!==undefined&&Number(reply.result)!==0))
+        throw Error("精炼回包未确认，暂停精炼");
+      if(g.OpenBoxModel!==ob||g.actorModel?.actorID!==actor||window.GameGlobalYDXZ!==g)return false;
+      const current=ob.getEquipByPart(target.part),slot=reply.slot;
+      if(!current||current.uid!==target.uid||current.id!==target.id||
+         (slot.uid!=null&&target.uid!=null&&String(slot.uid)!==String(target.uid))||
+         (slot.type!=null&&Number(slot.type)!==target.part))
+        throw Error("装备变动，已暂停精炼");
+      ob.updateEquipByPart(target.part,slot);
+      try{g.MessageCenter.ins().dispatch(25);}catch{}
+      const updated=ob.getEquipByPart(target.part);
+      const map=(updated?.getProtoData?.()||updated)?.refineMap||{};
+      const sum=Object.values(map).reduce((n,v)=>n+Number(v||0),0);
+      if(!(sum>target.sum||Number(g.EquipModel.getLvBySlot(target.part))>target.star))
+        throw Error("精炼进度未变化，暂停重复请求");
+      return true;
     }
-    throw new Error("装备精炼连续限频");
+    throw Error("装备精炼连续限频");
+  }
+
+  async function refineEvenly(g,alive,limit,onSuccess){
+    if(equipRefineState.running)return {done:0,reason:"已有精炼任务在执行"};
+    const actor=g.actorModel?.actorID,ob=g.OpenBoxModel;
+    const valid=()=>window.GameGlobalYDXZ===g&&actor===g.actorModel?.actorID&&ob===g.OpenBoxModel&&alive();
+    equipRefineState.running=true;
+    let done=0,reason="本轮已结束";
+    try{
+      while(done<limit&&valid()){
+        const plan=equipmentRefinePlan(g);
+        if(!plan.target){reason=plan.reason;break;}
+        const target=plan.target;
+        if(!await requestEquipRefine(g,target,valid)){reason="任务或装备状态已变化";break;}
+        done++;
+        if(!valid())break;
+        onSuccess(target,done);
+        await sleep(equipRefineState.gapMs);
+      }
+    }catch(e){
+      if(e?.code==="STARTER_STOPPED")throw e;
+      reason="暂停："+errorText(e);
+    }finally{equipRefineState.running=false;}
+    return {done,reason};
   }
 
   async function refineLowestStarBatch(token) {
-    if (equipRefineState.running) return false;
-    var g = window.GameGlobalYDXZ;
-    if (!g || !g.EquipModel || !allEquippedSupreme(g)) return false;
-    var plan = equipmentRefinePlan(g);
-    var affordable = plan.filter(function (row) {
-      return row.affordable;
+    const g=window.GameGlobalYDXZ;
+    if(!g||equipRefineState.running||window.__ydChestExchange||!allEquippedSupreme(g))return false;
+    const result=await refineEvenly(g,()=>{
+      ensureRunning(token);
+      return !window.__ydChestExchange&&parallelChestEnabled();
+    },10,(row)=>{
+      equipRefineState.total++;
+      addParallelStat("chest","refines",1);
+      addParallelLog("chest","平均精炼：部位 "+row.part+"，"+row.star+" 星 → "+g.EquipModel.getLvBySlot(row.part)+" 星","success");
     });
-    if (!affordable.length) {
-      if (Date.now() - equipRefineState.lastNoMaterialLogAt > 30000) {
-        equipRefineState.lastNoMaterialLogAt = Date.now();
-        addParallelLog("chest",
-          "一键精炼暂停：没有可支付精炼材料的至尊装备", "warn");
-      }
-      return false;
+    if(!result.done&&Date.now()-equipRefineState.lastNoMaterialLogAt>30000){
+      equipRefineState.lastNoMaterialLogAt=Date.now();
+      addParallelLog("chest","平均精炼："+result.reason,"info");
     }
-    var target = affordable[0];
-    equipRefineState.running = true;
-    var completed = 0;
-    addParallelLog("chest",
-      "一键精炼：选择当前最低星级部位 " + target.part +
-      "（" + target.star + " 星），本轮执行 10 次", "info");
-    try {
-      for (var step = 0; step < 10; step++) {
-        ensureRunning(token);
-        var current = equipmentRefinePlan(g).filter(function (row) {
-          return row.part === target.part && row.affordable;
-        })[0];
-        if (!current) break;
-        var before = current.star;
-        var reply = await requestEquipRefine(g.EquipModel, target.part);
-        if (!reply ||
-          (reply.result !== undefined && Number(reply.result) !== 0) ||
-          !reply.slot) {
-          addParallelLog("chest",
-            "装备精炼结果未确认，本轮停止，避免重复扣除", "warn");
-          break;
-        }
-        try {
-          g.OpenBoxModel.updateEquipByPart(target.part, reply.slot);
-        } catch (e) {}
-        try { g.MessageCenter.ins().dispatch(25); } catch (e) {}
-        completed += 1;
-        equipRefineState.total += 1;
-        addParallelStat("chest", "refines", 1);
-        var after = 0;
-        try { after = Number(g.EquipModel.getLvBySlot(target.part)) || 0; } catch (e) {}
-        addParallelLog("chest",
-          "部位 " + target.part + " 精炼成功：" +
-          before + " → " + (after || before), "success");
-        await sleep(equipRefineState.gapMs);
-      }
-    } catch (error) {
-      if (!(error && error.code === "STARTER_STOPPED")) {
-        addParallelLog("chest",
-          "一键精炼异常：" + errorText(error), "warn");
-      }
-    } finally {
-      equipRefineState.running = false;
-    }
-    if (completed > 0) {
-      addParallelLog("chest",
-        "一键精炼本轮结束：完成 " + completed +
-        " 次，将重新选择最低星级部位", "success");
-    }
-    return completed > 0;
+    return result.done>0;
   }
 
   var mainLogRenderTimer = null;
@@ -4393,8 +4360,7 @@
       var bestByPart = {};
       list.forEach(function (equip) {
         if (!equip || Number(equip.uid) <= 0) return;
-        var comparePower = Number(equip.comparePower);
-        if (!Number.isFinite(comparePower) || comparePower <= 0) return;
+        var comparePower = Number(equip.comparePower)||0;
         var itemConfig = null;
         try {
           itemConfig = g.Config.KnightsItemConfig[equip.id];
@@ -4406,11 +4372,14 @@
         var currentEquip = previousOf(model, part);
         var currentCfg = currentEquip && g.Config.KnightsItemConfig[currentEquip.id];
         var currentQuality = Number(currentCfg && currentCfg.quality) || 0;
-
+        const fills=quality>=EQUIP_SUPREME_QUALITY&&currentQuality<EQUIP_SUPREME_QUALITY;
+        if(currentQuality>=EQUIP_SUPREME_QUALITY&&quality<EQUIP_SUPREME_QUALITY)return;
+        if(!fills&&comparePower<=0)return;
         var lv = Number(equip.lv) || 0;
         var score = comparePower;
         var current = bestByPart[part];
-        if (!current || score > current.score) {
+        if (!current || (fills && current.quality<EQUIP_SUPREME_QUALITY) ||
+            ((current.quality>=EQUIP_SUPREME_QUALITY)===(quality>=EQUIP_SUPREME_QUALITY)&&score>current.score)) {
           bestByPart[part] = {
             equip: equip, part: part, quality: quality, lv: lv,
             score: score, comparePower: comparePower
@@ -10507,7 +10476,12 @@
         for (var i = 0; i < list.length; i++) {
           var eq = list[i];
           if (!eq || Number(eq.uid) <= 0) continue;
-          if (matchesTarget(eq)) {
+          const slot=Number(ic[eq.id]?.subtype);
+          const wear=cfg.matchAction==="wear"&&slot>=1&&slot<=12;
+          const oldSupreme=wear&&Number(ic[ob.getEquipByPart(slot)?.id]?.quality)>=EQUIP_SUPREME_QUALITY;
+          const supreme=Number(ic[eq.id]?.quality)>=EQUIP_SUPREME_QUALITY;
+          const fills=wear&&supreme&&!oldSupreme;
+          if (fills || (!(oldSupreme&&!supreme)&&matchesTarget(eq))) {
             if (cfg.matchAction === "stop") {
               hitEquip = eq;
               break;
@@ -10515,9 +10489,9 @@
             if (cfg.matchAction === "wear") {
               var part = Number((ic[eq.id] && ic[eq.id].subtype) || 0);
               var sc = Number(eq.comparePower || 0);
-              if (!toWearByPart[part] || sc > toWearByPart[part].score) {
+              if (!toWearByPart[part] || (fills&&!toWearByPart[part].fills) || (fills===toWearByPart[part].fills&&sc>toWearByPart[part].score)) {
                 if (toWearByPart[part]) toSell.push(toWearByPart[part].eq);
-                toWearByPart[part] = { eq: eq, score: sc };
+                toWearByPart[part] = { eq: eq, score: sc, fills };
               } else {
                 toSell.push(eq);
               }
@@ -13361,6 +13335,13 @@
     const count=id=>Number(ob.getItemCountById(id));
     if(!valid())return;
     if(!idle())return report("游戏自动开箱正在运行，关闭后再试","warn");
+    const waitForGear=()=>{
+      const gear=supremeProgress(g);
+      if(gear.complete)return false;
+      report(gear.note+"，保留宝箱和神石，先开箱补装备");
+      return true;
+    };
+    if(waitForGear())return;
     report("查询今日可转换箱数");
     const q=await gameRpc(ob,10154,{count:0},8000);
     if(!valid())return;
@@ -13374,6 +13355,7 @@
     const n=Math.min(remaining,stock,q.available);
     if(!n)return report("当前无可转换宝箱，今日剩余额度 "+remaining);
     if(!idle())return report("游戏自动开箱已启动，跳过转换","warn");
+    if(waitForGear())return;
     report("今日已转 "+q.used+" 箱，本次转换 "+n+" 箱");
     let receipt;
     try{
@@ -13393,6 +13375,7 @@
     for(let i=0;i<=40&&valid();i++){
       const delta=count(14600000)-before;
       if(delta>=expected){
+        if(!allEquippedSupreme(g))return report(summary+"，装备变化，保留神石");
         report(summary+"，至尊神石到账 +"+delta+"，开始平均精炼");
         await refine(valid);
         if(valid())report(summary+"，神石 +"+delta+"，剩余 "+count(14600000));
@@ -13402,7 +13385,7 @@
     }
     if(valid())throw Error(summary+"，神石到账待确认，跳过本次精炼");
   }
-  let dailyConversion=null;
+  let dailyConversion=null, pendingSupremeConversion=null;
   async function runDailyChestConversion(g,token){
     if(dailyConversion)return dailyConversion;
     const alive=()=>dailyTaskStillAlive(token);
@@ -13414,6 +13397,15 @@
     let quota;
     report.quota=(used,limit)=>{if(limit>0)quota={done:used>=limit,note:used+"/"+limit+" 箱"}};
     if(window.__ydChestExchange)return report("已有一键开箱正在执行","warn");
+    if(!alive())return;
+    const gear=supremeProgress(g);
+    if(!gear.complete){
+      pendingSupremeConversion={actor:g.actorModel?.actorID,g};
+      const note=gear.note+"，保留宝箱和神石，先开箱补装备";
+      report(note);
+      return {done:false,note};
+    }
+    pendingSupremeConversion=null;
     const lock=window.__ydChestExchange={};
     dailyConversion=Promise.resolve().then(async()=>{
       const busy=()=>chestRequestRunning||equipRefineState.running||dailyBatchState.runningFlags?.chest_auto_open||dailyBatchState.runningFlags?.equip_auto_refine;
@@ -13426,74 +13418,17 @@
     try{return await dailyConversion}finally{dailyConversion=null;if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
   }
 
-  async function runEquipAutoRefine(g, token, valid) {
-    if (!valid && dailyConversion) await dailyConversion;
-    if (!valid && window.__ydChestExchange)return;
-    var em = g && g.EquipModel;
-    var ob = g && g.OpenBoxModel;
-    var refCfgMap = (g && g.Config && g.Config.KnightsRefineConfig) || {};
-    if (!em || !ob) {
-      addLog("精炼自动化：装备精炼模块未就绪", "warn");
-      return;
-    }
-    var initStone = Number(ob.getItemCountById(14600000)) || 0;
-    var startTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : 0;
-    addLog("精炼自动化：当前精炼共鸣 " + startTier + " 阶，至尊神石 " + initStone + " 个，开始平均一键精炼", "info");
-
-    var refined = 0;
-    for (var step = 0; step < 3000 && dailyTaskStillAlive(token) && (!valid || valid()); step++) {
-      var bestPart = 0;
-      var bestLv = 9999;
-      var bestSum = Infinity;
-      var bestCost = null;
-
-      for (var part = 1; part <= 12; part++) {
-        var eq = typeof ob.getEquipByPart === "function" ? ob.getEquipByPart(part) : null;
-        if (!eq) continue;
-        if (typeof em.checkRefineOpenById === "function" && !em.checkRefineOpenById(eq.id)) continue;
-        var lv = typeof em.getLvBySlot === "function" ? Number(em.getLvBySlot(part) || 0) : 0;
-        var rCfg = refCfgMap[lv];
-        if (!rCfg || !Array.isArray(rCfg.cost) || !rCfg.cost.length) continue;
-        var proto = typeof eq.getProtoData === "function" ? eq.getProtoData() : eq;
-        var rMap = (proto && proto.refineMap) || {};
-        var sum = 0;
-        Object.keys(rMap).forEach(function (k) { sum += Number(rMap[k] || 0); });
-        if (lv < bestLv || (lv === bestLv && sum < bestSum)) {
-          bestLv = lv;
-          bestSum = sum;
-          bestPart = part;
-          bestCost = rCfg.cost;
-        }
-      }
-
-      if (!bestPart || !bestCost) {
-        addLog("精炼自动化：全部已开启精炼部位均已满级！", "success");
-        break;
-      }
-      var enough = bestCost.every(function (c) {
-        return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
-      });
-      if (!enough) {
-        addLog("精炼自动化：至尊神石不足，停止精炼（剩余 " + Number(ob.getItemCountById(14600000) || 0) + " 个）", "info");
-        break;
-      }
-      try {
-        em.sendEquipRefine(bestPart);
-        refined++;
-        if (refined === 1 || refined % 25 === 0) {
-          var curTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
-          updateDailyRowBadge("equip_auto_refine", "已精炼×" + refined + " (" + curTier + "阶)", "#ffd27a");
-        }
-      } catch (e) {
-        addLog("精炼自动化异常：" + errorText(e), "warn");
-        break;
-      }
-      await sleep(160);
-    }
-    var endTier = typeof em.getRefineTier === "function" ? Number(em.getRefineTier() || 0) : startTier;
-    var leftStone = Number(ob.getItemCountById(14600000) || 0);
-    addLog("精炼自动化完成：共精炼 " + refined + " 次，共鸣 " + startTier + " 阶 → " + endTier + " 阶，剩余至尊神石 " + leftStone, "success");
-    setDailyStopReason("equip_auto_refine", "停：至尊神石不足(剩" + leftStone + "，精炼×" + refined + ")", "#a8df9b");
+  async function runEquipAutoRefine(g,token,valid){
+    if(!valid&&dailyConversion)await dailyConversion;
+    const alive=()=>dailyTaskStillAlive(token)&&(valid?valid():!window.__ydChestExchange);
+    if(!alive())return;
+    const result=await refineEvenly(g,alive,3000,(_,done)=>{
+      if(done===1||done%25===0)updateDailyRowBadge("equip_auto_refine","平均精炼×"+done,"#ffd27a");
+    });
+    if(!alive())return;
+    const note=result.reason+"，精炼×"+result.done+"，神石剩余 "+(g.OpenBoxModel?.getItemCountById?.(14600000)??"未知");
+    addLog("精炼自动化："+note,"info");
+    setDailyStopReason("equip_auto_refine",note,"#ffd27a");
   }
 
   // E8: 背包全自动开箱（动态识别新ID：资源随机包 + 碎片合成 + 魔兽/魂卡随机包 + 外观/神器/二选一自选箱）
@@ -17303,7 +17238,7 @@
       costTag: "消耗宝箱",
       defaultChecked: true,
       title: "E17. 一键开箱（每日最多100万箱）",
-      desc: "勾选后起号进入主城和日常开始时优先检查。直接将宝箱转换为经验和至尊神石，不产出装备。神石到账后自动平均精炼，使用背包已有神石。取消勾选可保留宝箱。",
+      desc: "未穿齐12件至尊时保留宝箱、优先补装。穿齐后将宝箱转换为经验和至尊神石，不产出装备，神石到账后逐次平均精炼。",
       run: runDailyChestConversion
     },
     {
@@ -17638,7 +17573,7 @@
       costTag: "装备精炼",
       defaultChecked: true,
       title: "E7. 精炼自动化（一键精炼至尊神石）",
-      desc: "消耗至尊神石（14600000），自动在 12 部位间平均精炼（优先最低阶部位），最大化精炼共鸣加成。",
+      desc: "穿齐12件至尊后才消耗神石。每次精炼后重选最低星级部位，同星优先精炼进度最低的部位。",
       run: async function (g, tok) { await runEquipAutoRefine(g, tok); }
     },
     {

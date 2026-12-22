@@ -15,11 +15,12 @@ const source=section(starter,'async function convertDailyChests','async function
 function setup(opt={}){
  let stock=opt.stock??3000000,stones=10,alive=true,waits=0,refined=0;
  const calls=[],logs=[];
- const ob={Rpc(){},getItemCountById:id=>id===10400000?stock:stones,getAutoModel:()=>({isOpen:opt.auto})};
- const g={actorModel:{actorID:100},OpenBoxModel:ob,EquipModel:{}},window={GameGlobalYDXZ:g};
+ const ob={getEquipByPart:i=>({id:i}),Rpc(){},getItemCountById:id=>id===10400000?stock:stones,getAutoModel:()=>({isOpen:opt.auto})};
+ const g={Config:{KnightsItemConfig:Object.fromEntries(Array.from({length:12},(_,i)=>[i+1,{quality:i<(opt.gear??12)?10:9}]))},actorModel:{actorID:100},OpenBoxModel:ob,EquipModel:{}},window={GameGlobalYDXZ:g};
  async function rpc(m,tag,data){
    assert.equal(m,ob);assert.equal(tag,10154);calls.push(data);
    if(!data.count){
+     if(opt.loseGear)g.Config.KnightsItemConfig[2].quality=9;
      if(opt.switched)g.actorModel.actorID++;
      if(opt.stop)alive=false;
      return {day:25,used:120000,limit:1000000,available:880000,result:0,...opt.quote};
@@ -30,10 +31,13 @@ function setup(opt={}){
  }
  const sleep=async()=>{if(++waits===3&&opt.delayed)stones+=5};
  const refine=async()=>{assert.equal(stones,15);refined++};
+ const parallel=section(starter,'  async function parallelChestStep','    var task = null;')+'return 0;}';
  const start=Function('window','gameRpc','sleep','dailyTaskStillAlive','addLog','setStatus','runEquipAutoRefine',
-   'const chestRequestRunning=false,equipRefineState={},dailyBatchState={};'+source+';return runDailyChestConversion')
+   'const EQUIP_SUPREME_QUALITY=10,chestRequestRunning=false,equipRefineState={},dailyBatchState={};'+section(starter,'function equippedEquipmentConfig','function equipmentRefinePlan')+source+
+   'const parallelChest={},sellRequestRunning=false,keepEquipRunning=false,parallelChestEnabled=()=>true,battleLayerActive=()=>false,loadDailySelection=()=>({daily_chest_exchange:true}),trackedDaily=(id,g,t,fn)=>fn(g,t),refineLowestStarBatch=()=>false;'+
+   parallel+';return {runDailyChestConversion,parallelChestStep}')
    (window,rpc,sleep,()=>alive,msg=>logs.push(msg),()=>{},refine);
- return {run:()=>start(g,1),calls,logs,window,g,ob,rpc,refine,refined:()=>refined};
+ return {run:()=>start.runDailyChestConversion(g,1),tick:()=>start.parallelChestStep(1),calls,logs,window,g,ob,rpc,refine,refined:()=>refined};
 }
 (async()=>{
  for(const [opt,n] of [[{},880000],[{stock:10},10],[{quote:{limit:2000000,available:1500000}},880000],[{quote:{available:4}},4],[{delayed:true},880000]]){
@@ -47,6 +51,15 @@ function setup(opt={}){
  for(const opt of [{fail:true},{quote:{used:-1}},{receipt:{result:1}},{missing:true}]){
    const a=setup(opt);await assert.rejects(a.run());assert(a.calls.length<=2);assert.equal(a.refined(),0);assert(!a.window.__ydChestExchange);
  }
+ for(const gear of [0,1,11]){
+   const a=setup({gear});const status=await a.run();assert.equal(status.done,false);assert(status.note.includes(gear+'/12'));
+   assert.equal(a.calls.length,0);assert.equal(a.refined(),0);assert(!a.window.__ydChestExchange);
+ }
+ const resume=setup({gear:11});await resume.run();
+ resume.g.Config.KnightsItemConfig[12].quality=10;
+ await resume.tick();await resume.tick();
+ assert.equal(resume.calls.length,2);assert.equal(resume.refined(),1);
+ const loss=setup({loseGear:true});await loss.run();assert.equal(loss.calls.length,1);assert.equal(loss.refined(),0);
  const b=setup({receipt:{supremeStones:0}});await b.run();assert.equal(b.refined(),0);
  const c=setup();
  c.ob.Rpc=(tag,d,ok)=>c.rpc(c.ob,tag,d).then(ok);
