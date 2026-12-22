@@ -94,7 +94,7 @@
   function saveCfg() { try { w.localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (_) {} }
 
   function defaultMnStats() {
-    return { started: 0, finished: 0, wins: 0, losses: 0, totalDurMs: 0, lastDurMs: 0, restarts: 0, sinceAt: Date.now() };
+    return { started: 0, finished: 0, wins: 0, losses: 0, totalDurMs: 0, lastDurMs: 0, restarts: 0, sinceAt: Date.now(), records: [] };
   }
   let mnStats = defaultMnStats();
   try {
@@ -102,7 +102,16 @@
     if (sm && typeof sm === 'object') Object.assign(mnStats, sm);
   } catch (_) {}
   function saveMnStats() {
-    try { w.localStorage.setItem(MN_STATS_KEY, JSON.stringify(mnStats)); } catch (_) {}
+    try { w.localStorage.setItem(MN_STATS_KEY, JSON.stringify(mnStats)); } catch (_) {
+      log('战绩未能保存到本机，请检查存储空间');
+    }
+    w.__YD_ARENA_PVP_HOST__?.onMinionStats?.();
+  }
+  function resetMnStats() {
+    if (state.running || state.busy) return false;
+    mnStats = defaultMnStats();
+    saveMnStats();
+    return true;
   }
   function fmtMnStatsLine() {
     const fin = Number(mnStats.finished) || 0;
@@ -1065,6 +1074,9 @@
     // 1. 结算页自动关闭
     const endPop = findView(['MinionBattleEndPanel', 'MinionBattlePveEndPanel']);
     if (endPop) {
+      if (state.mnLastEnd === endPop) return;
+      state.mnLastEnd = endPop;
+      state.mnAwaiting = 0;
       let durMs = state.mnMatchStartAt > 0 ? (Date.now() - state.mnMatchStartAt) : 0;
       const bdm0 = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
       if (!(durMs > 0)) {
@@ -1082,9 +1094,13 @@
       state.mnSessionRef = null;
       state.mnRabbitOpened = false;
       state.mnMatchStartAt = 0;
-      if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
-      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
+      // The game renders fvalue as the signed change after rank protection.
+      const score = endPop.playerScore?.data;
+      const delta = Number.isFinite(score?.fvalue) ? score.fvalue : null;
+      const before = Number.isFinite(score?.cvalue) ? score.cvalue : null;
       mnStats.finished = (Number(mnStats.finished) || 0) + 1;
+      if (!Array.isArray(mnStats.records)) mnStats.records = [];
+      mnStats.records.push({no:mnStats.finished,at:Date.now(),win:isWin,delta,before,duration:durMs});
       if (isWin === true) mnStats.wins = (Number(mnStats.wins) || 0) + 1;
       else if (isWin === false) mnStats.losses = (Number(mnStats.losses) || 0) + 1;
       if (durMs > 0) {
@@ -1093,7 +1109,10 @@
         state.mnMatchDurations.push(durMs);
       }
       saveMnStats();
-      const resTxt = isWin === true ? '【胜】' : (isWin === false ? '【负】' : '【结】');
+      const resTxt = (isWin === true ? '【胜】' : (isWin === false ? '【负】' : '【结】')) +
+        (delta == null ? '分差未返回' : (delta>0?'+':'')+delta+'分');
+      if (typeof endPop.onCloseClick === 'function') endPop.onCloseClick();
+      else if (typeof endPop.CloseSelf === 'function') endPop.CloseSelf();
       const avg = mnStats.finished > 0 && mnStats.totalDurMs > 0 ? fmtDur(mnStats.totalDurMs / mnStats.finished) : '-';
       log('战宠塔防：第 ' + mnStats.finished + ' 局' + resTxt + (durMs > 0 ? ' · 耗时 ' + fmtDur(durMs) : '') + '（累计 胜' + mnStats.wins + '/负' + mnStats.losses + '，均耗时 ' + avg + '）');
       await sleep(700);
@@ -1106,6 +1125,8 @@
     // 2. 匹配中等待
     const mnMatch = findView(['MinionBattleMatchingPanel', 'MinionBattleMatchedPanel']);
     if (mnMatch) {
+      state.mnLastEnd = null;
+      state.mnAwaiting = Date.now();
       if (Number(mnMatch._curWaitTime) >= 12 && mnMatch.cancelBtn && !mnMatch.cancelBtn.visible) {
         state.action = '战宠塔防：跨服匹配无响应（如开着极速开箱请先暂停开箱，或稍后重试）';
       } else {
@@ -1118,6 +1139,8 @@
     // 3. 局内运营：严格执行用户 2.1 ~ 2.5 战术
     const bp = findView('MinionBattlePanel');
     if (bp) {
+      if (state.mnLastEnd) return;
+      state.mnAwaiting = Date.now();
       const em = w.MinionEntityMgr && typeof w.MinionEntityMgr.ins === 'function' ? w.MinionEntityMgr.ins() : null;
       const bdm = w.MinionBattleDataMgr && typeof w.MinionBattleDataMgr.ins === 'function' ? w.MinionBattleDataMgr.ins() : null;
       const rabbitEco = calcRabbitEconomyTarget(g, bdm);
@@ -1356,6 +1379,14 @@
       return;
     }
 
+    if (state.mnAwaiting) {
+      if (Date.now()-state.mnAwaiting > 30000) stop('战宠塔防：未收到匹配或结算结果，已停止，未推测胜负');
+      return;
+    }
+    if (cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
+      stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
+      return;
+    }
     if (state.pendingSafeRestart && cfg.mnOvernightGuard) {
       triggerAutoReload('当前未在对局中，执行到点安全重启');
       return;
@@ -1433,6 +1464,8 @@
       }
     }
     state.stats.games++;
+    state.mnLastEnd = null;
+    state.mnAwaiting = Date.now();
     const mult = (multi && Number(multi.multiple)) || 1;
     log('战宠塔防第 ' + state.stats.games + ' 场：打开官方随机匹配（倍率 ' + mult + '）');
     try {
@@ -1856,7 +1889,7 @@
       const g = w.GameGlobalYDXZ;
       if (!g) throw Error('游戏尚未就绪');
 
-      if (state.mode !== 'crossSports' && cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
+      if (state.mode !== 'crossSports' && state.mode !== 'minionTower' && cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
         const inBattle = findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || (g.CkFightingModel && g.CkFightingModel.isInFight);
         if (!inBattle) {
           stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
@@ -1891,6 +1924,7 @@
     state.acSessionRef = null;
     state.acLineupApplied = false;
     state.mnSessionRef = null;
+    state.mnAwaiting = 0;
     state.mnRabbitOpened = false;
     state.dtRefreshCount = 0;
     state.dtLastCardSig = '';

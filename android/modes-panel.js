@@ -25,7 +25,43 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     layer.addChild(t);return t;
   }
   function report(msg){if(status)status.text=String(msg);log(String(msg))}
+  let updateStats=null;
+  function mnSummary(ms){
+    const known=ms.wins+ms.losses;
+    const rate=known?(100*ms.wins/known).toFixed(1)+'%':'—';
+    return '共 '+ms.finished+' 局   '+ms.wins+' 胜 / '+ms.losses+' 负   胜率 '+rate;
+  }
+  function mnRow(r){
+    if(!r)return '暂无逐局记录';
+    const time=new Date(r.at),two=n=>String(n).padStart(2,'0');
+    const result=r.win===true?'胜':r.win===false?'负':'未知';
+    const change=r.delta==null?'分差未知':(r.delta>0?'+':'')+r.delta+'分';
+    const range=r.before!=null&&r.delta!=null?'   '+r.before+' → '+Math.max(0,r.before+r.delta):'';
+    return '#'+r.no+'   '+(time.getMonth()+1)+'/'+time.getDate()+' '+two(time.getHours())+':'+two(time.getMinutes())+'   '+result+'   '+change+range;
+  }
+  function mnHistory(backToMode,page=0,confirmReset=false){
+    head('战宠塔防 · 逐局战绩',backToMode);
+    const ms=modes.arena.minionStats(),rows=ms.records||[];
+    const pages=Math.max(1,Math.ceil(rows.length/10));
+    text(72,38,mnSummary(ms),20,0xffd97d);
+    const avg=ms.finished?Math.round(ms.totalDurMs/ms.finished/1000):0;
+    text(116,58,'开局 '+ms.started+' · 平均 '+avg+' 秒 · 胜率只计算已知胜负\n旧版累计保留，逐局明细从更新后开始。',16);
+    const end=Math.max(0,rows.length-page*10);
+    rows.slice(Math.max(0,end-10),end).reverse().forEach((r,i)=>{
+      text(184+i*49,42,mnRow(r),18,r.win===true?0x94e5a8:r.win===false?0xffad91:0xcbd5da);
+    });
+    if(!rows.length)text(210,60,'暂无逐局记录');
+    button(18,688,164,54,'上一页',()=>mnHistory(backToMode,Math.max(0,page-1)));
+    button(195,688,204,54,(page+1)+' / '+pages+' · 最新',()=>mnHistory(backToMode));
+    button(412,688,166,54,'下一页',()=>mnHistory(backToMode,Math.min(pages-1,page+1)));
+    if(!active)button(18,770,560,56,confirmReset?'确认清零全部战绩及明细':'清零战绩',()=>{
+      if(!confirmReset)return mnHistory(backToMode,page,true);
+      if(modes.arena.resetMnStats())mnHistory(backToMode);
+    },2);
+    updateStats=()=>mnHistory(backToMode,page);
+  }
   function head(name,prev){
+    updateStats=null;
     menu.visible=false;layer.visible=true;layer.removeChildren();status=toggle=null;viewed='';
     button(18,0,98,50,'‹ 返回',prev);
     const t=text(9,42,name,23,0xffe3a2);t.x=123;t.width=354;t.textAlign='center';
@@ -127,7 +163,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
           let sks=Object.values(skByIdx).sort((a,b)=>Number(a.idx)-Number(b.idx));
           if(!sks.length)sks=[{idx:'0',name:'#0'},{idx:'1',name:'#1'}];
           const curSk=sks.find(x=>x.idx===String(lo.skillIndex))||sks[0];
-          const y=334+idx*60;
+          const y=400+idx*58;
           button(18,y,272,52,spNames[sp]+'职业 · '+carLabel(lo.career),()=>{
             const i=cars.indexOf(String(lo.career));lo.career=cars[(i+1)%cars.length];repaint();
           });
@@ -135,14 +171,14 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
             const i=sks.findIndex(x=>x.idx===curSk.idx);lo.skillIndex=sks[(i+1)%sks.length].idx;repaint();
           });
         });
-        let ms={started:0,finished:0,wins:0,losses:0,totalDurMs:0};
-        try{ms=Object.assign(ms,JSON.parse(win.localStorage?.getItem('yd_arena_pvp_mn_stats_v1')||'{}'));}catch(_){}
-        const avgSec=ms.finished>0&&ms.totalDurMs>0?Math.round(ms.totalDurMs/ms.finished/1000):0;
-        const avgTxt=avgSec>0?(avgSec>=60?(Math.floor(avgSec/60)+'分'+String(avgSec%60).padStart(2,'0')+'秒'):(avgSec+'秒')):'-';
-        const winRate=(ms.wins+ms.losses)>0?((ms.wins/(ms.wins+ms.losses)*100).toFixed(1)+'%'):'-';
-        text(594,68,'战绩：开'+ms.started+' · 结'+ms.finished+' · 胜'+ms.wins+'/负'+ms.losses+' ('+winRate+') · 均'+avgTxt,16,0xffd97d);
-        button(440,584,138,40,'清零战绩',()=>{try{win.localStorage?.removeItem('yd_arena_pvp_mn_stats_v1');}catch(_){}repaint();},2);
-        text(634,82,'点击下方按钮切换四宠职业与主动技能；留猪狗合猫兔，优先卖低星兔(>3)再卖低星猫。');
+        button(306,332,272,60,'逐局战绩 ›',()=>mnHistory(repaint),1);
+        const summary=text(636,30,'',18,0xffd97d),last=text(666,30,'',16);
+        updateStats=()=>{
+          const ms=modes.arena.minionStats();
+          summary.text=mnSummary(ms);
+          last.text=mnRow(ms.records?.[ms.records.length-1]);
+        };
+        updateStats();
       }
     } else if(id==='dragon'){
       field('难度','mode',['all','1','2','3'],['全部','普通','困难','地狱']);field('倍速','speed',[1,2,3]);field('重试','maxRetries',[1,2,3,5]);flag('使用刷新券','useRefreshItem');
@@ -201,7 +237,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
           else{
             const controller=task.controller=group?modes.arena:modes[id];
             const key=group?'__YD_ARENA_PVP_HOST__':id==='dragon'?'__YD_DRAGONT_CONSOLE_HOST__':'__YD_BULWARK_CONSOLE_HOST__';
-            win[key]={canRun:alive,onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
+            win[key]={canRun:alive,onMinionStats:()=>updateStats?.(),onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
             try{
               controller.start(opts);
               while(controller.status().running&&alive())await new Promise(r=>setTimeout(r,350));

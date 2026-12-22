@@ -8,7 +8,7 @@ module.exports=function(read){
  }
  function prefix(s,b){return cut(s,'(function',b)}
  const a=read('arena_pvp.js'),d=read('dragontd.js'),b=read('bulwark.js'),c=read('chess-runner.js'),s=read('console.js');
- const api=(name,body)=>`w.YDNativeModes.${name}={${name==='arena'?'towerDefaults:DEFAULT_DT_HEROES.slice(),towerChoices:()=>listDtSelectableHeroes(w.GameGlobalYDXZ),':''}stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
+ const api=(name,body)=>`w.YDNativeModes.${name}={${name==='arena'?'minionStats:()=>mnStats,resetMnStats,towerDefaults:DEFAULT_DT_HEROES.slice(),towerChoices:()=>listDtSelectableHeroes(w.GameGlobalYDXZ),':''}stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
    if(state.running||state.busy)throw Error("上一轮仍在结算");
    cfg=Object.assign(defaults(),opts);
    ${body}
