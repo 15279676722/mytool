@@ -13074,10 +13074,28 @@
         if (!packDisabled && cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
           if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
             if(blocked())return;
-            if(Number(cost.id)===16100003&&drawnCount===0&&!secret648Tried){
+            // 1. 优先买已触发且已勾选的第 39 组秘宝寻宝礼包（均含钻石，可同时推进礼包 1→5 链式解锁）
+            if(cfg.buyLimitPack&&!packDisabled){
+              const liveDiaMap=getActiveLimitPackMap(g);
+              const readyDiaPacks=rarityDefs.filter(d=>rarityPlans[d.id]?.enabled&&rarityPlans[d.id].maxTimes>0&&(rarityUsed[d.id]||0)<rarityPlans[d.id].maxTimes&&!rarityFailed[d.id]&&(!d.isLimit||liveDiaMap[d.id]));
+              if(readyDiaPacks.length){
+                const beforeDia=Number(ob.getItemCountById(diaCost.id)||0);
+                const rDia=await buyNextConfiguredPack(g,readyDiaPacks,rarityPlans,rarityUsed,rarityFailed,"秘宝招募","缺钻补购已触发秘宝礼包",id=>dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity")&&(!rarityDefs.find(d=>d.id===id)?.isLimit||getActiveLimitPackMap(g)[id]));
+                if(rDia.ok){
+                  batchesBought++;packQty+=Number(rDia.qty)||0;
+                  for(let i=0;i<20&&dailyTaskStillAlive(token)&&!blocked()&&!(Number(ob.getItemCountById(diaCost.id))>beforeDia);i++)await sleep(250);
+                  if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+                }else if(rDia.reason){
+                  packDisabled=true;
+                }
+              }
+            }
+            // 2. 没有已触发秘宝礼包且是首抽缺普通令时，最多购 1 份秘境寻宝 648 补钻
+            if(!packDisabled&&Number(ob.getItemCountById(diaCost.id))<Number(diaCost.count||0)&&Number(cost.id)===16100003&&drawnCount===0&&!secret648Tried){
               await buyOneSecret648ForRarity(diaCost.id,diaCost.count);
               if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
             }
+            // 3. 仍不足则回退通用代金券补钻
             if(!packDisabled&&Number(ob.getItemCountById(diaCost.id))<Number(diaCost.count||0)){
               await topUpDiamondsWithVoucher(g, "秘宝招募", 10);
             }
