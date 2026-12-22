@@ -12,7 +12,7 @@
     defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：斯巴达/敖丙/尼德霍格）· 优先合星升塔' },
     minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒币放兔爆金 · 按勾选保留输出宠并合成/清理腾位宠 · 护盾危急自动开' },
     cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '蜀国战术AI：智能起手换牌 · 我方12策略站位/精准施法 · 防漏行与斩杀检测 · 胜率统计' },
-    autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '可配置目标阵容（默认：4刺客2斗士）· 前期打工过渡 · ProMax AI凑阵' }
+    autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '按来牌凑羁绊 · 同等强度优先刺客 · 争取前二' }
   };
 
   const DEFAULT_DT_HEROES = ['斯巴达', '敖丙', '尼德霍格'];
@@ -78,6 +78,7 @@
     cwSmartRow: true,
     cwAutoDeck: true,      // 蜀国出战前自动按已拥有卡牌搭配最优「蜀国+群雄百搭」卡组
     // 5. 异界争锋
+    acSmart: true,
     acUseCustomLineup: true,
     acTargetCards: DEFAULT_AC_CARDS.join(','),
     acCoreCards: DEFAULT_AC_CORES.join(','),
@@ -2627,6 +2628,159 @@
     return null;
   }
 
+  // 智能部署只评估自己场上、候补区和商店明牌。重复角色只计算一次羁绊。
+  function acPlan(player, bonds, round, opponents) {
+    const rows = (cards, putType) => Object.entries(cards || {}).filter(([,c])=>c?.config)
+      .map(([i,c])=>({c,id:Number(c.config.id),putType,putIndex:Number(i)}));
+    const field=rows(player.mapCards,2), bench=rows(player.boardCards,1), owned=field.concat(bench);
+    const limit=Number(player.cardLimit), mana=Number(player.costCount);
+    if(!(limit>0) || !Number.isFinite(mana))return null;
+    const counts=new Map();
+    for(const p of opponents||[])if(p && p!==player && !p.isDead){
+      for(const v of rows(p.mapCards,2).concat(rows(p.boardCards,1)))
+        counts.set(v.id,(counts.get(v.id)||0)+2**Math.max(0,(v.c.star||1)-1));
+    }
+    function power(row){
+      const c=row.c, level=player.getCardLevel?.(row.id)||c.level||1;
+      const base=Number(c.config.baseScore?.[level-1])||Number(c.config.baseScore?.[0])||0;
+      return (base||Math.max(1,Number(c.cost)||1))*2**Math.max(0,(c.star||1)-1);
+    }
+    const unit=field.length?field.reduce((n,v)=>n+power(v),0)/field.length:1;
+    function score(team){
+      let value=0;const distinct=new Set(),links=new Map();
+      for(const v of team){
+        value+=power(v)/unit;
+        if(distinct.has(v.id))continue;
+        distinct.add(v.id);
+        for(const id of v.c.config.bond||[])links.set(+id,(links.get(+id)||0)+1);
+      }
+      for(const [id,n] of links){
+        const b=bonds[id];if(!b)continue;
+        const tier=b.seniorCount>0&&n>=b.seniorCount?2:b.juniorCount>0&&n>=b.juniorCount?1:0;
+        if(tier)value+=(tier===2?0.58:0.30)*n*(id===101?1.1:1);
+        else if(n+1===Number(b.juniorCount))value+=0.04;
+      }
+      return value;
+    }
+    const current=score(field);
+    // 枚举候补与场上的组合，能识别同时换两张才能成型的阵容。
+    function bestTeam(pool){
+      const size=Math.min(limit,pool.length);
+      let best=-Infinity,team=[];const picked=[];
+      function visit(start){
+        if(picked.length===size){
+          const points=score(picked);
+          if(points>best+1e-6){best=points;team=picked.slice();}
+          return;
+        }
+        for(let i=start;i<=pool.length-size+picked.length;i++){
+          picked.push(pool[i]);visit(i+1);picked.pop();
+        }
+      }
+      visit(0);return {team,best};
+    }
+    const chosen=bestTeam(owned);
+    const incoming=chosen.team.find(v=>v.putType===1);
+    if(incoming && (field.length<limit || chosen.best>current+0.03)){
+      const out=field.find(v=>!chosen.team.includes(v));
+      return {kind:out?'swap':'move',card:incoming,out};
+    }
+    const shop=rows(player.handCards,0);
+    let pick=null,priority=-Infinity;
+    for(const card of shop){
+      const price=Number(card.c.cost);
+      if(!Number.isFinite(price)||price>mana||price<0)continue;
+      const same=owned.filter(v=>v.id===card.id);
+      const merge=same.some(v=>v.c.star===card.c.star && v.c.star<4);
+      const gain=bestTeam([...owned,card]).best-current;
+      const fit=field.some(v=>(v.c.config.bond||[]).some(b=>card.c.config.bond?.includes(b)));
+      const assassin=card.c.config.bond?.some(b=>+b===101);
+      const blocked=(counts.get(card.id)||0)>=2;
+      const danger=player.maxHp>0 && player.Hp/player.maxHp<=0.35;
+      const reserve=!blocked && !danger && (same.length>0 || (fit && bench.length<2 && price<=2));
+      if(!merge && field.length>=limit && gain<0.05 && !reserve)continue;
+      const weight=(merge?(field.some(f=>f.id===card.id)?2.2:0.6):0)+gain+(assassin?0.07:0)+(fit?0.08:0)-price*0.055-
+        (blocked&&!merge&&gain<0.1?0.3:0)+(round<=3 && price<=2?0.12:0);
+      if(weight>priority){priority=weight;pick={kind:'buy',card,merge};}
+    }
+    // 商店只在购买后换牌。场满且缺少提升时，保留至少两点法力，用低费牌换一批来牌。
+    if(!pick && mana>=3 && field.length>=limit){
+      const cheap=shop.filter(v=>v.c.cost>0&&v.c.cost<=Math.min(2,mana-2))
+        .sort((a,b)=>a.c.cost-b.c.cost)[0];
+      if(cheap)pick={kind:'buy',card:cheap};
+    }
+    const full=bench.length>0&&player.getDefaultBoardCardPutDownIndex?.()===-1;
+    if(pick && (!full||pick.merge||field.length<limit))return pick;
+    if(full){
+      // 仅腾出一个候补位，保留高星、对子及仍可能上场的候选。
+      const spare=bench.filter(v=>v.c.star===1&&!field.some(f=>f.id===v.id)&&v.id!==pick?.card.id&&
+        (owned.filter(o=>o.id===v.id).length===1))
+        .sort((a,b)=>power(a)-power(b));
+      if(spare.length && (pick||Object.keys(player.rewards||{}).length))return {kind:'sell',card:spare[0]};
+    }
+    return null;
+  }
+
+  function acDeploy(bp,cm,p,idx,round,g){
+    if(cm.state!==1||cm.isPaused||bp._hasSettleGame||bp._nowPlayerIndex!==idx||p.isDead)return '等待部署';
+    const rewards=Object.keys(p.rewards||{}).sort((a,b)=>Number(p.rewards[b].type===1)-Number(p.rewards[a].type===1));
+    for(const k of rewards){
+      if(cm.checkCanClaimReward(idx,+k)){bp._checkTouchReward(+k);return '领取回合奖励';}
+    }
+    const action=acPlan(p,g.Config?.AutoChessBondConfig||w.GlobalConfig?.ins?.()?.AutoChessBondConfig||{},round,Object.values(cm.players||cm._players||{}));
+    if(!action){
+      for(const [key,c] of Object.entries(p.mapCards)){
+        const preferred=c?.config?.location;
+        const hex=w.HexCoordSystem;
+        if(!preferred?.length||!hex?.MAX_COLS)continue;
+        const row=i=>Math.floor((i-hex.SELF_INDEX_BEGIN)/hex.MAX_COLS)+1;
+        if(preferred.includes(row(+key)))continue;
+        const pos=p.getLocationMapCardPutDownIndex(c);
+        if(pos<0||p.mapCards[pos]||!preferred.includes(row(pos)))continue;
+        const from={putType:2,putIndex:+key},to={putType:2,putIndex:pos};
+        bp.uiModelLayer.moveCardEntity(from,to);
+        cm.moveCardEntity(idx,from,to);
+        return '调整站位';
+      }
+      return '阵容就绪';
+    }
+    const {kind,card,out}=action;
+    const label=langText(card.c.config.name)||'#'+card.id;
+    const from={putType:card.putType,putIndex:card.putIndex};
+    if(kind==='buy'){
+      if(!bp._autoChessCardCell?.[card.putIndex]?.data||p.handCards[card.putIndex]!==card.c)return '等待商店同步';
+      bp._onCardCellClick(card.putIndex);
+      return (action.merge?'合成 ':'招募 ')+label;
+    }
+    if(kind==='sell'){bp._sallCard(from);return '出售候补 '+label;}
+    const pos=out?out.putIndex:p.getLocationMapCardPutDownIndex(card.c);
+    if(!(pos>=0))return '等待上阵位置';
+    const to={putType:2,putIndex:pos};
+    const method=out?'exchangeCardEntity':'moveCardEntity';
+    bp.uiModelLayer[method](from,to);
+    cm[method](idx,from,to);
+    bp._updateLimitLabel();bp._updateFetterInfo();
+    return (out?'换阵 ':'上阵 ')+label;
+  }
+
+  function acRecord(g,settle,model){
+    const result=settle.playerList?.dataProvider?.source;
+    const actor=g.actorModel?.actorID;
+    const rank=Number(result?.find?.(v=>actor!=null&&String(v.head?.dbid)===String(actor))?.rank);
+    if(!(rank>=1&&rank<=4))return '';
+    const now=model.getScore?.(),delta=Number.isFinite(now)&&Number.isFinite(state.acScore)?now-state.acScore:null;
+    const key='yd_ac_rank_'+actor;
+    let stats;
+    try{stats=JSON.parse(w.localStorage.getItem(key));}catch(_){}
+    if(!Array.isArray(stats?.ranks))stats={ranks:[0,0,0,0]};
+    stats.ranks[rank-1]++;
+    const n=stats.ranks.reduce((a,b)=>a+b,0);
+    const msg='第'+rank+'名 · '+(delta==null?'积分待同步':(delta>=0?'+':'')+delta+'分')+' · 累计'+n+'局，前二率'+Math.round((stats.ranks[0]+stats.ranks[1])*100/n)+'%';
+    try{w.localStorage.setItem(key,JSON.stringify(stats));}catch(_){}
+    state.acSummary=msg;
+    return msg;
+  }
+
   async function tickAutoChess(g, token) {
     const model = w.AutoChessModel && typeof w.AutoChessModel.ins === 'function' ? w.AutoChessModel.ins() : null;
     if (!model) throw Error('未读取到异界争锋模块，请先打开一次异界争锋');
@@ -2634,13 +2788,18 @@
     // 1. 结算页自动关闭
     const settle = findView('AutoChessSettlePanel');
     if (settle) {
+      if(state.acSettled===settle)return;
+      const summary=acRecord(g,settle,model);
+      state.acSettled=settle;
       state.acAI = null;
       state.acSessionRef = null;
       state.acLineupApplied = false;
-      if (settle.confirmBtn) tapBtn(settle.confirmBtn);
+      if(typeof settle.onLeaveBtnClick==='function')settle.onLeaveBtnClick();
+      else if (settle.confirmBtn) tapBtn(settle.confirmBtn);
       else if (settle.closeBtn) tapBtn(settle.closeBtn);
       else if (typeof settle.CloseSelf === 'function') settle.CloseSelf();
-      log('异界争锋：本局结算完成，准备下一场');
+      state.acScore=null;state.acMatchingAt=0;
+      log('异界争锋：'+(summary||'已结算，排名未读取')+'，准备下一场');
       await sleep(800);
       return;
     }
@@ -2656,13 +2815,21 @@
       if (cm && selfPlayer) {
         if (state.acSessionRef !== cm) {
           state.acSessionRef = cm;
+          state.acSettled=null;state.acMatchingAt=0;
+          state.stats.games++;
+          if(state.acScore==null)state.acScore=model.getScore?.();
           state.acLineupApplied = false;
-          state.acAI = w.AutoChessCardPlayerAIProMax ? new w.AutoChessCardPlayerAIProMax(selfPlayer) : null;
+          state.acAI = !cfg.acSmart && w.AutoChessCardPlayerAIProMax ? new w.AutoChessCardPlayerAIProMax(selfPlayer) : null;
           if (state.acAI) log('异界争锋：已接入 ProMax AI（前期打工 → 目标：' + (cfg.acUseCustomLineup ? parseNameList(cfg.acTargetCards).join('/') : '官方自适应') + '）');
         }
 
         // 在过渡回合到来时（默认第6回合，支持自定义）锁定目标 4刺客2斗士 阵容
         const curRound = Number(cm._roundIndex != null ? cm._roundIndex : cm.round) || 1;
+        if(cfg.acSmart){
+          const phase=cm.state===1?acDeploy(bp,cm,selfPlayer,selfIdx,curRound,g):cm.state===3?'对战中':'回合切换中';
+          state.action='异界争锋 · 第'+curRound+'回合 · 法力'+selfPlayer.costCount+' · '+phase;
+          return;
+        }
         const pivotRound = Math.max(1, Number(cfg.acPivotRound) || 6);
         if (state.acAI && cfg.acUseCustomLineup && curRound >= pivotRound && !state.acLineupApplied) {
           const custom = resolveAutoChessCustomLineup();
@@ -2674,7 +2841,7 @@
           }
         }
 
-        if (!bp._isInBattle && Date.now() - state.lastActionAt > 250) {
+        if (cm.state===1 && !cm.isPaused && Date.now() - state.lastActionAt > 250) {
           state.lastActionAt = Date.now();
           if (state.acAI && typeof state.acAI.decideAction === 'function') {
             try {
@@ -2718,15 +2885,19 @@
     }
 
     // 4. 战斗外：打开入口或点击排位匹配
+    if(cfg.maxGames>0 && state.stats.games>=Number(cfg.maxGames))return stop('异界争锋已完成设定场次');
     const ent = findView('AutoChessEntrancePanel');
     if (ent) {
+      if(model.info?.practiceCompleted===false)return stop('异界争锋：请先完成游戏要求的练习赛');
+      if(model.canStartRankMatch && !model.canStartRankMatch())return stop('异界争锋：当前不在排位开放时间');
+      if(state.acMatchingAt && Date.now()-state.acMatchingAt<10000)return;
       const tickets = Number(g.OpenBoxModel && g.OpenBoxModel.getItemCountById(10500008)) || 0;
       if (tickets <= Math.max(0, Number(cfg.keepTickets) || 0)) {
         stop('异界争锋：排位入场券已达保留下限（剩余 ' + tickets + ' 张），停止');
         return;
       }
-      state.stats.games++;
-      log('异界争锋第 ' + state.stats.games + ' 场：发起4人随机匹配（剩余券 ' + tickets + '）');
+      state.acMatchingAt=Date.now();state.acScore=model.getScore?.();
+      log('异界争锋第 ' + (state.stats.games+1) + ' 场：发起4人随机匹配（剩余券 ' + tickets + '）');
       if (typeof ent.onRankModeBtnClick === 'function') ent.onRankModeBtnClick();
       else if (ent.rankModeBtn) tapBtn(ent.rankModeBtn);
       await sleep(1500);
@@ -2792,7 +2963,7 @@
       const g = w.GameGlobalYDXZ;
       if (!g) throw Error('游戏尚未就绪');
 
-      if (state.mode !== 'crossSports' && state.mode !== 'minionTower' && cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
+      if (state.mode !== 'autoChess' && state.mode !== 'crossSports' && state.mode !== 'minionTower' && cfg.maxGames > 0 && state.stats.games >= Number(cfg.maxGames)) {
         const inBattle = findView(['CardWarBattleMainPanel', 'AutoChessBattlePanel', 'DefenceTowerBattleLayer', 'MinionBattlePanel']) || (g.CkFightingModel && g.CkFightingModel.isInFight);
         if (!inBattle) {
           stop('已达到设定场次上限（' + cfg.maxGames + ' 场），自动停止');
@@ -2826,6 +2997,7 @@
     state.acAI = null;
     state.acSessionRef = null;
     state.acLineupApplied = false;
+    state.acMatchingAt=0;state.acSettled=null;state.acScore=null;state.acSummary='';
     state.mnSessionRef = null;
     state.mnAwaiting = 0;
     state.mnRabbitOpened = false;
@@ -2863,6 +3035,8 @@
     const bStart = state.panel.querySelector('[data-ap-start]');
     const mnStatsEl = state.panel.querySelector('[data-mn-stats]');
     if (st) st.textContent = (state.running ? '运行中 [' + (MODE_META[state.mode] ? MODE_META[state.mode].name : '') + '] · ' : '已停止 · ') + state.action;
+    const acStatsEl=state.panel.querySelector('[data-ac-stats]');
+    if(acStatsEl)acStatsEl.textContent=state.acSummary||'结算后显示名次、积分变化和本角色累计前二率';
     if (mnStatsEl) mnStatsEl.textContent = fmtMnStatsLine();
     if (lg) { lg.textContent = state.logs.slice(-50).join('\n'); lg.scrollTop = lg.scrollHeight; }
     if (bStart) bStart.disabled = state.running || state.busy;
@@ -3113,6 +3287,10 @@
           '<div style="font-size:11px;color:#93b3c7;margin-top:4px">开战前自动按已拥有卡牌和星级搭配最优「蜀国+群雄百搭」卡组并保存；局内启用专属联动与解阵AI。</div>';
       } else if (cur === 'autoChess') {
         extraHtml =
+          '<div style="margin-top:8px"><label><input data-f="acSmart" type="checkbox"> 智能凑羁绊 · 争取前二</label></div>' +
+          '<div style="font-size:12px;color:#9ccac1;margin:5px 0">按商店来牌、星级和上阵羁绊调整阵容，强度接近时优先刺客。关闭后使用下方策略。</div>' +
+          '<div data-ac-stats style="font-size:12px;color:#ffd885"></div>' +
+          '<details><summary style="cursor:pointer;margin-top:8px">原有阵容设置（关闭智能模式后生效）</summary>' +
           '<div style="margin-top:8px"><label><input data-f="acUseCustomLineup" type="checkbox"> 启用指定目标阵容（取消勾选则由官方 ProMax AI 自适应）</label></div>' +
           '<div style="margin-top:6px">目标阵容（逗号分隔，默认预置 4刺客2斗士）：</div>' +
           '<div style="display:flex;gap:6px;margin-top:4px">' +
@@ -3123,7 +3301,7 @@
             '<label>主C核心卡：<input data-f="acCoreCards" type="text" style="width:170px"></label>' +
             '<label>第 <input data-f="acPivotRound" type="number" min="1" max="12" style="width:44px"> 回合起锁阵（前期打工保血）</label>' +
           '</div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">默认4刺2斗：魅影 + 高渐离 + 黑无常 + 精灵刺客（4刺客） + 李元霸 + 重甲骑士（2斗士）。前5回合自动找强卡打工，第6回合起锁阵凑齐。</div>';
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">默认4刺2斗：魅影 + 高渐离 + 黑无常 + 精灵刺客（4刺客） + 李元霸 + 重甲骑士（2斗士）。前5回合自动找强卡打工，第6回合起锁阵凑齐。</div></details>';
       }
 
       bodyEl.innerHTML =
@@ -3243,7 +3421,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v44',
+    version: 'arena-pvp-v45',
     openPanel,
     startMode,
     stop,
