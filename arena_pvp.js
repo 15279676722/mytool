@@ -1836,37 +1836,39 @@
       return true;
     };
 
-    // 1. 先保证至少 6 张 2 费卡防第 1 回合空过（谋士/蜀国弓手/蜀国步兵/提振士气），再补 3 费强卡
-    const twoCostSeeds = owned.filter((x) => x.cost <= 2).sort((a, b) => b.score - a.score);
+    // 1. 先保证 2~3 费平滑曲线（严格排除纯白板兵）
+    const twoCostSeeds = owned.filter((x) => x.cost <= 2 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of twoCostSeeds) {
       if (lowCnt >= Math.max(5, Math.round(targetCount * 0.22))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.maxTake, false);
     }
-    const lowSeeds = owned.filter((x) => x.cost === 3).sort((a, b) => b.score - a.score);
+    const lowSeeds = owned.filter((x) => x.cost === 3 && !AUTO_DECK_VANILLA_BAN.has(x.bid)).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
       if (lowCnt >= Math.max(8, Math.round(targetCount * 0.35))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
 
-    // 2. 填满蜀国目标核心张数（先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
-    for (const it of shuPool) {
+    // 2. 填满蜀国目标核心张数（排除纯白板，先每张各 1 份保证多样性，再补 2 份优质法术/小兵）
+    const shuNonVanilla = shuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
+    const neuNonVanilla = neuPool.filter((x) => !AUTO_DECK_VANILLA_BAN.has(x.bid));
+    for (const it of shuNonVanilla) {
       if (shuCnt >= wantShu) break;
       tryAdd(it, 1, false);
     }
-    for (const it of shuPool) {
+    for (const it of shuNonVanilla) {
       if (shuCnt >= wantShu) break;
       tryAdd(it, it.maxTake, false);
     }
 
-    // 3. 填入群雄百搭 T0 神卡
-    for (const it of neuPool) {
+    // 3. 填入群雄百搭 T0 神卡（排除纯白板）
+    for (const it of neuNonVanilla) {
       if (deck.length >= targetCount) break;
       if (deck.length - shuCnt >= targetCount - minMain) break;
       tryAdd(it, 1, false);
     }
-    for (const it of neuPool) {
+    for (const it of neuNonVanilla) {
       if (deck.length >= targetCount) break;
       if (deck.length - shuCnt >= targetCount - minMain) break;
       tryAdd(it, it.maxTake, false);
@@ -3770,7 +3772,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v51',
+    version: 'arena-pvp-v52',
     openPanel,
     startMode,
     stop,
