@@ -1706,18 +1706,21 @@
   }
 
   const SHU_AUTO_DECK_PRIORITY = {
-    // 蜀国 T0 核心（光环/八卦阵/护甲体系/横排解阵/终结）
+    // 蜀国 T0 核心（光环/马谡永动弓手/八卦阵/护甲体系/横排解阵/终结）
     108101: 980, // 刘备
+    106107: 965, // 马谡（3费3/4入场召弓手+回合结束回手，最强前期永动机）
     107107: 960, 107407: 960, // 诸葛亮 / 周一仙
     107106: 950, 107406: 950, // 张飞 / 牛魔王
     107105: 940, 107405: 940, // 关羽 / 菩提老祖
     107101: 930, // 赵云
     107109: 910, // 姜维
     107104: 900, // 孙尚香
-    107108: 880, // 庞统
-    106101: 870, // 法正
-    106106: 860, 106406: 860, // 黄月英 / 白晶晶
-    103202: 850, // 提振士气（2费贴护甲出霸体）
+    107108: 895, // 庞统
+    106101: 880, // 法正
+    106106: 865, 106406: 865, // 黄月英 / 白晶晶
+    104302: 860, // 蜀国弓手（2费回合开始直打敌船，保1回合不断档）
+    103202: 845, // 提振士气（2费贴护甲出霸体）
+    103302: 830, // 蜀国步兵（2费1/2护甲1，保1回合站场+吃护甲体系）
     103201: 820, // 援军（3费铺2护甲步兵）
     104202: 810, // 战争号角
     104203: 800, // 集结力量
@@ -1726,14 +1729,11 @@
     107102: 770, // 黄忠
     107103: 760, // 马超
     106103: 740, // 马岱
-    106104: 730, // 关银屏
+    106104: 735, // 关银屏
     106105: 720, // 魏延
     104304: 710, // 蜀国重甲兵
-    104302: 690, // 蜀国弓手
     104204: 680, // 连续攻击
     106102: 660, // 孟获
-    106107: 650, // 马谡
-    103302: 620, // 蜀国步兵
     // 群雄百搭 T0 核心（白吃前排/策反/减费/隐匿翻倍/过牌/横排打3）
     407104: 955, // 吕布
     407105: 925, // 貂蝉
@@ -1831,10 +1831,16 @@
       return true;
     };
 
-    // 1. 先保证至少 4 张低费（2~3费）平滑前期曲线（谋士/提振士气/孙尚香/姜维/黄月英/白晶晶/援军/炬石轰）
-    const lowSeeds = owned.filter((x) => x.cost <= 3).sort((a, b) => b.score - a.score);
+    // 1. 先保证至少 6 张 2 费卡防第 1 回合空过（谋士/蜀国弓手/蜀国步兵/提振士气），再补 3 费强卡
+    const twoCostSeeds = owned.filter((x) => x.cost <= 2).sort((a, b) => b.score - a.score);
+    for (const it of twoCostSeeds) {
+      if (lowCnt >= Math.max(5, Math.round(targetCount * 0.22))) break;
+      if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
+      tryAdd(it, it.maxTake, false);
+    }
+    const lowSeeds = owned.filter((x) => x.cost === 3).sort((a, b) => b.score - a.score);
     for (const it of lowSeeds) {
-      if (lowCnt >= Math.max(6, Math.round(targetCount * 0.28))) break;
+      if (lowCnt >= Math.max(8, Math.round(targetCount * 0.35))) break;
       if (it.camp === 4 && (deck.length - shuCnt) >= (targetCount - minMain)) continue;
       tryAdd(it, it.type === 1 ? 1 : 2, false);
     }
@@ -2069,12 +2075,21 @@
       } catch (_) {}
     }
 
-    // 把预判敌方入场单位合并入每行敌方攻击力参考
+    // 把预判敌方入场单位合并入每行敌方攻击力参考，并提供含预判敌军的整行读取函数
     for (let r = 0; r < rows; r++) {
       for (const pe of predictedEnemyByRow[r]) {
         baseEnemyRowAtk[r] += Number(pe.atk || 0) * (pe.slow > 0 ? 0 : pe.atkCnt);
       }
     }
+    const getEnemyRowWithPred = (r) => {
+      const live = getRowRoles(r, false, null);
+      if (!predictedEnemyByRow[r].length) return live;
+      const out = live.slice();
+      for (const pe of predictedEnemyByRow[r]) {
+        if (!out.some((x) => Number(x.col) === Number(pe.col))) out.push(pe);
+      }
+      return out.sort((a, b) => Number(a.col || 0) - Number(b.col || 0));
+    };
 
     // 简明逐行交战模拟器：评估我方出牌组合在本回合交锋后的净收益（阵亡价值差 + 血量差 + 核心保活）
     const evalComboCombat = (orderedCards, virtualSelf, comboState) => {
@@ -2243,7 +2258,7 @@
     const totalEnemyCount = [0, 1, 2].reduce((s, r) => s + getRowRoles(r, false, null).length, 0);
     const totalSelfBaseCount = baseSelfRowCount[0] + baseSelfRowCount[1] + baseSelfRowCount[2];
 
-    const pickPositionForCard = (card, virtualSelf, comboState) => {
+    const pickPositionForCard = (card, virtualSelf, comboState, forceRow) => {
       const meta = cfgTbl[card.id] || {};
       const bid = baseIdOf(card);
       const strat = Number(meta.layStrategy || 5);
@@ -2253,6 +2268,7 @@
       if (!isMagic) {
         const empties = [];
         for (let r = 0; r < rows; r++) {
+          if (forceRow != null && r !== forceRow) continue;
           for (let c = 0; c < cols; c++) {
             if (!getLiveRole(r, c, true, virtualSelf)) empties.push({ row: r, col: c, posIsSelf: true });
           }
@@ -2263,7 +2279,7 @@
         if (bid === 407103 || bid === 407403) {
           let best = null, bestNet = -1e9;
           for (const pos of empties) {
-            const eVal = getRowRoles(pos.row, false, null).reduce((s, er) => s + Number(er.cost || 2) * 20 + getDangerVal(er) * 25, 0);
+            const eVal = getEnemyRowWithPred(pos.row).reduce((s, er) => s + Number(er.cost || 2) * 20 + getDangerVal(er) * 25, 0);
             const sVal = getRowRoles(pos.row, true, virtualSelf).reduce((s, sr) => s + Number(sr.cost || 2) * 22 + getDangerVal(sr) * 25, 0);
             const net = eVal - sVal + (pos.col === 0 ? 15 : 0);
             if (net > bestNet) { bestNet = net; best = { ...pos, exScore: net }; }
@@ -2271,11 +2287,11 @@
           return bestNet >= 40 ? best : null;
         }
 
-        // 专属2：吕布(407104) —— 攻击前消灭敌方横排首位，专吃敌方最肉/最高费前排
+        // 专属2：吕布(407104) —— 攻击前消灭敌方横排首位，专吃敌方最肉/最高费前排（含预判落地）
         if (bid === 407104) {
           let best = null, bestSc = -1e9;
           for (const pos of empties) {
-            const eRoles = getRowRoles(pos.row, false, null);
+            const eRoles = getEnemyRowWithPred(pos.row);
             const front = eRoles[0];
             const killVal = front ? (Number(front.hp || 0) * 18 + Number(front.armor || 0) * 25 + Number(front.cost || 0) * 22 + getDangerVal(front) * 30) : 0;
             const colScore = (cols - 1 - pos.col) * 20;
@@ -2285,11 +2301,11 @@
           if (best) return best;
         }
 
-        // 专属3：赵云(107101) —— 入场横排全体打4，优先清最多 hp<=4 的敌方横排
+        // 专属3：赵云(107101) —— 入场横排全体打4，优先清最多 hp<=4 的敌方横排（含预判落地）
         if (bid === 107101) {
           let best = null, bestSc = -1e9;
           for (const pos of empties) {
-            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+            const eRoles = getEnemyRowWithPred(pos.row).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
             let val = 0;
             for (const er of eRoles) {
               const effHp = Number(er.hp || 0);
@@ -2302,11 +2318,11 @@
           if (best) return best;
         }
 
-        // 专属4：法正(106101) —— 入场对方横排全部回手，专解高费/多怪大排，空场/单小兵不浪费
+        // 专属4：法正(106101) —— 入场对方横排全部回手，专解高费/多怪大排（含预判落地，避开只弹庞统送回手）
         if (bid === 106101) {
           let best = null, bestVal = -1;
           for (const pos of empties) {
-            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+            const eRoles = getEnemyRowWithPred(pos.row).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
             if (!eRoles.length) continue;
             const rowCost = eRoles.reduce((s, er) => s + Number(er.cost || 2), 0);
             const rowDanger = eRoles.reduce((s, er) => s + getDangerVal(er), 0);
@@ -2317,11 +2333,11 @@
           return best;
         }
 
-        // 专属5：幻术师(104306) —— 入场横排全部休整1回合，专废敌方总攻最高行
+        // 专属5：幻术师(104306) —— 入场横排全部休整1回合，专废敌方总攻最高行（含预判落地）
         if (bid === 104306) {
           let best = null, bestAtk = -1;
           for (const pos of empties) {
-            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.slow || 0) > 0));
+            const eRoles = getEnemyRowWithPred(pos.row).filter((er) => isTargetable(er) && !(Number(er.slow || 0) > 0));
             const rowAtk = eRoles.reduce((s, er) => s + Number(er.atk || 0) * Math.max(1, Number(er.atkCnt || 1)), 0);
             const sc = rowAtk * 35 + eRoles.length * 20 + pos.col * 10;
             if (sc > bestAtk) { bestAtk = sc; best = { ...pos, exScore: rowAtk * 25 }; }
@@ -2670,32 +2686,37 @@
         if (ra !== rb) return ra - rb;
         return Number(b.cost || 0) - Number(a.cost || 0);
       });
-      const virtualSelf = new Map();
-      const comboState = { openedBaGua: false };
-      const recs = [];
-      let score = 0;
-      let costUsed = 0;
+      // 三行真搜索：对首张非纯法术核心卡枚举 [null(默认最优), 0, 1, 2] 三个战线，用逐行交战模拟器挑净收益最高摆法
+      const firstHeroIdx = ordered.findIndex((c) => !(typeof c.checkIsMagic === 'function' && c.checkIsMagic()));
+      const rowTrials = firstHeroIdx >= 0 ? [null, 0, 1, 2] : [null];
+      for (const trialRow of rowTrials) {
+        const virtualSelf = new Map();
+        const comboState = { openedBaGua: false };
+        const recs = [];
+        let score = 0;
+        let costUsed = 0;
 
-      for (const card of ordered) {
-        const pos = pickPositionForCard(card, virtualSelf, comboState);
-        if (!pos) continue;
-        const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
-        const bid = baseIdOf(card);
-        if (!isMagic) virtualSelf.set(pos.row + '_' + pos.col, card);
-        if (isBaGuaOpener(bid)) comboState.openedBaGua = true;
-        costUsed += Number(card.cost || 0);
-        score += getUseScoreVal(card) + (Number(pos.exScore) || 0);
-        recs.push({ uid: card.uid, row: pos.row, col: pos.col, isSelf: true, posIsSelf: pos.posIsSelf });
-      }
-      if (!recs.length) continue;
+        for (let oi = 0; oi < ordered.length; oi++) {
+          const card = ordered[oi];
+          const pos = pickPositionForCard(card, virtualSelf, comboState, oi === firstHeroIdx ? trialRow : null);
+          if (!pos) continue;
+          const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+          const bid = baseIdOf(card);
+          if (!isMagic) virtualSelf.set(pos.row + '_' + pos.col, card);
+          if (isBaGuaOpener(bid)) comboState.openedBaGua = true;
+          costUsed += Number(card.cost || 0);
+          score += getUseScoreVal(card) + (Number(pos.exScore) || 0);
+          recs.push({ uid: card.uid, row: pos.row, col: pos.col, isSelf: true, posIsSelf: pos.posIsSelf });
+        }
+        if (!recs.length) continue;
 
-      // 额外战术评估：P2 逐行交战模拟 + 斩杀与防死评估
-      const combatDelta = evalComboCombat(ordered, virtualSelf, comboState);
-      const totalScore = score + combatDelta + costUsed * 15;
-      if (totalScore > bestTotalScore) {
-        bestTotalScore = totalScore;
-        bestRecords = recs;
-        bestRecords._combatDelta = Math.round(combatDelta);
+        const combatDelta = evalComboCombat(ordered, virtualSelf, comboState);
+        const totalScore = score + combatDelta + costUsed * 15;
+        if (totalScore > bestTotalScore) {
+          bestTotalScore = totalScore;
+          bestRecords = recs;
+          bestRecords._combatDelta = Math.round(combatDelta);
+        }
       }
     }
     try {
@@ -3712,7 +3733,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v48',
+    version: 'arena-pvp-v49',
     openPanel,
     startMode,
     stop,
