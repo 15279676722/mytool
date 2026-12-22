@@ -12973,41 +12973,95 @@
           const hasGroupOffer=groupOffers().some(p=>liveNow[p.id]);
           const firstCost=drawCosts[0];
           const firstDia=diaCosts[0];
-          const canFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
-          const canFirstDia=cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
-          if(hasEnabled&&!hasGroupOffer&&(canFirstToken||canFirstDia)){
-            triggerDrawTried=true;
-            addLog("秘宝招募：15008后仍无第39组礼包，放弃本轮并用首抽（"+(canFirstToken?"普通令":"钻石")+"）尝试触发限时礼包","info");
-            if(!await poolAction(1,pool.poolId))return;
-            await sleep(360);
-            if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
-            const freshRaw=typeof rm.getPoolData==="function"?rm.getPoolData(selectedPool):null;
-            const freshPool=freshRaw&&(freshRaw.poolData||freshRaw);
-            const freshDrawn=freshPool?(Number(freshPool.drawCount)||0):-1;
-            if(!freshPool||freshDrawn!==0){
-              addLog("秘宝招募：放弃本轮后卡池状态已变化（已抽"+freshDrawn+"次），取消触发首抽","warn");
-              continue;
+          if(hasEnabled&&!hasGroupOffer){
+            let canFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
+            if(!canFirstToken&&firstCost&&Number(firstCost.id)===16100003&&typeof disbandAndExchangeRarityShop==="function"){
+              const exForTrigger=await disbandAndExchangeRarityShop(g,token);
+              if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+              if(exForTrigger>0)canFirstToken=Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
             }
-            const useFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
-            const useFirstDia=!useFirstToken&&cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
-            if(!useFirstToken&&!useFirstDia){
-              addLog("秘宝招募：放弃本轮后首抽材料不足，跳过触发首抽","warn");
-              continue;
+            const diaWithinBudget=cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia;
+            let canFirstDia=diaWithinBudget&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
+            if(!canFirstToken&&!canFirstDia&&diaWithinBudget){
+              triggerDrawTried=true;
+              const act36=g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(36);
+              const shop36=(act36&&g.Config&&g.Config.KnightsActivityType36ShopConfig&&g.Config.KnightsActivityType36ShopConfig[act36.id])||{};
+              const payTbl36=(g.Config&&g.Config.PayItemsConfig)||{};
+              const sgTbl36=(g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+              const cands36=Object.keys(shop36).map(k=>shop36[k]).filter(row=>{
+                if(!row||!row.shopId)return false;
+                const sg=sgTbl36[row.shopId]||{};
+                const pid=Number(sg.payId||row.shopId);
+                return payTbl36[pid]&&Number(payTbl36[pid].cash)===648;
+              }).sort((a,b)=>Number(b.shopId)-Number(a.shopId));
+              if(!act36||!cands36.length){
+                addLog("秘宝招募：钻石不足("+Number(ob.getItemCountById(firstDia.id)||0)+"/"+firstDia.count+")，且未找到可购的秘境寻宝648礼包，无法触发第39组礼包","warn");
+              }else{
+                const tgt=cands36[0];
+                const sgRow=sgTbl36[tgt.shopId]||{};
+                const pid=Number(sgRow.payId||tgt.shopId);
+                const lim=Number(tgt.limit||sgRow.limit||0);
+                let bought=0;
+                try{bought=Number(act36.getBuyCount(tgt.shopId))||0;}catch(e){}
+                if(lim>0&&bought>=lim){
+                  addLog("秘宝招募：秘境寻宝648礼包已达限购("+bought+"/"+lim+")，无法补钻触发第39组礼包","warn");
+                }else{
+                  const beforeDia=Number(ob.getItemCountById(firstDia.id))||0;
+                  addLog("秘宝招募：首抽缺钻("+beforeDia+"/"+firstDia.count+")，购买秘境寻宝648礼包（payId="+pid+"）×1 补钻触发第39组礼包","success");
+                  const pRes=await voucherPayOnce(pid,1,"秘境寻宝648礼包",()=>dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity"));
+                  if(!pRes.ok){
+                    packDisabled=true;
+                    addLog("秘宝招募：秘境寻宝648礼包购买未成功："+(pRes.reason||"未知原因"),"warn");
+                  }else{
+                    for(let i=0;i<20&&dailyTaskStillAlive(token)&&!blocked()&&!(Number(ob.getItemCountById(firstDia.id))>beforeDia);i++)await sleep(250);
+                    if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+                    canFirstDia=Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
+                    addLog("秘宝招募：秘境寻宝648礼包已购，当前钻石 "+Number(ob.getItemCountById(firstDia.id)||0)+"/"+firstDia.count,"info");
+                  }
+                }
+              }
             }
-            if(!await poolAction(0,freshPool.poolId))return;
-            drawTotal++;
-            if(useFirstDia&&firstDia){diaSpent+=Number(firstDia.count||0);if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent;}
-            updateDailyRowBadge("rarity_auto_recruit","已抽×"+drawTotal+(batchesBought?(" 礼包"+batchesBought+"批"):""),"#ffd27a");
-            for(let i=0;i<60&&dailyTaskStillAlive(token)&&!blocked();i++){
+            if(canFirstToken||canFirstDia){
+              triggerDrawTried=true;
+              addLog("秘宝招募：15008后仍无第39组礼包，放弃本轮并用首抽（"+(canFirstToken?"普通令":"钻石")+"）尝试触发限时礼包","info");
+              if(!await poolAction(1,pool.poolId))return;
+              await sleep(360);
+              if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+              const freshRaw=typeof rm.getPoolData==="function"?rm.getPoolData(selectedPool):null;
+              const freshPool=freshRaw&&(freshRaw.poolData||freshRaw);
+              const freshDrawn=freshPool?(Number(freshPool.drawCount)||0):-1;
+              if(!freshPool||freshDrawn!==0){
+                addLog("秘宝招募：放弃本轮后卡池状态已变化（已抽"+freshDrawn+"次），取消触发首抽","warn");
+                continue;
+              }
+              const useFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
+              const useFirstDia=!useFirstToken&&cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
+              if(!useFirstToken&&!useFirstDia){
+                addLog("秘宝招募：放弃本轮后首抽材料不足，跳过触发首抽","warn");
+                continue;
+              }
+              if(!await poolAction(0,freshPool.poolId))return;
+              drawTotal++;
+              if(useFirstDia&&firstDia){diaSpent+=Number(firstDia.count||0);if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent;}
+              updateDailyRowBadge("rarity_auto_recruit","已抽×"+drawTotal+(batchesBought?(" 礼包"+batchesBought+"批"):""),"#ffd27a");
+              for(let i=0;i<60&&dailyTaskStillAlive(token)&&!blocked();i++){
+                const liveAfter=getActiveLimitPackMap(g);
+                if(groupOffers().some(p=>liveAfter[p.id]))break;
+                await sleep(250);
+              }
+              if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
               const liveAfter=getActiveLimitPackMap(g);
-              if(groupOffers().some(p=>liveAfter[p.id]))break;
-              await sleep(250);
+              const triggerIds=groupOffers().filter(p=>liveAfter[p.id]).map(p=>p.id).join("、")||"无";
+              addLog("秘宝招募：触发首抽完成（"+(useFirstToken?"普通令":"钻石")+"），第39组礼包编号："+triggerIds,"info");
+              if(triggerIds!=="无")continue;
+            }else if(!packDisabled){
+              const tokHave=firstCost?Number(ob.getItemCountById(firstCost.id)||0):0;
+              const tokNeed=firstCost?Number(firstCost.count||0):0;
+              const diaHave=firstDia?Number(ob.getItemCountById(firstDia.id)||0):0;
+              const diaNeed=firstDia?Number(firstDia.count||0):0;
+              const triggerHint="缺首抽材料（普通令"+tokHave+"/"+tokNeed+"，钻石"+diaHave+"/"+diaNeed+"），无法触发第39组礼包";
+              packNote=packNote?packNote+"；"+triggerHint:triggerHint;
             }
-            if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
-            const liveAfter=getActiveLimitPackMap(g);
-            const triggerIds=groupOffers().filter(p=>liveAfter[p.id]).map(p=>p.id).join("、")||"无";
-            addLog("秘宝招募：触发首抽完成（"+(useFirstToken?"普通令":"钻石")+"），第39组礼包编号："+triggerIds,"info");
-            if(triggerIds!=="无")continue;
           }
         }
         haveCost = Number(ob.getItemCountById(cost.id)) || 0;
