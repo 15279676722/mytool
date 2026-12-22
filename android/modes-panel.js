@@ -12,7 +12,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
   let active=null, status=null, toggle=null, viewed='', owner='', options={};
   const defaults={maxGames:1,keepTickets:0,csTargetRank:10,csMaxPowerRatio:95,csAllowDiamondRefresh:false,
     csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,acPivotRound:6,dtAutoClaimReward:true,
-    dtTargetTowerLv:3,mnShieldTriggerPct:90,mnOpenerSummons:4,mode:'all',maxRetries:2,useRefreshItem:true,
+    dtTargetTowerLv:3,dtBuyTickets:false,mnShieldTriggerPct:90,mnOpenerSummons:4,mnBuyTickets:false,mode:'all',maxRetries:2,useRefreshItem:true,
     speed:3,stopRound:149,autoSkill:true,autoLayout:true,autoFire:true,autoRevive:false,allowPacks:false,
     rounds:1,score_cap:0,skills:true,diamond:false,revive:false,buy:false,prices:[],max:0,chosen:[]};
   function button(x,y,w,h,label,fn,kind){

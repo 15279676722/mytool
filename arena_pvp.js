@@ -5,11 +5,13 @@
   const KEY = 'yd_arena_pvp_v2';
   const RESUME_KEY = 'yd_arena_pvp_autoresume_v1';
   const MN_STATS_KEY = 'yd_arena_pvp_mn_stats_v1';
+  const CW_STATS_KEY = 'yd_arena_pvp_cw_stats_v1';
+  const CW_SHU_CATALOG_KEY = 'yd_cw_shu_cards_v1';
   const MODE_META = {
     crossSports:  { name: '巅峰角斗场', icon: '巅', color: '#ffd67d', desc: '战力筛选挑必赢对手 · 自动20钻刷新 · 冲榜/守榜' },
     defenceTower: { name: '双塔奇兵',   icon: '塔', color: '#9fd0ff', desc: '可配置核心卡组（默认：斯巴达/敖丙/尼德霍格）· 优先合星升塔' },
     minionTower:  { name: '战宠塔防',   icon: '宠', color: '#b6e68a', desc: '开局4抽攒币放兔爆金 · 按勾选保留输出宠并合成/清理腾位宠 · 护盾危急自动开' },
-    cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '可配置出战阵营（默认：蜀国）· 起手换牌 · 智能前后排站位' },
+    cardWar:      { name: '群雄天梯',   icon: '群', color: '#ff9fc8', desc: '蜀国战术AI：智能起手换牌 · 我方12策略站位/精准施法 · 防漏行与斩杀检测 · 胜率统计' },
     autoChess:    { name: '异界争锋',   icon: '弈', color: '#7fe0c3', desc: '可配置目标阵容（默认：4刺客2斗士）· 前期打工过渡 · ProMax AI凑阵' }
   };
 
@@ -1486,8 +1488,127 @@
     await sleep(1800);
   }
 
-  // ==================== 4. 群雄天梯 (CardWarModel · 阵营自选 + 官方AI出牌) ====================
+  // ==================== 4. 群雄天梯 (CardWarModel · 蜀国 P0战绩导出 + P1战术AI) ====================
   const CARDWAR_CAMPS = { 1: '蜀国', 2: '吴国', 3: '魏国' };
+  const defaultCwStats = () => ({ finished: 0, wins: 0, losses: 0, lastGameId: 0, records: [] });
+  function loadCwStats() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CW_STATS_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        return {
+          finished: Number(raw.finished) || 0,
+          wins: Number(raw.wins) || 0,
+          losses: Number(raw.losses) || 0,
+          lastGameId: Number(raw.lastGameId) || 0,
+          records: Array.isArray(raw.records) ? raw.records.slice(0, 50) : []
+        };
+      }
+    } catch (_) {}
+    return defaultCwStats();
+  }
+  let cwStats = loadCwStats();
+  function saveCwStats() {
+    try { localStorage.setItem(CW_STATS_KEY, JSON.stringify(cwStats)); } catch (_) {}
+  }
+  function cwStatsSummary() {
+    const known = cwStats.wins + cwStats.losses;
+    const rate = known > 0 ? (100 * cwStats.wins / known).toFixed(1) + '%' : '—';
+    return '共 ' + cwStats.finished + ' 局 · ' + cwStats.wins + '胜/' + cwStats.losses + '负 · 胜率 ' + rate;
+  }
+
+  let cwShuExported = false;
+  function exportShuCardWarCatalog(g) {
+    if (cwShuExported && Array.isArray(w.__YD_CW_SHU_CARDS__) && w.__YD_CW_SHU_CARDS__.length) return w.__YD_CW_SHU_CARDS__;
+    try {
+      const cfgAll = g && g.Config;
+      const cardTbl = cfgAll && cfgAll.CardWarBattleCardConfig;
+      if (!cardTbl) return [];
+      const skillTbl = (cfgAll && cfgAll.CardWarBattleSkillConfig) || {};
+      const buffTbl = (cfgAll && cfgAll.CardWarBattleBuffConfig) || {};
+      const langTbl = (cfgAll && cfgAll.KnightsLangConfig) || {};
+      const tr = (k) => {
+        if (k == null || k === '') return '';
+        const v = langTbl[k] != null ? langTbl[k] : langTbl[String(k)];
+        return typeof v === 'string' ? v : (v && v.text) ? String(v.text) : String(k);
+      };
+      const kwKeys = ['armor', 'combo', 'firstAtk', 'protect', 'avoid', 'slow', 'suck', 'invincibleBody', 'armorPierce', 'spellPower', 'overDamage'];
+      const list = Object.keys(cardTbl).map((k) => cardTbl[k]).filter((c) => c && Number(c.camp) === 1 && Number(c.level) === 1).map((c) => {
+        const kws = {};
+        for (const kw of kwKeys) if (Number(c[kw]) > 0) kws[kw] = Number(c[kw]);
+        const skillDescs = [];
+        for (const sid of (Array.isArray(c.skill) ? c.skill : [])) {
+          const sk = skillTbl[sid];
+          if (!sk || !Array.isArray(sk.buff)) continue;
+          for (const b of sk.buff) {
+            const bf = buffTbl[b && b.id];
+            if (bf && bf.desc != null) {
+              const txt = tr(bf.desc);
+              if (txt && !skillDescs.includes(txt)) skillDescs.push(txt);
+            }
+          }
+        }
+        return {
+          id: Number(c.id),
+          name: tr(c.name) || String(c.id),
+          desc: tr(c.desc) || '',
+          type: Number(c.type),
+          quality: Number(c.quality),
+          cost: Number(c.cost),
+          atk: Number(c.atk),
+          hp: Number(c.hp),
+          range: Number(c.range),
+          layStrategy: Number(c.layStrategy),
+          danger: Number(c.danger),
+          baseValue: Number(c.baseValue),
+          keywords: kws,
+          skillDescs
+        };
+      }).sort((a, b) => a.cost - b.cost || b.quality - a.quality || a.id - b.id);
+      if (list.length) {
+        cwShuExported = true;
+        w.__YD_CW_SHU_CARDS__ = list;
+        try { localStorage.setItem(CW_SHU_CATALOG_KEY, JSON.stringify(list)); } catch (_) {}
+      }
+      return list;
+    } catch (_) { return []; }
+  }
+
+  function recordCardWarSettlement(bm) {
+    if (!bm) return;
+    try {
+      const gameId = Number(bm._gameStartTime || 0) || Date.now();
+      if (cwStats.lastGameId === gameId) return;
+      const res = typeof bm.calGameResult === 'function' ? Number(bm.calGameResult()) : -1;
+      const selfHp = Number(bm.selfPlayerHp ?? bm._selfPlayerHp ?? 0);
+      const otherHp = Number(bm.otherPlayerHp ?? bm._otherPlayerHp ?? 0);
+      let win = null;
+      if (res === 0) win = true;
+      else if (res === 1) win = false;
+      else if (otherHp <= 0 && selfHp > 0) win = true;
+      else if (selfHp <= 0 && otherHp > 0) win = false;
+      if (win === null) return;
+      cwStats.lastGameId = gameId;
+      cwStats.finished++;
+      if (win) cwStats.wins++;
+      else cwStats.losses++;
+      cwStats.records.unshift({
+        no: cwStats.finished,
+        at: Date.now(),
+        selfCamp: Number(bm._selfCamp || cfg.cwCampId || 1),
+        otherCamp: Number(bm._otherCamp || 0),
+        turns: Number(bm.turnCount || bm._turnCount || 1),
+        selfHp,
+        otherHp,
+        win
+      });
+      if (cwStats.records.length > 50) cwStats.records.length = 50;
+      saveCwStats();
+      log('群雄天梯战绩：第 ' + cwStats.finished + ' 局' + (win ? '【胜】' : '【负】') +
+        '（' + (CARDWAR_CAMPS[Number(bm._selfCamp || 1)] || '我') + ' vs ' + (CARDWAR_CAMPS[Number(bm._otherCamp || 0)] || '敌') +
+        '，' + (bm.turnCount || 1) + '回合，血量 ' + selfHp + ':' + otherHp + '）｜' + cwStatsSummary());
+    } catch (_) {}
+  }
+
   function resolveCardWarLineupIndex(g, model) {
     const wantCamp = [1, 2, 3].includes(Number(cfg.cwCampId)) ? Number(cfg.cwCampId) : 1;
     const order = [wantCamp, 1, 2, 3].filter((v, i, a) => a.indexOf(v) === i);
@@ -1508,104 +1629,445 @@
     return { camp: wantCamp, lineupIdx: Number(model.lineupIndex) || 1 };
   }
 
+  function chooseCardWarMulliganIndices(cardList) {
+    if (!Array.isArray(cardList) || !cardList.length) return [];
+    const cfgTbl = (w.GameGlobalYDXZ && w.GameGlobalYDXZ.Config && w.GameGlobalYDXZ.Config.CardWarBattleCardConfig) || {};
+    let lowCount = 0;
+    for (const c of cardList) {
+      if (c && Number(c.cost) <= 2) lowCount++;
+    }
+    let keptFourCostHero = 0;
+    const change = [];
+    for (let i = 0; i < cardList.length; i++) {
+      const c = cardList[i];
+      if (!c) continue;
+      const cost = Number(c.cost || 0);
+      const meta = cfgTbl[c.id] || {};
+      const isMagic = (typeof c.checkIsMagic === 'function' && c.checkIsMagic()) || Number(meta.type) === 2;
+      if (cost <= 2) continue;
+      if (cost === 3) {
+        // 3费纯增益/条件法术在无场面时偏卡手，武将全部保留
+        if (isMagic && (Number(meta.layStrategy) === 8 || Number(meta.layStrategy) === 7)) change.push(i);
+        continue;
+      }
+      if (cost === 4) {
+        const strongHero = !isMagic && (Number(meta.baseValue || 0) >= 450 || Number(meta.danger || 0) >= 4 || Number(meta.quality || 0) >= 7);
+        if (strongHero && lowCount >= 1 && keptFourCostHero < 1) {
+          keptFourCostHero++;
+          continue;
+        }
+        change.push(i);
+        continue;
+      }
+      // >= 5 费一律换掉，避免前期卡手
+      change.push(i);
+    }
+    return change;
+  }
+
   function planSelfCardWarRecords(bm, ai) {
     const rows = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Row_Count) || 3;
     const cols = (w.CardWarBattleManager && w.CardWarBattleManager.Ground_Block_Col_Count) || 3;
-    const combos = ai && typeof ai.calcAiResultDataList === 'function' ? ai.calcAiResultDataList(true) : [];
-    // 若 calcAiResultDataList 为空，兜底按费用从高到低贪心选牌
-    let bestCombo = [];
-    if (Array.isArray(combos) && combos.length > 0) {
-      let bestScore = -1e12;
-      for (const combo of combos) {
-        if (!Array.isArray(combo) || !combo.length) continue;
-        let sc = 0;
-        for (const c of combo) sc += (c && typeof c.getUseScore === 'function' ? Number(c.getUseScore()) : Number(c && c.cost) * 100) || 0;
-        if (sc > bestScore) { bestScore = sc; bestCombo = combo; }
+    const cfgTbl = (w.GameGlobalYDXZ && w.GameGlobalYDXZ.Config && w.GameGlobalYDXZ.Config.CardWarBattleCardConfig) || {};
+    const hand = Array.isArray(bm.selfHandCardDataList) ? bm.selfHandCardDataList.filter(Boolean) : [];
+    const selfCost = Number(bm.selfCost) || 0;
+    if (!hand.length || selfCost <= 0) return [];
+
+    const readCellRoles = (r, c, isSelf) => {
+      const map = isSelf ? bm.selfSetCardDataMap : bm.otherSetCardDataMap;
+      const cell = map && map[r] && map[r][c];
+      if (!Array.isArray(cell)) return [];
+      return cell.filter((x) => x && !x.isDie && !(typeof x.checkIsMagic === 'function' && x.checkIsMagic()));
+    };
+    const getLiveRole = (r, c, isSelf, virtualSelf) => {
+      const list = readCellRoles(r, c, isSelf);
+      if (list.length) return list[0];
+      if (isSelf && virtualSelf) {
+        const v = virtualSelf.get(r + '_' + c);
+        if (v) return v;
       }
-    } else if (Array.isArray(bm.selfHandCardDataList)) {
-      let leftCost = Number(bm.selfCost) || 0;
-      const sorted = bm.selfHandCardDataList.slice().filter(Boolean).sort((a, b) => Number(b.cost || 0) - Number(a.cost || 0));
-      for (const c of sorted) {
-        const cost = Number(c.cost || 0);
-        if (cost <= leftCost) { bestCombo.push(c); leftCost -= cost; }
+      return null;
+    };
+    const getRowRoles = (r, isSelf, virtualSelf) => {
+      const out = [];
+      for (let c = 0; c < cols; c++) {
+        const role = getLiveRole(r, c, isSelf, virtualSelf);
+        if (role) out.push(role);
+      }
+      return out;
+    };
+    const isRowEmpty = (r, isSelf, virtualSelf) => getRowRoles(r, isSelf, virtualSelf).length === 0;
+    const isTargetable = (role) => !!role && !(Number(role.avoid || 0) > 0) && !(Number(role.protect || 0) > 0);
+    const getDangerVal = (role) => {
+      if (!role) return 0;
+      if (typeof role.getDanger === 'function') return Number(role.getDanger()) || 0;
+      return Number((cfgTbl[role.id] && cfgTbl[role.id].danger) || 1);
+    };
+    const getUseScoreVal = (card) => {
+      if (!card) return 0;
+      if (typeof card.getUseScore === 'function') return Number(card.getUseScore()) || 0;
+      return Number((cfgTbl[card.id] && cfgTbl[card.id].baseValue) || (Number(card.cost || 0) * 100));
+    };
+
+    // 统计我方真实空位（修复原生 calcAiResultDataList 数错敌方空格的 bug）
+    let selfEmptyCount = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!readCellRoles(r, c, true).length) selfEmptyCount++;
       }
     }
 
-    const usedSelfCells = new Set();
-    const records = [];
-    for (const card of bestCombo) {
-      if (!card) continue;
+    const selfHp = Number(bm.selfPlayerHp ?? bm._selfPlayerHp ?? 20);
+    const otherHp = Number(bm.otherPlayerHp ?? bm._otherPlayerHp ?? 20);
+    const selfSpellPower = typeof bm.getSpellPower === 'function' ? (Number(bm.getSpellPower(true)) || 0) : 0;
+
+    // 计算当前双方各行战力，判断是否低血/漏行
+    let curSelfBoardHp = 0, curEnemyBoardAtk = 0;
+    const baseEnemyRowAtk = [0, 0, 0];
+    const baseSelfRowCount = [0, 0, 0];
+    for (let r = 0; r < rows; r++) {
+      const sRoles = getRowRoles(r, true, null);
+      const eRoles = getRowRoles(r, false, null);
+      baseSelfRowCount[r] = sRoles.length;
+      for (const sr of sRoles) curSelfBoardHp += Number(sr.hp || 0);
+      for (const er of eRoles) {
+        const ea = Number(er.atk || 0) * (Number(er.slow || 0) > 0 ? 0 : Math.max(1, Number(er.atkCnt || 1)));
+        baseEnemyRowAtk[r] += ea;
+        curEnemyBoardAtk += ea;
+      }
+    }
+    const selfHpLow = selfHp <= 10 || curEnemyBoardAtk >= curSelfBoardHp + selfHp;
+    const otherHpLow = otherHp <= 10;
+
+    // 枚举所有费用合法且不超我方空格数的出牌子集（手牌≤10，快速剪枝）
+    const combos = [];
+    const dfs = (idx, leftCost, heroCnt, cur) => {
+      if (cur.length > 0) combos.push(cur.slice());
+      if (combos.length >= 400) return;
+      for (let i = idx; i < hand.length; i++) {
+        const card = hand[i];
+        const cost = Number(card.cost || 0);
+        if (cost > leftCost) continue;
+        const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+        if (!isMagic && heroCnt + 1 > selfEmptyCount) continue;
+        cur.push(card);
+        dfs(i + 1, leftCost - cost, heroCnt + (isMagic ? 0 : 1), cur);
+        cur.pop();
+      }
+    };
+    dfs(0, selfCost, 0, []);
+
+    const pickPositionForCard = (card, virtualSelf) => {
+      const meta = cfgTbl[card.id] || {};
+      const strat = Number(meta.layStrategy || 5);
       const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+
       if (!isMagic) {
-        // 武将卡：严格只放在我方棋盘（posIsSelf: true）空位上！
         const empties = [];
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
-            const key = r + '_' + c;
-            if (usedSelfCells.has(key)) continue;
-            if (ai && typeof ai.checkSetBlockHaveRole === 'function' && ai.checkSetBlockHaveRole(r, c, true)) continue;
-            empties.push({ row: r, col: c });
+            if (!getLiveRole(r, c, true, virtualSelf)) empties.push({ row: r, col: c, posIsSelf: true });
           }
         }
-        if (!empties.length) continue;
-        const hp = Number(card.hp || card.maxHp || 0);
-        const atk = Number(card.atk || card.attack || 0);
-        const isTank = hp >= atk * 1.6 || Number(card.shield || 0) > 0;
-        // 前排肉盾优先放靠前格，后排输出优先放靠后格
-        empties.sort((a, b) => isTank ? (a.col - b.col || a.row - b.row) : (b.col - a.col || a.row - b.row));
-        const pick = empties[0];
-        usedSelfCells.add(pick.row + '_' + pick.col);
-        records.push({ uid: card.uid, row: pick.row, col: pick.col, isSelf: true, posIsSelf: true });
-      } else {
-        // 法术卡：根据目标类型判断放敌方(false)还是我方(true)
-        const tType = typeof bm.checkCardTargetUseType === 'function' ? Number(bm.checkCardTargetUseType(card.id)) : 2;
-        const sides = tType === 103 ? [false, true] : (tType === 2 || tType === 102) ? [false] : [true];
-        const needRole = ai && typeof ai.checkCardNeedOrderRole === 'function' && ai.checkCardNeedOrderRole(card.id);
-        let chosen = null;
-        for (const side of sides) {
-          for (let r = 0; r < rows && !chosen; r++) {
-            for (let c = 0; c < cols && !chosen; c++) {
-              if (needRole && ai && typeof ai.checkSetBlockHaveRole === 'function' && !ai.checkSetBlockHaveRole(r, c, side)) continue;
-              chosen = { row: r, col: c, posIsSelf: side };
+        if (!empties.length) return null;
+
+        // 10: rowFirstWord（如蜀国入场对同行首位打伤/沉默/减速的强卡）
+        if (strat === 10) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+            const rowDanger = eRoles.reduce((s, er) => s + getDangerVal(er), 0);
+            const firstBonus = eRoles.length ? getDangerVal(eRoles[0]) * 35 : 0;
+            const hp = Number(card.hp || meta.hp || 0), atk = Number(card.atk || meta.atk || 0);
+            const isTank = hp >= atk * 1.4 || Number(card.armor || meta.armor || 0) >= 2;
+            const colScore = isTank ? (2 - pos.col) * 12 : pos.col * 12;
+            const sc = rowDanger * 30 + firstBonus + colScore;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: rowDanger * 25 }; }
+          }
+          if (best) return best;
+        }
+
+        // 3: combo（连击核心位，如蜀国 6 费 7/6、8 费诸葛亮，使用我方视角 getComboCntByPos）
+        if (strat === 3) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            let comboCnt = 0;
+            try { if (typeof bm.getComboCntByPos === 'function') comboCnt = Number(bm.getComboCntByPos(pos.row, pos.col, true)) || 0; } catch (_) {}
+            // 同时计算本回合刚预摆的相邻友军贡献
+            const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+            for (const [dr, dc] of dirs) {
+              const nr = pos.row + dr, nc = pos.col + dc;
+              if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && virtualSelf.has(nr + '_' + nc)) comboCnt++;
             }
+            const isTank = Number(card.hp || meta.hp || 0) >= Number(card.atk || meta.atk || 0) * 1.4 || Number(card.armor || meta.armor || 0) >= 2;
+            const protectBonus = (pos.col >= 1 && getLiveRole(pos.row, pos.col - 1, true, virtualSelf)) ? 18 : 0;
+            const leakBonus = (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) ? baseEnemyRowAtk[pos.row] * 14 : 0;
+            const sc = comboCnt * 120 + (isTank ? (2 - pos.col) * 15 : pos.col * 15) + protectBonus + leakBonus;
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: comboCnt * 45 }; }
           }
+          if (best) return best;
         }
-        if (!chosen && !needRole) chosen = { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0] };
-        if (chosen) {
-          records.push({ uid: card.uid, row: chosen.row, col: chosen.col, isSelf: true, posIsSelf: chosen.posIsSelf });
+
+        // 1: frontCol（前排肉盾：优先 col=0，优先堵住敌方高攻漏行或保护我方后排）
+        if (strat === 1) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            let sc = (cols - 1 - pos.col) * 80;
+            if (pos.col <= 1) {
+              if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) {
+                sc += baseEnemyRowAtk[pos.row] * (selfHpLow ? 45 : 25);
+              }
+              if (pos.col + 1 < cols && getLiveRole(pos.row, pos.col + 1, true, virtualSelf)) sc += 55;
+              if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 30;
+            }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.max(0, Math.round(sc / 4)) }; }
+          }
+          return best;
+        }
+
+        // 2: backCol / 4: backColAtk（后排辅助/召唤/输出：优先 col=2 或前方有肉盾）
+        if (strat === 2 || strat === 4) {
+          let best = null, bestSc = -1e9;
+          for (const pos of empties) {
+            let sc = pos.col * 75;
+            const hasFront = pos.col >= 1 && !!getLiveRole(pos.row, pos.col - 1, true, virtualSelf);
+            if (hasFront) sc += 90;
+            if (strat === 4) {
+              if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 65;
+              if (selfHpLow && isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) sc += 55;
+            } else {
+              // 纯后排辅助尽量避开敌方无阻挡强攻行
+              if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] >= Number(card.hp || meta.hp || 1)) sc -= 60;
+            }
+            if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: hasFront ? 35 : 0 }; }
+          }
+          return best;
+        }
+
+        // 5 或其他武将：按坦度/射程智能摆前/后排并兼顾堵漏行
+        let best = null, bestSc = -1e9;
+        const hp = Number(card.hp || meta.hp || 0), atk = Number(card.atk || meta.atk || 0);
+        const isTank = hp >= atk * 1.5 || Number(card.armor || meta.armor || 0) >= 1;
+        const isRanged = Number(meta.range || 1) >= 2;
+        for (const pos of empties) {
+          let sc = (isTank && !isRanged) ? (cols - 1 - pos.col) * 60 : pos.col * 50;
+          if (isRowEmpty(pos.row, true, virtualSelf) && baseEnemyRowAtk[pos.row] > 0) {
+            sc += baseEnemyRowAtk[pos.row] * (selfHpLow ? 35 : 18);
+          }
+          if (otherHpLow && isRowEmpty(pos.row, false, null)) sc += 40;
+          if (!isTank && pos.col >= 1 && getLiveRole(pos.row, pos.col - 1, true, virtualSelf)) sc += 40;
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: 0 }; }
+        }
+        return best;
+      }
+
+      // ===== 法术卡：按我方视角严格匹配目标阵营和 12 种策略 =====
+      const tType = typeof bm.checkCardTargetUseType === 'function' ? Number(bm.checkCardTargetUseType(card.id)) : 2;
+      const sides = tType === 103 ? [false, true] : (tType === 2 || tType === 102) ? [false] : [true];
+      const needRole = ai && typeof ai.checkCardNeedOrderRole === 'function' && ai.checkCardNeedOrderRole(card.id);
+      const validPositions = [];
+      for (const side of sides) {
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (needRole && !getLiveRole(r, c, side, side ? virtualSelf : null)) continue;
+            validPositions.push({ row: r, col: c, posIsSelf: side });
+          }
         }
       }
+      if (!validPositions.length) return null;
+
+      // 7: aoeDamage（行 AOE 伤害：优先击杀最多 danger，其次打最高 danger 行，无合法目标不空放）
+      if (strat === 7) {
+        let baseDmg = 0;
+        try {
+          const p = typeof bm.getBuffEffectParam === 'function' ? bm.getBuffEffectParam(card.id, 2) : null;
+          if (Array.isArray(p) && p.length) baseDmg = Number(p[0]) || 0;
+        } catch (_) {}
+        const dmg = baseDmg + selfSpellPower;
+        let bestKill = null, bestKillSc = 0;
+        let bestHit = null, bestHitSc = 0;
+        for (const pos of validPositions) {
+          if (pos.posIsSelf) continue;
+          const eRoles = getRowRoles(pos.row, false, null).filter(isTargetable);
+          if (!eRoles.length) continue;
+          let killDanger = 0, hitDanger = 0;
+          for (const er of eRoles) {
+            const dg = getDangerVal(er) + 1;
+            hitDanger += dg;
+            if (dmg > 0 && Number(er.hp || 0) <= dmg) killDanger += dg;
+          }
+          if (killDanger > bestKillSc) { bestKillSc = killDanger; bestKill = { ...pos, exScore: killDanger * 60 + 80 }; }
+          if (hitDanger > bestHitSc) { bestHitSc = hitDanger; bestHit = { ...pos, exScore: hitDanger * 20 - 40 }; }
+        }
+        return bestKill || (bestHitSc >= 3 ? bestHit : null);
+      }
+
+      // 9: singleDamage（单体伤害：优先斩杀 hp<=dmg 中 danger 最高的敌人）
+      if (strat === 9) {
+        let baseDmg = 0;
+        try {
+          const p = typeof bm.getBuffEffectParam === 'function' ? bm.getBuffEffectParam(card.id, 2) : null;
+          if (Array.isArray(p) && p.length) baseDmg = Number(p[0]) || 0;
+        } catch (_) {}
+        const dmg = baseDmg + selfSpellPower;
+        let bestKill = null, bestKillSc = -1;
+        let bestHit = null, bestHitSc = -1;
+        for (const pos of validPositions) {
+          if (pos.posIsSelf) continue;
+          const er = getLiveRole(pos.row, pos.col, false, null);
+          if (!isTargetable(er)) continue;
+          const dg = getDangerVal(er) + Number((cfgTbl[er.id] && cfgTbl[er.id].quality) || 0);
+          if (dmg > 0 && Number(er.hp || 0) <= dmg && dg > bestKillSc) {
+            bestKillSc = dg;
+            bestKill = { ...pos, exScore: dg * 45 + 60 };
+          }
+          if (dg > bestHitSc) {
+            bestHitSc = dg;
+            bestHit = { ...pos, exScore: dg * 18 };
+          }
+        }
+        return bestKill || bestHit;
+      }
+
+      // 6: silent / 11: defInvincibleBody（沉默/驱散：瞄准敌方最高 danger+quality 且无魔免目标）
+      if (strat === 6 || strat === 11) {
+        let best = null, bestSc = -1;
+        for (const pos of validPositions) {
+          if (pos.posIsSelf) continue;
+          const er = getLiveRole(pos.row, pos.col, false, null);
+          if (!isTargetable(er)) continue;
+          if (strat === 11 && Number(er.invincibleBody || 0) > 0) continue;
+          const dg = getDangerVal(er);
+          const sc = dg * 2 + Number((cfgTbl[er.id] && cfgTbl[er.id].quality) || 0);
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: dg * 35 }; }
+        }
+        return best;
+      }
+
+      // 8: singleBuff（友军单体/群体增益：给场上或刚预摆的我方最强非魔免单位，没人时不空放）
+      if (strat === 8) {
+        let best = null, bestSc = -1;
+        for (const pos of validPositions) {
+          if (!pos.posIsSelf) continue;
+          const sr = getLiveRole(pos.row, pos.col, true, virtualSelf);
+          if (!isTargetable(sr)) continue;
+          const canAtkBonus = Number(sr.slow || 0) > 0 ? 0 : 12;
+          const sc = getDangerVal(sr) * 3 + Number(sr.atk || 0) * 2 + Number(sr.hp || 0) + canAtkBonus;
+          if (sc > bestSc) { bestSc = sc; best = { ...pos, exScore: Math.min(180, sc * 5) }; }
+        }
+        if (best) return best;
+        // 群体 buff（needRole=false，如 10420301）要求我方场上至少有 2 个友军才释放
+        if (!needRole) {
+          const totalSelf = [0, 1, 2].reduce((sum, r) => sum + getRowRoles(r, true, virtualSelf).length, 0);
+          if (totalSelf >= 2) return { row: 1, col: 1, posIsSelf: true, exScore: totalSelf * 45 };
+        }
+        return null;
+      }
+
+      // 12: highCost（瞄准敌方最高费用非魔免单位）
+      if (strat === 12) {
+        let best = null, bestCost = -1;
+        for (const pos of validPositions) {
+          if (pos.posIsSelf) continue;
+          const eRoles = getRowRoles(pos.row, false, null).filter((er) => isTargetable(er) && !(Number(er.invincibleBody || 0) > 0));
+          for (const er of eRoles) {
+            const ec = Number(er.cost || 0);
+            if (ec > bestCost) { bestCost = ec; best = { row: er.row, col: er.col, posIsSelf: false, exScore: ec * 30 }; }
+          }
+        }
+        return best;
+      }
+
+      // 其他法术（如 10320101 召唤双小兵、10420401 等）
+      if (needRole) return validPositions[0];
+      return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0], exScore: 0 };
+    };
+
+    let bestRecords = [];
+    let bestTotalScore = -1e12;
+
+    for (const combo of combos) {
+      // 武将先于法术摆放（这样单体/群体 Buff 法术能作用到本回合新上阵的武将）
+      const ordered = combo.slice().sort((a, b) => {
+        const am = (typeof a.checkIsMagic === 'function' && a.checkIsMagic()) ? 1 : 0;
+        const bm2 = (typeof b.checkIsMagic === 'function' && b.checkIsMagic()) ? 1 : 0;
+        if (am !== bm2) return am - bm2;
+        return Number(b.cost || 0) - Number(a.cost || 0);
+      });
+      const virtualSelf = new Map();
+      const recs = [];
+      let score = 0;
+      let costUsed = 0;
+
+      for (const card of ordered) {
+        const pos = pickPositionForCard(card, virtualSelf);
+        if (!pos) continue;
+        const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+        if (!isMagic) virtualSelf.set(pos.row + '_' + pos.col, card);
+        costUsed += Number(card.cost || 0);
+        score += getUseScoreVal(card) + (Number(pos.exScore) || 0);
+        recs.push({ uid: card.uid, row: pos.row, col: pos.col, isSelf: true, posIsSelf: pos.posIsSelf });
+      }
+      if (!recs.length) continue;
+
+      // 额外战术评估：漏行堵脸 + 斩杀检测（Lethal Check）
+      let estFaceDmg = 0;
+      let leakDefBonus = 0;
+      for (let r = 0; r < rows; r++) {
+        const sRoles = getRowRoles(r, true, virtualSelf);
+        const eRoles = getRowRoles(r, false, null);
+        if (baseSelfRowCount[r] === 0 && sRoles.length > 0 && baseEnemyRowAtk[r] > 0) {
+          leakDefBonus += baseEnemyRowAtk[r] * (selfHpLow ? 90 : 45);
+        }
+        const eFrontHp = eRoles.reduce((sum, er) => sum + Number(er.hp || 0) + Number(er.armor || 0), 0);
+        let sRowAtk = 0, hasOver = false;
+        for (const sr of sRoles) {
+          if (Number(sr.slow || 0) > 0) continue;
+          const cnt = Math.max(1, Number(sr.atkCnt || 1));
+          sRowAtk += Number(sr.atk || 0) * cnt;
+          if (Number(sr.overDamage || 0) > 0) hasOver = true;
+        }
+        if (eRoles.length === 0) estFaceDmg += sRowAtk;
+        else if (hasOver && sRowAtk > eFrontHp) estFaceDmg += (sRowAtk - eFrontHp);
+      }
+      const lethalBonus = (otherHp > 0 && estFaceDmg >= otherHp) ? 5000 : (otherHpLow ? estFaceDmg * 45 : estFaceDmg * 12);
+      const totalScore = score + leakDefBonus + lethalBonus + costUsed * 15;
+      if (totalScore > bestTotalScore) {
+        bestTotalScore = totalScore;
+        bestRecords = recs;
+      }
     }
-    return records;
+    return bestRecords;
   }
 
   async function tickCardWar(g, token) {
     const model = g.CardWarModel;
     if (!model) throw Error('未读取到群雄天梯模块');
+    exportShuCardWarCatalog(g);
 
-    // 1. 起手换牌弹窗：换掉费用>=4的卡手牌，立刻确认
+    // 1. 起手换牌弹窗：按蜀国费用曲线智能换牌，立刻确认
     const handPop = findView('CardWarBattleChangeHandCardPanel');
     if (handPop) {
       try {
         if (Array.isArray(handPop._cardList) && Array.isArray(handPop._changeIdxList)) {
           handPop._changeIdxList.length = 0;
-          for (let i = 0; i < handPop._cardList.length; i++) {
-            const c = handPop._cardList[i];
-            if (c && Number(c.cost) >= 4) handPop._changeIdxList.push(i);
-          }
+          const pickedIdx = chooseCardWarMulliganIndices(handPop._cardList);
+          for (const idx of pickedIdx) handPop._changeIdxList.push(idx);
         }
         if (handPop.confirmBtn) tapBtn(handPop.confirmBtn);
         else if (typeof handPop.onConfirmClick === 'function') handPop.onConfirmClick();
         else if (typeof handPop.CloseSelf === 'function') handPop.CloseSelf();
-        log('群雄天梯：已完成起手换牌（换掉高费卡手牌）');
+        log('群雄天梯：已完成蜀国智能起手换牌（换 ' + (handPop._changeIdxList ? handPop._changeIdxList.length : 0) + ' 张）');
       } catch (_) {}
       await sleep(500);
       return;
     }
 
-    // 2. 结算弹窗自动关闭
-    const resPop = findView(['CardWarBattleResultPanel', 'CardWarResultPanel', 'CardWarSettlePanel']);
+    // 2. 结算弹窗自动关闭并记录胜负
+    const resPop = findView(['CardWarBattleResultPanel', 'CardWarResultPanel', 'CardWarSettlePanel', 'CardWarSettlementPanel']);
     if (resPop) {
+      const bmSettle = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
+      if (bmSettle) recordCardWarSettlement(bmSettle);
       if (resPop.confirmBtn) tapBtn(resPop.confirmBtn);
       else if (typeof resPop.CloseSelf === 'function') resPop.CloseSelf();
       log('群雄天梯：已关闭结算页');
@@ -1619,6 +2081,7 @@
     const ai = w.CardWarBattleAIManager && typeof w.CardWarBattleAIManager.ins === 'function' ? w.CardWarBattleAIManager.ins() : null;
     if (battlePanel && bm) {
       if (bm._phase === 99) {
+        recordCardWarSettlement(bm);
         if (typeof battlePanel.CloseSelf === 'function') battlePanel.CloseSelf();
         await sleep(500);
         return;
@@ -1627,7 +2090,6 @@
         state.lastActionAt = Date.now();
         let playedCount = 0;
         try {
-          // 关键修复：游戏原生 getPosList 硬编码了 posIsSelf=false（敌方视角），必须用我方视角 planSelfCardWarRecords 确保武将落在我方棋盘！
           if (typeof bm.addReadyRecordData === 'function') {
             const records = planSelfCardWarRecords(bm, ai);
             for (const rec of records) {
@@ -1641,12 +2103,12 @@
           await sleep(260);
         }
         tapBtn(battlePanel.readyBtn);
-        state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋';
+        state.action = '群雄天梯：第 ' + (bm.turnCount || 1) + ' 回合出牌完毕，开始交锋｜' + cwStatsSummary();
         renderStatus();
         await sleep(350);
         return;
       }
-      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合 · ' + (CARDWAR_CAMPS[Number(cfg.cwCampId)] || '蜀国') + '）…';
+      state.action = '群雄天梯战斗中（第 ' + (bm.turnCount || 1) + ' 回合 · ' + (CARDWAR_CAMPS[Number(cfg.cwCampId)] || '蜀国') + '）｜' + cwStatsSummary();
       renderStatus();
       return;
     }
@@ -2202,8 +2664,10 @@
               '<option value="2">吴国</option>' +
               '<option value="3">魏国</option>' +
             '</select></label>' +
+            '<button data-cw-reset-stats type="button" style="padding:3px 8px;border:1px solid #597288;border-radius:5px;background:#13212c;color:#cfe7f7;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:6px">自动选用对应阵营当前卡组匹配，起手换掉≥4费卡手牌，局内由游戏原生 AI 自动计算最优出牌与前后排站位。</div>';
+          '<div style="font-size:11px;color:#ffd6e8;margin-top:6px">累计战绩：' + cwStatsSummary() + '</div>' +
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">蜀国战术AI：智能起手换牌、我方视角12策略站位（连击/前排堵漏/后排保护/行首打击）、法术精准选目标（不空放）、斩杀检测，并自动导出蜀国卡表。</div>';
       } else if (cur === 'autoChess') {
         extraHtml =
           '<div style="margin-top:8px"><label><input data-f="acUseCustomLineup" type="checkbox"> 启用指定目标阵容（取消勾选则由官方 ProMax AI 自适应）</label></div>' +
@@ -2302,6 +2766,8 @@
 
       const bResetMn = bodyEl.querySelector('[data-mn-reset-stats]');
       if (bResetMn) bResetMn.onclick = () => { mnStats = defaultMnStats(); saveMnStats(); renderStatus(); log('战宠塔防：已清零累计战绩记录'); };
+      const bResetCw = bodyEl.querySelector('[data-cw-reset-stats]');
+      if (bResetCw) bResetCw.onclick = () => { cwStats = defaultCwStats(); saveCwStats(); renderTab(); renderStatus(); log('群雄天梯：已清零累计战绩记录'); };
       const bPresetDt = bodyEl.querySelector('[data-preset-dt]');
       if (bPresetDt) bPresetDt.onclick = () => { cfg.dtCoreHeroes = DEFAULT_DT_HEROES.join(','); cfg.dtTargetTowerLv=3; cfg.dtMaxRefreshPerWave=1; saveCfg(); renderTab(); };
       const bPresetAc = bodyEl.querySelector('[data-preset-ac]');
@@ -2326,10 +2792,13 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v41',
+    version: 'arena-pvp-v42',
     openPanel,
     startMode,
     stop,
+    cardWarStats: () => Object.assign({}, cwStats, { summary: cwStatsSummary() }),
+    exportShuCards: () => exportShuCardWarCatalog(w.GameGlobalYDXZ),
+    _testCardWar: { chooseCardWarMulliganIndices, planSelfCardWarRecords },
     dispose() { stop('脚本已更新', true); if (state.panel) state.panel.remove(); state.panel = null; },
     getStatus() { return { running: state.running, mode: state.mode, action: state.action, stats: state.stats }; }
   };
