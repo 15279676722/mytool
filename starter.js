@@ -12779,10 +12779,13 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    let packNote="",offerRequested=false,triggerDrawTried=false,secret648Tried=false;
+    let packNote="",offerRequested=false,triggerDrawTried=false,secret648Bought=0;
+    const SECRET648_MAX=50;
     async function buyOneSecret648ForRarity(diaId, needDia) {
-      if(secret648Tried)return false;
-      secret648Tried=true;
+      if(secret648Bought>=SECRET648_MAX){
+        addLog("秘宝招募：秘境寻宝648礼包已达本轮上限("+secret648Bought+"/"+SECRET648_MAX+")，不再补钻","warn");
+        return false;
+      }
       const act36=g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(36);
       const shop36=(act36&&g.Config&&g.Config.KnightsActivityType36ShopConfig&&g.Config.KnightsActivityType36ShopConfig[act36.id])||{};
       const payTbl36=(g.Config&&g.Config.PayItemsConfig)||{};
@@ -12808,7 +12811,7 @@
         addLog("秘宝招募：秘境寻宝648礼包已达限购("+bought+"/"+lim+")，无法补钻","warn");
         return false;
       }
-      addLog("秘宝招募：首抽缺钻("+curDia+"/"+needDia+")，购买秘境寻宝648礼包（payId="+pid+"）×1 补钻","success");
+      addLog("秘宝招募：首抽缺钻("+curDia+"/"+needDia+")，购买秘境寻宝648礼包（payId="+pid+"）×1 补钻（第 "+(secret648Bought+1)+"/"+SECRET648_MAX+" 份）","success");
       const pRes=await voucherPayOnce(pid,1,"秘境寻宝648礼包",()=>dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity"));
       if(!pRes.ok){
         packDisabled=true;
@@ -12818,7 +12821,13 @@
       for(let i=0;i<20&&dailyTaskStillAlive(token)&&!blocked()&&!(Number(ob.getItemCountById(diaId))>curDia);i++)await sleep(250);
       if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return false;
       const afterDia=Number(ob.getItemCountById(diaId)||0);
-      addLog("秘宝招募：秘境寻宝648礼包已购，当前钻石 "+afterDia+"/"+needDia,"info");
+      if(!(afterDia>curDia)){
+        packDisabled=true;
+        addLog("秘宝招募：已付款，秘境寻宝648钻石到账未确认（"+curDia+"→"+afterDia+"），暂停补购","warn");
+        return false;
+      }
+      secret648Bought++;
+      addLog("秘宝招募：秘境寻宝648礼包已到账（"+secret648Bought+"/"+SECRET648_MAX+"），当前钻石 "+afterDia+"/"+needDia,"info");
       return afterDia>=needDia;
     }
     function groupOffers(){
@@ -13090,8 +13099,8 @@
                 }
               }
             }
-            // 2. 没有已触发秘宝礼包且是首抽缺普通令时，最多购 1 份秘境寻宝 648 补钻
-            if(!packDisabled&&Number(ob.getItemCountById(diaCost.id))<Number(diaCost.count||0)&&Number(cost.id)===16100003&&drawnCount===0&&!secret648Tried){
+            // 2. 没有已触发秘宝礼包且是首抽缺普通令时，按需购秘境寻宝 648 补钻（每轮上限 50 份，确认到账后才续买）
+            if(!packDisabled&&Number(ob.getItemCountById(diaCost.id))<Number(diaCost.count||0)&&Number(cost.id)===16100003&&drawnCount===0&&secret648Bought<SECRET648_MAX){
               await buyOneSecret648ForRarity(diaCost.id,diaCost.count);
               if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
             }
