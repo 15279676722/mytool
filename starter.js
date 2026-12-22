@@ -12783,7 +12783,7 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    let packNote="",offerRequested=false;
+    let packNote="",offerRequested=false,triggerDrawTried=false;
     function groupOffers(){
       const group=g.Config?.KnightsPopupPackagesConfig?.[39]?.packages;
       const list=ob.getActivityInfo?.()?.activity_limitpackage;
@@ -12967,6 +12967,49 @@
           !diaCost&&drawnCount>0&&Number(pool.poolId)===selectedPool?poolMark(pool):null);
         if(outcome==="changed")continue;
         if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+        if(!outcome&&!triggerDrawTried&&cfg.buyLimitPack&&!packDisabled&&canAbandon&&!diaCost){
+          const hasEnabled=rarityDefs.some(d=>rarityPlans[d.id]?.enabled&&rarityPlans[d.id].maxTimes>0&&(rarityUsed[d.id]||0)<rarityPlans[d.id].maxTimes&&!rarityFailed[d.id]);
+          const liveNow=getActiveLimitPackMap(g);
+          const hasGroupOffer=groupOffers().some(p=>liveNow[p.id]);
+          const firstCost=drawCosts[0];
+          const firstDia=diaCosts[0];
+          const canFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
+          const canFirstDia=cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
+          if(hasEnabled&&!hasGroupOffer&&(canFirstToken||canFirstDia)){
+            triggerDrawTried=true;
+            addLog("秘宝招募：15008后仍无第39组礼包，放弃本轮并用首抽（"+(canFirstToken?"普通令":"钻石")+"）尝试触发限时礼包","info");
+            if(!await poolAction(1,pool.poolId))return;
+            await sleep(360);
+            if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+            const freshRaw=typeof rm.getPoolData==="function"?rm.getPoolData(selectedPool):null;
+            const freshPool=freshRaw&&(freshRaw.poolData||freshRaw);
+            const freshDrawn=freshPool?(Number(freshPool.drawCount)||0):-1;
+            if(!freshPool||freshDrawn!==0){
+              addLog("秘宝招募：放弃本轮后卡池状态已变化（已抽"+freshDrawn+"次），取消触发首抽","warn");
+              continue;
+            }
+            const useFirstToken=firstCost&&Number(ob.getItemCountById(firstCost.id))>=Number(firstCost.count||0);
+            const useFirstDia=!useFirstToken&&cfg.allowDiamond&&firstDia&&diaSpent+Number(firstDia.count||0)<=maxDia&&Number(ob.getItemCountById(firstDia.id))>=Number(firstDia.count||0);
+            if(!useFirstToken&&!useFirstDia){
+              addLog("秘宝招募：放弃本轮后首抽材料不足，跳过触发首抽","warn");
+              continue;
+            }
+            if(!await poolAction(0,freshPool.poolId))return;
+            drawTotal++;
+            if(useFirstDia&&firstDia){diaSpent+=Number(firstDia.count||0);if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent;}
+            updateDailyRowBadge("rarity_auto_recruit","已抽×"+drawTotal+(batchesBought?(" 礼包"+batchesBought+"批"):""),"#ffd27a");
+            for(let i=0;i<60&&dailyTaskStillAlive(token)&&!blocked();i++){
+              const liveAfter=getActiveLimitPackMap(g);
+              if(groupOffers().some(p=>liveAfter[p.id]))break;
+              await sleep(250);
+            }
+            if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
+            const liveAfter=getActiveLimitPackMap(g);
+            const triggerIds=groupOffers().filter(p=>liveAfter[p.id]).map(p=>p.id).join("、")||"无";
+            addLog("秘宝招募：触发首抽完成（"+(useFirstToken?"普通令":"钻石")+"），第39组礼包编号："+triggerIds,"info");
+            if(triggerIds!=="无")continue;
+          }
+        }
         haveCost = Number(ob.getItemCountById(cost.id)) || 0;
       }
       var useDia = false;
