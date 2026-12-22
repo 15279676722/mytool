@@ -1554,6 +1554,17 @@
     const rate = known > 0 ? (100 * cwStats.wins / known).toFixed(1) + '%' : '—';
     return '共 ' + cwStats.finished + ' 局 · ' + cwStats.wins + '胜/' + cwStats.losses + '负 · 胜率 ' + rate;
   }
+  function cwRecentText() {
+    if (!cwStats.records || !cwStats.records.length) return '暂无逐局记录（结算后自动显示对手名与双方血量）';
+    return cwStats.records.slice(0, 6).map((r) => {
+      const res = r.win ? '胜' : '负';
+      const opp = r.enemyName || '未知对手';
+      const camp = CARDWAR_CAMPS[Number(r.otherCamp)] ? ('[' + CARDWAR_CAMPS[Number(r.otherCamp)] + ']') : '';
+      const eHp = r.otherMaxHp ? (r.otherHp + '/' + r.otherMaxHp) : String(r.otherHp);
+      const sHp = r.selfMaxHp ? (r.selfHp + '/' + r.selfMaxHp) : String(r.selfHp);
+      return '#' + r.no + ' [' + res + '] 对手：' + opp + camp + ' · 敌血 ' + eHp + ' / 我血 ' + sHp + ' · ' + (r.turns || 1) + '回合';
+    }).join('\n');
+  }
 
   let cwShuExported = false;
   function exportShuCardWarCatalog(g) {
@@ -1612,39 +1623,82 @@
     } catch (_) { return []; }
   }
 
-  function recordCardWarSettlement(bm) {
+  function snapshotCardWarBattle(g, bm) {
     if (!bm) return;
     try {
-      const gameId = Number(bm._gameStartTime || 0) || Date.now();
+      const m = g && g.CardWarModel;
+      const head = bm._otherHeadData || (typeof bm.getHeadData === 'function' ? bm.getHeadData(false) : null) || (m && m._enemyInfo) || null;
+      const enemyName = (head && typeof head.name === 'string' && head.name.trim()) ||
+        (m && m._enemyInfo && typeof m._enemyInfo.name === 'string' && m._enemyInfo.name.trim()) || '';
+      const selfHp = Number(bm.selfPlayerHp ?? bm._selfPlayerHp);
+      const otherHp = Number(bm.otherPlayerHp ?? bm._otherPlayerHp);
+      const selfMaxHp = Number(bm.selfBasePlayerHp ?? bm._selfBasePlayerHp) || 0;
+      const otherMaxHp = Number(bm._otherBasePlayerHp ?? (m && m._enemyInfo && m._enemyInfo.hp)) || 0;
+      const gameId = Number(bm._gameStartTime || 0) || (state.cwLastSnap && state.cwLastSnap.gameId) || Date.now();
+      state.cwLastSnap = {
+        gameId,
+        selfCamp: Number(bm._selfCamp || cfg.cwCampId || 1),
+        otherCamp: Number(bm._otherCamp || (state.cwLastSnap && state.cwLastSnap.otherCamp) || 0),
+        enemyName: enemyName || (state.cwLastSnap && state.cwLastSnap.enemyName) || '未知对手',
+        selfHp: Number.isFinite(selfHp) ? selfHp : (state.cwLastSnap ? state.cwLastSnap.selfHp : 0),
+        otherHp: Number.isFinite(otherHp) ? otherHp : (state.cwLastSnap ? state.cwLastSnap.otherHp : 0),
+        selfMaxHp: selfMaxHp || (state.cwLastSnap && state.cwLastSnap.selfMaxHp) || 0,
+        otherMaxHp: otherMaxHp || (state.cwLastSnap && state.cwLastSnap.otherMaxHp) || 0,
+        turns: Number(bm.turnCount || bm._turnCount || (state.cwLastSnap && state.cwLastSnap.turns) || 1)
+      };
+    } catch (_) {}
+  }
+
+  function recordCardWarSettlement(bm, resPop, g) {
+    try {
+      if (bm) snapshotCardWarBattle(g, bm);
+      const snap = state.cwLastSnap || {};
+      const gameId = Number((bm && bm._gameStartTime) || snap.gameId || 0) || Date.now();
       if (cwStats.lastGameId === gameId) return;
-      const res = typeof bm.calGameResult === 'function' ? Number(bm.calGameResult()) : -1;
-      const selfHp = Number(bm.selfPlayerHp ?? bm._selfPlayerHp ?? 0);
-      const otherHp = Number(bm.otherPlayerHp ?? bm._otherPlayerHp ?? 0);
       let win = null;
-      if (res === 0) win = true;
-      else if (res === 1) win = false;
-      else if (otherHp <= 0 && selfHp > 0) win = true;
-      else if (selfHp <= 0 && otherHp > 0) win = false;
+      if (resPop) {
+        if (typeof resPop._result === 'number') win = resPop._result === 0;
+        else if (resPop.currentState === 'win') win = true;
+        else if (resPop.currentState === 'defeated' || resPop.currentState === 'lose') win = false;
+      }
+      if (win === null && bm) {
+        const res = typeof bm.calGameResult === 'function' ? Number(bm.calGameResult()) : -1;
+        if (res === 0) win = true;
+        else if (res === 1) win = false;
+      }
+      const selfHp = Number(snap.selfHp ?? (bm && (bm.selfPlayerHp ?? bm._selfPlayerHp)) ?? 0);
+      const otherHp = Number(snap.otherHp ?? (bm && (bm.otherPlayerHp ?? bm._otherPlayerHp)) ?? 0);
+      if (win === null) {
+        if (otherHp <= 0 && selfHp > 0) win = true;
+        else if (selfHp <= 0 && otherHp > 0) win = false;
+      }
       if (win === null) return;
       cwStats.lastGameId = gameId;
       cwStats.finished++;
       if (win) cwStats.wins++;
       else cwStats.losses++;
-      cwStats.records.unshift({
+      const rec = {
         no: cwStats.finished,
         at: Date.now(),
-        selfCamp: Number(bm._selfCamp || cfg.cwCampId || 1),
-        otherCamp: Number(bm._otherCamp || 0),
-        turns: Number(bm.turnCount || bm._turnCount || 1),
-        selfHp,
-        otherHp,
+        selfCamp: Number(snap.selfCamp || cfg.cwCampId || 1),
+        otherCamp: Number(snap.otherCamp || 0),
+        enemyName: snap.enemyName || '未知对手',
+        turns: Number(snap.turns || 1),
+        selfHp: win ? selfHp : Math.min(selfHp, 0),
+        otherHp: win ? Math.min(otherHp, 0) : otherHp,
+        selfMaxHp: Number(snap.selfMaxHp || 0),
+        otherMaxHp: Number(snap.otherMaxHp || 0),
         win
-      });
+      };
+      cwStats.records.unshift(rec);
       if (cwStats.records.length > 50) cwStats.records.length = 50;
       saveCwStats();
+      const eHpTxt = rec.otherMaxHp ? (rec.otherHp + '/' + rec.otherMaxHp) : String(rec.otherHp);
+      const sHpTxt = rec.selfMaxHp ? (rec.selfHp + '/' + rec.selfMaxHp) : String(rec.selfHp);
       log('群雄天梯战绩：第 ' + cwStats.finished + ' 局' + (win ? '【胜】' : '【负】') +
-        '（' + (CARDWAR_CAMPS[Number(bm._selfCamp || 1)] || '我') + ' vs ' + (CARDWAR_CAMPS[Number(bm._otherCamp || 0)] || '敌') +
-        '，' + (bm.turnCount || 1) + '回合，血量 ' + selfHp + ':' + otherHp + '）｜' + cwStatsSummary());
+        ' 对手 ' + rec.enemyName + '(' + (CARDWAR_CAMPS[rec.otherCamp] || '敌') + ')' +
+        ' · 敌血 ' + eHpTxt + ' / 我血 ' + sHpTxt + ' · ' + rec.turns + '回合｜' + cwStatsSummary());
+      renderStatus();
     } catch (_) {}
   }
 
@@ -1705,9 +1759,17 @@
 
     let targetCount = 24;
     try {
-      const localIdx = typeof model.getLocalIndex === 'function' ? model.getLocalIndex(1) : 0;
-      if (typeof model.getLineupCount === 'function') targetCount = Number(model.getLineupCount(localIdx)) || 24;
-      else if (lineupIdx >= 14 && lineupIdx <= 16) targetCount = 32;
+      const ndc = setting.newDeckCardsCount;
+      if (ndc && typeof ndc === 'object') {
+        for (const cntKey of Object.keys(ndc)) {
+          if (Array.isArray(ndc[cntKey]) && ndc[cntKey].map(Number).includes(Number(lineupIdx))) {
+            targetCount = Number(cntKey) || 24;
+            break;
+          }
+        }
+      } else if (Number(lineupIdx) % 10 >= 4) {
+        targetCount = 32;
+      }
     } catch (_) {}
     const minMain = typeof model.getMinMainCardCount === 'function'
       ? (Number(model.getMinMainCardCount(targetCount)) || Math.ceil(targetCount / 2))
@@ -2488,25 +2550,45 @@
     const handPop = findView('CardWarBattleChangeHandCardPanel');
     if (handPop) {
       try {
-        if (Array.isArray(handPop._cardList) && Array.isArray(handPop._changeIdxList)) {
+        const bmHand = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
+        let firstCards = null;
+        if (bmHand && typeof bmHand.getFirsthHandCardDataList === 'function') {
+          firstCards = bmHand.getFirsthHandCardDataList(true);
+        }
+        if ((!Array.isArray(firstCards) || !firstCards.length) && handPop.list && handPop.list.dataProvider && Array.isArray(handPop.list.dataProvider.source)) {
+          firstCards = handPop.list.dataProvider.source.map((x) => x && x.cardData).filter(Boolean);
+        }
+        if ((!Array.isArray(firstCards) || !firstCards.length) && Array.isArray(handPop._cardList)) {
+          firstCards = handPop._cardList;
+        }
+        const pickedIdx = Array.isArray(firstCards) && firstCards.length ? chooseCardWarMulliganIndices(firstCards) : [];
+        if (Array.isArray(handPop._changeIdxList)) {
           handPop._changeIdxList.length = 0;
-          const pickedIdx = chooseCardWarMulliganIndices(handPop._cardList);
           for (const idx of pickedIdx) handPop._changeIdxList.push(idx);
         }
-        if (handPop.confirmBtn) tapBtn(handPop.confirmBtn);
-        else if (typeof handPop.onConfirmClick === 'function') handPop.onConfirmClick();
-        else if (typeof handPop.CloseSelf === 'function') handPop.CloseSelf();
-        log('群雄天梯：已完成蜀国智能起手换牌（换 ' + (handPop._changeIdxList ? handPop._changeIdxList.length : 0) + ' 张）');
+        if (bmHand && typeof bmHand.changeFirstHandCardData === 'function') {
+          bmHand.changeFirstHandCardData(pickedIdx, true);
+          if (typeof handPop.CloseSelf === 'function') handPop.CloseSelf();
+          else if (handPop.confirmBtn) tapBtn(handPop.confirmBtn);
+        } else if (handPop.confirmBtn) {
+          tapBtn(handPop.confirmBtn);
+        } else if (typeof handPop.onConfirmClick === 'function') {
+          handPop.onConfirmClick();
+        } else if (typeof handPop.CloseSelf === 'function') {
+          handPop.CloseSelf();
+        }
+        log('群雄天梯：已完成蜀国智能起手换牌（换 ' + pickedIdx.length + ' 张：' +
+          (pickedIdx.length ? pickedIdx.map((i) => firstCards[i] ? (firstCards[i].cost + '费') : ('#' + i)).join('、') : '保留全手') + '）');
       } catch (_) {}
       await sleep(500);
       return;
     }
 
-    // 2. 结算弹窗自动关闭并记录胜负
+    // 2. 结算弹窗自动关闭并记录胜负（含对手名与双方血量）
     const resPop = findView(['CardWarBattleResultPanel', 'CardWarResultPanel', 'CardWarSettlePanel', 'CardWarSettlementPanel']);
     if (resPop) {
       const bmSettle = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
-      if (bmSettle) recordCardWarSettlement(bmSettle);
+      recordCardWarSettlement(bmSettle, resPop, g);
       if (resPop.confirmBtn) tapBtn(resPop.confirmBtn);
       else if (typeof resPop.CloseSelf === 'function') resPop.CloseSelf();
       log('群雄天梯：已关闭结算页');
@@ -2519,12 +2601,20 @@
     const bm = w.CardWarBattleManager && typeof w.CardWarBattleManager.ins === 'function' ? w.CardWarBattleManager.ins() : null;
     const ai = w.CardWarBattleAIManager && typeof w.CardWarBattleAIManager.ins === 'function' ? w.CardWarBattleAIManager.ins() : null;
     if (battlePanel && bm) {
+      snapshotCardWarBattle(g, bm);
       if (bm._phase === 99) {
-        recordCardWarSettlement(bm);
+        recordCardWarSettlement(bm, null, g);
         if (typeof battlePanel.CloseSelf === 'function') battlePanel.CloseSelf();
         await sleep(500);
         return;
       }
+      // 自动切到最高 3 倍速
+      try {
+        if (Number(bm.gameShowSpeed || 1) < 3) {
+          bm.gameShowSpeed = 3;
+          if (typeof battlePanel.updateSpeedBtn === 'function') battlePanel.updateSpeedBtn();
+        }
+      } catch (_) {}
       if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 450) {
         state.lastActionAt = Date.now();
         let playedCount = 0;
@@ -3034,10 +3124,14 @@
     const lg = state.panel.querySelector('[data-ap-logs]');
     const bStart = state.panel.querySelector('[data-ap-start]');
     const mnStatsEl = state.panel.querySelector('[data-mn-stats]');
+    const cwStatsEl = state.panel.querySelector('[data-cw-stats]');
+    const cwRecentEl = state.panel.querySelector('[data-cw-recent]');
     if (st) st.textContent = (state.running ? '运行中 [' + (MODE_META[state.mode] ? MODE_META[state.mode].name : '') + '] · ' : '已停止 · ') + state.action;
     const acStatsEl=state.panel.querySelector('[data-ac-stats]');
     if(acStatsEl)acStatsEl.textContent=state.acSummary||'结算后显示名次、积分变化和本角色累计前二率';
     if (mnStatsEl) mnStatsEl.textContent = fmtMnStatsLine();
+    if (cwStatsEl) cwStatsEl.textContent = '累计战绩：' + cwStatsSummary();
+    if (cwRecentEl) cwRecentEl.textContent = cwRecentText();
     if (lg) { lg.textContent = state.logs.slice(-50).join('\n'); lg.scrollTop = lg.scrollHeight; }
     if (bStart) bStart.disabled = state.running || state.busy;
   }
@@ -3283,8 +3377,9 @@
             '<button data-cw-autodeck type="button" style="padding:3px 8px;border:1px solid #59a88c;border-radius:5px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">立即自动配卡</button>' +
             '<button data-cw-reset-stats type="button" style="padding:3px 8px;border:1px solid #597288;border-radius:5px;background:#13212c;color:#cfe7f7;cursor:pointer;font-size:11px">清零战绩</button>' +
           '</div>' +
-          '<div style="font-size:11px;color:#ffd6e8;margin-top:6px">累计战绩：' + cwStatsSummary() + '</div>' +
-          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">开战前自动按已拥有卡牌和星级搭配最优「蜀国+群雄百搭」卡组并保存；局内启用专属联动与解阵AI。</div>';
+          '<div data-cw-stats style="font-size:11px;color:#ffd6e8;margin-top:6px">累计战绩：' + cwStatsSummary() + '</div>' +
+          '<pre data-cw-recent style="margin:4px 0 0;padding:5px 7px;max-height:92px;overflow:auto;background:#0a1218;border:1px solid #223542;border-radius:6px;font:11px/1.45 monospace;color:#d6e9f5;white-space:pre-wrap">' + cwRecentText() + '</pre>' +
+          '<div style="font-size:11px;color:#93b3c7;margin-top:4px">开战前自动按已拥有卡牌和星级搭配最优「蜀国+群雄百搭」卡组并保存；局内启用专属联动、自动3倍速与解阵AI。</div>';
       } else if (cur === 'autoChess') {
         extraHtml =
           '<div style="margin-top:8px"><label><input data-f="acSmart" type="checkbox"> 智能凑羁绊 · 争取前二</label></div>' +
@@ -3421,7 +3516,7 @@
   }
 
   w.YDArenaPvP = {
-    version: 'arena-pvp-v45',
+    version: 'arena-pvp-v46',
     openPanel,
     startMode,
     stop,
