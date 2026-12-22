@@ -8756,7 +8756,6 @@
     if (!ob) return;
     var items = (g.Config && g.Config.KnightsItemConfig) || {};
     var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
-    var skinModel = g.SkinModel || g.OpenBoxSkinModel || null;
     var ids = Object.keys(items);
     for (var k = 0; k < ids.length && dailyTaskStillAlive(token); k++) {
       var item = items[ids[k]];
@@ -8765,36 +8764,30 @@
       if (count <= 0) continue;
       var name = translatedText(item.name, "");
       if (!/幻铠|幻凯/.test(name)) continue;
-      // 尽量挑未拥有的幻铠索引，防止重复开同一件
-      var pickIdx = 0;
-      try {
-        var selRow = selectCfg[item.useArg];
-        var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
-        if (rewards.length && skinModel) {
-          for (var r = 0; r < rewards.length; r++) {
-            var sid = Number(rewards[r] && rewards[r].id) || 0;
-            var owned = false;
-            if (typeof skinModel.isHaveSkin === "function") owned = !!skinModel.isHaveSkin(sid);
-            else if (typeof skinModel.checkHasSkin === "function") owned = !!skinModel.checkHasSkin(sid);
-            if (!owned) { pickIdx = r; break; }
-          }
+      // 尽量挑未拥有的幻铠索引，并记录本轮已选索引防止异步未同步时重复开同一件
+      var selRow = selectCfg[item.useArg];
+      var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
+      var pickedIdxSet = Object.create(null);
+      function nextUnownedIdx() {
+        if (!rewards.length) return 0;
+        for (var r = 0; r < rewards.length; r++) {
+          if (pickedIdxSet[r]) continue;
+          var sid = Number(rewards[r] && rewards[r].id) || 0;
+          if (!sid || !isSkinOwnedById(g, sid)) return r;
         }
-      } catch (e) {}
-      addLog((logPrefix || "幻铠自选箱") + "：打开 " + name + " ×" + count + "（选第 " + (pickIdx + 1) + " 项）", "success");
+        for (var r2 = 0; r2 < rewards.length; r2++) {
+          if (!pickedIdxSet[r2]) return r2;
+        }
+        return 0;
+      }
+      addLog((logPrefix || "幻铠自选箱") + "：打开 " + name + " ×" + count, "success");
       try {
         for (var c = 0; c < count && dailyTaskStillAlive(token); c++) {
+          var pickIdx = nextUnownedIdx();
+          pickedIdxSet[pickIdx] = true;
+          addLog((logPrefix || "幻铠自选箱") + "：" + name + " 第 " + (c + 1) + "/" + count + " 箱选第 " + (pickIdx + 1) + " 项", "info");
           await gameRpc(ob, 10025, { index: item.id, count: 1, selects: [pickIdx] }, 15000);
           await sleep(250);
-          // 若还有多箱，下一箱重新找未拥有幻铠
-          if (c + 1 < count && selectCfg[item.useArg] && skinModel) {
-            var rlist = selectCfg[item.useArg].rewards || [];
-            for (var r2 = 0; r2 < rlist.length; r2++) {
-              var sid2 = Number(rlist[r2] && rlist[r2].id) || 0;
-              var own2 = (typeof skinModel.isHaveSkin === "function" && skinModel.isHaveSkin(sid2)) ||
-                (typeof skinModel.checkHasSkin === "function" && skinModel.checkHasSkin(sid2));
-              if (!own2) { pickIdx = r2; break; }
-            }
-          }
         }
       } catch (e) {}
       await sleep(250);
@@ -8804,11 +8797,14 @@
   function isSkinOwnedById(g, skinId) {
     var sid = Number(skinId) || 0;
     if (!sid) return false;
-    var skinModel = g && (g.SkinModel || g.OpenBoxSkinModel || g.OpenBoxModel);
     try {
-      if (skinModel && typeof skinModel.isHaveSkin === "function") return !!skinModel.isHaveSkin(sid);
-      if (skinModel && typeof skinModel.checkHasSkin === "function") return !!skinModel.checkHasSkin(sid);
-      if (g && g.OpenBoxModel && typeof g.OpenBoxModel.hasSkin === "function") return !!g.OpenBoxModel.hasSkin(sid);
+      var equipSkinModel = g && g.OpenBoxEquipmentSkinModel;
+      if (equipSkinModel && typeof equipSkinModel.isHasSkin === "function" && equipSkinModel.isHasSkin(sid)) return true;
+      var skinModel = g && (g.SkinModel || g.OpenBoxSkinModel || g.OpenBoxModel);
+      if (skinModel && typeof skinModel.isHaveSkin === "function" && skinModel.isHaveSkin(sid)) return true;
+      if (skinModel && typeof skinModel.checkHasSkin === "function" && skinModel.checkHasSkin(sid)) return true;
+      if (g && g.OpenBoxModel && typeof g.OpenBoxModel.hasSkin === "function" && g.OpenBoxModel.hasSkin(sid)) return true;
+      if (g && g.OpenBoxModel && typeof g.OpenBoxModel.getItemCountById === "function" && Number(g.OpenBoxModel.getItemCountById(sid)) > 0) return true;
     } catch (e) {}
     return false;
   }
