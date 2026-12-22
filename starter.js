@@ -10407,7 +10407,7 @@
       }
       addLog(logPrefix + "：" + reason + "，购买【" + d.name + "】(" + d.id + ") ×" + buyQty +
         "（¥" + (d.cash * buyQty) + "，第 " + (used + 1) + "/" + p.maxTimes + " 次）", "success");
-      var res = await voucherPayOnce(d.id, buyQty, d.name, guard);
+      var res = await voucherPayOnce(d.id, buyQty, d.name, guard?()=>guard(d.id):undefined);
       if (res.ok) {
         usedMap[d.id] = used + 1;
         await sleep(450);
@@ -12779,7 +12779,16 @@
     var rarityUsed = {};
     var rarityFailed = {};
 
-    let packNote="",probeUsed=false;
+    let packNote="",probeUsed=false,probeUnconfirmed=false;
+    function missingOffer(){
+      const entries=ob.getActivityInfo?.()?.activity_limitpackage;
+      if(!Array.isArray(entries))return "限时礼包列表尚未同步";
+      const live=getActiveLimitPackMap(g);
+      const other=rarityDefs.filter(d=>live[d.id]&&!rarityPlans[d.id]?.enabled);
+      if(other.length)return "已弹出但未勾选的高级令礼包："+other.map(d=>d.id).join("、");
+      if(entries.some(p=>rarityPlans[p.id]?.enabled&&!live[p.id]))return "已勾选的高级令礼包已过期";
+      return "未收到已勾选的高级令礼包";
+    }
     const role=g.actorModel?.actorID;
     function poolMark(p){
       return JSON.stringify([p?.poolId,p?.drawCount,p?.lastRefreshTime,p?.pool?.map(v=>[v.id,v.status])]);
@@ -12812,7 +12821,20 @@
           if(currentPoolMark()!==probeMark)return "changed";
           probeUsed=true;
           addLog("秘宝招募：未发现已勾选的高级令礼包，尝试单抽一次触发","info");
-          const result=await poolAction(0,selectedPool,true);
+          // 礼包推送与抽取回包相互独立。先观察，等结果明确或超时后再决定是否下单。
+          const pending=poolAction(0,selectedPool,true);
+          let settled=false,seen=false;
+          pending.then(()=>{settled=true;},()=>{settled=true;});
+          for(let tick=0;tick<60&&!settled&&active();tick++){
+            if(ready()){
+              seen=true;
+              addLog("秘宝招募：已收到高级令礼包，等待单抽结果后核对库存","info");
+              break;
+            }
+            await sleep(250);
+          }
+          const result=await pending;
+          if(!active())return "stop";
           if(!result)return "stop";
           if(result===true){
             drawTotal++;
@@ -12825,18 +12847,21 @@
             }
             return "changed";
           }
-          const message=responseMessage(result.rejectedReply,"返回码 "+result.rejectedReply.result);
-          addLog("秘宝招募：单抽未成功，检查限时礼包（"+message+"）","info");
+          probeUnconfirmed=!!result.timedOut;
+          const message=probeUnconfirmed?"触发单抽15秒未回包":responseMessage(result.rejectedReply,"返回码 "+result.rejectedReply.result);
+          addLog("秘宝招募：复查限时礼包（"+message+"）","info");
           for(let i=0;i<12&&active()&&!ready()&&count()<need;i++)await sleep(250);
           if(!active())return "stop";
+          if(probeUnconfirmed&&(currentPoolMark()!==probeMark||count()!==before))
+            return fail("卡池或库存已变化，暂停补购");
           if(currentPoolMark()!==probeMark)return "changed";
           if(count()!==before)continue;
-          if(!ready())return fail("已尝试单抽，未收到已勾选的高级令礼包（"+message+"）");
+          if(!ready())return fail("已尝试单抽，"+(seen?"礼包曾出现，目前不可购":missingOffer())+"（"+message+"）");
           addLog("秘宝招募：检测到高级令礼包，按勾选计划补购","success");
         }
-        if(!ready())return fail("已勾选的高级令限时礼包未触发或已过期");
+        if(!ready())return fail(missingOffer());
         if(probeMark&&currentPoolMark()!==probeMark)return "changed";
-        const guard=()=>active()&&count()===before&&(!probeMark||currentPoolMark()===probeMark);
+        const guard=id=>active()&&count()===before&&(!probeMark||currentPoolMark()===probeMark)&&available.some(d=>d.id===id&&(!d.isLimit||getActiveLimitPackMap(g)[id]));
         const r=await buyNextConfiguredPack(g,rarityDefs,rarityPlans,rarityUsed,rarityFailed,"秘宝招募",reason,guard);
         if(!r.ok){
           if(r.reason)packDisabled=true;
@@ -12858,7 +12883,8 @@
         (rm.sendPoolDrawRequest?"sendPoolDrawRequest":"sendDraw");
       const args=refreshType?[refreshType,0,0,poolId]:[poolId,1];
       try {
-        const result=await artifactDailyNative(rm,method,args,refreshType?15005:15006,{timeoutMs:15000,returnRejection:probe});
+        const result=await artifactDailyNative(rm,method,args,refreshType?15005:15006,{timeoutMs:15000,returnRejection:probe,reportTimeout:probe});
+        if(probe&&result?.timedOut)return result;
         if(probe&&result?.rejectedReply)return result;
         const state=refreshType?result.poolData:result.pool;
         if(+state?.poolId!==+poolId || !Array.isArray(state.pool))throw Error("回包卡池不匹配");
@@ -12942,6 +12968,14 @@
       if (haveCost < Number(cost.count || 0) && advTokenId && Number(cost.id) === advTokenId) {
         const outcome=await tryBuyRarityPack("高级寻宝令不足",Number(cost.count),
           !diaCost&&Number(pool.poolId)===selectedPool?poolMark(pool):null);
+        if(probeUnconfirmed){
+          if(dailyTaskStillAlive(token)&&!blocked()&&!recruitCapReached(g,"rarity")){
+            const note="触发单抽未确认，"+(packNote||"卡池或库存已变化")+"，不重复抽取";
+            setDailyStopReason("rarity_auto_recruit","停："+note,"#ffd27a");
+            addLog("秘宝招募："+note,"warn");
+          }
+          return;
+        }
         if(outcome==="stop")return;
         if(outcome==="changed")continue;
         if(!dailyTaskStillAlive(token)||blocked()||recruitCapReached(g,"rarity"))return;
@@ -14224,7 +14258,7 @@
     return new Promise(function(resolve,reject) {
       var original=model.Rpc,captured=false,done=false,applied=false;
       var timeoutMs=Math.max(1000,Number(options.timeoutMs)||45000);
-      var timer=setTimeout(function(){finish(new Error(prefix+"请求等待"+(timeoutMs/1000)+"秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},timeoutMs);
+      var timer=setTimeout(function(){if(options.reportTimeout)return finish(null,{timedOut:true});finish(new Error(prefix+"请求等待"+(timeoutMs/1000)+"秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},timeoutMs);
       function finish(err,reply){if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply);}
       model.Rpc=function(cmd,payload,ok,fail){
         if(tag!=null&&Number(cmd)!==tag)return original.apply(this,arguments);
