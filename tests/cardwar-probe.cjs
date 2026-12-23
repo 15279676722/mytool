@@ -1,0 +1,40 @@
+const assert=require('node:assert/strict');
+const src=require('fs').readFileSync(require.resolve('../arena_pvp.js'),'utf8');
+const probe=src.slice(src.indexOf('  const probeKey'),src.indexOf('  function snapshotCardWarBattle'));
+const cfg={cwProbe:true,cwPredictEnemy:true}, state={}, w={};
+let poll, stored;
+const localStorage={getItem:()=>stored,setItem:(_,v)=>stored=v};
+function init(){
+  return Function('cfg','state','w','localStorage','setInterval','clearInterval','log',probe+
+    'return {beginProbe,settleProbe,samples,summary:()=>measureProbe(samples)}')(cfg,state,w,localStorage,f=>poll=f,()=>poll=null,()=>{});
+}
+const t=init();
+const bm={_gameStartTime:8,turnCount:1,_phase:4};
+const hand=[1,2,3].map(uid=>({uid,id:uid===3?20:10,checkIsMagic:()=>uid===3}));
+const moves=hand.map(({uid})=>({uid,row:0,col:1,posIsSelf:uid===3}));
+t.beginProbe(bm,hand,moves);
+t.beginProbe(bm,null,null);
+poll();
+assert.equal(t.summary().turns,0);
+bm._phase=5;
+bm.otherReadyRecordDataList=moves.slice().reverse();
+poll();
+assert.equal(t.summary().exact,1);
+t.beginProbe(bm,hand,moves);
+assert.equal(poll,null);
+bm.turnCount++;
+t.beginProbe(bm,hand,[moves[0],moves[2]]);
+bm.otherReadyRecordDataList=[moves[1],{...moves[2],posIsSelf:false}];
+poll();
+bm.turnCount++;
+t.beginProbe(bm,hand,[]);
+bm.turnCount++;
+poll();
+t.beginProbe(bm,hand,null);
+t.settleProbe(8,true,{point:111,myLastPoint:100});
+assert.deepEqual(init().summary(),{games:1,turns:2,missed:2,exact:1,cards:6,hits:4,units:3,unitHits:2,spells:2,spellHits:1,settled:1,wins:1,points:11,scored:1});
+cfg.cwProbe=false;
+bm.turnCount++;
+t.beginProbe(bm,hand,moves);
+assert.equal(poll,null);
+console.log('PASS cardwar probe');

@@ -78,6 +78,7 @@
     cwSmartRow: true,
     cwAutoDeck: true,      // 蜀国出战前自动按已拥有卡牌搭配最优「蜀国+群雄百搭」卡组
     cwBuyTickets: false,   // 挑战券不足自动买10票
+    cwProbe: true,
     cwPredictEnemy: true,  // P2 解阵引擎：预判敌方AI本回合上阵并逐行模拟选最优解阵
     // 5. 异界争锋
     acSmart: true,
@@ -1625,6 +1626,147 @@
     } catch (_) { return []; }
   }
 
+  // 群雄落牌观察。只读取本次决策已有的预测和交锋阶段的副本。
+  const probeKey = 'yd.cw.probe.1';
+  let samples = [], pendingProbe, probeTimer, probeWarning = '';
+  try {
+    const saved = JSON.parse(localStorage.getItem(probeKey));
+    if (Array.isArray(saved)) samples = saved.slice(-30);
+  } catch (_) {}
+
+  function measureProbe(games) {
+    let turns=0, missed=0, exact=0, cards=0, hits=0, units=0, unitHits=0, spells=0, spellHits=0;
+    let settled=0, wins=0, points=0, scored=0;
+    for (const game of games) {
+      if (typeof game.win === 'boolean') { settled++; if (game.win) wins++; }
+      if (Number.isFinite(game.delta)) { scored++; points+=game.delta; }
+      for (const t of game.rounds) {
+        if (!t.actual || !t.predicted) { missed++; continue; }
+        turns++;
+        const expected = new Map(t.predicted.map(x => [x.uid,x]));
+        cards += expected.size;
+        let ok = true;
+        for (const a of t.actual) {
+          const p = expected.get(a.uid);
+          if (p) { hits++; expected.delete(a.uid); } else cards++;
+          const same = !!p && p.row===a.row && p.col===a.col && p.posIsSelf===a.posIsSelf;
+          if (!same) ok=false;
+          if (a.magic) { spells++; if (same) spellHits++; }
+          else { units++; if (same) unitHits++; }
+        }
+        if (ok && !expected.size) exact++;
+      }
+    }
+    return {games:games.length,turns,missed,exact,cards,hits,units,unitHits,spells,spellHits,settled,wins,points,scored};
+  }
+
+  function showProbe() {
+    const el=state.panel?.querySelector('[data-probe-result]');
+    if (!el) return;
+    const m=measureProbe(samples);
+    const rate=(n,d)=>d ? (100*n/d).toFixed(1)+'% ('+n+'/'+d+')' : '—';
+    const last=samples.at(-1)?.rounds.at(-1);
+    const moves=list=>list ? list.map(x=>x.name+'@'+(x.posIsSelf?'我':'敌')+(x.row+1)+'行'+(x.col+1)+'列').join('、')||'空过' : '未采集';
+    el.textContent=(cfg.cwProbe && cfg.cwPredictEnemy ? '' : '采集暂停，需同时开启测试与 P2\n')+
+      m.games+' 局 · 有效 '+m.turns+' 回合 · 未采集 '+m.missed+' · 整回合一致 '+rate(m.exact,m.turns)+
+      '\n出牌重合 '+rate(m.hits,m.cards)+' · 武将位置 '+rate(m.unitHits,m.units)+' · 法术目标 '+rate(m.spellHits,m.spells)+
+      '\n胜率 '+rate(m.wins,m.settled)+' · 净积分 '+(m.scored ? (m.points>0?'+':'')+m.points+'（'+m.scored+' 局）':'—')+
+      (last?'\n第 '+last.turn+' 回合 · '+(last.reason||('预测 '+moves(last.predicted)+'\n实际 '+moves(last.actual))):'')+probeWarning;
+  }
+
+  function saveProbe() {
+    try { localStorage.setItem(probeKey,JSON.stringify(samples)); probeWarning=''; }
+    catch (_) { probeWarning='\n本地存储失败，请及时导出'; }
+    showProbe();
+  }
+
+  function finishProbe(actual,reason) {
+    clearInterval(probeTimer);
+    const t=pendingProbe;
+    pendingProbe=null;
+    if (!t) return;
+    try {
+      const game=samples.find(x=>x.id===t.id);
+      if (!game || game.rounds.some(x=>x.turn===t.turn)) return;
+      game.rounds.push({...t,actual,reason});
+      saveProbe();
+      const m=measureProbe([{rounds:[game.rounds.at(-1)]}]);
+      log('群雄测试 第'+t.turn+'回合 '+(reason || ('出牌重合 '+m.hits+'/'+m.cards+'，位置一致 '+(m.unitHits+m.spellHits)+'/'+actual.length)));
+    } catch (_) {}
+  }
+
+  function probeMoves(list,hand) {
+    return list.map(x=>{
+      const card=hand.find(c=>c.uid===x.uid);
+      if (!card || !Number.isInteger(x.row) || !Number.isInteger(x.col) || x.posIsSelf==null) throw Error('落牌字段缺失');
+      return {...card,row:x.row,col:x.col,posIsSelf:!!x.posIsSelf};
+    });
+  }
+
+  function beginProbe(bm,hand,pred) {
+    try {
+      if (!cfg.cwProbe || !cfg.cwPredictEnemy) return;
+      const id=Number(bm._gameStartTime || state.cwLastSnap?.gameId);
+      const turn=Number(bm.turnCount);
+      if (!id || !turn || (pendingProbe?.id===id && pendingProbe.turn===turn)) return;
+      if (pendingProbe) finishProbe(null,'已换回合');
+      let game=samples.find(x=>x.id===id);
+      if (!game) {
+        game={id,rounds:[]};
+        samples.push(game);
+        if (samples.length>30) samples.shift();
+      }
+      if (game.rounds.some(x=>x.turn===turn)) return;
+      const config=w.GameGlobalYDXZ?.Config;
+      const cards=(hand || bm.otherHandCardDataList || []).filter(Boolean).map(c=>{
+        const lang=config?.KnightsLangConfig?.[config?.CardWarBattleCardConfig?.[c.id]?.name];
+        return {uid:c.uid,id:c.id,name:String(lang?.text||lang||c.id),magic:!!c.checkIsMagic()};
+      });
+      pendingProbe={id,turn,hand:cards,predicted:pred ? probeMoves(pred,cards) : null};
+      if (!pred) return finishProbe(null,'本回合未生成预测');
+      const start=Date.now();
+      probeTimer=setInterval(()=>{
+        try {
+          if (Number(bm.turnCount)!==turn || Number(bm._gameStartTime||state.cwLastSnap?.gameId)!==id || Date.now()-start>30000)
+            return finishProbe(null,'未读到交锋记录');
+          if (bm._phase>=5 && bm._phase<=8) {
+            const list=bm.otherReadyRecordDataList || bm._otherReadyRecordDataList;
+            if (Array.isArray(list)) finishProbe(probeMoves(list,cards));
+          }
+        } catch (_) { finishProbe(null,'无法核对落牌'); }
+      },50);
+    } catch (_) { finishProbe(null,'无法读取手牌'); }
+  }
+
+  function settleProbe(id,win,model) {
+    try {
+      if (pendingProbe?.id===id) finishProbe(null,'结算前未采集');
+      const game=samples.find(x=>x.id===id);
+      if (!game) return;
+      game.win=win;
+      if (Number.isFinite(model?.point) && Number.isFinite(model.myLastPoint)) game.delta=model.point-model.myLastPoint;
+      saveProbe();
+    } catch (_) {}
+  }
+
+  function bindProbe(root) {
+    const button=root.querySelector('[data-probe-export]');
+    if (!button) return;
+    showProbe();
+    button.onclick=()=>{
+      const report={rules:'出牌按 UID 交集/并集，位置按实际出牌计，含阵营、行列（从0开始）。整回合忽略顺序，含双方预测与实际均为空。',summary:measureProbe(samples),samples};
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+      a.download='群雄落牌-'+Date.now()+'.json';
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    };
+    root.querySelector('[data-probe-clear]').onclick=()=>{
+      if (!w.confirm('清空本浏览器的群雄落牌测试记录？')) return;
+      clearInterval(probeTimer); pendingProbe=null; samples=[]; saveProbe();
+    };
+  }
+
   function snapshotCardWarBattle(g, bm) {
     if (!bm) return;
     try {
@@ -1676,7 +1818,8 @@
         else if (selfHp <= 0 && otherHp > 0) win = false;
       }
       if (win === null) return;
-      cwStats.lastGameId = gameId;
+      settleProbe(gameId,win,g?.CardWarModel);
+    cwStats.lastGameId = gameId;
       cwStats.finished++;
       if (win) cwStats.wins++;
       else cwStats.losses++;
@@ -2079,6 +2222,7 @@
       try {
         const predRecs = ai.calcAiReadyRecordData() || [];
         const oHand = Array.isArray(bm.otherHandCardDataList) ? bm.otherHandCardDataList : [];
+        beginProbe(bm,oHand,predRecs);
         for (const pr of predRecs) {
           if (!pr || pr.posIsSelf) continue; // 敌方单位落在 posIsSelf=false
           const ec = oHand.find((x) => x && x.uid === pr.uid);
@@ -2944,6 +3088,7 @@
             }
           }
         } catch (_) {}
+        beginProbe(bm,null,null);
         if (playedCount > 0 || planSummary) {
           log('群雄天梯第 ' + (bm.turnCount || 1) + ' 回合：' + (planSummary || ('自动上阵/施法 ' + playedCount + ' 张牌')));
           if (playedCount > 0) await sleep(260);
@@ -3433,6 +3578,7 @@
   }
 
   function stop(reason, preserveResume) {
+    finishProbe(null,"已停止");
     state.running = false;
     state.token++;
     clearTimeout(state.timer);
@@ -3700,6 +3846,9 @@
             '</select></label>' +
             '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优卡组(蜀/吴/魏+4群雄)</label>' +
             '<label><input data-f="cwPredictEnemy" type="checkbox"> 预判敌方上阵解阵(P2)</label>' +
+            '<div style="flex-basis:100%;padding:6px"><label><input data-f="cwProbe" type="checkbox"> 落牌测试（本机最近30局）</label> ' +
+            '<button data-probe-export>导出 JSON</button> <button data-probe-clear>清空测试</button>' +
+            '<div data-probe-result style="white-space:pre-wrap;font-size:13px;line-height:1.6;color:#9adbe8"></div></div>' +
             '<label><input data-f="cwBuyTickets" type="checkbox"> 挑战券不足自动买10票</label>' +
             '<button data-cw-autodeck type="button" style="padding:3px 8px;border:1px solid #59a88c;border-radius:5px;background:#194235;color:#b8ffe6;cursor:pointer;font-size:11px">立即自动配卡</button>' +
             '<button data-cw-reset-stats type="button" style="padding:3px 8px;border:1px solid #597288;border-radius:5px;background:#13212c;color:#cfe7f7;cursor:pointer;font-size:11px">清零战绩</button>' +
@@ -3752,6 +3901,7 @@
           if (inp.type === 'checkbox') cfg[k] = inp.checked;
           else if (inp.type === 'number') cfg[k] = Number(inp.value);
           else cfg[k] = inp.value;
+          if (k==="cwProbe" || k==="cwPredictEnemy") { finishProbe(null,"设置已切换"); showProbe(); }
           saveCfg();
         };
       });
@@ -3809,6 +3959,7 @@
 
       const bResetMn = bodyEl.querySelector('[data-mn-reset-stats]');
       if (bResetMn) bResetMn.onclick = () => { mnStats = defaultMnStats(); saveMnStats(); renderStatus(); log('战宠塔防：已清零累计战绩记录'); };
+      bindProbe(bodyEl);
       const bResetCw = bodyEl.querySelector('[data-cw-reset-stats]');
       if (bResetCw) bResetCw.onclick = () => { cwStats = defaultCwStats(); saveCwStats(); renderTab(); renderStatus(); log('群雄天梯：已清零累计战绩记录'); };
       const bAutoDeckCw = bodyEl.querySelector('[data-cw-autodeck]');
