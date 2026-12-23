@@ -244,3 +244,28 @@ assert.equal(savedDeck.idx, 11);
 assert.equal(savedDeck.ids.length, 24);
 
 console.log('PASS cardwar-shu P0+P1+synergy+autodeck');
+
+const weiIds = [307106,308101,307104,306104,304304,306103,307101,307102,307109,407105,407102,307108,307107,
+  303201,304201,303202,304202,304204,304203,303203,407104,406104,304301];
+const weiCards = {};
+const weiOwned = weiIds.map((id,i)=>({id,uid:i+1}));
+const weiModel = {...mockModel, compCardwarHeroId:id=>(id===407102?407402:id)*100+3};
+for (const id of weiIds) weiCards[weiModel.compCardwarHeroId(id)] = {
+  camp:Math.floor(id/100000),cost:3,type:Math.floor(id/100)%10,level:3,warlordId:id
+};
+const weiG = {WarlordModel:{getWarlordList:()=>weiOwned},Config:{CardWarBattleCardConfig:weiCards}};
+const wei = buildAutoShuDeck(weiG,weiModel,31,3);
+assert.equal(wei.mainCnt,22);
+assert.equal(wei.neuCnt,2);
+assert.equal(wei.cardIds.length,24);
+for (const [i,id] of weiIds.entries()) {
+  assert.equal(wei.cardIds.filter(x=>x===weiModel.compCardwarHeroId(id)).length,i>=19?0:i>=13&&i<18?2:1);
+}
+assert.equal(ensureAutoShuDeckApplied(weiG,weiModel,31,true,3),true);
+assert.equal(savedDeck.idx,31);
+assert.equal(ensureAutoShuDeckApplied(weiG,{...weiModel,getCardIdLineup:()=>wei.cardIds.slice().reverse()},31,true,3),false);
+weiOwned.splice(4,1);
+savedDeck=null;
+assert.equal(ensureAutoShuDeckApplied(weiG,weiModel,31,true,3),false);
+assert.equal(savedDeck,null);
+console.log('PASS Wei 24 spell deck, skin, missing cards and unchanged deck');

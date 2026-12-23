@@ -1918,6 +1918,15 @@
     407105: 935  // 貂蝉
   };
 
+  // 魏国24张按武将本体匹配，保留账号当前皮肤和等级。
+  const weiSpellDeck = [
+    [307106,'曹植'], [308101,'曹操'], [307104,'张辽'], [306104,'夏侯渊'],
+    [304304,'魏国史官'], [306103,'徐晃'], [307101,'甄姬'], [307102,'许褚'],
+    [307109,'荀彧'], [407105,'貂蝉'], [407102,'荆轲/李寻欢'], [307108,'郭嘉'], [307107,'司马懿'],
+    [303201,'沉默术',2], [304201,'巨斧重击',2], [303202,'声东击西',2],
+    [304202,'精准打击',2], [304204,'星坠术',2], [304203,'魅惑术']
+  ];
+
   function buildAutoShuDeck(g, model, lineupIdx, campOverride) {
     const wm = g && g.WarlordModel;
     const cfgAll = g && g.Config;
@@ -1969,6 +1978,25 @@
       const banPenalty = (AUTO_DECK_VANILLA_BAN.has(bid) || lowSpellBan) ? -600 : 0;
       const score = tier + lv * 45 + Number(meta.quality || 3) * 18 + banPenalty;
       owned.push({ cardId, warlordId: Number(a.id), bid, camp, cost, type: Number(meta.type), lv, maxTake, score, lowSpellBan });
+    }
+    if (mainCamp === 3 && targetCount === 24) {
+      const cardIds = [], missing = [];
+      let mainCnt = 0;
+      for (const [id, name, count = 1] of weiSpellDeck) {
+        const item = owned.find(x => x.warlordId === id || x.bid === id ||
+          Number(cardTbl[x.cardId].warlordId) === id || (id === 407102 && x.bid === 407402));
+        if (!item || item.maxTake < count) {
+          missing.push(name);
+          continue;
+        }
+        if (item.camp === mainCamp) mainCnt += count;
+        for (let i = 0; i < count; i++) cardIds.push(item.cardId);
+      }
+      if (missing.length || cardIds.length !== targetCount || mainCnt < minMain) {
+        log('魏国法术流未组齐，保留原卡组：' + (missing.join('、') || '数量限制'));
+        return null;
+      }
+      return { cardIds, targetCount, mainCamp, mainCnt, shuCnt: mainCnt, neuCnt: targetCount - mainCnt, preset: '魏国法术流' };
     }
     if (!owned.length) return null;
 
@@ -2069,12 +2097,12 @@
           const v = langTbl[nm] != null ? langTbl[nm] : langTbl[String(nm)];
           return typeof v === 'string' ? v : (v && v.text) ? String(v.text) : String(id);
         }).join('、');
-        log('群雄天梯：已自动搭配并保存最优' + campName + '卡组 #' + lineupIdx + '（共' + built.targetCount + '张：' + campName + built.mainCnt + '+群雄' + built.neuCnt + '｜核心：' + preview + '…）');
+        log('群雄天梯：已提交自动组牌：' + (built.preset || campName) + '卡组 #' + lineupIdx + '（共' + built.targetCount + '张：' + campName + built.mainCnt + '+群雄' + built.neuCnt + '｜核心：' + preview + '…）');
         return true;
       }
-      if (!cwAutoDeckAppliedKey) {
+      if (cwAutoDeckAppliedKey !== key) {
         cwAutoDeckAppliedKey = key;
-        log('群雄天梯：当前' + campName + '卡组 #' + lineupIdx + ' 已是最优搭配（' + campName + built.mainCnt + '+群雄' + built.neuCnt + '）');
+        log('群雄天梯：当前' + campName + '卡组 #' + lineupIdx + ' 已使用' + (built.preset || '自动搭配') + '（' + campName + built.mainCnt + '+群雄' + built.neuCnt + '）');
       }
       return false;
     } catch (_) { return false; }
@@ -3844,7 +3872,7 @@
               '<option value="2">吴国</option>' +
               '<option value="3">魏国</option>' +
             '</select></label>' +
-            '<label><input data-f="cwAutoDeck" type="checkbox"> 自动搭配最优卡组(蜀/吴/魏+4群雄)</label>' +
+            '<label><input data-f="cwAutoDeck" type="checkbox"> 自动组牌（魏国24张使用法术流，缺卡保留原卡组）</label>' +
             '<label><input data-f="cwPredictEnemy" type="checkbox"> 预判敌方上阵解阵(P2)</label>' +
             '<div style="flex-basis:100%;padding:6px"><label><input data-f="cwProbe" type="checkbox"> 落牌测试（本机最近30局）</label> ' +
             '<button data-probe-export>导出 JSON</button> <button data-probe-clear>清空测试</button>' +
