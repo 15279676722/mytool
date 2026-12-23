@@ -8,6 +8,10 @@ const tmp=fs.mkdtempSync(path.join(require('os').tmpdir(),'fleet70-'));
 const html=getDashboardHtml('k');
 new Function(html.split('<script>')[1].split('</script>')[0]);
 const data={config:{restartBatches:[],fleetLite:true},scriptUpdate:{results:{}},items:Array.from({length:23},(_,i)=>({id:'id'+i,account:'a'+i,state:'online',snapshot:{lv:2,taskText:'主线测试',diamonds:0,voucherBalance:500,power:i+1}}))};
+data.config.recruitCaps={rarityWan:7000};
+Object.assign(data.items[0].snapshot,{rarityPower:17000000,dailyReport:{growth:[{id:'rarity_goal',note:'战力 1700万 · 星淬晶500 · 升级缺碎片 0/1'}]}});
+data.items[1].snapshot.rarityPower=70000000;
+data.items[22].snapshot.rarityPower=20000000;
 Object.assign(data.items[22],{state:'stopped'});
 Object.assign(data.items[22].snapshot,{historyAt:Date.now(),loggedIn:false,running:false});
 Object.assign(data.items[8].snapshot,{loggedIn:true,dailyReport:{day:new Date(Date.now()+28800000).toISOString().slice(0,10),items:[{id:'camp_war',name:'三军',state:'未完成',note:'剩余3票'}]}});
@@ -18,6 +22,9 @@ window.fetch=async url=>({json:async()=>url==='/api/equipment'?${JSON.stringify(
 `).replace('</body>',`<script>
 setTimeout(async()=>{
 const ok=(v,n)=>{if(!v)throw Error(n)};
+ok(byId('tbody').textContent.includes('目标7000万 · 还差5300.0万星淬晶500 · 升级缺碎片 0/1')&&byId('tbody').textContent.includes('目标7000万 · 已达标'),'rarity goal');
+byId('tbody').querySelector('button[title][data-progress]').click();
+ok(byId('dayList').textContent.includes('升级缺碎片'),'rarity details');byId('dayDialog').close();
 ok(byId('tbody').rows.length===10,'page');
 byId('fleetAll').click();byId('nextPage').click();byId('tbody').querySelector('input').click();
 ok(checkedFleetIds().length===11,'selected '+checkedFleetIds().length);
@@ -41,6 +48,7 @@ byId('planAgain').click();byId('planClose').click();fleetFetch=fetchBefore;
 byId('powerOrder').value='-1';setPage(1);
 ok(byId('tbody').querySelector('input').dataset.fleetAccount==='id22','power');
 ok(byId('tbody').rows[0].textContent.includes('上次记录')&&byId('tbody').rows[0].textContent.includes('代金券 500'),'history');
+ok(byId('tbody').rows[0].textContent.includes('上次 · 目标7000万'),'offline goal');
 ok(byId('tbody').textContent.includes('钻石 0'),'balance');
 addRule();ok(visibleFleetAccounts().length===1&&checkedFleetIds().join()==='id8','online filter');
 byId('tbody').querySelector('[data-progress]').click();

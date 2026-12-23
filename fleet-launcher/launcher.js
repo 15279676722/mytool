@@ -2568,7 +2568,7 @@ function addRule(){
 }
 function taskCell(a){
  const d=dayView(a),online=roleOnline(a);
- return '<td><span class="badge '+(online==='在线'?'b-on':'b-off')+'">'+online+'</span></td><td><button data-progress="'+esc(a.id)+'" style="white-space:nowrap">'+(d.rows.length?d.done+' / '+d.rows.length:'无记录')+'</button><div class="sub">'+d.state+'</div></td>';
+ return '<td><span class="badge '+(online==='在线'?'b-on':'b-off')+'">'+online+'</span></td><td><button data-progress="'+esc(a.id)+'" style="white-space:nowrap">'+(d.rows.length?d.done+' / '+d.rows.length:'无记录')+'</button><div class="sub">'+(d.state==='全部完成'?'日常已完成':d.state)+'</div></td>';
 }
 let avatarBatchBusy=false;
 async function batchAvatars(chosen){
@@ -3571,6 +3571,17 @@ function renderTable(data) {
     const pwr = fmtPower(s.power);
     const wPwr = fmtPower(s.warlordPower);
     const rPwr = fmtPower(s.rarityPower);
+    const target=Number(cap.rarityWan)*10000;
+    let rarityHint='';
+    if(target>0&&s.rarityPower!=null&&Number.isFinite(+s.rarityPower)){
+      const gap=target-s.rarityPower;
+      const growth=s.dailyReport?.growth;
+      const note=Array.isArray(growth)?growth.find(t=>t.id==='rarity_goal')?.note:'';
+      const details=String(note||'').split(' · ').slice(1).join(' · ');
+      const label=(s.historyAt?'上次 · ':'')+'目标'+cap.rarityWan+'万 · '+(gap>0?'还差'+(gap<100000?gap:fmtPower(gap)):'已达标');
+      rarityHint='<button data-progress="'+esc(it.id)+'" title="'+esc((note||'暂无养成记录')+'（点击查看详情）')+'" style="display:block;text-align:left;background:none;border:0;padding:1px 0;font-size:12px;color:'+(gap>0?'#ffd27a':'#7ee08f')+'">'+esc(label)+
+        (gap>0?'<span style="display:block;max-width:19em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#abc4dc">'+esc(details||'暂无材料及原因记录')+'</span>':'')+'</button>';
+    }
     const stMap = { stopped: ['未启动','b-off'], starting: ['启动中','b-run'], connecting: ['连接中','b-run'], injecting: ['注入中','b-run'], injected: ['已注入','b-run'], online: ['已连接','b-on'], error: ['异常','b-err'] };
     const [stTxt, stCls] = stMap[it.state] || ['未启动','b-off'];
     const training=s.running||s.dailyRunning; const runTxt = training ? '<span class="badge b-on">起号中</span>' : '';
@@ -3612,7 +3623,7 @@ function renderTable(data) {
         '</td>' +
         '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
           '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
-          '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' +
+          '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' + rarityHint +
           (s.trialStage ? '<div style="color:#9fb8cf">试炼: ' + esc(s.trialStage) + '</div>' : '') +
         '</td>' +
         '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
@@ -3637,7 +3648,7 @@ function renderTable(data) {
       '<td style="white-space:nowrap"><div>Lv.' + (s.lv || '—') + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
       '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
         '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
-        '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' +
+        '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' + rarityHint +
       '</td>' +
       '<td style="max-width:220px;font-size:11px;line-height:1.45">' +
         '<div><span style="color:#7ee08f">出:</span> ' + esc(s.petMain || '-') + '</div>' +
