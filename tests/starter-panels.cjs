@@ -2,7 +2,7 @@ const fs=require('fs'),cp=require('child_process'),path=require('path'),os=requi
 const s=fs.readFileSync('starter.js','utf8');
 function fn(name){let i=s.indexOf('  function '+name+'(');if(i<0)throw Error(name);return s.slice(i,s.indexOf('\n  }',i)+4)}
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'yd63-')),file=path.join(dir,'test.html');
-const code=['refreshDailyRunButton','drawable','syncLines','attachPanelMinimize','renderDailyExecutionGraph','flushMainLog','repaintPanels','renderDailyLiveBox','renderDailyErrorBox','renderParallelLog','updateParallelStatsNow'].map(fn).join('\n');
+const code=['paintHuntSummary','refreshDailyRunButton','drawable','syncLines','attachPanelMinimize','renderDailyExecutionGraph','flushMainLog','repaintPanels','renderDailyLiveBox','renderDailyErrorBox','renderParallelLog','updateParallelStatsNow'].map(fn).join('\n');
 fs.writeFileSync(file,`<!doctype html><meta charset=utf-8><body><script>
 ${code}
 try{
