@@ -266,8 +266,18 @@
       if(state.info===m.info)m.recoverFishState();
       return 2000;
     }
-    const args=huntDeal(g,fish);
-    const action=["出售","上阵","替换"][args[0]];
+    let args=huntDeal(g,fish);
+    if(args[0]===0 && !state.rejected.size) {
+      const batch=[];
+      for(const f of m.currentFishInfoList||[]) {
+        try {
+          const d=huntDeal(g,f);
+          if(d[0]===0 && d[1]?.[0]!=null) batch.push(d[1][0]);
+        } catch(e) {}
+      }
+      if(batch.length>1) args=[0,batch];
+    }
+    const action=args[0]===0 && args[1]?.length>1?"批量出售("+args[1].length+"只)":["出售","上阵","替换"][args[0]];
     const key=JSON.stringify(args);
     if(state.rejected.has(key) || state.rejected.size>=3) {
       loop.pause="等待处理猎物";

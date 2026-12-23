@@ -140,5 +140,12 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  reply({result:7});assert.equal(syncs,1);
  await step(g,ctx);assert.deepEqual(actions,[2]);
  await step(g,ctx);assert.deepEqual(actions,[2]);assert.equal(ctx.pause,'等待处理猎物');
+ // 模拟15倍捕猎中批量出售所有非保留猎物（1次10810卖光，跳过需要替换的猎物）
+ m.currentFishInfoList=[{uid:41,id:4},{uid:42,id:3,len:5,attack:12},{uid:43,id:4},{uid:44,id:4}];
+ old={uid:2,id:2,len:99};m.isCanPutFishIntoFishBox=()=>false;
+ let batchCalls=[];
+ m.handleFishDeal=(...args)=>{batchCalls.push(args.slice(0,5));};
+ await step(g,ctx);
+ assert.deepEqual(batchCalls,[[0,[41,43,44],undefined,undefined,undefined]]);
  console.log('捕猎分阶段模拟通过');
 })().catch(e=>{console.error(e);process.exitCode=1});
