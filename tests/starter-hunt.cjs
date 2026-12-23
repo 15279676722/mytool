@@ -2,8 +2,8 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const src=fs.readFileSync(require.resolve('../starter.js'),'utf8');
 const block=src.slice(src.indexOf('  const huntTaskState ='),src.indexOf('  var towerTaskState ='));
 let calls=[],paid=0,beforePay=()=>{},balances={},status=1;
-const {step,deal,farm,summary,daily}=new Function('translatedText','gameRpc','rpcSucceeded','addLog','voucherPayOnce',
-  block+';return {step:huntStep,deal:huntDeal,farm:huntFarm,summary:huntSummary,daily:runHuntDaily}')(
+const {step,deal,farm,summary,daily,row}=new Function('translatedText','gameRpc','rpcSucceeded','addLog','voucherPayOnce',
+  block+src.slice(src.indexOf('  function huntGrowthRow('),src.indexOf('  function buildGrowthProgress('))+';return {row:huntGrowthRow,step:huntStep,deal:huntDeal,farm:huntFarm,summary:huntSummary,daily:runHuntDaily}')(
   x=>x||'',async(m,id,p)=>{calls.push([id,p]);return {result:0,attrs:[{type:7}],data:{fishList:[]},exp:1}},
   x=>x.result===0,()=>{},async(id,n,label,guard)=>{beforePay();if(!guard())return {ok:false};paid+=n;return {ok:true}});
 const act={id:6047,isOpenActivity:()=>true};
@@ -44,9 +44,9 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  balances[12300000]=60;
  for(const [bait,expected] of [[30,15],[14,5],[4,1]]){
    balances[30400002]=bait;await check(10811);assert.equal(calls[0][1].count,expected);
-   assert.match(summary(g),new RegExp('上次 '+expected+'倍'));
+   assert.ok(row(g).note.includes('上次 '+expected+'倍'));assert.match(summary(g),new RegExp('上次 '+expected+'倍'));
  }
- assert.match(summary(g),/饲养员 4\/4/);assert.match(summary(g),/体力 60/);
+ assert.match(summary(g),/饲养员 4\/4/);assert.match(summary(g),/体力 60/);assert.match(row(g).note.slice(0,140),/Lv.10.*体力 60.*饲养员 4\/4.*上次 1倍/);
  c.KnightsFishBaseConfig.multiLevel=11;balances[30400002]=30;
  await check(10811);assert.equal(calls[0][1].count,1);
  info.level=9;beforePay=()=>{};ctx.owner='mock2';balances[10300000]=0;

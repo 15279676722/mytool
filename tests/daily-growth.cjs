@@ -26,3 +26,4 @@ for(const id of ['smashing_eggs39','back_old2101','addup_recharge','mysterious_g
 act.recordList=[1];act.getCurId=()=>2;
 for(const id of ['grange_auto_growth',...Object.keys(dailyChecks).slice(8)])assert.equal(auditDaily(id,g).done,true,id);
 console.log('PASS active assists, bag exclusion, nine daily audits');
+assert.equal(buildGrowthProgress(g).at(-1).id,"hunt_goal");

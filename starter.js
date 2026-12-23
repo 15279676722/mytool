@@ -22218,6 +22218,21 @@
     }
     return dailyLedger;
   }
+  function huntGrowthRow(g){
+    const row={id:"hunt_goal",name:"捕猎进度",state:"未读取",note:"等待捕猎数据同步"};
+    try{
+      const info=g?.FishingModel?.info,ob=g?.OpenBoxModel;
+      if(ob?.isSystemOpen && !ob.isSystemOpen(21,false))return {...row,state:"未解锁",note:"捕猎尚未开放"};
+      if(!info)return row;
+      const summary=huntSummary(g).split("\n");
+      const names=(info.slots||[]).map(f=>huntFishName(g.Config,f.id));
+      const hits=huntTargets.filter(name=>names.includes(name)).length;
+      const done=info.level>=10 && huntSkill(g).count===4 && hits===4;
+      row.state=done?"已达标":"养成中";
+      row.note=[summary[0],summary[2],summary[1],"指定野兽 "+hits+"/4",...summary.slice(3)].filter(Boolean).join(" · ");
+    }catch(e){try{row.note=huntSummary(g).replace(/\n/g," · ");}catch(_){}}
+    return row;
+  }
   function buildGrowthProgress(g){
     try{
       var m=collectAccountDetailedMetrics(g), pm=g&&g.PetModel, wcMap=(g&&g.Config&&g.Config.KnightsWarcraftConfig)||{};
@@ -22255,7 +22270,8 @@
         {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战 "+(aLvs.length?aLvs.map(lv=>lv?"Lv."+lv:"未读取").join("、"):"未上阵或未读取")+" · 达到 Lv."+tAssist+"："+achieved+"/3"},
         {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
         {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&Number(m.rarityPower)>=rlWan*10000)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件） · "+rarityProgressNote(g)},
-        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel+attackNote}
+        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel+attackNote},
+        huntGrowthRow(g)
       ];
     }catch(e){return [];}
   }
