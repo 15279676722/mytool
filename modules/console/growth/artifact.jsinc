@@ -1,0 +1,608 @@
+  function artifactRetainSummaryText() {
+    var eff = getEffectiveArtifactRetain(window.GameGlobalYDXZ);
+    if (!eff.enabled) return "锻造保留：关（全部自动分解）";
+    var skTxt = eff.skillQuality === -1 ? "技能不限" : ("技能" + ({3:"精良",4:"稀有",5:"史诗",6:"传说"}[eff.skillQuality] || eff.skillQuality) + "及以上");
+    var opTxt = eff.operator === "||" ? "或" : "且";
+    return "锻造保留：" + (({3:"精良",4:"稀有",5:"史诗",6:"传说",7:"完美"}[eff.equipQuality] || ("品质" + eff.equipQuality)) + "及以上") + " " + opTxt + " " + skTxt + (eff.fromGame ? "（同步游戏）" : "");
+  }
+  function openArtifactRetainPanel() {
+    var old = document.getElementById("yd_artifact_retain_panel");
+    if (old) old.remove();
+    var cfg = loadArtifactRetainConfig();
+    var eff = getEffectiveArtifactRetain(window.GameGlobalYDXZ);
+    var panel = document.createElement("div");
+    panel.id = "yd_artifact_retain_panel";
+    panel.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:350px;z-index:2147483600;background:#141f18;color:#efe7d4;border:1px solid #8a9b75;border-radius:12px;padding:14px;box-shadow:0 12px 40px #000b;font:12px/1.6 sans-serif";
+    panel.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<b style='font-size:15px;color:#ffd48f'>神器锻造保留设置（同步游戏逻辑）</b>" +
+        "<button id='yd_ar_close' type='button' style='padding:3px 9px;border:1px solid #6f7668;border-radius:6px;background:#283127;color:#ddd'>关闭</button>" +
+      "</div>" +
+      "<label style='display:block;margin:6px 0'><input id='yd_ar_en' type='checkbox'> 开启按条件保留（关闭则全部自动分解）</label>" +
+      "<label style='display:block;margin:6px 0'><input id='yd_ar_game' type='checkbox'> 自动同步游戏内「自动锻造」委托筛选设置</label>" +
+      "<div style='font-size:11px;color:#9fc4a2;margin:0 0 8px 18px'>" + (eff.fromGame ? ("当前游戏内设置：" + (({3:"精良",4:"稀有",5:"史诗",6:"传说",7:"完美"}[eff.equipQuality] || ("品质" + eff.equipQuality)) + "的及以上") + " " + (eff.operator === "||" ? "或" : "且") + " " + (eff.skillQuality === -1 ? "技能不限" : ("技能" + ({3:"精良",4:"稀有",5:"史诗",6:"传说"}[eff.skillQuality] || eff.skillQuality) + "的及以上"))) : "未检测到游戏内委托设置，将使用下方手动配置") + "</div>" +
+      "<div id='yd_ar_manual' style='padding:8px;border:1px solid #354738;border-radius:8px;background:#0e1712;margin-bottom:8px'>" +
+        "<div style='margin-bottom:6px'>装备品质：<select id='yd_ar_eq' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          [3,4,5,6,7].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_QUALITY_LABELS[q]+"</option>"; }).join("") +
+        "</select></div>" +
+        "<div style='margin-bottom:6px'>技能品质：<select id='yd_ar_sk' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          [-1,3,4,5,6].map(function(q){ return "<option value='"+q+"'>"+ARTIFACT_SKILL_QUALITY_LABELS[q]+"</option>"; }).join("") +
+        "</select></div>" +
+        "<div>条件关系：<select id='yd_ar_op' style='background:#18241d;color:#eee;border:1px solid #4d6352;border-radius:5px;padding:3px 6px'>" +
+          "<option value='&&'>同时满足（&&，与游戏默认一致）</option>" +
+          "<option value='||'>满足其一（||）</option>" +
+        "</select></div>" +
+      "</div>" +
+      "<label style='display:block;margin:6px 0 10px'><input id='yd_ar_upg' type='checkbox'> 锻造时启用「强化/升级锻造」（消耗神铁 12800000）</label>" +
+      "<button id='yd_ar_save' type='button' style='width:100%;padding:8px;border:1px solid #78b37f;border-radius:7px;background:#245230;color:#fff;font-weight:bold;cursor:pointer'>保存保留配置</button>";
+    document.body.appendChild(panel);
+    var elEn = panel.querySelector("#yd_ar_en"), elGame = panel.querySelector("#yd_ar_game"), elEq = panel.querySelector("#yd_ar_eq"), elSk = panel.querySelector("#yd_ar_sk"), elOp = panel.querySelector("#yd_ar_op"), elUpg = panel.querySelector("#yd_ar_upg"), elMan = panel.querySelector("#yd_ar_manual");
+    elEn.checked = cfg.enabled; elGame.checked = cfg.followGame; elEq.value = String(cfg.equipQuality); elSk.value = String(cfg.skillQuality); elOp.value = cfg.operator; elUpg.checked = !!cfg.upgradeArtifact;
+    function syncDim() { elMan.style.opacity = elGame.checked ? "0.55" : "1"; }
+    syncDim();
+    elGame.onchange = syncDim;
+    panel.querySelector("#yd_ar_close").onclick = function () { panel.remove(); };
+    panel.querySelector("#yd_ar_save").onclick = function () {
+      saveArtifactRetainConfig({
+        enabled: elEn.checked,
+        followGame: elGame.checked,
+        equipQuality: Number(elEq.value) || 7,
+        skillQuality: Number(elSk.value),
+        operator: elOp.value === "||" ? "||" : "&&",
+        upgradeArtifact: elUpg.checked
+      });
+      var artFeat = FEATURES.find(function(f){ return f.name === "神器"; });
+      if (artFeat) {
+        var btn = artFeat.buttons.find(function(b){ return b.key === "artifactRetainConfig"; });
+        if (btn) btn.text = artifactRetainSummaryText();
+      }
+      uiLog("已保存神器锻造保留配置：" + artifactRetainSummaryText(), "info");
+      st.textContent = artifactRetainSummaryText();
+      renderConsole();
+      panel.remove();
+    };
+  }
+
+  async function runArtifact() {
+
+  // ============================================================
+  //                     可调参数
+  //        以下时间单位全部为毫秒，1000 = 1秒
+  // ============================================================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    // 0 = 不限制次数，一直锻造到材料不足
+    // 大于0时，只执行指定次数
+    maxRuns: 0,
+
+    // 是否勾选游戏中的“升级锻造”
+    // false = 普通锻造
+    // true  = 使用升级材料进行升级锻造
+    upgradeArtifact: false,
+
+    // 每完成一次“锻造并分解”后等待的时间
+    gapMs: 50,
+
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 100,
+
+    // 单次请求最长等待时间
+    requestTimeoutMs: 15000,
+
+    // 遇到限频后的最大重试次数
+    maxRateLimitRetries: 6,
+
+    // 首次限频等待时间，后续按2倍递增
+    rateLimitBaseCooldownMs: 2000,
+
+    // 单次限频最长等待时间
+    rateLimitMaxCooldownMs: 60000,
+
+    // 限频等待附加的随机抖动上限
+    rateLimitJitterMs: 300,
+
+    // 冒烟测试模式
+    // true 时只锻造1次并分解，不会持续运行
+    dryRunOnce: false
+  };
+  // ============================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const artifactModel = G.ArtifactModel;
+  const itemModel = G.OpenBoxModel;
+  const messageCenter = G.MessageCenter;
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
+
+  const UPGRADE_ITEM_ID = 12800000;
+
+  let completedRuns = 0;
+  let rateLimitCount = 0;
+  let totalSellRewards = [];
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+
+    const fallbackWaitMs =
+      CONFIG.rateLimitBaseCooldownMs *
+      Math.pow(2, attempt - 1);
+
+    const limitedWaitMs = Math.min(
+      CONFIG.rateLimitMaxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return limitedWaitMs +
+      Math.floor(Math.random() * CONFIG.rateLimitJitterMs);
+  }
+
+  async function sendRpc(tag, payload, label) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            artifactModel.Rpc(tag, payload, resolve, reject);
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          await sleep(waitMs);
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (!isRateLimited(error)) {
+          throw error;
+        }
+
+        rateLimitCount++;
+        const waitMs = rateLimitWaitMs(error, attempt);
+
+        console.warn(
+          `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+          `等待${waitMs}ms后重试`,
+          error
+        );
+
+        await sleep(waitMs);
+      }
+    }
+
+    throw new Error(
+      `${label}连续限频，达到最大重试次数`
+    );
+  }
+
+  function closeForgeTip() {
+    try {
+      G.ViewManager.closeEasy("ArtifactMakeRewardTip");
+    } catch (_) {}
+  }
+
+  function syncForgeResult(reply, upgrade) {
+    const artifact = reply?.artifact;
+
+    if (
+      !artifact ||
+      !Number.isFinite(Number(artifact.uid)) ||
+      !Number.isFinite(Number(artifact.id))
+    ) {
+      throw new Error(
+        `锻造返回中没有有效神器: ${JSON.stringify(reply)}`
+      );
+    }
+
+    const info = artifactModel._info;
+    const artifactData = info?.artifactData;
+
+    if (!artifactData || !Array.isArray(artifactData.artifacts)) {
+      throw new Error("神器数据尚未加载，无法同步锻造结果");
+    }
+
+    if (Number(reply.level) >= 0) {
+      artifactData.level = Number(reply.level);
+    }
+
+    if (Number(reply.exp) >= 0) {
+      artifactData.exp = Number(reply.exp);
+    } else {
+      artifactData.exp +=
+        Number(
+          G.Config.KnightsArtifactBaseConfig.forgeExp
+        ) || 0;
+    }
+
+    if (
+      Array.isArray(reply.newMinerals) &&
+      reply.newMinerals.length > 0
+    ) {
+      artifactModel.unlockNewMineHoleInfos(reply.newMinerals);
+    }
+
+    const existing = artifactModel.getArtifact(
+      Number(artifact.uid)
+    );
+
+    if (!existing) {
+      artifactData.artifacts.push(artifact);
+    }
+
+    try {
+      messageCenter.dispatch(175);
+    } catch (error) {
+      console.warn("刷新锻造界面失败:", error);
+    }
+
+    closeForgeTip();
+
+    console.log("锻造成功:", {
+      uid: artifact.uid,
+      id: artifact.id,
+      upgrade
+    });
+
+    return artifact;
+  }
+
+  async function forgeOnce() {
+    if (!artifactModel.checkData()) {
+      throw new Error("神器数据尚未加载");
+    }
+
+    if (artifactModel.checkArtifactIsFull()) {
+      throw new Error("神器背包已满，无法继续锻造");
+    }
+
+    if (!artifactModel.checkMaterialEnough()) {
+      throw new Error("锻造材料不足");
+    }
+
+    if (CONFIG.upgradeArtifact) {
+      const needCount =
+        Number(artifactModel.getUpgradeItemNeedCount()) || 0;
+
+      if (
+        !itemModel.checkItemEnough(
+          UPGRADE_ITEM_ID,
+          needCount,
+          false
+        )
+      ) {
+        throw new Error("升级锻造材料不足");
+      }
+    }
+
+    const reply = await sendRpc(
+      10903,
+      {
+        upgrade: Boolean(CONFIG.upgradeArtifact)
+      },
+      "神器锻造"
+    );
+
+    console.log("锻造返回:", reply);
+
+    if (
+      !reply ||
+      (reply.result && Number(reply.result) !== 0)
+    ) {
+      throw new Error(
+        `锻造失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    return syncForgeResult(
+      reply,
+      Boolean(CONFIG.upgradeArtifact)
+    );
+  }
+
+  function removeLocalArtifact(uid) {
+    const artifacts = artifactModel.getAllArtifact();
+    const targetUid = Number(uid);
+
+    for (let i = artifacts.length - 1; i >= 0; i--) {
+      if (Number(artifacts[i].uid) === targetUid) {
+        artifacts.splice(i, 1);
+      }
+    }
+
+    try {
+      messageCenter.dispatch(177);
+    } catch (error) {
+      console.warn("刷新神器列表失败:", error);
+    }
+  }
+
+  async function decomposeArtifact(artifact) {
+    const uid = Number(artifact.uid);
+
+    if (!Number.isFinite(uid) || uid <= 0) {
+      throw new Error("神器UID无效，无法分解");
+    }
+
+    const reply = await sendRpc(
+      10905,
+      {
+        uids: [uid]
+      },
+      "神器分解"
+    );
+
+    console.log("分解返回:", reply);
+
+    if (
+      !reply ||
+      (
+        reply.result !== undefined &&
+        Number(reply.result) !== 0
+      ) ||
+      !Array.isArray(reply.rewards)
+    ) {
+      throw new Error(
+        `神器分解失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    removeLocalArtifact(uid);
+
+    totalSellRewards.push(...reply.rewards);
+
+    console.log(
+      `神器已分解：uid=${uid}，` +
+      `奖励${reply.rewards.length}项`
+    );
+
+    return reply;
+  }
+
+  const initialArtifactCount =
+    artifactModel.getAllArtifact().length;
+  const initialInventoryMax =
+    artifactModel.getArtifactInventoryMax();
+  const initialMakeLevel =
+    artifactModel.getMakeLv();
+
+  console.log("开始自动锻造并分解神器", {
+    锻造等级: initialMakeLevel,
+    已有神器: initialArtifactCount,
+    神器容量: initialInventoryMax,
+    锻造模式: CONFIG.upgradeArtifact
+      ? "升级锻造"
+      : "普通锻造",
+    最大次数: CONFIG.maxRuns === 0
+      ? "直到材料耗尽"
+      : CONFIG.maxRuns,
+    间隔: `${CONFIG.gapMs}ms`
+  });
+
+  var retainStartCfg = getEffectiveArtifactRetain(G);
+  CONFIG.upgradeArtifact = !!retainStartCfg.upgradeArtifact;
+  let keptRuns = 0;
+  let decomposedRuns = 0;
+
+  while (!STOP.artifact) {
+    beginLoggedOperation();
+
+    if (
+      CONFIG.dryRunOnce &&
+      completedRuns >= 1
+    ) {
+      console.log("冒烟测试完成，停止");
+      break;
+    }
+
+    if (
+      CONFIG.maxRuns > 0 &&
+      completedRuns >= CONFIG.maxRuns
+    ) {
+      console.log(`已达到最大次数${CONFIG.maxRuns}，停止`);
+      break;
+    }
+
+    try {
+      console.log(
+        `第${completedRuns + 1}次锻造开始`
+      );
+
+      const artifact = await forgeOnce();
+      const decision = shouldKeepArtifact(artifact, G);
+
+      completedRuns++;
+      addUiMetric(
+        "artifactForge",
+        1,
+        `神器锻造成功，累计 ${completedRuns} 次`,
+        "success"
+      );
+
+      if (decision.keep) {
+        keptRuns++;
+        try { artifactModel.haveNewArtifact = true; } catch (_) {}
+        const keepMsg = `✨ 保留神器 uid=${artifact.uid}（品质${decision.artQ} / 最高技能品质${decision.maxSkQ}，已保留 ${keptRuns} 件）`;
+        console.log(keepMsg);
+        uiLog(keepMsg, "info");
+        if (artifactModel.checkArtifactIsFull()) {
+          uiLog(`神器背包已满（本次保留 ${keptRuns} 件，分解 ${decomposedRuns} 件），自动停止`, "warn");
+          break;
+        }
+      } else {
+        await decomposeArtifact(artifact);
+        decomposedRuns++;
+        addUiMetric(
+          "artifactDecompose",
+          1,
+          `神器分解完成，累计 ${decomposedRuns} 件（保留 ${keptRuns} 件）`,
+          "success"
+        );
+      }
+
+      if (
+        completedRuns === 1 ||
+        completedRuns % CONFIG.logEvery === 0
+      ) {
+        console.log("当前累计", {
+          完成次数: completedRuns,
+          剩余材料足够:
+            artifactModel.checkMaterialEnough(),
+          神器数量:
+            artifactModel.getAllArtifact().length,
+          累计限频: rateLimitCount
+        });
+      }
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `第${completedRuns + 1}次锻造或分解失败：` +
+        getErrorMessage(error),
+        "error"
+      );
+      console.error(
+        `第${completedRuns + 1}次锻造或分解失败，停止:`,
+        error
+      );
+      break;
+    }
+
+    await sleep(CONFIG.gapMs);
+  }
+
+  const rewardSummary = {};
+
+  for (const reward of totalSellRewards) {
+    const id = Number(reward?.id);
+    const count = Number(reward?.count ?? reward?.num) || 0;
+
+    if (!Number.isFinite(id) || id <= 0) continue;
+
+    rewardSummary[id] =
+      (rewardSummary[id] || 0) + count;
+  }
+
+  console.log("自动锻造执行结束", {
+    完成次数: completedRuns,
+    剩余神器:
+      artifactModel.getAllArtifact().length,
+    剩余材料足够:
+      artifactModel.checkMaterialEnough(),
+    累计限频: rateLimitCount,
+    分解奖励汇总: rewardSummary
+  });
+
+  }

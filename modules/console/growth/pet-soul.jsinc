@@ -1,0 +1,600 @@
+  function petRefineHits(skills) {
+    return new Set((skills || []).filter(function(s) { return !!PET_REFINE_TARGETS[Number(s.id)]; }).map(function(s) { return Number(s.id); })).size;
+  }
+  async function runBattlePetRefine(g, alive, log) {
+    var pm = g.PetModel, uid = Number(pm && pm.petSlot && pm.petSlot.uid);
+    if (!uid) throw new Error("没有出战魔兽");
+    var pet = pm.getPetByUid(uid);
+    if (!pet || !Array.isArray(pet.passiveSkillList)) throw new Error("出战魔兽技能数据未就绪");
+    var page = Number(pet.passiveIndex || 0), attempts = 0;
+    var signature = function(list) { return JSON.stringify(list || []); };
+    var current = signature(pet.passiveSkillList);
+    function checkedPet() {
+      var p = pm.getPetByUid(uid);
+      if (Number(pm.petSlot && pm.petSlot.uid) !== uid || !p || Number(p.passiveIndex || 0) !== page || signature(p.passiveSkillList) !== current) throw new Error("出战魔兽或技能方案已变化，已停止");
+      return p;
+    }
+    async function rpc(tag, payload) {
+      return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() { finish(new Error("魔兽洗练请求超时，不自动重发")); },15000);
+        function finish(err,r) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(r); }
+        try { pm.Rpc(tag,payload,function(r) {
+          if(!r || r.error || (r.result != null && Number(r.result)!==0)) { finish(new Error("魔兽洗练失败："+JSON.stringify(r)));return; }
+          var w=r.warcraft;
+          if(!w || Number(w.uid)!==uid || Number(w.passiveIndex||0)!==page || !Array.isArray(w.passiveSkillList)) { finish(new Error("魔兽洗练响应不完整，请刷新游戏核对"));return; }
+          pm.replacePet(uid,w);
+          try { g.MessageCenter.dispatch(tag===11409?237:238,false); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
+          finish(null,w);
+        },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
+      });
+    }
+    if(petRefineHits(pet.passiveSkillList)===4) { log("当前技能已命中4/4，无需洗练");return; }
+    log("开始洗练出战魔兽；金币模式，命中任意3种替换并继续，4种齐全即停");
+    while(alive()) {
+      pet=checkedPet();
+      var preview=pet.refiningSkillList||[];
+      if(petRefineHits(preview)>=3) {
+        var expected=preview.map(function(s){return Number(s.id);});
+        var applied=await rpc(11410,{uid:uid,giveup:false});
+        if(!Array.isArray(applied.passiveSkillList) || petRefineHits(applied.passiveSkillList)<3 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
+        current=signature(applied.passiveSkillList);
+        var hits=petRefineHits(applied.passiveSkillList);
+        log("已替换 "+hits+"/4 · "+(hits===4?"目标齐全，停止洗练":"继续洗练")+" · 本次 "+attempts+" 次");
+        if(hits===4||!alive())return;
+        pet=checkedPet();
+      }
+      var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
+      if(row && Number(row.quality)<6 && pet.passiveSkillList.length<4){log("当前品质不足四个技能位，停止金币洗练");return;}
+      var costs=quality&&quality.trainingCost;
+      if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
+      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
+      var before=Number(pet.refineCount)||0;
+      var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
+      if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
+      attempts++;
+      log("洗练第"+attempts+"次 · 目标命中"+petRefineHits(w.refiningSkillList)+"/4");
+      await new Promise(function(resolve){ydWorkerSetTimeout(resolve,350);});
+    }
+    log("已停止；未替换未达标的技能");
+  }
+  var petSkillInlinePanel = null;
+  var petGrowthInlinePanel = null;
+  function openPetGrowthInline(parent) {
+    if(petGrowthInlinePanel){parent.appendChild(petGrowthInlinePanel);return;}
+    if(!window.YDPetGrowthPanel){uiLog('请重新加载最新版跃动控制台','error');return;}
+    petGrowthInlinePanel=window.YDPetGrowthPanel(parent,{
+      alive:function(){return ACTIVE.petGrowth&&!STOP.petGrowth&&document.getElementById('yd_console_box')===box&&__consoleAllowed();},
+      running:function(){return !!ACTIVE.petGrowth;},
+      start:function(){if(ACTIVE.petGrowth||!featureAllowed('petGrowth'))return false;if(ACTIVE.petSkill){uiLog('请先停止魔兽技能洗练','warn');return false;}ACTIVE.petGrowth=true;STOP.petGrowth=false;return true;},
+      stop:function(){STOP.petGrowth=true;},finish:function(){ACTIVE.petGrowth=false;},
+      log:function(t){uiLog('魔兽定向成长：'+t,'info');}
+    });
+  }
+  function openPetSkillInline(parent) {
+    if(petSkillInlinePanel){parent.appendChild(petSkillInlinePanel);return;}
+    var panel=document.createElement("div");petSkillInlinePanel=panel;
+    panel.style.cssText="padding:12px;margin-top:10px;border:1px solid #52664b;border-radius:9px;background:#1c2c20;color:#cfe3ca;font:12px/1.7 sans-serif";
+    panel.innerHTML="<b style='color:#ffe3a0'>出战魔兽 · 技能洗练</b><p>高级/中级攻击百分比、高级/中级血量百分比，命中任意三种替换并继续，四种齐全即停。重复词条只算一种。</p><div style='color:#a6bc9f'>使用金币洗练；金币不足、切换出战魔兽或技能方案时停止。</div><p><button data-go style='padding:8px 14px;background:#315b39;color:#eaffed;border:1px solid #789771;border-radius:6px'>检查并开始</button> <button data-stop style='padding:8px 14px;background:#59392b;color:#ffe4c6;border:1px solid #977156;border-radius:6px'>停止洗练</button></p><div data-status style='color:#ffd987;overflow-wrap:anywhere'>待检查</div>";
+    parent.appendChild(panel);
+    panel.querySelector('[data-go]').onclick=async function(){
+      if(ACTIVE.petSkill || ACTIVE.petGrowth || !featureAllowed('petSkill'))return;
+      ACTIVE.petSkill=true;STOP.petSkill=false;this.disabled=true;
+      function log(t){panel.querySelector('[data-status]').textContent=t;uiLog('魔兽技能：'+t,'info');}
+      try{await runBattlePetRefine(window.GameGlobalYDXZ,function(){return !STOP.petSkill&&!!document.getElementById('yd_console_box');},log);}catch(e){log('已停止：'+(e.message||e));}finally{ACTIVE.petSkill=false;panel.querySelector('[data-go]').disabled=false;}
+    };
+    panel.querySelector('[data-stop]').onclick=function(){STOP.petSkill=true;};
+  }
+
+  function openSoulOneClickPanel() {
+    if (!featureAllowed("soulOneClick")) return;
+    var old = document.getElementById("yd_soul_oneclick_panel");
+    if (old) old.remove();
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.SoulCardModel || !g.Config) { alert("魂卡数据未加载"); return; }
+    var model = g.SoulCardModel, cfg = g.Config, util = window.OpenBoxUtil;
+    function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return String(id || ""); } }
+    function cardCfg(card){ return (cfg.SoulCardConfig && card && cfg.SoulCardConfig[card.id]) || {}; }
+    function cardName(card){ return T(cardCfg(card).nameDesc) || ("魂卡#" + (card && card.id)); }
+    function cardQuality(card){ return Number(cardCfg(card).quality) || 0; }
+    function getEquippedUidSet(){
+      var set = {}, base = model._baseInfo;
+      if (base && base.pages) {
+        Object.keys(base.pages).forEach(function(pk){
+          var eq = base.pages[pk] && base.pages[pk].equips;
+          if (!eq) return;
+          Object.keys(eq).forEach(function(sk){ if (eq[sk]) set[Number(eq[sk])] = true; });
+        });
+      }
+      return set;
+    }
+    function getAllRealCards(){
+      return (model._baseInfo && Array.isArray(model._baseInfo.realSoulCards)) ? model._baseInfo.realSoulCards.slice() : [];
+    }
+    function cardLabel(card, eqSet){
+      var q = cardQuality(card);
+      var qTag = q >= 8 ? "[超凡]" : (q === 7 ? "[红卡]" : ("[品" + q + "]"));
+      var posTag = eqSet[Number(card.uid)] ? "已镶嵌" : "背包";
+      return qTag + " " + cardName(card) + " +" + (card.lv || 0) + " " + (card.starLv || 0) + "星 (" + posTag + " · " + card.uid + ")";
+    }
+
+    var p = document.createElement("div");
+    p.id = "yd_soul_oneclick_panel";
+    p.style.cssText = "position:fixed;top:40px;right:12px;z-index:999999;background:#16201a;color:#e8e2d0;padding:12px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.5 sans-serif;width:420px;max-height:90vh;overflow:auto;box-shadow:0 8px 32px #0009";
+    p.innerHTML =
+      "<div id='soc_drag' style='display:flex;justify-content:space-between;align-items:center;cursor:move;margin-bottom:8px'>" +
+        "<b style='font-size:15px;color:#ffe39e'>魂卡一键养成（突破/强化/觉醒）</b>" +
+        "<div style='display:flex;gap:6px'><button id='soc_refresh' type='button' style='padding:3px 8px;border:1px solid #6b7c6e;border-radius:5px;background:#233228;color:#dce8dd'>刷新</button><button id='soc_close' type='button' style='padding:3px 8px;border:1px solid #6f7668;border-radius:5px;background:#2d2525;color:#f0d0d0'>关闭</button></div>" +
+      "</div>" +
+      "<div style='margin:6px 0'><div style='color:#bcd0be;margin-bottom:3px'>1. 选择目标红卡（也支持已觉醒超凡卡直接联动洗练/淬炼）：</div>" +
+        "<select id='soc_target' style='width:100%;padding:6px;background:#101914;color:#f3ead2;border:1px solid #566e5e;border-radius:6px'></select>" +
+      "</div>" +
+      "<div style='margin:8px 0;padding:8px;border:1px solid #35493a;border-radius:8px;background:#0f1712'>" +
+        "<div style='color:#ffd68a;font-weight:bold;margin-bottom:4px'>觉醒材料配置（需 3 张红卡：1 张同名 + 2 张任意红卡）</div>" +
+        "<div style='font-size:11px;color:#98b09c;margin-bottom:6px'>不选则自动随便挑选未镶嵌、优先 0星+0 的空闲红卡；觉醒完成后立即停止</div>" +
+        "<div style='margin:4px 0'>材料1（同名红卡）：<select id='soc_m1' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+        "<div style='margin:4px 0'>材料2（任意红卡）：<select id='soc_m2' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+        "<div style='margin:4px 0'>材料3（任意红卡）：<select id='soc_m3' style='width:100%;margin-top:2px;padding:5px;background:#16221b;color:#eee;border:1px solid #496050;border-radius:5px'></select></div>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin:8px 0'>" +
+        "<button id='soc_step1' type='button' style='flex:1;padding:8px;border:1px solid #7fc989;border-radius:7px;background:#21542f;color:#fff;font-weight:bold;cursor:pointer'>第一步：突破5星 → 强化+20 → 觉醒超凡</button>" +
+        "<button id='soc_stop' type='button' style='padding:8px 12px;border:1px solid #d47972;border-radius:7px;background:#682924;color:#ffeceb;font-weight:bold;cursor:pointer'>停止</button>" +
+      "</div>" +
+        "<button id='soc_step2' type='button' style='width:100%;padding:7px;border:1px solid #8c78d6;border-radius:7px;background:#2d264a;color:#e6dcff;font-weight:bold;cursor:pointer'>第二步：魂卡洗练与淬炼</button>" +
+      "<div id='soc_st' style='padding:6px 8px;border-radius:6px;background:#101a14;color:#ffe6a8;margin-top:6px'>待命中：请选择红卡并点击第一步</div>" +
+      "<pre id='soc_log' style='margin:6px 0 0;padding:7px;height:130px;overflow:auto;background:#0a100d;border:1px solid #2b3c31;border-radius:6px;font:11px/1.5 monospace;color:#b8d4be;white-space:pre-wrap'></pre>";
+    document.body.appendChild(p);
+
+    var selTarget = p.querySelector("#soc_target");
+    var selM1 = p.querySelector("#soc_m1"), selM2 = p.querySelector("#soc_m2"), selM3 = p.querySelector("#soc_m3");
+    var stEl = p.querySelector("#soc_st"), logEl = p.querySelector("#soc_log");
+    var running = false, logs = [];
+    function slog(msg){
+      stEl.textContent = msg;
+      logs.push("[" + new Date().toLocaleTimeString() + "] " + msg);
+      if (logs.length > 80) logs.shift();
+      logEl.textContent = logs.join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+      uiLog("魂卡一键：" + msg, "info");
+    }
+    var slp = function(ms){ return typeof wait === "function" ? wait(ms) : new Promise(function(r){ setTimeout(r, ms); }); };
+
+    function getSameRedPool(targetCard){
+      var list = typeof model.getTopBreachMaterial === "function" ? (model.getTopBreachMaterial(targetCard.id) || []) : getAllRealCards();
+      var eqSet = getEquippedUidSet();
+      return list.filter(function(c){
+        return c && Number(c.uid) !== Number(targetCard.uid) && Number(c.id) === Number(targetCard.id) && cardQuality(c) === 7 && !eqSet[Number(c.uid)];
+      }).sort(function(a, b){ return (Number(a.starLv)||0) - (Number(b.starLv)||0) || (Number(a.lv)||0) - (Number(b.lv)||0); });
+    }
+    function getAnyRedPool(targetCard){
+      var eqSet = getEquippedUidSet();
+      var seen = {}, res = [];
+      var others = typeof model.getBreachOtherMaterial === "function" ? (model.getBreachOtherMaterial(targetCard.id) || []) : [];
+      var sames = getSameRedPool(targetCard);
+      others.concat(sames).concat(getAllRealCards()).forEach(function(c){
+        if (!c || seen[c.uid]) return;
+        if (Number(c.uid) === Number(targetCard.uid)) return;
+        if (cardQuality(c) !== 7 || eqSet[Number(c.uid)]) return;
+        seen[c.uid] = true;
+        res.push(c);
+      });
+      return res.sort(function(a, b){
+        var sameA = Number(a.id) === Number(targetCard.id) ? 1 : 0;
+        var sameB = Number(b.id) === Number(targetCard.id) ? 1 : 0;
+        return sameA - sameB || (Number(a.starLv)||0) - (Number(b.starLv)||0) || (Number(a.lv)||0) - (Number(b.lv)||0);
+      });
+    }
+
+    function fillMaterialSelects(){
+      var uid = Number(selTarget.value) || 0;
+      var card = model.getSoulCardByUid(uid);
+      var eqSet = getEquippedUidSet();
+      var prev1 = selM1.value, prev2 = selM2.value, prev3 = selM3.value;
+      var autoOpt = "<option value='0'>自动随便选（优先 0星+0 空闲红卡）</option>";
+      if (!card) { selM1.innerHTML = selM2.innerHTML = selM3.innerHTML = autoOpt; return; }
+      var samePool = getSameRedPool(card);
+      var anyPool = getAnyRedPool(card);
+      selM1.innerHTML = autoOpt + samePool.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("");
+      var anyHtml = autoOpt + anyPool.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("");
+      selM2.innerHTML = anyHtml;
+      selM3.innerHTML = anyHtml;
+      if (prev1 && selM1.querySelector("option[value='"+prev1+"']")) selM1.value = prev1;
+      if (prev2 && selM2.querySelector("option[value='"+prev2+"']")) selM2.value = prev2;
+      if (prev3 && selM3.querySelector("option[value='"+prev3+"']")) selM3.value = prev3;
+    }
+
+    function refreshCardList(keepUid){
+      var eqSet = getEquippedUidSet();
+      var all = getAllRealCards().filter(function(c){ var q = cardQuality(c); return q === 7 || q === 8; });
+      all.sort(function(a, b){
+        var qa = cardQuality(a), qb = cardQuality(b);
+        if (qa !== qb) return qa - qb;
+        var ea = eqSet[Number(a.uid)] ? 0 : 1, eb = eqSet[Number(b.uid)] ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+        return (Number(b.starLv)||0) - (Number(a.starLv)||0) || (Number(b.lv)||0) - (Number(a.lv)||0);
+      });
+      var prev = keepUid || Number(selTarget.value) || findOpenSoulUid(["SoulCardBreachPanelSkin", "SoulCardStrengthenPanelSkin", "SoulCardQuenchingPanelSkin", "SoulCardEvolvePanelSkin"]) || 0;
+      selTarget.innerHTML = all.length
+        ? all.map(function(c){ return "<option value='"+c.uid+"'>"+cardLabel(c, eqSet)+"</option>"; }).join("")
+        : "<option value='0'>未找到红卡或超凡魂卡</option>";
+      if (prev && selTarget.querySelector("option[value='"+prev+"']")) selTarget.value = String(prev);
+      fillMaterialSelects();
+    }
+
+    async function runStep1(){
+      if (running) return;
+      var uid = Number(selTarget.value) || 0;
+      var card = model.getSoulCardByUid(uid);
+      if (!card) { slog("请先选择一张目标红卡"); return; }
+      running = true;
+      p.querySelector("#soc_step1").disabled = true;
+      try {
+        if (cardQuality(card) >= 8) {
+          slog("该魂卡已是超凡魂卡，无需觉醒！请直接点第二步进行洗练或淬炼");
+          return;
+        }
+        if (cardQuality(card) !== 7) {
+          slog("当前选中不是红卡（品质" + cardQuality(card) + "），已停止");
+          return;
+        }
+        var reserved = {};
+        [Number(selM1.value), Number(selM2.value), Number(selM3.value)].forEach(function(u){ if (u > 0) reserved[u] = true; });
+
+        // 1. 突破满星 5 星
+        var targetStar = Number(cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.starLimited) || 5;
+        slog("开始第1步：" + cardName(card) + "（当前 " + (card.starLv || 0) + "星 +" + (card.lv || 0) + "）");
+        while (running) {
+          card = model.getSoulCardByUid(uid);
+          if (!card) throw new Error("未读取到目标魂卡");
+          if ((Number(card.starLv) || 0) >= targetStar) break;
+          var pool = getSameRedPool(card);
+          var nonReserved = pool.filter(function(c){ return !reserved[Number(c.uid)]; });
+          var mat = (nonReserved.length ? nonReserved : pool)[0];
+          if (!mat) throw new Error("同名红卡不足，无法继续突破（当前 " + card.starLv + "/" + targetStar + "星）");
+          var prevStar = Number(card.starLv) || 0;
+          slog("突破升星：" + prevStar + "星 → 消耗同名卡 uid=" + mat.uid);
+          model.onSoulCardStarUpGrade(uid, [mat.uid]);
+          var okStar = false;
+          for (var w1 = 0; w1 < 30; w1++) {
+            await slp(120);
+            var curC = model.getSoulCardByUid(uid);
+            if (curC && (Number(curC.starLv) || 0) > prevStar) { okStar = true; break; }
+          }
+          if (!okStar) throw new Error("突破升星超时未响应，已停止");
+          await slp(120);
+        }
+        if (!running) { slog("已手动停止"); return; }
+        card = model.getSoulCardByUid(uid);
+        slog("突破完成：当前 " + card.starLv + "星，开始强化到 +20");
+
+        // 2. 强化到 +20（区分：材料不足直接停；强化概率失败属正常现象，自动继续重试）
+        var targetLv = 20, enhanceFails = 0, enhanceTries = 0;
+        function levelUpOnceRpc(cardUid, costMap) {
+          return new Promise(function(resolve) {
+            var origRpc = model.Rpc, settled = false, delivered = false;
+            var timer = setTimeout(function(){
+              if (settled) return; settled = true;
+              resolve({ timeout: true });
+            }, 15000);
+            model.Rpc = function(tag, payload, ok, fail) {
+              if (Number(tag) !== 11101) return origRpc.apply(this, arguments);
+              return origRpc.call(this, tag, payload, function(r) {
+                if (delivered) return; delivered = true;
+                if (ok) try { ok(r); } catch (_) {}
+                if (!settled) { settled = true; clearTimeout(timer); resolve({ ok: !!(r && Number(r.result) === 0), reply: r }); }
+              }, function(err) {
+                if (delivered) return; delivered = true;
+                if (fail) try { fail(err); } catch (_) {}
+                if (!settled) { settled = true; clearTimeout(timer); resolve({ netErr: true, err: err }); }
+              });
+            };
+            try {
+              model.onSoulCardLevelUpGrade(cardUid, costMap);
+            } catch (e) {
+              if (!settled) { settled = true; clearTimeout(timer); resolve({ netErr: true, err: e }); }
+            } finally {
+              model.Rpc = origRpc;
+            }
+          });
+        }
+        while (running) {
+          card = model.getSoulCardByUid(uid);
+          if (!card) throw new Error("未读取到目标魂卡");
+          var curLv = Number(card.lv) || 0;
+          if (curLv >= targetLv) break;
+          var limitLv = typeof model.getCardLimitLv === "function" ? Number(model.getCardLimitLv(card.id, card.starLv)) : 20;
+          if (curLv >= limitLv) throw new Error("已达当前星级等级上限 +" + limitLv);
+          if (typeof model.getStrengthenMaterial !== "function" || !g.OpenBoxModel || typeof g.OpenBoxModel.getItemCountById !== "function") throw new Error("魂卡材料接口未就绪");
+          var costMap = model.getStrengthenMaterial(card.id, curLv);
+          if (!costMap) throw new Error("魂卡强化材料不足（当前 +" + curLv + "/" + targetLv + "）");
+          var costs = Object.keys(costMap).map(function(id){return {id:id, before:Number(g.OpenBoxModel.getItemCountById(id)), need:Number(costMap[id])};});
+          if (!costs.length || costs.some(function(x){return !Number.isFinite(x.before)||!(x.need>0);})) throw new Error("魂卡材料数据不完整");
+          if (costs.some(function(x){return x.before<x.need;})) throw new Error("魂卡强化材料不足（当前 +" + curLv + "）");
+          enhanceTries++;
+          var resLv = await levelUpOnceRpc(uid, costMap);
+          if (!running) break;
+          if (resLv.timeout || resLv.netErr) throw new Error("强化 +" + (curLv + 1) + " 请求未确认，请核对等级和材料，避免重复消耗");
+          var reply=resLv.reply, code=reply && reply.result!=null ? Number(reply.result) : -1;
+          if (code!==0 && code!==1) throw new Error("强化请求异常（结果码 " + code + "）" + (reply && reply.errInfo || ""));
+          var synced=false, after;
+          for (var poll=0;running && poll<100;poll++) {
+            after=model.getSoulCardByUid(uid);
+            if (!after) throw new Error("目标魂卡未找到");
+            synced=code===0 ? Number(after.lv)>curLv : costs.some(function(x){return Number(g.OpenBoxModel.getItemCountById(x.id))<x.before;});
+            if (synced) break;
+            await slp(100);
+          }
+          if (!running) break;
+          if (!synced) throw new Error((code===0?"等级":"强化失败后的材料扣减")+"未同步，请核对后继续"+(reply.errInfo?"（"+reply.errInfo+"）":""));
+          if (code===1) {
+            enhanceFails++;
+            slog("冲击 +" + (curLv+1) + " 概率失败，已扣料，重新检查剩余材料（累计失败 " + enhanceFails + " 次）");
+          } else {
+            slog("强化成功：+" + after.lv + "/" + targetLv + "（累计尝试 " + enhanceTries + " 次，失败 " + enhanceFails + " 次）");
+          }
+          await slp(90);
+        }
+        if (!running) { slog("已手动停止"); return; }
+
+        // 3. 觉醒成超凡魂卡（消耗 1 同名红卡 + 2 任意红卡 + 觉醒石）
+        card = model.getSoulCardByUid(uid);
+        var pCardCost = (cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.promoteCardCost) || [1, 2];
+        var needSame = Number(pCardCost[0]) || 1, needOther = Number(pCardCost[1]) || 2;
+        var pItemCost = (cfg.SoulCardBaseConfig && cfg.SoulCardBaseConfig.promoteItemCost) || [];
+        for (var ic = 0; ic < pItemCost.length; ic++) {
+          var it = pItemCost[ic];
+          if (g.OpenBoxModel && !g.OpenBoxModel.checkItemEnough(it.id, it.count, false)) {
+            throw new Error("觉醒道具不足（itemId=" + it.id + "，需 " + it.count + "）");
+          }
+        }
+        var usedUids = {}; usedUids[uid] = true;
+        var sameUids = [], otherUids = [];
+        var pickM1 = Number(selM1.value) || 0;
+        if (pickM1 > 0 && !usedUids[pickM1] && model.getSoulCardByUid(pickM1)) {
+          sameUids.push(pickM1); usedUids[pickM1] = true;
+        }
+        var sameAvail = getSameRedPool(card);
+        for (var si = 0; si < sameAvail.length && sameUids.length < needSame; si++) {
+          var su = Number(sameAvail[si].uid);
+          if (!usedUids[su]) { sameUids.push(su); usedUids[su] = true; }
+        }
+        if (sameUids.length < needSame) throw new Error("觉醒所需同名红卡不足（需 " + needSame + " 张）");
+
+        [Number(selM2.value) || 0, Number(selM3.value) || 0].forEach(function(mu){
+          if (mu > 0 && otherUids.length < needOther && !usedUids[mu] && model.getSoulCardByUid(mu)) {
+            otherUids.push(mu); usedUids[mu] = true;
+          }
+        });
+        var anyAvail = getAnyRedPool(card);
+        for (var ai = 0; ai < anyAvail.length && otherUids.length < needOther; ai++) {
+          var au = Number(anyAvail[ai].uid);
+          if (!usedUids[au]) { otherUids.push(au); usedUids[au] = true; }
+        }
+        if (otherUids.length < needOther) throw new Error("觉醒所需任意红卡不足（还缺 " + (needOther - otherUids.length) + " 张）");
+
+        slog("开始觉醒超凡：消耗同名卡[" + sameUids.join(",") + "] + 任意红卡[" + otherUids.join(",") + "]");
+        model.sendSoulCardPromote(uid, sameUids, otherUids);
+        var okPromote = false;
+        for (var w3 = 0; w3 < 35; w3++) {
+          await slp(150);
+          var curC3 = model.getSoulCardByUid(uid);
+          if (curC3 && cardQuality(curC3) >= 8) { okPromote = true; break; }
+        }
+        if (!okPromote) throw new Error("觉醒超凡超时未确认，请在游戏内核对");
+        refreshCardList(uid);
+        slog("✅ 觉醒超凡完成并已停止！现在可点击「第二步：魂卡洗练与淬炼」");
+      } catch (err) {
+        slog("❌ 停止：" + (err && err.message || err));
+      } finally {
+        running = false;
+        p.querySelector("#soc_step1").disabled = false;
+      }
+    }
+
+    selTarget.onchange = fillMaterialSelects;
+    p.querySelector("#soc_refresh").onclick = function(){ refreshCardList(Number(selTarget.value) || 0); slog("已刷新魂卡与材料列表"); };
+    p.querySelector("#soc_step1").onclick = runStep1;
+    p.querySelector("#soc_stop").onclick = function(){ running = false; slog("已请求停止"); };
+    p.querySelector("#soc_step2").onclick = function(){
+      var uid = Number(selTarget.value) || 0;
+      if (!uid) { alert("请先选择目标魂卡"); return; }
+      openSoulPanel(uid);
+    };
+    p.querySelector("#soc_close").onclick = function(){ running = false; p.remove(); };
+
+    var dh = p.querySelector("#soc_drag"), drag = false, dx = 0, dy = 0;
+    dh.onmousedown = function(e){ if (e.target.tagName === "BUTTON") return; drag = true; var r = p.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top; p.style.right = "auto"; p.style.left = r.left + "px"; p.style.top = r.top + "px"; };
+    window.addEventListener("mousemove", function(e){ if (!drag) return; p.style.left = (e.clientX - dx) + "px"; p.style.top = (e.clientY - dy) + "px"; });
+    window.addEventListener("mouseup", function(){ drag = false; });
+
+    refreshCardList();
+  }
+
+  var gemInlinePanel = null;
+  function openGemPanel(parent) {
+    if (gemInlinePanel) { parent.appendChild(gemInlinePanel); return; }
+    var panel = document.createElement("div");
+    panel.id = "yd_gem_panel";
+    panel.style.cssText = "margin-top:10px;padding:12px;background:linear-gradient(145deg,#203226,#152219);color:#eaffed;border:1px solid #4b6652;border-radius:10px;font:12px/1.6 sans-serif";
+    panel.innerHTML = "<style>#yd_gem_panel select{width:100%;box-sizing:border-box;margin-top:4px;padding:8px;background:#101c14;color:#eaffed;border:1px solid #52694d;border-radius:7px;font:13px sans-serif}#yd_gem_panel button{padding:10px 8px;border:1px solid #66896b;border-radius:8px;color:#eff8e9;background:#2b5136;font:bold 12px sans-serif;cursor:pointer}#yd_gem_panel button:disabled{opacity:.45;cursor:wait}#yd_gem_panel #yg_stop{background:#563429;border-color:#9b6a4a}</style>" +
+      "<div style='color:#91e5dd;font-weight:bold;font-size:14px'>宝石养成</div><div style='color:#a8b9a7;margin:4px 0 12px'>用券购买并合成6级，再按组合逐级合成。</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px'><label style='color:#c6d8bd'>双色组合<select id='yg_combo'></select></label><label style='color:#c6d8bd'>目标等级<select id='yg_level'></select></label></div>" +
+      "<div style='display:grid;gap:8px;margin:14px 0'><button id='yg_buy'>① 用完宝石券 · 合成6级</button><div style='display:grid;grid-template-columns:2fr 1fr;gap:8px'><button id='yg_compose'>② 按组合合成</button><button id='yg_stop'>停止宝石</button></div></div>" +
+      "<div id='yg_status' role='status' style='padding:8px 10px;border-radius:7px;background:#101b13;color:#ffd987;overflow-wrap:anywhere'>待启动</div><details style='margin-top:9px;color:#a4b79d'><summary style='cursor:pointer'>宝石执行记录</summary><pre id='yg_log' style='white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;font:11px/1.5 monospace;color:#bed9c4'></pre></details>";
+    gemInlinePanel = panel;
+    parent.appendChild(panel);
+    function sleep(ms) { return new Promise(function(resolve) { ydWorkerSetTimeout(resolve, ms); }); }
+    function game() { var g = window.GameGlobalYDXZ; if (!g || !g.JewelModel || !g.OpenBoxModel) throw new Error("游戏数据未就绪"); return g; }
+    function log(text) { var el = panel.querySelector("#yg_log"); el.textContent = (el.textContent + text + "\n").split("\n").slice(-100).join("\n"); el.scrollTop = el.scrollHeight; panel.querySelector("#yg_status").textContent = text; uiLog("宝石：" + text, "info"); }
+    function isRunning() { return ACTIVE.gem && !STOP.gem && !!document.getElementById("yd_console_box"); }
+    function invokeRpc(start, label) {
+      return new Promise(function(resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function() { if (!settled) { settled = true; reject(new Error(label + "超时，不自动重发")); } }, 15000);
+        function finish(err, reply) { if (settled) return; settled = true; clearTimeout(timer); if (err) reject(err); else if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) reject(new Error(label + "失败：" + JSON.stringify(reply))); else resolve(reply); }
+        try { start(function(r) { finish(null, r); }, function(e) { finish(e || new Error(label + "失败")); }); } catch (e) { finish(e); }
+      });
+    }
+    var GEM_COLORS = ["", "红", "黄", "蓝", "绿"];
+    var GEM_COMBOS = [[1, 3], [3, 2], [3, 4], [1, 4], [1, 2], [2, 4]];
+    var gemComboIndex = 0;
+    var gemTargetLevel = 7;
+
+    function gemComboText() {
+        var combo = GEM_COMBOS[gemComboIndex];
+        return GEM_COLORS[combo[0]] + GEM_COLORS[combo[1]];
+    }
+
+    async function runGemBuyAll(token) {
+        var g = game();
+        var shop = g.Config.KnightsShopConfig && g.Config.KnightsShopConfig[3];
+        if (!shop || !shop.goods) throw new Error("宝石商城未就绪，请先打开宝石界面");
+        var goodsId = null;
+        for (var i = 0; i < shop.goods.length; i++) {
+            var goods = g.Config.KnightsShopGoodsConfig[shop.goods[i]];
+            if (goods && Array.isArray(goods.costId) && goods.costId.indexOf(10800000) >= 0) {
+                goodsId = shop.goods[i];
+                break;
+            }
+        }
+        if (!goodsId) throw new Error("未找到宝石券商品");
+        var gc = g.Config.KnightsShopGoodsConfig[goodsId];
+        var unit = Number(gc.costCount && gc.costCount[0]) || 1;
+        var tickets = Number(g.OpenBoxModel.getItemCountById(10800000)) || 0;
+        var count = Math.floor(tickets / unit);
+        if (count <= 0) throw new Error("宝石券不足");
+        log("宝石买光：可买 " + count + " 个(单价" + unit + "券)，每次 999");
+        var perBatch = 999;
+        var purchased = 0;
+        while (isRunning(token) && purchased < count) {
+            var batch = Math.min(perBatch, count - purchased);
+            var reply = await invokeRpc(function (resolve, reject) {
+                g.OpenBoxModel.Rpc(10020, { index: goodsId, count: batch }, resolve, reject);
+            }, "宝石购买");
+            if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) {
+                log("购买失败:" + (reply && (reply.error || reply.result)) + "，已买 " + purchased);
+                break;
+            }
+            purchased += batch;
+            log("已购买 " + purchased + "/" + count + "（本次" + batch + "）");
+            await sleep(90);
+        }
+        log("购买结束，共 " + purchased + " 个，等待到账后合成6级");
+        await sleep(900);
+        if (!isRunning(token)) return;
+        await invokeRpc(function (resolve, reject) {
+            g.JewelModel.Rpc(10014, { level: 6 }, resolve, reject);
+        }, "合成6级");
+        log("已合成到6级");
+    }
+
+    async function runGemCombine(token) {
+        var g = game();
+        var combo = GEM_COMBOS[gemComboIndex];
+        var colorA = combo[0], colorB = combo[1];
+        var comboName = GEM_COLORS[colorA] + GEM_COLORS[colorB];
+        log("双色合成开始: " + comboName);
+        var targetId = findTargetGemId(7, colorA, colorB);
+        if (!targetId) { log("没有 7 级 " + comboName + " 配方"); return; }
+        for (var level = 7; level <= gemTargetLevel && isRunning(token); level++) {
+            if (level > 7) {
+                targetId = findNextLevelTarget(targetId, level);
+                if (!targetId) { log(level + "级找不到升级配方"); return; }
+            }
+            var rounds = 0;
+            while (isRunning(token)) {
+                var row = g.Config.KnightsGemConfig[targetId];
+                if (!row || !row.composeCost) break;
+                var enough = true;
+                for (var ci = 0; ci < row.composeCost.length; ci++) {
+                    var cost = row.composeCost[ci];
+                    if ((g.JewelModel.getItemCountById(cost.id) || 0) < cost.count) { enough = false; break; }
+                }
+                if (!enough) { log(level + "级 " + comboName + " 材料不足，跳过"); break; }
+                var beforeCounts = {};
+                row.composeCost.forEach(function(cost) { beforeCounts[cost.id] = g.JewelModel.getItemCountById(cost.id) || 0; });
+                var reply = await invokeRpc(function (resolve, reject) {
+                    g.JewelModel.Rpc(10015, { id: targetId }, resolve, reject);
+                }, level + "级合成");
+                if (!reply || reply.error || (reply.result !== undefined && Number(reply.result) !== 0)) {
+                    log(level + "级合成失败:" + (reply && (reply.error || reply.result)));
+                    return;
+                }
+                var changed = row.composeCost.some(function(cost) { return (g.JewelModel.getItemCountById(cost.id) || 0) < beforeCounts[cost.id]; });
+                if (!changed) throw new Error("合成后材料未减少，停止以避免重复请求，请刷新游戏核对");
+                rounds++;
+                log("合成" + level + "级 " + comboName + " 第" + rounds + "次");
+                await sleep(90);
+            }
+        }
+        log("双色合成结束");
+    }
+
+    function findTargetGemId(level, colorA, colorB) {
+        var g = game();
+        var cfg = g.Config.KnightsGemConfig;
+        for (var id in cfg) {
+            var row = cfg[id];
+            if (!row || row.quality !== level) continue;
+            if (!row.composeCost || !row.composeCost.length) continue;
+            var colors = {};
+            var ok = true;
+            for (var ci = 0; ci < row.composeCost.length; ci++) {
+                var cost = row.composeCost[ci];
+                var mat = cfg[cost.id];
+                if (!mat || mat.colour == null) { ok = false; break; }
+                colors[mat.colour] = (colors[mat.colour] || 0) + cost.count;
+            }
+            if (!ok) continue;
+            var keys = Object.keys(colors).map(Number);
+            if (keys.length === 2 && keys.indexOf(colorA) >= 0 && keys.indexOf(colorB) >= 0) return Number(id);
+        }
+        return null;
+    }
+
+    function findNextLevelTarget(prevTargetId, level) {
+        var g = game();
+        var cfg = g.Config.KnightsGemConfig;
+        for (var id in cfg) {
+            var row = cfg[id];
+            if (!row || row.quality !== level) continue;
+            if (!row.composeCost || !row.composeCost.length) continue;
+            for (var ci = 0; ci < row.composeCost.length; ci++) {
+                if (row.composeCost[ci].id === prevTargetId) return Number(id);
+            }
+        }
+        return null;
+    }
+
+    var comboSelect = panel.querySelector("#yg_combo"), levelSelect = panel.querySelector("#yg_level");
+    GEM_COMBOS.forEach(function(c, i) { var o = document.createElement("option"); o.value = i; o.textContent = GEM_COLORS[c[0]] + GEM_COLORS[c[1]]; comboSelect.appendChild(o); });
+    [7, 8, 9, 10].forEach(function(lv) { var o = document.createElement("option"); o.value = lv; o.textContent = lv + "级"; levelSelect.appendChild(o); });
+    try { var saved = JSON.parse(localStorage.getItem("yd_console_gem_v1") || "{}"); if (GEM_COMBOS[saved.combo]) gemComboIndex = Number(saved.combo); if ([7,8,9,10].indexOf(Number(saved.level)) >= 0) gemTargetLevel = Number(saved.level); } catch (e) {}
+    comboSelect.value = gemComboIndex; levelSelect.value = gemTargetLevel;
+    async function start(fn) {
+      if (ACTIVE.gem || !featureAllowed("gemPanel")) return;
+      gemComboIndex = Number(comboSelect.value); gemTargetLevel = Number(levelSelect.value);
+      try { localStorage.setItem("yd_console_gem_v1", JSON.stringify({combo:gemComboIndex,level:gemTargetLevel})); } catch (e) {}
+      STOP.gem = false; ACTIVE.gem = true; comboSelect.disabled = levelSelect.disabled = true;
+      panel.querySelector("#yg_buy").disabled = panel.querySelector("#yg_compose").disabled = true;
+      try { await fn(); log(STOP.gem ? "任务已停止" : "本次任务结束"); } catch (e) { log("已停止：" + (e.message || e)); } finally { ACTIVE.gem = false; comboSelect.disabled = levelSelect.disabled = false; panel.querySelector("#yg_buy").disabled = panel.querySelector("#yg_compose").disabled = false; }
+    }
+    panel.querySelector("#yg_buy").onclick = function() { start(runGemBuyAll); };
+    panel.querySelector("#yg_compose").onclick = function() { start(runGemCombine); };
+    panel.querySelector("#yg_stop").onclick = function() { STOP.gem = true; log("已请求停止，等待当前请求返回"); };
+  }
+
+  var NAME = { chestExchange:"一键开箱", chess:"千里独行", bulwark: "上古自动化", bulwarkFire: "上古自动用气", dragonTD: "密卷伏龙全自动", arenaPvp: "角斗场全自动", starWish: "海底寻宝", petSkill: "魔兽技能洗练", gem: "宝石", chest: "开箱", artifact: "神器锻造", artifactCompose: "神器合成", norm: "普通骰子", gold: "黄金骰子", claim: "领取奖励", equipRefine: "一键精炼", redeemCodes: "兑换码" };
+  NAME.petGrowth = "魔兽定向进阶强化";
+  var STOP_LABELS = {
+    bulwarkFire: "停止自动用气",
+    starWish: "停止海底寻宝",
+    chest: "停止开箱",
+    artifact: "停止神器锻造",
+    artifactCompose: "停止神器合成",
+    norm: "停止普通骰子",
+    gold: "停止黄金骰子",
+    chestExchange: "停止一键开箱",
+    equipRefine: "停止一键精炼",
+    redeemCodes: "停止领取兑换码"
+  };

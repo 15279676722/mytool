@@ -1,0 +1,749 @@
+  function ensureParallelLogPanel() {
+    if(fleetLite)return;
+    if (parallelLogPanel) {
+      parallelLogPanel.style.display = "block";
+      return;
+    }
+    parallelLogPanel = document.createElement("div");
+    parallelLogPanel.id = "yd_parallel_log_panel";
+    parallelLogPanel.style.cssText =
+      "position:fixed;left:14px;bottom:10px;z-index:2147483550;" +
+      "width:min(1040px,calc(100vw - 28px));max-height:36vh;overflow:auto;" +
+      "padding:11px;border:2px solid #63c6d8;border-radius:10px;" +
+      "background:rgba(12,20,15,.99);color:#e8f4ec;" +
+      "box-shadow:0 12px 38px #000c;font:12px/1.45 sans-serif";
+    parallelLogPanel.innerHTML =
+      "<div style='display:flex;justify-content:space-between;" +
+      "align-items:center;margin-bottom:8px'>" +
+        "<b style='color:#bdefff;font-size:16px'>并行任务日志与统计</b>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_parallel_logs_min' type='button' style='padding:4px 8px'>最小化</button>" +
+          "<button id='ys_parallel_logs_close' type='button' style='padding:4px 8px'>关闭</button>" +
+        "</div>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));" +
+      "gap:8px;margin-bottom:8px'>" +
+        "<div id='ys_stats_chest' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>开箱统计</div>" +
+        "<div id='ys_stats_warlord' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>群雄统计</div>" +
+        "<div id='ys_stats_rune' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>符文统计</div>" +
+        "<div id='ys_stats_redeem' style='padding:7px;border:1px solid #3f5f51;" +
+        "border-radius:6px;background:#14231a;color:#b9d8c6'>兑换码统计</div>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));" +
+      "gap:8px'>" +
+        "<div><b style='color:#ffe6a8'>开箱日志</b>" +
+        "<div id='ys_log_chest' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>群雄日志</b>" +
+        "<div id='ys_log_warlord' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>符文日志</b>" +
+        "<div id='ys_log_rune' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+        "<div><b style='color:#ffe6a8'>兑换码日志</b>" +
+        "<div id='ys_log_redeem' style='height:220px;overflow:auto;" +
+        "margin-top:5px;padding:7px;border:1px solid #354231;" +
+        "border-radius:6px;background:#0d140f;color:#a9c6d9;" +
+        "font:11px/1.4 monospace'></div></div>" +
+      "</div>";
+    document.body.appendChild(parallelLogPanel);
+    parallelLogEls.chest = parallelLogPanel.querySelector("#ys_log_chest");
+    parallelLogEls.warlord = parallelLogPanel.querySelector("#ys_log_warlord");
+    parallelLogEls.rune = parallelLogPanel.querySelector("#ys_log_rune");
+    parallelLogEls.redeem = parallelLogPanel.querySelector("#ys_log_redeem");
+    parallelStatsEls.chest = parallelLogPanel.querySelector("#ys_stats_chest");
+    parallelStatsEls.warlord = parallelLogPanel.querySelector("#ys_stats_warlord");
+    parallelStatsEls.rune = parallelLogPanel.querySelector("#ys_stats_rune");
+    parallelStatsEls.redeem = parallelLogPanel.querySelector("#ys_stats_redeem");
+    parallelLogPanel.querySelector("#ys_parallel_logs_close").onclick =
+      function () {
+        parallelLogPanel.style.display = "none";
+      };
+    attachPanelMinimize(parallelLogPanel, parallelLogPanel.querySelector("#ys_parallel_logs_min"), {
+      minWidth: "260px",
+      headerMarginBottom: "8px"
+    });
+    Object.keys(parallelLogs).forEach(function (kind) {
+      renderParallelLog(kind);
+    });
+    updateParallelStats();
+  }
+
+  function renderParallelLog(kind) {
+    parallelLogRenderTimers[kind] = null;
+    var el = parallelLogEls[kind];
+    if (!el) return;
+    var lines = (parallelLogs[kind] || []).slice(-60);
+    if(!fleetLite&&drawable(parallelLogPanel))syncLines(el,lines,false);
+  }
+
+  function addParallelLog(kind, text, level) {
+    if(!fleetLite||level!=="error")recordFleetEvent(text,level);
+    if(fleetLite){if(level==="error")addLog(text,level);return;}
+    if (!parallelLogs[kind]) kind = "chest";
+    if(!parallelLogPanel)ensureParallelLogPanel();
+    var line = "[" + formatClock() + "] " + String(text || "");
+    parallelLogs[kind].push({ text: line, level: level || "info" });
+    if (parallelLogs[kind].length > 80) parallelLogs[kind].shift();
+    if (level === "error") {
+      window.console.log(
+        "[YDStarter][" + parallelLogTitle(kind) + "] " + text
+      );
+    }
+    if (drawable(parallelLogPanel)&&!parallelLogRenderTimers[kind]) {
+      parallelLogRenderTimers[kind] = setTimeout(function () {
+        renderParallelLog(kind);
+      }, 250);
+    }
+  }
+
+  function updateParallelStatsNow() {
+    parallelStatsTimer = null;
+    if(fleetLite||!drawable(parallelLogPanel))return;
+    if (parallelStatsEls.chest) {
+      parallelStatsEls.chest.textContent =
+        "开箱：操作 " + parallelStats.chest.operations +
+        " 次，处理装备 " + parallelStats.chest.items +
+        " 件，精炼 " + parallelStats.chest.refines + " 次" +
+        (parallelStats.chest.rateLimits > 0
+          ? "，限频 " + parallelStats.chest.rateLimits + " 次"
+          : "");
+    }
+    if (parallelStatsEls.warlord) {
+      parallelStatsEls.warlord.textContent =
+        "群雄：激活 " + parallelStats.warlord.activates +
+        " 张，升级 " + parallelStats.warlord.upgrades + " 次";
+    }
+    if (parallelStatsEls.rune) {
+      parallelStatsEls.rune.textContent =
+        "符文：抽取 " + parallelStats.rune.operations +
+        " 次，共 " + parallelStats.rune.draws + " 抽";
+    }
+    if (parallelStatsEls.redeem) {
+      parallelStatsEls.redeem.textContent =
+        "兑换码：处理 " + parallelStats.redeem.operations +
+        " 个，成功 " + parallelStats.redeem.success +
+        "，失败 " + parallelStats.redeem.failed;
+    }
+  }
+
+  function updateParallelStats() {
+    if(fleetLite)return;
+    if (!drawable(parallelLogPanel) || parallelStatsTimer) return;
+    parallelStatsTimer = setTimeout(updateParallelStatsNow, 300);
+  }
+
+  function addParallelStat(kind, field, count) {
+    if (!parallelStats[kind] || !(field in parallelStats[kind])) return;
+    parallelStats[kind][field] += Number(count) || 0;
+    updateParallelStats();
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function maskAccount(value) {
+    var text = String(value || "");
+    return text.length <= 5
+      ? "***"
+      : text.slice(0, 3) + "****" + text.slice(-2);
+  }
+
+  function resolveGameBinding(name) {
+    try {
+      if (window[name]) return window[name];
+    } catch (e) {}
+    try {
+      return (0, window.eval)(name);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function findGameDisplay(name, node) {
+    var egret = window.egret;
+    var target = node;
+    if (!target && egret && egret.MainContext && egret.MainContext.instance) {
+      target = egret.MainContext.instance.stage;
+    }
+    if (!target) return null;
+    if (String(target.name || "") === String(name)) return target;
+    var children = target.$children || target.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var found = findGameDisplay(name, children[i]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function walkGameDisplays(callback, node) {
+    var egret = window.egret;
+    var target = node;
+    if (!target && egret && egret.MainContext && egret.MainContext.instance) {
+      target = egret.MainContext.instance.stage;
+    }
+    if (!target) return null;
+    try {
+      var matched = callback(target);
+      if (matched) return matched;
+    } catch (e) {}
+    var children = target.$children || target.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var found = walkGameDisplays(callback, children[i]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function registrationFieldKeys(display) {
+    var result = [];
+    if (!display) return result;
+    try {
+      Object.keys(display).forEach(function (key) {
+        if (!/(account|password|pwd|invite|agent|recommend)/i.test(key)) return;
+        var value;
+        try { value = display[key]; } catch (e) { return; }
+        if (!value || typeof value !== "object") return;
+        if (
+          "text" in value ||
+          (value.input && "text" in value.input)
+        ) {
+          result.push(key);
+        }
+      });
+    } catch (e) {}
+    return result;
+  }
+
+  function isTextInputDisplay(display) {
+    if (!display || typeof display !== "object") return false;
+    try {
+      return "text" in display ||
+        !!(display.input && "text" in display.input);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function findRegistrationDisplay() {
+    return walkGameDisplays(function (display) {
+      var name = String(display.name || "");
+      var keys = registrationFieldKeys(display);
+      var hasAccount = keys.some(function (key) {
+        return /(account|user|loginname)/i.test(key) &&
+          !/(password|pwd|invite)/i.test(key);
+      });
+      var passwords = keys.filter(function (key) {
+        return /(password|pwd)/i.test(key);
+      });
+      var hasInvite = keys.some(function (key) {
+        return /(invite|agent|recommend)/i.test(key);
+      });
+      if (/regist|register|注册/i.test(name) && keys.length >= 2) return display;
+      if (hasAccount && passwords.length >= 1 && hasInvite) return display;
+      if (hasAccount && passwords.length >= 2) return display;
+      return null;
+    });
+  }
+
+  function setInputDisplay(display, value) {
+    if (!display || value == null) return false;
+    try {
+      if ("text" in display) {
+        display.text = String(value);
+        return true;
+      }
+      if (display.input && "text" in display.input) {
+        display.input.text = String(value);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function fillRegistrationDisplay(display, account, password, inviteCode) {
+    var directKeys = Object.keys(display);
+    var inputKeys = directKeys.filter(function (key) {
+      try { return isTextInputDisplay(display[key]); }
+      catch (e) { return false; }
+    });
+    function matching(regex, rejectRegex) {
+      return inputKeys.filter(function (key) {
+        if (!regex.test(key)) return false;
+        return !rejectRegex || !rejectRegex.test(key);
+      });
+    }
+    var inviteKeys = matching(/(invite|agent|recommend|invitation)/i);
+    var passwordKeys = matching(/(password|pwd)/i);
+    var confirmKeys = passwordKeys.filter(function (key) {
+      return /(confirm|repeat|again|password2|pwd2)/i.test(key);
+    });
+    var normalPasswordKeys = passwordKeys.filter(function (key) {
+      return confirmKeys.indexOf(key) === -1;
+    });
+    var accountKeys = matching(
+      /(account|user|loginname)/i,
+      /(password|pwd|invite|agent|recommend)/i
+    );
+    var filled = [];
+    function fillKeys(keys, value) {
+      keys.forEach(function (key) {
+        if (setInputDisplay(display[key], value)) filled.push(key);
+      });
+    }
+    fillKeys(accountKeys, account);
+    fillKeys(normalPasswordKeys, password);
+    fillKeys(confirmKeys, password);
+    fillKeys(inviteKeys, inviteCode || "");
+    var buttonKey = directKeys.find(function (key) {
+      return /(btn|button)/i.test(key) &&
+        /(confirm|regist|register|submit|sure)/i.test(key) &&
+        display[key] && typeof display[key] === "object";
+    }) || directKeys.find(function (key) {
+      return /(confirm|regist|register|submit|sure)/i.test(key) &&
+        display[key] && typeof display[key] === "object";
+    });
+    return {
+      filled: filled,
+      button: buttonKey
+    };
+  }
+
+  function waitFor(test, timeoutMs, onPoll) {
+    var end = Date.now() + timeoutMs;
+    return new Promise(function (resolve) {
+      function check() {
+        var value = null;
+        try { value = test(); } catch (e) {}
+        if (value || Date.now() >= end) {
+          resolve(value || null);
+          return;
+        }
+        if (onPoll) {
+          try { onPoll(); } catch (e) {}
+        }
+        setTimeout(check, 350);
+      }
+      check();
+    });
+  }
+
+  var zoneDeniedText="当前区服未授权，请检查账号选区。";
+  var legacyZones=[],legacyExpiry=0,legacyVersion=0,legacyTimer=0,zoneReady=null,zoneDisposed=false;
+  async function refreshStarterZones(){
+    if(window.__YD_STARTER_GENERATION__!==starterGeneration||window.__YD_FLEET_ZONE_POLICY__)return;
+    var abort=new AbortController(),timer=setTimeout(function(){abort.abort()},8000);
+    try{
+      var res=await fetch("https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t="+Date.now(),{cache:"no-store",signal:abort.signal});
+      if(!res.ok)throw Error("network");
+      var text=await res.text(),v=Number((text.match(/^\s*controlVersion:\s*(\d+),/m)||[])[1]);
+      var enabled=(text.match(/^\s*enabled:\s*(true|false),/m)||[])[1];
+      var list=(text.match(/^\s*allowedServerIds:\s*(\[[\d,\s]*\]),/m)||[])[1];
+      if(!v||v<legacyVersion||!enabled||!list)throw Error("policy");
+      var ids=JSON.parse(list.replace(/,\s*\]/,"]"));
+      if(!ids.every(function(id){return Number.isSafeInteger(id)&&id>0}))throw Error("ids");
+      legacyZones=enabled==="true"?ids:[];legacyVersion=v;legacyExpiry=Date.now()+300000;
+    }catch(e){}finally{clearTimeout(timer)}
+    if(!zoneDisposed&&window.__YD_STARTER_GENERATION__===starterGeneration)legacyTimer=setTimeout(refreshStarterZones,legacyExpiry>Date.now()?60000:15000);
+  }
+  function authorizedZones(){
+    var p=window.__YD_FLEET_ZONE_POLICY__;
+    if(p)return p.zone&&p.expires>Date.now()?[p.zone]:[];
+    return legacyExpiry>Date.now()?legacyZones:[];
+  }
+  function checkFleetZone(requested){
+    var ids=authorizedZones(),active=window.GameGlobalYDXZ?.actorModel?.actorID;
+    var actual=active?Number(window.UserInfo?.ServerID)/1000:0;
+    var explicit=String(requested==null?"":requested).trim();
+    var raw=explicit.match(/^(\d+)(?:\s*[区服].*)?$/);
+    var zone=explicit?(raw?Number(raw[1]):0):(active?actual:ids[0]);
+    if(raw&&zone>=1000&&!/[区服]/.test(explicit))zone/=1000;
+    if(!zone||!ids.includes(zone)||(active&&actual!==zone))throw Error(zoneDeniedText);
+    return zone;
+  }
+
+  function ensureRunning(token) {
+    checkFleetZone();
+    if(typeof token==="string"&&token.indexOf("island-login:")===0){if(islandLoginState.running&&token==="island-login:"+islandLoginState.token&&window.__YD_STARTER_GENERATION__===starterGeneration)return;var cancelled=new Error("海岛上线已取消");cancelled.code="STARTER_STOPPED";throw cancelled;}
+    if (!running && parallelChest.independent &&
+      token === parallelChest.runToken && parallelChestEnabled()) {
+      return;
+    }
+    if (!running || token !== runToken) {
+      var error = new Error("起号任务已停止");
+      error.code = "STARTER_STOPPED";
+      throw error;
+    }
+  }
+
+  function ensureRedeemRunning(token, independent) {
+    if (independent) {
+      if (!redeemIndependentRunning || token !== redeemRunToken) {
+        var redeemError = new Error("兑换码领取已停止");
+        redeemError.code = "STARTER_STOPPED";
+        throw redeemError;
+      }
+      return;
+    }
+    ensureRunning(token);
+  }
+
+  function responseMessage(reply, fallback) {
+    return String(
+      reply && (reply.strMsgTxt || reply.message || reply.msg || reply.desc || reply.error) ||
+      fallback
+    );
+  }
+
+  function isAccountExistsMessage(text) {
+    return /已存在|已经存在|重复|exist|registered/i.test(String(text || ""));
+  }
+
+  function dispatchGameTap(display) {
+    if (!display || !window.egret) return false;
+    try {
+      display.dispatchEvent(new window.egret.TouchEvent(
+        window.egret.TouchEvent.TOUCH_TAP
+      ));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyInviteBinding(inviteCode) {
+    if (!inviteCode || !window.UserInfo) return;
+    var numeric = Number(inviteCode);
+    try {
+      window.UserInfo.InviteUserID =
+        Number.isFinite(numeric) ? numeric : inviteCode;
+    } catch (e) {}
+  }
+
+  function registerDialog() {
+    var loginView = findGameDisplay("LoginToken");
+    return loginView && loginView._accountRegisterDialog || null;
+  }
+
+  function fillWebRegisterDialog(dialog, account, password, inviteCode) {
+    if (!dialog || !dialog.fields) return false;
+    var fields = dialog.fields;
+    var values = {
+      account: account,
+      password: password,
+      confirmPassword: password,
+      inviteCode: String(inviteCode || "").trim().toUpperCase()
+    };
+    var filled = 0;
+    Object.keys(values).forEach(function (key) {
+      if (!fields[key]) return;
+      try {
+        fields[key].text = String(values[key]);
+        filled++;
+      } catch (e) {}
+    });
+    return filled >= 4;
+  }
+
+  async function submitWebRegisterDialog(
+    dialog, account, password, inviteCode
+  ) {
+    if (!fillWebRegisterDialog(dialog, account, password, inviteCode)) {
+      throw new Error("注册页已打开，但注册输入框不完整");
+    }
+    if (typeof dialog.submit !== "function") {
+      throw new Error("注册页缺少提交方法");
+    }
+    applyInviteBinding(inviteCode);
+    setStatus("注册页已自动填写，正在提交注册...", "success");
+    addLog("注册页已自动填写四项资料，正在提交注册", "success");
+    await Promise.resolve(dialog.submit());
+    await sleep(600);
+    var remaining = registerDialog();
+    if (remaining) {
+      var detail = "";
+      try {
+        detail = remaining.status && remaining.status.text || "";
+      } catch (e) {}
+      throw new Error(detail || "注册未完成，请检查账号、密码和邀请码");
+    }
+  }
+
+  function gameLoginController() {
+    var AitClass = resolveGameBinding("Ait");
+    if (AitClass && AitClass.Instance) return AitClass.Instance;
+    var MainClass = resolveGameBinding("Main");
+    if (MainClass && MainClass.Instance) return MainClass.Instance;
+    return null;
+  }
+
+  function authClient() {
+    var ZitClass = resolveGameBinding("Zit");
+    if (ZitClass && typeof ZitClass.getInst === "function") {
+      var zit = ZitClass.getInst();
+      if (zit && typeof zit.RegisterAccount === "function") return zit;
+    }
+    var HttpClass = resolveGameBinding("HttpLogic");
+    if (HttpClass && typeof HttpClass.getInst === "function") {
+      var http = HttpClass.getInst();
+      if (http && typeof http.RegisterAccount === "function") return http;
+    }
+    return null;
+  }
+
+  async function callWithRegistrationConfirm(owner, action) {
+    if (!owner || typeof owner.showMsgBox !== "function") {
+      return action();
+    }
+    var original = owner.showMsgBox;
+    owner.showMsgBox = function () {
+      return Promise.resolve(true);
+    };
+    try {
+      return await action();
+    } finally {
+      owner.showMsgBox = original;
+    }
+  }
+
+  async function registerViaGameUi(
+    account, password, inviteCode, allowExisting, token
+  ) {
+    var registerUI = findRegistrationDisplay();
+    var webDialog = registerDialog();
+    if (webDialog || registerUI) {
+      // The browser game opens a standalone registration overlay on LoginToken.
+      if (webDialog) {
+        await submitWebRegisterDialog(
+          webDialog, account, password, inviteCode
+        );
+        return;
+      }
+    }
+    if (!registerUI) {
+      var loginToken = findGameDisplay("LoginToken");
+      if (!loginToken || typeof loginToken.onRegClick !== "function") {
+        if (allowExisting) {
+          var loginForm = findGameDisplay("LoginToken");
+          if (loginForm) {
+            loginForm.textAccount.text = account;
+            loginForm.textPassword.text = password;
+            applyInviteBinding(inviteCode);
+            setStatus("账号接口不可用，正在通过登录页直接登录...", "warn");
+            if (typeof loginForm.onLoginClick === "function") {
+              await Promise.resolve(loginForm.onLoginClick());
+              return;
+            }
+          }
+        }
+        throw new Error(
+          "未找到游戏登录/注册页面，请停留在账号登录页后重试"
+        );
+      }
+      setStatus(
+        "正在打开游戏注册页；如出现‘确认新建账号’，请手动点确认",
+        "warn"
+      );
+      await callWithRegistrationConfirm(
+        gameLoginController(),
+        function () {
+          return loginToken.onRegClick();
+        }
+      );
+      registerUI = await waitFor(function () {
+        var dialog = registerDialog();
+        if (dialog && dialog.fields) {
+          if (!fillWebRegisterDialog(
+            dialog, account, password, inviteCode
+          )) return null;
+          Promise.resolve(submitWebRegisterDialog(
+            dialog, account, password, inviteCode
+          )).catch(function (error) {
+            setStatus("注册提交失败：" + errorText(error), "error");
+          });
+          return dialog;
+        }
+        return findRegistrationDisplay();
+      }, 30000, function () {
+        ensureRunning(token);
+      });
+      if (registerUI && registerUI.fields) return;
+    }
+    ensureRunning(token);
+    if (!registerUI) {
+      throw new Error("游戏注册页未打开，可能仍在等待确认新账号");
+    }
+    var filled = fillRegistrationDisplay(
+      registerUI, account, password, inviteCode
+    );
+    applyInviteBinding(inviteCode);
+    setStatus("游戏注册页已填写，正在提交注册...", "success");
+    if (typeof registerUI.onRegistClick === "function") {
+      await Promise.resolve(registerUI.onRegistClick());
+    } else {
+      dispatchGameTap(filled.button && registerUI[filled.button]);
+    }
+    await sleep(1200);
+    ensureRunning(token);
+    if (allowExisting && findRegistrationDisplay()) {
+      try { registerUI.CloseSelf(); } catch (e) {}
+      var accountLogin = await waitFor(function () {
+        return findGameDisplay("LoginToken");
+      }, 5000, function () {
+        ensureRunning(token);
+      });
+      if (accountLogin) {
+        accountLogin.textAccount.text = account;
+        accountLogin.textPassword.text = password;
+        applyInviteBinding(inviteCode);
+        setStatus("注册页未完成，正在尝试直接登录已有账号...", "warn");
+        if (typeof accountLogin.onLoginClick === "function") {
+          await Promise.resolve(accountLogin.onLoginClick());
+        }
+      }
+    }
+  }
+
+  async function registerAndLogin(account, password, inviteCode, allowExisting, token) {
+    setStatus("正在等待游戏登录引擎就绪...");
+    var auth = await waitFor(function () {
+      try {
+        if (resolveGameBinding("Zit") || resolveGameBinding("HttpLogic")) {
+          return authClient();
+        }
+      } catch (e) {}
+      return null;
+    }, 20000);
+    if (!auth) {
+      setStatus("内部注册接口不可用，切换游戏注册页...", "warn");
+      await registerViaGameUi(
+        account,
+        password,
+        inviteCode,
+        allowExisting,
+        token
+      );
+      return;
+    }
+    ensureRunning(token);
+    setStatus("正在注册账号 " + maskAccount(account) + "...");
+    var registered = await auth.RegisterAccount(
+      account, password, inviteCode || "", ""
+    );
+    ensureRunning(token);
+    if (!registered) throw new Error("注册请求没有返回结果");
+    var isNewlyRegistered = false;
+    if (Number(registered.iResult) !== 0) {
+      var registerMessage = responseMessage(registered, "注册失败");
+      if (!allowExisting || !isAccountExistsMessage(registerMessage)) {
+        throw new Error(registerMessage);
+      }
+      setStatus("账号已存在，切换为直接登录...", "warn");
+    } else {
+      isNewlyRegistered = true;
+      setStatus("注册成功，正在登录...", "success");
+    }
+    lastAuthWasNewRegister = isNewlyRegistered;
+    var login = await auth.AccountUserLogin(account, password);
+    ensureRunning(token);
+    if (!login) throw new Error("登录请求没有返回结果");
+    if (Number(login.iResult) !== 0) {
+      throw new Error(responseMessage(login, "登录失败"));
+    }
+    var loginController = gameLoginController();
+    if (!loginController) throw new Error("未找到登录流程控制器");
+    try {
+      loginController.insertOrUpdateAccountInfo(account, password);
+    } catch (e) {}
+    setStatus("登录成功，正在进入游戏...", "success");
+    await Promise.resolve(loginController.onLoginOK());
+  }
+
+  var DEFAULT_MAX_SERVER_ZONE = 17;
+  var DEFAULT_SERVER_ZONE = 9;
+
+  function parseServerZone(server) {
+    if(typeof server==='string'||typeof server==='number'){var n=Number((String(server).trim().match(/^([0-9]+)/)||[])[1])||0;return n>=1000?n/1000:n;}
+    if (!server) return 0;
+    var sid = Number(server.serverId != null ? server.serverId : server.id);
+    if (Number.isFinite(sid) && sid > 0) {
+      return sid >= 1000 ? Math.floor(sid / 1000) : sid;
+    }
+    var name = String(server.serverName || server.name || "");
+    var m = name.match(/(?:^|[^0-9])0*([1-9][0-9]*)\s*区/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function matchServerZone(server, zone) {
+    if (!server || !zone) return false;
+    var z = Number(zone);
+    if (!Number.isFinite(z) || z <= 0) return false;
+    var sid = Number(server.serverId != null ? server.serverId : server.id);
+    if (Number.isFinite(sid) && sid > 0) {
+      if (sid === z || sid === z * 1000 || Math.floor(sid / 1000) === z) return true;
+    }
+    var name = String(server.serverName || server.name || "");
+    if (name && new RegExp("(^|[^0-9])0*" + z + "\\s*区").test(name)) return true;
+    return false;
+  }
+
+  function populateServerSelect(servers, preferredZone) {
+    if (!panel) return;
+    var select = panel.querySelector("#ys_server");
+    if (!select) return;
+    var keepZone = Number(preferredZone || select.value) || DEFAULT_SERVER_ZONE;
+    var rows = [];
+    var seen = {};
+    if (Array.isArray(servers) && servers.length) {
+      for (var i = 0; i < servers.length; i++) {
+        var s = servers[i];
+        var z = parseServerZone(s);
+        if (z <= 0 || seen[z]) continue;
+        seen[z] = true;
+        var label = String(s.serverName || s.name || (z + "区"));
+        if (label.indexOf(z + "区") < 0) label = z + "区 - " + label;
+        rows.push({ zone: z, label: label });
+      }
+      rows.sort(function (a, b) { return a.zone - b.zone; });
+    }
+    if (!rows.length) {
+      for (var k = 1; k <= DEFAULT_MAX_SERVER_ZONE; k++) {
+        rows.push({ zone: k, label: k + "区" });
+      }
+    }
+    var html = "<option value='0'>跟随游戏默认区服</option>";
+    {
+      var allowed=authorizedZones();
+      if(!allowed.includes(keepZone))keepZone=allowed[0]||0;
+      rows=rows.filter(function(row){return allowed.includes(row.zone)});
+      if(!rows.length&&keepZone)rows.push({zone:keepZone,label:keepZone+"区"});
+      html="";
+    }
+    var hasKeep = false;
+    for (var j = 0; j < rows.length; j++) {
+      if (rows[j].zone === keepZone) hasKeep = true;
+      html += "<option value='" + rows[j].zone + "'>" + rows[j].label + "</option>";
+    }
+    select.innerHTML = html;
+    select.value = String(hasKeep ? keepZone : (rows[rows.length - 1] ? rows[rows.length - 1].zone : 0));
+    var countEl = panel.querySelector("#ys_server_count");
+    if (countEl) {
+      countEl.textContent = "共 " + rows.length + " 区";
+    }
+  }
+

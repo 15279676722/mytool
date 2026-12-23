@@ -1,0 +1,617 @@
+  var towerTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    attempts: 0,
+    running: false,
+    skillPickedFor: ""
+  };
+
+  function startTowerTask(task, config, token) {
+    var now = Date.now();
+    if (towerTaskState.running || now < towerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var tower = g && g.TowerModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!tower || !fightModel || typeof fightModel.Rpc !== "function") {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到魔塔接口，等待游戏界面加载完成", "warn");
+      }
+      towerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var info = null;
+    try { info = tower.getInfoData(); } catch (e) {}
+    if (!info) {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("魔塔数据尚未同步，等待下一次刷新", "warn");
+      }
+      towerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var hasPendingSkill = false;
+    try { hasPendingSkill = !!tower.checkHavePendingSkill(); } catch (e) {}
+    if (hasPendingSkill) {
+      var skillKey = String(Number(task && task.id) || 0) + ":" +
+        String(Number(info.layer) || 0);
+      if (towerTaskState.skillPickedFor !== skillKey) {
+        towerTaskState.skillPickedFor = skillKey;
+        try {
+          tower.sendSelectSkill(0, 0);
+          addLog("魔塔：自动选择第一个可获得技能");
+        } catch (e) {
+          addLog("魔塔技能选择失败：" + errorText(e), "warn");
+        }
+        towerTaskState.nextAt = now + 2000;
+        return true;
+      }
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 15000;
+        addLog("魔塔仍有待选技能，等待技能选择确认", "warn");
+      }
+      towerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var enemyId = 0;
+    var level = 1;
+    try { enemyId = Number(tower.getEnemyId()) || 0; } catch (e) {}
+    try { level = Number(tower.getTowerLevel()) || 1; } catch (e) {}
+    if (enemyId <= 0) {
+      if (now >= towerTaskState.nextLogAt) {
+        towerTaskState.nextLogAt = now + 20000;
+        addLog("魔塔没有可挑战的敌人，等待刷新", "warn");
+      }
+      towerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    towerTaskState.running = true;
+    towerTaskState.attempts += 1;
+    addLog("挑战魔塔：第 " + towerTaskState.attempts + " 次，第 " +
+      level + " 层");
+    gameRpc(fightModel, 10600, {
+      type: 104,
+      enemyid: String(enemyId),
+      index: level,
+      gm: false,
+      rewardType: 0
+    }, 15000).then(function (reply) {
+      towerTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("魔塔挑战失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        towerTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("魔塔挑战完成" +
+        (reply && reply.win === 1 ? "，战斗胜利" : "，等待任务进度刷新"),
+        reply && reply.win === 1 ? "success" : "info");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      towerTaskState.nextAt = Date.now() + 2500;
+    }).catch(function (error) {
+      towerTaskState.running = false;
+      towerTaskState.nextAt = Date.now() + 6000;
+      addLog("魔塔挑战请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+  var lairBossTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    attempts: 0,
+    lastTaskId: 0,
+    running: false
+  };
+
+  function startLairBossTask(task, config, token) {
+    var now = Date.now();
+    if (lairBossTaskState.running || now < lairBossTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var bossModel = g && g.LairBossModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!bossModel || !fightModel || typeof fightModel.Rpc !== "function") {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到洞穴探宝接口，等待游戏界面加载完成", "warn");
+      }
+      lairBossTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var info = bossModel.bossData || {};
+    var bossId = Number(info.id) || 0;
+    var counts = Number(info.counts) || 0;
+    if (bossId <= 0) {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 20000;
+        addLog("洞穴探宝暂未开启：没有可挑战的洞穴首领", "warn");
+      }
+      lairBossTaskState.nextAt = now + 5000;
+      return false;
+    }
+    if (counts <= 0) {
+      if (now >= lairBossTaskState.nextLogAt) {
+        lairBossTaskState.nextLogAt = now + 30000;
+        addLog("洞穴探宝次数已用完，等待次数刷新", "warn");
+      }
+      lairBossTaskState.nextAt = now + 8000;
+      return false;
+    }
+    lairBossTaskState.running = true;
+    lairBossTaskState.attempts += 1;
+    if (lairBossTaskState.lastTaskId !== Number(task && task.id)) {
+      lairBossTaskState.lastTaskId = Number(task && task.id) || 0;
+      lairBossTaskState.attempts = 1;
+    }
+    addLog("挑战洞穴探宝：第 " + lairBossTaskState.attempts + " 次，首领 " + bossId);
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(fightModel, 10600, {
+      type: 113,
+      enemyid: String(bossId),
+      index: 0,
+      gm: false,
+      rewardType: 0
+    }, 15000).then(function (reply) {
+      lairBossTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("洞穴探宝挑战失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        lairBossTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("洞穴探宝挑战完成" +
+        (reply && reply.win === 1 ? "，战斗胜利" : "，等待任务进度刷新"),
+        reply && reply.win === 1 ? "success" : "info");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      lairBossTaskState.nextAt = Date.now() + 2500;
+    }).catch(function (error) {
+      lairBossTaskState.running = false;
+      lairBossTaskState.nextAt = Date.now() + 6000;
+      addLog("洞穴探宝请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+// ===== 魔兽（战宠）主线：孵化 / 合成 / 出战 =====
+  function warcraftModel() {
+    var holders = [];
+    try { if (window.GameGlobalYDXZ) holders.push(window.GameGlobalYDXZ); } catch (e) {}
+    try { if (window.rf) holders.push(window.rf); } catch (e) {}
+    try { var resolved = resolveGameBinding("rf"); if (resolved) holders.push(resolved); } catch (e) {}
+    for (var i = 0; i < holders.length; i++) {
+      var holder = holders[i];
+      if (!holder) continue;
+      var model = holder.PetModel;
+      if (!model) continue;
+      if (typeof model.Rpc === "function" &&
+        typeof model.sendWarcraftSummonRequest === "function") return model;
+    }
+    return null;
+  }
+
+  function warcraftConfigRoot() {
+    var holders = [];
+    try { if (window.GameGlobalYDXZ) holders.push(window.GameGlobalYDXZ); } catch (e) {}
+    try { if (window.rf) holders.push(window.rf); } catch (e) {}
+    try { var resolved = resolveGameBinding("rf"); if (resolved) holders.push(resolved); } catch (e) {}
+    for (var i = 0; i < holders.length; i++) {
+      var holder = holders[i];
+      if (!holder || !holder.Config) continue;
+      var cfg = holder.Config;
+      if (cfg.KnightsWarcraftConfig ||
+        cfg.KnightsWarcraftEggConfig ||
+        cfg.KnightsWarcraftBaseConfig) return cfg;
+    }
+    try { return window.GameGlobalYDXZ.Config; } catch (e) { return null; }
+  }
+
+  function warcraftConfigTable() {
+    var cfg = warcraftConfigRoot();
+    return (cfg && cfg.KnightsWarcraftConfig) || {};
+  }
+
+  function warcraftPetName(pet) {
+    var table = warcraftConfigTable();
+    var cfg = pet && table[pet.id];
+    var text = "";
+    try { text = translatedText(cfg && cfg.name, ""); } catch (e) {}
+    if (text && text !== String(cfg && cfg.name)) return text;
+    return "魔兽" + ((pet && pet.id) || "");
+  }
+
+  function warcraftTaskKind(config) {
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 101) return "hatch";
+    if (type === 102) return "compose";
+    if (type === 103) return "deploy";
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    if (/孵化|召唤/.test(desc)) return "hatch";
+    if (/合成|进阶/.test(desc)) return "compose";
+    if (/出战|上阵|助战/.test(desc)) return "deploy";
+    return "";
+  }
+
+  function isWarcraftTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    var id = Number(task.id) || 0;
+    if (type === 113 || type === 141 || type === 142 ||
+      id === 2701 || id === 2702 || id === 2703) return false;
+    if (type === 101 || type === 102 || type === 103) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /魔兽/.test(desc);
+  }
+
+  // ===== 战宠（PartnerModel）主线：#2702 培养 / #2703 上阵 =====
+  function isPartnerTrainTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 141 || Number(task.id) === 2702) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /培养.*战宠|战宠.*培养/.test(desc);
+  }
+
+  function isPartnerOutboundTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 142 || Number(task.id) === 2703) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /(上阵|出战|助战).*战宠|战宠.*(上阵|出战|助战)/.test(desc);
+  }
+
+  var partnerTaskState = {
+    nextAt: 0,
+    nextLogAt: 0
+  };
+
+  function partnerTaskWarn(now, text) {
+    if (now >= partnerTaskState.nextLogAt) {
+      partnerTaskState.nextLogAt = now + 15000;
+      addLog(text, "warn");
+    }
+  }
+
+  function partnerListFromModel(model) {
+    var list = [];
+    try {
+      if (typeof model.getSortPartners === "function") {
+        list = model.getSortPartners() || [];
+      }
+    } catch (e) {}
+    if ((!list || !list.length) && model._partners) {
+      try { list = Object.values(model._partners); } catch (e) {}
+    }
+    return (list || []).filter(function (p) { return p && p.uid; });
+  }
+
+  function partnerFeedCompatible(g, feed, partner) {
+    if (!feed) return false;
+    var mTypes = feed.mutationType || [];
+    if (!mTypes.length) return true;
+    var mutCfg = (g.Config && g.Config.PartnerMutationConfig) || {};
+    var pType = 0;
+    try { pType = typeof partner.getType === "function" ? partner.getType() : 0; } catch (e) {}
+    var mQuals = feed.mutationQuality || [];
+    for (var i = 0; i < mTypes.length; i++) {
+      var byType = mutCfg[mTypes[i]];
+      if (!byType) continue;
+      for (var j = 0; j < mQuals.length; j++) {
+        var row = byType[mQuals[j]];
+        if (row && (Number(row.specific) === 0 || Number(row.specific) === Number(pType))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function pickPartnerFeedItem(g, partner) {
+    var table = (g.Config && g.Config.PartnerFeedConfig) || {};
+    var ob = g.OpenBoxModel;
+    if (!ob || typeof ob.getItemCountById !== "function") return 0;
+    var candidates = Object.keys(table).map(Number).filter(function (id) {
+      var row = table[id];
+      if (!row || Number(ob.getItemCountById(id)) < 1) return false;
+      return partnerFeedCompatible(g, row, partner);
+    });
+    if (!candidates.length) return 0;
+    // 优先消耗普通培养果（showType === 1），再按经验从小到大，避免浪费高级果
+    candidates.sort(function (a, b) {
+      var ra = table[a] || {};
+      var rb = table[b] || {};
+      var sa = Number(ra.showType) === 1 ? 0 : 1;
+      var sb = Number(rb.showType) === 1 ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return (Number(ra.exp) || 0) - (Number(rb.exp) || 0) || a - b;
+    });
+    return candidates[0];
+  }
+
+  function startPartnerTrainTask(task, config, token) {
+    var now = Date.now();
+    if (now < partnerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.PartnerModel;
+    if (!model || typeof model.requestTrainParnter !== "function") {
+      partnerTaskWarn(now, "战宠培养：等待 PartnerModel 加载");
+      partnerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var partners = partnerListFromModel(model).filter(function (p) {
+      try {
+        if (typeof p.isMaxLevel === "function" && p.isMaxLevel()) return false;
+      } catch (e) {}
+      return true;
+    });
+    if (!partners.length) {
+      partnerTaskWarn(now, "战宠培养：暂无可培养的未满级战宠");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    // 优先选没有待确认新技能（temp）的战宠，并优先选已上阵战宠
+    partners.sort(function (a, b) {
+      var ta = a.temp ? 1 : 0;
+      var tb = b.temp ? 1 : 0;
+      if (ta !== tb) return ta - tb;
+      var oa = (typeof model.isInOutbound === "function" && model.isInOutbound(a.uid)) ? 0 : 1;
+      var ob = (typeof model.isInOutbound === "function" && model.isInOutbound(b.uid)) ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      return (Number(a.lv) || 0) - (Number(b.lv) || 0);
+    });
+    var chosen = null;
+    var itemId = 0;
+    for (var i = 0; i < partners.length; i++) {
+      var feedId = pickPartnerFeedItem(g, partners[i]);
+      if (feedId > 0) {
+        chosen = partners[i];
+        itemId = feedId;
+        break;
+      }
+    }
+    if (!chosen || !itemId) {
+      partnerTaskWarn(now, "战宠培养：背包内暂无可用的战宠培养材料");
+      partnerTaskState.nextAt = now + 8000;
+      return false;
+    }
+    partnerTaskState.nextAt = now + 1800;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.requestTrainParnter(chosen.uid, itemId);
+      addLog("战宠培养：培养战宠 #" + chosen.id + "（材料 " + itemId + "）", "success");
+      setTimeout(function () {
+        if (!running || token !== runToken) return;
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      }, 900);
+      return true;
+    } catch (e) {
+      addLog("战宠培养请求异常：" + errorText(e), "error");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+  }
+
+  function startPartnerOutboundTask(task, config, token) {
+    var now = Date.now();
+    if (now < partnerTaskState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.PartnerModel;
+    if (!model || typeof model.requestOutboundParnter !== "function") {
+      partnerTaskWarn(now, "战宠上阵：等待 PartnerModel 加载");
+      partnerTaskState.nextAt = now + 3000;
+      return false;
+    }
+    var emptyPos = null;
+    try { emptyPos = model.getEmptyPos(); } catch (e) {}
+    var candidates = partnerListFromModel(model).filter(function (p) {
+      try {
+        return typeof model.getOutboundPos === "function"
+          ? model.getOutboundPos(p.uid) == null
+          : !(typeof model.isInOutbound === "function" && model.isInOutbound(p.uid));
+      } catch (e) { return true; }
+    });
+    if (emptyPos == null) {
+      partnerTaskWarn(now, "战宠上阵：当前没有空闲上阵位，刷新任务进度");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      partnerTaskState.nextAt = now + 4000;
+      return false;
+    }
+    if (!candidates.length) {
+      partnerTaskWarn(now, "战宠上阵：暂无未上阵的战宠");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+    var target = candidates[0];
+    partnerTaskState.nextAt = now + 1800;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.requestOutboundParnter(target.uid, emptyPos);
+      addLog("战宠上阵：将战宠 #" + target.id + " 上阵到位置 " + emptyPos, "success");
+      setTimeout(function () {
+        if (!running || token !== runToken) return;
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      }, 900);
+      return true;
+    } catch (e) {
+      addLog("战宠上阵请求异常：" + errorText(e), "error");
+      partnerTaskState.nextAt = now + 5000;
+      return false;
+    }
+  }
+
+  // ===== 异界争锋练习（AutoChess，#2402 后解锁秘宝前置） =====
+  var autoChessPracticeState = {
+    running: false,
+    nextAt: 0,
+    nextLogAt: 0
+  };
+
+  function needsAutoChessPractice(g) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob || typeof ob.isTaskIdComplete !== "function") return false;
+    try {
+      if (!ob.isTaskIdComplete(2402)) return false;
+      return ob.autoChessPracticeCompleted === false ||
+        !!ob.autoChessPracticeCompletionNotice;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function autoChessRpcHost(g) {
+    if (g && g.AutoChessModel && typeof g.AutoChessModel.Rpc === "function") {
+      return g.AutoChessModel;
+    }
+    try {
+      var Cls = window.egret && typeof window.egret.getDefinitionByName === "function" &&
+        window.egret.getDefinitionByName("AutoChessModel");
+      var ins = Cls && typeof Cls.ins === "function" && Cls.ins();
+      if (ins && typeof ins.Rpc === "function") return ins;
+    } catch (e) {}
+    return g && g.OpenBoxModel && typeof g.OpenBoxModel.Rpc === "function"
+      ? g.OpenBoxModel : null;
+  }
+
+  function startAutoChessPracticeTask(token) {
+    var now = Date.now();
+    if (autoChessPracticeState.running || now < autoChessPracticeState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return false;
+
+    // 练习已完成，等待/触发解锁秘宝提示
+    if (ob.autoChessPracticeCompletionNotice) {
+      autoChessPracticeState.nextAt = now + 1500;
+      setStatus("正在执行主线：完成异界争锋练习并解锁秘宝");
+      try {
+        var main = gameView("OpenBoxMainWin") || gameView("MainScene");
+        if (main && typeof main.playAutoChessPracticeUnlocks === "function") {
+          main.playAutoChessPracticeUnlocks();
+        }
+      } catch (e) {}
+      try {
+        if (ob.autoChessPracticeCompletionNotice &&
+          typeof ob.dismissAutoChessPracticeCompletionNotice === "function") {
+          ob.dismissAutoChessPracticeCompletionNotice();
+        }
+        ob.refreshTask();
+      } catch (e) {}
+      addLog("异界争锋练习已完成，正在解锁秘宝板块", "success");
+      return true;
+    }
+
+    var rpcHost = autoChessRpcHost(g);
+    if (!rpcHost) {
+      if (now >= autoChessPracticeState.nextLogAt) {
+        autoChessPracticeState.nextLogAt = now + 15000;
+        addLog("异界争锋练习：等待游戏网络接口就绪", "warn");
+      }
+      autoChessPracticeState.nextAt = now + 3000;
+      return false;
+    }
+
+    autoChessPracticeState.running = true;
+    setStatus("正在执行主线：完成一场异界争锋练习（0/1）");
+    addLog("检测到异界争锋练习引导，开始自动完成练习");
+    gameRpc(rpcHost, 15105, {}, 15000).then(function (startReply) {
+      if (!startReply || Number(startReply.result) !== 0 || !startReply.practiceToken) {
+        throw new Error("申请练习令牌失败：" + responseMessage(startReply, "无 practiceToken"));
+      }
+      return gameRpc(rpcHost, 15105, { practiceToken: startReply.practiceToken }, 15000);
+    }).then(function (endReply) {
+      if (!endReply || (endReply.result !== undefined && Number(endReply.result) !== 0)) {
+        throw new Error("提交练习结算失败：" + responseMessage(endReply, "未知原因"));
+      }
+      addLog("异界争锋练习结算完成，同步状态解锁秘宝", "success");
+      return gameRpc(rpcHost, 15100, {}, 15000).catch(function () { return null; });
+    }).then(function (infoReply) {
+      autoChessPracticeState.running = false;
+      autoChessPracticeState.nextAt = Date.now() + 1200;
+      try {
+        if (infoReply && typeof rpcHost.onAutoChessInfoRequest === "function") {
+          rpcHost.onAutoChessInfoRequest(infoReply);
+        }
+        if (infoReply && infoReply.practiceCompleted === true && ob.autoChessPracticeCompleted !== true) {
+          ob.autoChessPracticeCompleted = true;
+        }
+        ob.refreshTask();
+      } catch (e) {}
+    }).catch(function (error) {
+      autoChessPracticeState.running = false;
+      autoChessPracticeState.nextAt = Date.now() + 5000;
+      addLog("异界争锋练习失败：" + errorText(error), "warn");
+    });
+    return true;
+  }
+
+  // ===== 160级自动任务：秘境寻宝 + 活动礼包 + 定制礼包 + 幸运转盘 =====
+  var lv160State = {
+    running: false,
+    doneActor: "",
+    boughtSecret648: false
+  };
+
+  var lastVoucherPayAt = 0;
+  var voucherPayQueue = Promise.resolve();
+
+  function monsterAssistsGoalReached(g, targetLv) {
+    var pm = g && g.PetModel, configs = g && g.Config && g.Config.KnightsWarcraftConfig || {};
+    var needLv = Math.max(1, Number(targetLv) || 300);
+    if (!pm || !Array.isArray(pm.petList)) return false;
+    var byUid = {};
+    pm.petList.forEach(function (p) { if (p && Number(p.uid) > 0) byUid[Number(p.uid)] = p; });
+    var assists = (pm.petAssistList || []).map(function (uid) { return byUid[Number(uid)]; }).filter(function (p) {
+      return p && !p.inBag && configs[p.id] && Number(configs[p.id].type) === 1;
+    });
+    if (assists.length < 3) return false;
+    return assists.slice(0, 3).every(function (p) { return Number(p.lv || 0) >= needLv; });
+  }
+  function monsterPurchaseGoalReached(g, eggOnly) {
+    var pm = g && g.PetModel, configs = g && g.Config && g.Config.KnightsWarcraftConfig || {}, families = {};
+    (pm && pm.petList || []).forEach(function (p) {
+      var c = p && configs[p.id];
+      if (!c || Number(c.type) !== 1 || Number(c.quality) < 9 || p.inBag || (!eggOnly && Number(p.enhanceLv || 0) < 25)) return;
+      var key = Number(p.id) >= 70000 ? "sp_" + Math.floor((Number(p.id) % 10000) / 100) : String(c.name || Math.floor(Number(p.id) / 100));
+      families[key] = true;
+    });
+    if (Object.keys(families).length < 4) return false;
+    // 3只助战魔兽未全部达到300级前，不视为买蛋/买包目标达成（继续买蛋开经验精灵喂养助战）
+    return monsterAssistsGoalReached(g, Number(recruitPowerCaps.petAssistLv) || 300);
+  }
+  function monsterPurchaseDenied(g, payId, label) {
+    var config = g && g.Config || {}, id = Number(payId), pay = (config.PayItemsConfig || {})[id] || {};
+    var packs = config.KnightsPackageConfig || {}, goods = config.KnightsShopGoodsConfig || {};
+    const hasEgg = pkg => Array.isArray(pkg?.item) && pkg.item.some(n => +n >= 301000001 && +n <= 301000003);
+    const hasOre = pkg => Array.isArray(pkg?.item) && pkg.item.some(n => +n >= 304000000 && +n <= 304999999);
+    const isEggPack = (id >= 608061 && id <= 608066) || /魔兽蛋|魔兽成长|魔兽限时礼包/.test(String(label || "") + String(pay.nameCN || "")) || hasEgg(packs[id]) ||
+      Object.values(goods).some(row => +row?.payId === id && hasEgg(packs[row.id]));
+    const isOrePack = [400043, 400044, 643005, 643006].indexOf(id) >= 0 || /魔能矿|魔兽强化礼包/.test(String(label || "") + String(pay.nameCN || "")) ||
+      (!isEggPack && (hasOre(packs[id]) || Object.values(goods).some(row => +row?.payId === id && hasOre(packs[row.id]))));
+    // 四种璀璨全部+25后即停买魔能矿强化包（但若3助战未满300级，仍允许买蛋包供经验精灵）
+    if (isOrePack) {
+      var pm = g && g.PetModel, wc = config.KnightsWarcraftConfig || {}, fam25 = {};
+      (pm && pm.petList || []).forEach(function (p) {
+        var c = p && wc[p.id];
+        if (!c || Number(c.type) !== 1 || Number(c.quality) < 9 || p.inBag || Number(p.enhanceLv || 0) < 25) return;
+        fam25[Number(p.id) >= 70000 ? "sp_" + Math.floor((Number(p.id) % 10000) / 100) : String(c.name || Math.floor(Number(p.id) / 100))] = true;
+      });
+      if (Object.keys(fam25).length >= 4) return "四种璀璨魔兽已全部强化+25，不再购买魔能矿礼包";
+    }
+    if (!monsterPurchaseGoalReached(g, true)) return "";
+    if (isEggPack) return "已集齐四种璀璨且3只助战均达"+(Number(recruitPowerCaps.petAssistLv)||300)+"级，不再购买魔兽蛋";
+    if (!monsterPurchaseGoalReached(g, false)) return "";
+    var petItem = function (item) { return (Number(item) >= 301000001 && Number(item) <= 304999999); };
+    var petPack = /魔兽/.test(String(label || "") + String(pay.nameCN || ""));
+    [400043, 400044, 643005, 643006, 608061, 608062, 608063, 608064, 608065, 608066].forEach(function (pid) { if (pid === id) petPack = true; });
+    Object.keys(goods).forEach(function (k) {
+      var row = goods[k]; if (Number(row.payId) !== id) return;
+      var pkg = packs[id] || packs[row.id] || {};
+      if ((pkg.item || []).some(petItem)) petPack = true;
+    });
+    var direct = packs[id] || {}; if ((direct.item || []).some(petItem)) petPack = true;
+    return petPack ? "四种璀璨+25且3只助战均达"+(Number(recruitPowerCaps.petAssistLv)||300)+"级，禁止购买魔兽礼包" : "";
+  }
+

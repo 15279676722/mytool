@@ -1,0 +1,336 @@
+  function openDailyTasksPanel() {
+    if(islandOnlyMode)return;
+    if (dailyBatchState.panel) {
+      dailyBatchState.panel.style.display = "block";
+      repaintPanels(dailyBatchState.panel);
+      syncDailyPanelMaxHeight();
+      refreshDailyRunButton();
+      return;
+    }
+    var staleDaily = document.getElementById("yd_daily_tasks_panel");
+    if (staleDaily) staleDaily.remove();
+    var sel = loadDailySelection();
+    var box = document.createElement("div");
+    box.id = "yd_daily_tasks_panel";
+    var plOpenNow = !!(parallelLogPanel && parallelLogPanel.style.display !== "none");
+    box.style.cssText =
+      "position:fixed;top:" + (plOpenNow ? "10px" : "24px") + ";left:16px;z-index:2147483610;" +
+      "width:min(720px,calc(100vw - 32px));max-height:" + (plOpenNow ? "58vh" : "90vh") + ";overflow:auto;" +
+      "box-sizing:border-box;padding:14px;border:2px solid #d7b46a;" +
+      "border-radius:12px;background:#0f1812;color:#e8e1d0;" +
+      "font:13px/1.45 sans-serif;box-shadow:0 12px 42px #000d";
+
+    var tagColors = {
+      "免费": "#2b5b3c",
+      "钻石白嫖": "#23546b",
+      "少量钻石": "#3c4f6b",
+      "代金券": "#704224",
+      "积分": "#4b4b2a",
+      "秘境币": "#4b4b2a",
+      "道具/钻石": "#4b4b2a",
+      "可配策略": "#3b4c5e",
+      "可配钻石": "#3b4c5e"
+    };
+
+    var groupsHtml = DAILY_TASK_GROUPS.map(function (grp) {
+      var items = DAILY_TASK_CATALOG.filter(function (t) { return t.group === grp.id; });
+      if (!items.length) return "";
+      var rowsHtml = items.map(function (t) {
+        var st = dailyBatchState.statusMap[t.id] || { text: "待执行", color: "#9fb3a7" };
+        var tagBg = tagColors[t.costTag] || "#384840";
+        var cfgBtnHtml = t.configBtn
+          ? "<button type='button' data-daily-cfg='" + t.configBtn + "' style='padding:2px 8px;font-size:11px;border:1px solid #d7b46a;border-radius:5px;background:#3a2f18;color:#ffe6a8;white-space:nowrap'>⚙ 配置</button>"
+          : "";
+        return "<div style='display:flex;"+(t.id==="camp_war"?"flex-wrap:wrap;":"")+"align-items:flex-start;gap:9px;padding:8px 10px;" +
+          "margin-bottom:6px;border:1px solid #354c3f;border-radius:8px;background:#16241b'>" +
+          "<input type='checkbox' data-daily-id='" + t.id + "' data-daily-group='" + grp.id + "' " +
+          (sel[t.id] ? "checked" : "") + " style='margin-top:3px;transform:scale(1.15);cursor:pointer'>" +
+          "<div style='flex:1;min-width:0'>" +
+            "<div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap'>" +
+              "<span style='font-weight:bold;color:#ffe6a8'>" + escapeHtml(t.title) + "</span>" +
+              "<span style='font-size:10px;padding:1px 6px;border-radius:4px;background:" + tagBg +
+              ";color:#f3f7f4'>" + escapeHtml(t.costTag || "") + "</span>" +
+            "</div>" +
+            "<div style='font-size:11px;color:#b8c7bc;margin-top:3px'>" + escapeHtml(t.desc) + "</div>" +
+          (t.id==="hunt_auto_growth"?"<div id='ys_hunt_summary' style='white-space:pre-wrap;overflow-wrap:anywhere;color:#8de2ce;font-size:12px;line-height:1.65;margin-top:5px'></div>":"") +
+          "</div>" +
+          "<div style='display:flex;flex-direction:column;align-items:flex-end;gap:4px'>" +
+            "<span data-daily-status='" + t.id + "' style='font-size:11px;white-space:nowrap;color:" +
+            st.color + "'>" + st.text + "</span>" +
+            cfgBtnHtml +
+          "</div>" +
+          (t.id==="camp_war"?"<div id='ys_camp' style='display:none;width:100%;color:#ffe6a8'><div></div></div>":"") +
+        "</div>";
+      }).join("");
+      return "<div style='margin-bottom:12px;padding:8px 10px;border:1px solid #486352;border-radius:10px;background:rgba(24,38,29,.6)'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:7px'>" +
+          "<b style='font-size:14px;color:#9fd8ff'>" + escapeHtml(grp.title) + "（" + items.length + " 项）</b>" +
+          "<div style='display:flex;gap:6px'>" +
+            "<button type='button' data-group-all='" + grp.id + "' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>本组全选</button>" +
+            "<button type='button' data-group-none='" + grp.id + "' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>本组清空</button>" +
+          "</div>" +
+        "</div>" +
+        rowsHtml +
+      "</div>";
+    }).join("");
+
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<div><b style='font-size:18px;color:#ffe6a8'>日常 / 160级任务清单与批量执行（5 分组）</b>" +
+        "<div style='font-size:11px;color:#9fb3a7;margin-top:2px'>支持单选、按组全选、恢复推荐默认，以及 C2/C3 优先级配置与 D1/D3 跑前上限配置。</div></div>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_daily_min' type='button' style='padding:5px 10px'>最小化</button>" +
+          "<button id='ys_daily_close' type='button' style='padding:5px 10px'>关闭</button>" +
+        "</div>" +
+      "</div>" +
+      "<div style='display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap'>" +
+        "<button id='ys_daily_all' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部勾选</button>" +
+        "<button id='ys_daily_rec' type='button' style='flex:1;padding:6px;border:1px solid #7aa68b;border-radius:6px;background:#244432;color:#eaffed'>恢复推荐默认</button>" +
+        "<button id='ys_daily_none' type='button' style='flex:1;padding:6px;border:1px solid #587064;border-radius:6px;background:#203428;color:#dff7ef'>全部清空</button>" +
+        "<button id='ys_daily_export' type='button' style='flex:1;padding:6px;border:1px solid #d7b46a;border-radius:6px;background:#3a2f18;color:#ffe6a8'>导出配置</button>" +
+        "<button id='ys_daily_import' type='button' style='flex:1;padding:6px;border:1px solid #6b9dc4;border-radius:6px;background:#1e3346;color:#d6eeff'>导入配置</button>" +
+      "</div>" +
+      "<div id='ys_daily_execution_graph' style='padding:10px;margin-bottom:10px;border:1px solid #587064;border-radius:8px;background:#101913'></div>" +
+      "<div id='ys_daily_list'>" + groupsHtml + "</div>" +
+      "<div style='margin-top:10px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#101913'>" +
+        "<div style='font-size:12px;font-weight:bold;color:#9fd8ff;margin-bottom:5px'>实时执行日志（含并发大活动进度）</div>" +
+        "<div id='ys_daily_live_list' style='max-height:130px;overflow:auto;font:11px/1.45 monospace;color:#c7d4cb'>" +
+          "<div style='color:#7d9184'>等待任务启动...</div>" +
+        "</div>" +
+      "</div>" +
+      "<div id='ys_daily_err_wrap' style='margin-top:8px;padding:8px 10px;border:1px solid #40584a;border-radius:8px;background:#121b15'>" +
+        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px'>" +
+          "<b id='ys_daily_err_title' style='font-size:12px;color:#ff9c8d'>日常任务异常 / 报错日志（0 条）</b>" +
+          "<div style='display:flex;gap:6px'>" +
+            "<button id='ys_daily_err_copy' type='button' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>复制报错</button>" +
+            "<button id='ys_daily_err_clear' type='button' style='padding:2px 8px;font-size:11px;border:1px solid #587064;border-radius:5px;background:#203428;color:#dff7ef'>清空</button>" +
+          "</div>" +
+        "</div>" +
+        "<div id='ys_daily_err_list' style='max-height:140px;overflow:auto;font:11px/1.45 monospace;color:#ffd27a'>" +
+          "<div style='color:#7d9184'>暂无异常报错</div>" +
+        "</div>" +
+      "</div>" +
+      "<button id='ys_daily_run' type='button' style='display:block;width:100%;margin-top:10px;padding:11px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;color:#eaffed;font:bold 15px sans-serif'>" +
+      "按顺序执行已勾选任务</button>";
+    document.body.appendChild(box);
+    dailyBatchState.panel = box;
+    bindCampPanel(box);
+    if(fleetLite){
+      box.querySelector("#ys_daily_execution_graph").hidden=true;
+      box.querySelector("#ys_daily_live_list").parentElement.hidden=true;
+      box.querySelector("#ys_daily_err_wrap").hidden=true;
+    }
+    renderDailyExecutionGraph();
+    if (dailyBatchState.executionTimer) clearInterval(dailyBatchState.executionTimer);
+    if(!fleetLite)dailyBatchState.executionTimer = setInterval(function() {
+      if (!box.isConnected) { clearInterval(dailyBatchState.executionTimer); dailyBatchState.executionTimer = null; return; }
+      renderDailyExecutionGraph();
+    }, 1000);
+
+    function collectAndSave() {
+      var next = {};
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+        next[inp.getAttribute("data-daily-id")] = !!inp.checked;
+      });
+      saveDailySelection(next);
+      return next;
+    }
+    box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+      inp.onchange = collectAndSave;
+    });
+    box.querySelectorAll("button[data-daily-cfg]").forEach(function (btn) {
+      btn.onclick = function () {
+        var k = btn.getAttribute("data-daily-cfg");
+        if(k==="camp"){
+          var settings=box.querySelector("#ys_camp");
+          settings.open=!settings.open;settings.style.display=settings.open?"block":"none";
+          if(settings.open)settings.ontoggle();
+        }
+        else if (k === "b1") openB1ConfigModal();
+        else if (k === "c1") openC1ConfigModal();
+        else if (k === "c2") openC2ConfigModal();
+        else if (k === "c3") openC3ConfigModal();
+        else if (k === "d1") openD1ConfigModal();
+        else if (k === "d3") openD3ConfigModal();
+        else if (k === "d6") openD6ConfigModal();
+        else if (k === "d7") openD7ConfigModal();
+        else if (k === "d9") openD9ConfigModal();
+        else if (k === "e2") openE2ConfigModal();
+        else if (k === "e3") openE3ConfigModal();
+        else if (k === "e4") openE4ConfigModal();
+        else if (k === "e5") openE5ConfigModal();
+        else if (k === "e8") openE8ConfigModal();
+        else if (k === "e10") openE10ConfigModal();
+        else if (k === "e12") openE12ConfigModal();
+        else if (k === "e13") openE13ConfigModal();
+        else if (k === "d5") openD5ConfigModal();
+      };
+    });
+    box.querySelectorAll("button[data-group-all]").forEach(function (btn) {
+      btn.onclick = function () {
+        var gid = btn.getAttribute("data-group-all");
+        box.querySelectorAll("input[data-daily-group='" + gid + "']").forEach(function (inp) { inp.checked = true; });
+        collectAndSave();
+      };
+    });
+    box.querySelectorAll("button[data-group-none]").forEach(function (btn) {
+      btn.onclick = function () {
+        var gid = btn.getAttribute("data-group-none");
+        box.querySelectorAll("input[data-daily-group='" + gid + "']").forEach(function (inp) { inp.checked = false; });
+        collectAndSave();
+      };
+    });
+    box.querySelector("#ys_daily_all").onclick = function () {
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = true; });
+      collectAndSave();
+    };
+    box.querySelector("#ys_daily_rec").onclick = function () {
+      var def = getDefaultDailySelection();
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+        inp.checked = !!def[inp.getAttribute("data-daily-id")];
+      });
+      saveDailyAdvCfg(getDefaultDailyAdvCfg());
+      collectAndSave();
+      addLog("已恢复全部勾选与商店/活动默认配置", "success");
+    };
+    box.querySelector("#ys_daily_none").onclick = function () {
+      box.querySelectorAll("input[data-daily-id]").forEach(function (inp) { inp.checked = false; });
+      collectAndSave();
+    };
+    box.querySelector("#ys_daily_export").onclick = function () {
+      var payload = {
+        version: 4,
+        exportedAt: new Date().toISOString(),
+        selection: collectAndSave(),
+        advCfg: loadDailyAdvCfg()
+      };
+      var jsonStr = JSON.stringify(payload, null, 2);
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonStr); } catch (e) {}
+      openDailySubModal(
+        "导出全部日常任务配置（已尝试自动复制到剪贴板）",
+        "<div style='font-size:12px;color:#9fb3a7;margin-bottom:6px'>包含所有主勾选项、C1/C2/C3/D6/D7/D9 商店优先级与勾选、D1/D3 上限策略。直接复制或下载发给助手即可设为默认配置。</div>" +
+        "<textarea id='ys_exp_ta' readonly style='width:100%;height:260px;box-sizing:border-box;padding:8px;background:#0d1611;color:#dff7ef;border:1px solid #4c6858;border-radius:6px;font:12px/1.4 monospace'></textarea>" +
+        "<div style='display:flex;gap:8px;margin-top:8px'>" +
+          "<button id='ys_exp_copy' type='button' style='flex:1;padding:8px;border:1px solid #8ecf9b;border-radius:6px;background:#28653e;color:#eaffed;font-weight:bold'>一键复制 JSON</button>" +
+          "<button id='ys_exp_dl' type='button' style='flex:1;padding:8px;border:1px solid #d7b46a;border-radius:6px;background:#3a2f18;color:#ffe6a8;font-weight:bold'>下载 .json 文件</button>" +
+        "</div>",
+        function (m) {
+          var ta = m.querySelector("#ys_exp_ta");
+          ta.value = jsonStr;
+          m.querySelector("#ys_exp_copy").onclick = function () {
+            ta.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jsonStr); } catch (e) {}
+            addLog("已复制日常任务配置 JSON 到剪贴板", "success");
+          };
+          m.querySelector("#ys_exp_dl").onclick = function () {
+            try {
+              var blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement("a");
+              a.href = url;
+              a.download = "yd_daily_config_" + Date.now() + ".json";
+              a.click();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+            } catch (e) {}
+          };
+        }
+      );
+    };
+    box.querySelector("#ys_daily_import").onclick = function () {
+      openDailySubModal(
+        "导入日常任务配置 JSON",
+        "<textarea id='ys_imp_ta' placeholder='把导出的 JSON 粘贴到这里...' style='width:100%;height:240px;box-sizing:border-box;padding:8px;background:#0d1611;color:#dff7ef;border:1px solid #4c6858;border-radius:6px;font:12px/1.4 monospace'></textarea>" +
+        "<button id='ys_imp_apply' type='button' style='width:100%;margin-top:8px;padding:8px;border:1px solid #8ecf9b;border-radius:6px;background:#28653e;color:#eaffed;font-weight:bold'>应用并保存配置</button>",
+        function (m) {
+          m.querySelector("#ys_imp_apply").onclick = function () {
+            try {
+              var obj = JSON.parse(m.querySelector("#ys_imp_ta").value || "");
+              if (obj && obj.selection && typeof obj.selection === "object") {
+                saveDailySelection(obj.selection);
+                box.querySelectorAll("input[data-daily-id]").forEach(function (inp) {
+                  var id = inp.getAttribute("data-daily-id");
+                  if (typeof obj.selection[id] === "boolean") inp.checked = obj.selection[id];
+                });
+              }
+              if (obj && obj.advCfg && typeof obj.advCfg === "object") {
+                saveDailyAdvCfg(obj.advCfg);
+              }
+              addLog("已成功导入并保存日常任务配置", "success");
+              m.remove();
+            } catch (err) {
+              addLog("导入失败：JSON 格式不正确（" + errorText(err) + "）", "warn");
+            }
+          };
+        }
+      );
+    };
+    box.querySelector("#ys_daily_close").onclick = function () {
+      box.style.display = "none";
+    };
+    attachPanelMinimize(box, box.querySelector("#ys_daily_min"), {
+      minWidth: "280px",
+      headerMarginBottom: "8px"
+    });
+    box.querySelector("#ys_daily_err_clear").onclick = function () {
+      dailyBatchState.errorLogs = [];
+      renderDailyErrorBox();
+    };
+    box.querySelector("#ys_daily_err_copy").onclick = function () {
+      var text = (dailyBatchState.errorLogs || []).map(function (it) {
+        return (it.task ? ("[" + it.task + "] ") : "") + it.text;
+      }).join("\n");
+      if (!text) return;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text); } catch (e) {}
+      addLog("已复制 " + dailyBatchState.errorLogs.length + " 条日常异常日志到剪贴板", "success");
+    };
+    renderDailyErrorBox();
+    renderDailyLiveBox();
+    box.querySelector("#ys_daily_run").onclick = function () {
+      if (dailyBatchState.running) {
+        cancelCampSettlement();
+        saveResume({daily:false,handled:true,pending:[],inflight:[]});
+        dailyBatchState.running = false;
+        dailyBatchState.token += 1;
+        refreshDailyRunButton();
+        addLog("已请求停止批量日常任务", "warn");
+        return;
+      }
+      var picked = collectAndSave();
+      runSelectedDailyTasks(picked);
+    };
+    refreshDailyRunButton();
+  }
+
+  function triggerLv160MilestoneFlow(token, forceRun, task, config) {
+    if (token===resumedToken || lv160State.running || dailyBatchState.running) return;
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    if (!ob || typeof ob.getPlayerLv !== "function") return;
+    var lv = Number(ob.getPlayerLv()) || 0;
+    var taskTargetLv = 0;
+    try {
+      if (config) taskTargetLv = Math.max(taskTargetLv, Number(config.targetValue1 || config.param || 0) || 0);
+      var tDesc = task ? mainTaskSummary(task) : "";
+      var m = tDesc && tDesc.match(/提升等级至\s*(\d+)/);
+      if (m) taskTargetLv = Math.max(taskTargetLv, Number(m[1]) || 0);
+    } catch (e) {}
+    if (!forceRun && lv < 160 && taskTargetLv < 160) return;
+    var actor = String((g.actorModel && g.actorModel.actorID) || "default");
+    if (!forceRun && lv160State.doneActor === actor) return;
+
+    lv160State.running = true;
+    lv160State.doneActor = actor;
+    addLog("起号里程碑达成（当前 Lv." + lv + (taskTargetLv >= 160 ? ("，任务目标 " + taskTargetLv + " 级") : "") + "），自动打开日常任务清单并开始批量执行！", "success");
+    if(!fleetLite)try { openDailyTasksPanel(); } catch (e) {}
+    (async function () {
+      try {
+        await runSelectedDailyTasks(loadDailySelection());
+      } finally {
+        lv160State.running = false;
+      }
+    })();
+  }
+
+  // ===== 农庄（GrangeModel）主线：#2705 农庄播种 =====

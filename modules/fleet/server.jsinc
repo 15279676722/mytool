@@ -1,0 +1,341 @@
+function __noopEnd() {
+}
+
+function selectLog(id) { selectedId = id; refresh(); }
+
+refresh();
+var liteRefresh,liteCurrent;
+function applyLiteUI(enabled){
+  const el=document.getElementById('fleetLite');
+  if(el.disabled)return;
+  el.textContent=enabled?'极速模式：开':'极速模式：关';
+  el.setAttribute('aria-pressed',String(enabled));
+  el.style.background=enabled?'#166354':'#21364c';
+  if(enabled===liteCurrent)return;
+  liteCurrent=enabled;
+  clearInterval(liteRefresh);
+  liteRefresh=setInterval(refresh,enabled?6000:2500);
+}
+async function toggleLite(el){
+  el.disabled=true;
+  let next=!liteCurrent;
+  try{await api('/api/lite',{enabled:next});}
+  catch(e){next=liteCurrent;alert(e.message)}
+  finally{el.disabled=false;applyLiteUI(next)}
+}
+applyLiteUI(${config.fleetLite!==false});
+</script>
+</body>
+</html>`;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => (data += c));
+    req.on('end', () => {
+      try { resolve(JSON.parse(data || '{}')); } catch (e) { resolve({}); }
+    });
+  });
+}
+
+
+// 海岛队列与账号分组共用原有账号、连接及配置文件。
+const islandCache = new Map();
+let islandJob = {running:false, cancelled:false, rows:[], startedAt:0};
+let islandLoginJob={running:false,cancelled:false,rows:[],concurrency:3};
+let islandSpeedJob={running:false,rows:[],startedAt:0};
+const islandSpeedPending=new Map();
+let islandImmediateJob={running:false,rows:[],startedAt:0};
+const islandImmediatePending=new Map();
+let islandBuildJob={running:false,rows:[],startedAt:0};
+const islandBuildPending=new Map();
+let islandNextConstructionAt=Date.now()+10*60*1000;
+function islandAccountIds(ids) {
+  if(!Array.isArray(ids)||!ids.length||ids.length>1000)throw new Error('请先选择账号');
+  const unique=[...new Set(ids)];
+  if(unique.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('包含无效账号');
+  return unique;
+}
+function islandEnqueue(ids, action, payload, intervalMs, packs) {
+  if(action==='island_online')return enqueueIslandLogins(ids);
+  if(action==='island_speed_max')return enqueueIslandSpeed(ids);
+  if(action==='island_build'||action==='island_construct')return enqueueIslandBuild(ids,action==='island_construct');
+  let immediateCount=0;
+  if(action==='island_return_refill'||action==='island_action'&&payload&&Number(payload.buildingId)>0){
+    const all=islandAccountIds(ids),atHome=all.filter(id=>{const d=islandCache.get(id),b=d&&(d.buildings||[]).find(b=>Number(b.id)===Number(d.building));return d&&d.sceneReady&&!d.moveInfo&&b&&Number(b.type)===1&&Number(b.camp)===Number(d.camp)&&(!payload||!payload.buildingId||Number(payload.buildingId)===Number(d.building));});
+    if(atHome.length){const quick=enqueueIslandImmediate(atHome,'island_return_refill',Object.assign({},payload,{onlyIfAtHome:true}));immediateCount=quick.count;ids=all.filter(id=>!atHome.includes(id));if(!ids.length)return quick;}
+  }
+  if(!['island_action','island_occupy','island_defend','island_return_refill'].includes(action))return enqueueIslandImmediate(ids,action,payload||{},packs);
+  if(islandJob.running&&islandJob.cancelled)throw new Error('队列正在停止，请稍候');
+  ids=islandAccountIds(ids);
+  if(!['island_refresh','island_action','island_occupy','island_defend','island_return_refill','island_stop','island_purchase','island_redeem','island_build','island_refill','island_speed_max','island_online','role_rename'].includes(action))throw new Error('无效操作');
+  const range=intervalMs&&typeof intervalMs==='object'?intervalMs:{min:intervalMs,max:(Number(intervalMs)||5000)+5000};
+  const delay=Number(range.min??5000),delayMax=Number(range.max??(delay+5000));if(!Number.isFinite(delay)||!Number.isFinite(delayMax)||delay<0||delayMax<delay)throw Error('请填写有效间隔');
+  const target=Number(payload?.buildingId);
+  const recent=islandEnqueue.recent ||= new Map();
+  function duplicate(map,id){
+    if(!['island_action','island_occupy','island_defend'].includes(action)||!(target>0)||!map?.ok||!map.sceneReady||!(map.troops>0))return '';
+    const b=map.buildings?.find(x=>Number(x.id)===target);
+    if(!b||Number(b.type)===1&&Number(b.camp)===Number(map.camp))return '';
+    const last=recent.get(id);
+    if(last&&last.target===target&&last.camp===map.camp&&last.round===map.round&&Date.now()-last.at<5000)return '同一目标刚确认，等待战场同步';
+
+    if(map.moveInfo)return Number(map.moveInfo.toBuilding)===target&&Number(map.trackBuilding)===target?'正在前往同一目标':'';
+    if(Number(map.building)!==target)return '';
+    if(map.inBattle)return '已在该目标战斗';
+    if(Number(map.trackBuilding)===target)return Number(b.camp)===Number(map.camp)?'已在该目标防守':'已在该目标进攻或排队';
+    return '';
+  }
+  function skip(row,why){row.status='已跳过';row.message=why+'，不重复下发';row.endedAt=Date.now();}
+  const pending=islandJob.running?islandJob.rows.filter(r=>!r.endedAt&&!r.cancelled):[];
+  const rows=ids.map(id=>({id,action,delay,delayMax,duplicate,payload:payload||{},status:'排队',message:'准备下发',queuedAt:Date.now(),startedAt:0,endedAt:0}));
+  for(const row of rows){
+    if(pending.some(r=>r.id===row.id&&r.action===action&&Number(r.payload.buildingId||0)===Number(target||0))){
+      skip(row,'相同指令已在队列');continue;
+    }
+    if(target>0&&action!=='island_return_refill'&&!pending.some(r=>r.id===row.id)){
+      row.message='核对当前目标';
+      row.check=Promise.resolve().then(()=>sendAccountCommand(row.id,'island_snapshot')).then(map=>{
+        if(row.cancelled||row.endedAt)return;
+        const why=duplicate(map,row.id);
+        if(why)skip(row,why);else row.message='准备下发';
+      }).catch(()=>{row.message='等待实时战场核对';});
+    }
+  }
+  const appended=islandJob.running;
+  const job=appended?islandJob:(islandJob={running:true,cancelled:false,startedAt:Date.now(),rows:[],active:0,byAccount:new Map()});
+  job.rows.push(...rows);
+  islandEnqueue.history=rows.concat(islandEnqueue.history||[]).slice(0,150);
+  job.intervalMs=delay;job.intervalMaxMs=delayMax;
+  const batchTotal=rows.filter(r=>!r.endedAt).length;
+  const batchSpan=delayMax>0?(delay+Math.floor(Math.random()*(delayMax-delay+1))):0;
+  const stepDelays=[];
+  if(delayMax>0&&batchTotal>1){
+    const gaps=batchTotal-1,weights=Array.from({length:gaps},()=>0.6+Math.random()*0.8),sum=weights.reduce((a,b)=>a+b,0);
+    let assigned=0;
+    for(let i=0;i<gaps;i++){
+      const part=i===gaps-1?Math.max(0,batchSpan-assigned):Math.floor(batchSpan*weights[i]/sum);
+      stepDelays.push(part);assigned+=part;
+    }
+  }
+  async function run(row,previous){
+    let release=()=>{};
+    const cancelled=()=>job.cancelled||row.cancelled;
+    function stop(){row.status='已取消';row.message='未下发行军指令';}
+    try{
+      if(previous){row.message='等待本账号上次操作完成';await previous;}
+      await row.check;
+      if(row.endedAt)return;
+      if(cancelled())return stop();
+      row.status='请求中';row.startedAt=Date.now();row.message='正在读取本账号实时战场';
+      const map=await sendAccountCommand(row.id,'island_refresh');
+      if(cancelled())return stop();
+      if(!map?.ok||!map.sceneReady)throw Error(map?.reason||map?.error||'实时战场未加载，未发送指令');
+      islandCache.set(row.id,map);
+      const why=duplicate(map,row.id);
+      if(why)return skip(row,why);
+      // Only a ready march reserves a slot. A slow map read cannot hold other accounts.
+      if(delayMax>0){
+        const turn=job.turn;
+        job.turn=new Promise(resolve=>{release=resolve;});
+        row.message='战场已核对，等待行军间隔';
+        await turn;
+        if(cancelled())return stop();
+        if(job.lastActionAt){
+          const waitMs=stepDelays.length?stepDelays.shift():(batchTotal<=1?batchSpan:Math.round(batchSpan/Math.max(1,batchTotal-1)));
+          job.waitMs=waitMs;
+          job.nextAt=job.lastActionAt+waitMs;
+          row.message='等待行军间隔 '+(waitMs/1000).toFixed(1)+' 秒';
+          while(!cancelled()&&Date.now()<job.nextAt)await sleep(Math.min(100,job.nextAt-Date.now()));
+          job.nextAt=0;
+          if(cancelled())return stop();
+        }
+      }
+      row.message='指令已下发，等待本账号回包';
+      row.sentAt=job.lastActionAt=Date.now();
+      recent.delete(row.id);
+      const pendingReply=sendAccountCommand(row.id,row.action,row.payload);
+      release();
+      const result=await pendingReply;
+      if(!result?.ok)throw Error(result?.reason||result?.error||'当前脚本不支持，请重注');
+      if(target>0&&row.action!=='island_return_refill'&&!result.deferred&&Number(result.buildingId)===target)
+        recent.set(row.id,{target,at:Date.now(),camp:map.camp,round:map.round});
+      row.status='已确认';row.message=result.message||'指令已确认';
+      try{
+        const latest=await sendAccountCommand(row.id,'island_snapshot');
+        if(latest?.ok)islandCache.set(row.id,latest);
+        const inst=instances.get(row.id);
+        if(inst?.cdp?.connected){
+          setTimeout(()=>{const cur=instances.get(row.id);if(cur?.cdp?.connected)cur.cdp.evalJson('window.YDStarter&&Number(window.YDStarter.islandModeVersion)>=17&&window.YDStarter.executeFleetCommand("island_auto_speed_tick",{})').catch(()=>{});},800);
+        }
+      }catch{row.message+='；战场状态刷新失败';}
+    }catch(e){
+      row.message=String(e?.message||e);
+      row.status=/超时|待确认|未确认/.test(row.message)?'待核对':'失败';
+      if(row.status==='待核对'&&target>0&&/13123/.test(row.message)){
+        try{
+          const current=await sendAccountCommand(row.id,'island_snapshot');
+          if(current?.ok&&current.sceneReady){
+            islandCache.set(row.id,current);
+            const observed=duplicate(current,row.id);
+            if(observed){row.status='状态已核实';row.message='追踪未回包，战场显示：'+observed;}
+            else row.message+='；当前建筑 '+(current.building||'未知')+'，追踪 '+(current.trackBuilding||'无')+'，目标 '+target;
+          }
+        }catch{row.message+='；状态读取失败';}
+      }
+      if(row.status==='待核对')row.message+='；未自动重发';
+    }finally{
+      release();
+      row.endedAt ||= Date.now();
+      if(--job.active===0){job.running=false;job.nextAt=0;job.endedAt=Date.now();job.byAccount.clear();}
+    }
+  }
+  for(const row of rows){
+    if(row.endedAt)continue;
+    job.active++;
+    const work=run(row,job.byAccount.get(row.id));
+    job.byAccount.set(row.id,work);
+  }
+  return {ok:true,count:rows.length,immediateCount,appended};
+}
+function enqueueIslandSpeed(ids){
+  ids=islandAccountIds(ids);
+  const added=ids.filter(id=>!islandSpeedPending.has(id)),skipped=ids.length-added.length;
+  if(!added.length)return {ok:true,immediate:true,count:0,skipped,message:'所选账号正在加速，不重复发送'};
+  const job=islandSpeedJob.running?islandSpeedJob:(islandSpeedJob={running:true,rows:[],startedAt:Date.now()});
+  job.running=true;job.endedAt=0;
+  for(const id of added){
+    const row={id,action:'island_speed_max',status:'加速中',message:'即时发送，不等待其他账号',queuedAt:Date.now(),startedAt:Date.now(),endedAt:0};
+    job.rows.push(row);islandSpeedPending.set(id,row);
+    (async()=>{try{
+      const result=await sendAccountCommand(id,'island_speed_max',{});
+      if(!result||result.ok!==true)throw new Error(result&&(result.reason||result.error)||'加速结果未确认');
+      row.status='已确认';row.message=result.message||'加速已确认';
+      try{const latest=await sendAccountCommand(id,'island_snapshot');if(latest&&latest.ok)islandCache.set(id,latest);}catch(e){row.message+='；状态刷新失败，请稍后刷新';}
+    }catch(e){row.status=/超时|待确认|未确认/.test(e.message)?'待核对':'失败';row.message=e.message;}
+    finally{row.endedAt=Date.now();if(islandSpeedPending.get(id)===row)islandSpeedPending.delete(id);job.running=islandSpeedPending.size>0;if(!job.running)job.endedAt=Date.now();}})();
+  }
+  return {ok:true,immediate:true,count:added.length,skipped};
+}
+function enqueueIslandImmediate(ids,action,payload,packs){
+  ids=islandAccountIds(ids);
+  if(!['island_rewards','island_gold_store','island_refresh','island_purchase','island_redeem','island_refill','island_stop','island_return_refill','island_claim_ship','role_rename'].includes(action))throw new Error('无效操作');
+  if(action==='island_purchase'&&(!Array.isArray(packs)||!packs.length||packs.length>30||packs.some(p=>!Number.isSafeInteger(Number(p.id))||p.actualRemaining!==true&&(!Number.isSafeInteger(Number(p.count))||Number(p.count)<1||Number(p.count)>999))))throw new Error('请选择有效海岛礼包及数量');
+  const added=ids.filter(id=>!islandImmediatePending.has(id+'|'+action)),skipped=ids.length-added.length;
+  if(!added.length)return {ok:true,immediate:true,count:0,skipped,message:'所选账号正在处理相同操作，不重复发送'};
+  const job=islandImmediateJob.running?islandImmediateJob:(islandImmediateJob={running:true,rows:[],startedAt:Date.now()});job.running=true;job.endedAt=0;
+  for(const id of added){
+    const operations=action==='island_purchase'?[{action:'island_redeem',payload:{}},...packs.map(p=>({action:'island_purchase',payload:{packId:Number(p.id),count:Number(p.count)||1,actualRemaining:p.actualRemaining===true}}))]:[{action,payload}];
+    const rows=operations.map(o=>({id,...o,status:'等待本账号回包',message:'仅等待本账号前序回包，无随机延迟',queuedAt:Date.now(),startedAt:0,endedAt:0})),key=id+'|'+action,flow={id,rows,cancelled:false};
+    job.rows.push(...rows);islandImmediatePending.set(key,flow);
+    (async()=>{let uncertain=false;try{
+      for(const row of rows){
+        if(flow.cancelled||uncertain){row.status='已取消';row.message=uncertain?'前序结果待核对，不重复消耗':'未发起请求';row.endedAt=Date.now();continue;}
+        row.status='请求中';row.startedAt=Date.now();row.message='立即执行，等待游戏回包';
+        try{const progress=['island_rewards','island_gold_store'].includes(row.action)?setInterval(async()=>{try{const v=await instances.get(id)?.cdp?.evalJson('window.__ydIslandBenefits');if(v&&!row.endedAt)row.message=v.log.concat(v.step||'处理中').join(' · ')}catch{}},1500):null;
+        const result=await sendAccountCommand(id,row.action,row.payload).finally(()=>clearInterval(progress));if(!result||result.ok!==true)throw new Error(result&&(result.reason||result.error)||'请求结果未确认');row.status='已确认';row.message=result.message||'已确认';if(row.action==='island_refresh')islandCache.set(id,result);}
+        catch(e){uncertain=/超时|待确认|未确认/.test(e.message);row.status=uncertain?'待核对':'失败';row.message=e.message;}
+        row.endedAt=Date.now();
+      }
+      if(action==='island_purchase'&&!uncertain&&!flow.cancelled)try{enqueueIslandBuild([id],false);}catch(e){rows[rows.length-1].message+='；自动建设未启动：'+e.message;}
+      try{const latest=await sendAccountCommand(id,'island_snapshot');if(latest&&latest.ok)islandCache.set(id,latest);}catch(e){}
+    }finally{if(islandImmediatePending.get(key)===flow)islandImmediatePending.delete(key);job.running=islandImmediatePending.size>0;if(!job.running)job.endedAt=Date.now();}})();
+  }
+  return {ok:true,immediate:true,count:added.length,skipped};
+}
+function enqueueIslandBuild(ids,constructionOnly=false){
+  ids=islandAccountIds(ids);
+  const added=ids.filter(id=>!islandBuildPending.has(id)),skipped=ids.length-added.length;
+  if(!constructionOnly)for(const id of ids)if(islandBuildPending.has(id))islandBuildPending.get(id).afterWood=true;
+  if(!added.length)return {ok:true,immediate:true,count:0,skipped,message:'所选账号正在建设，不重复发送'};
+  const job=islandBuildJob.running?islandBuildJob:(islandBuildJob={running:true,rows:[],startedAt:Date.now()});
+  job.running=true;job.endedAt=0;
+  for(const id of added){
+    const row={id,action:constructionOnly?'island_construct':'island_build',status:'建设中',message:'即时发送，不等待其他账号',queuedAt:Date.now(),startedAt:Date.now(),endedAt:0};
+    job.rows.push(row);islandBuildPending.set(id,row);
+    (async()=>{try{try{
+      const result=await sendAccountCommand(id,constructionOnly?'island_construct':'island_build',{});
+      if(!result||result.ok!==true)throw new Error(result&&(result.reason||result.error)||'建设结果未确认');
+      row.status='已确认';row.message=result.message||'建设已确认';
+      }catch(e){row.status=/超时|待确认|未确认/.test(e.message)?'待核对':'失败';row.message=e.message;}
+      try{const claim=await sendAccountCommand(id,'island_claim_ship',{afterBuild:row.status==='已确认'});if(!claim||!claim.ok)throw new Error(claim&&(claim.reason||claim.error)||'领奖结果未确认');row.claimStatus='已确认';row.message+='；'+claim.message;}catch(e){row.claimStatus=/超时|未确认|待确认/.test(e.message)?'待核对':'失败';row.message+='；船升级奖励'+row.claimStatus+'：'+e.message;}
+      try{const latest=await sendAccountCommand(id,'island_snapshot');if(latest&&latest.ok)islandCache.set(id,latest);}catch(e){row.message+='；状态刷新失败，请稍后刷新';}
+    }
+    finally{row.endedAt=Date.now();if(islandBuildPending.get(id)===row)islandBuildPending.delete(id);job.running=islandBuildPending.size>0;if(!job.running)job.endedAt=Date.now();if(row.afterWood&&row.status==='已确认')enqueueIslandBuild([id],false);}})();
+  }
+  return {ok:true,immediate:true,count:added.length,skipped};
+}
+async function tickIslandConstruction(){
+  if(Date.now()<islandNextConstructionAt)return;
+  islandNextConstructionAt=Date.now()+10*60*1000;
+  const ids=config.accounts.filter(a=>{const i=instances.get(a.id),d=islandCache.get(a.id);return i&&i.cdp&&i.cdp.connected&&i.snapshot&&i.snapshot.loggedIn&&d&&d.stage===2;}).map(a=>a.id);
+  if(ids.length)enqueueIslandBuild(ids,true);
+}
+function enqueueIslandLogins(ids){
+  ids=islandAccountIds(ids);
+  if(islandLoginJob.running){
+    if(islandLoginJob.cancelled)throw new Error('上线队列正在停止，请稍候');
+    const pending=new Set(islandLoginJob.rows.filter(r=>!r.endedAt).map(r=>r.id));
+    const added=ids.filter(id=>!pending.has(id)).map(id=>({id,action:'island_online',status:'排队',message:'等待上线空位',queuedAt:Date.now(),startedAt:0,endedAt:0}));
+    islandLoginJob.rows.push(...added);return {ok:true,count:added.length,appended:true};
+  }
+  const job=islandLoginJob={running:true,cancelled:false,rows:ids.map(id=>({id,action:'island_online',status:'排队',message:'等待上线空位',queuedAt:Date.now(),startedAt:0,endedAt:0})),concurrency:Math.max(1,Math.min(5,Math.floor(Number(config.islandLoginConcurrency)||3))),startedAt:Date.now()};
+  (async()=>{let cursor=0,nextStart=0;
+    try{
+      // Warm the shared runtime cache once. Login flows overlap; battle/purchase operations stay serialized.
+      getBundle(config.loaderUrl,false).catch(()=>{job.warning='预载失败，启动时重试';});
+      async function worker(){
+        while(cursor<job.rows.length){const row=job.rows[cursor++];
+          if(job.cancelled||row.cancelled){row.status='已取消';row.message='未发起上线';row.endedAt=Date.now();continue;}
+          const at=Math.max(Date.now(),nextStart);nextStart=at+600;row.message='等待开窗间隔';
+          while(!job.cancelled&&!row.cancelled&&Date.now()<at)await sleep(Math.min(250,at-Date.now()));
+          if(job.cancelled||row.cancelled){row.status='已取消';row.message='未发起上线';row.endedAt=Date.now();continue;}
+          row.status='上线中';row.startedAt=Date.now();row.message='正在启动窗口 / 登录选服';
+          try{const result=await islandOnlineAccount(row.id,msg=>row.message=msg);if(!result||!result.ok)throw new Error(result&&(result.reason||result.error)||'上线失败');row.status='已确认';row.message=result.message||'角色已上线';
+
+          }catch(e){row.status=row.cancelled||/已取消/.test(e.message)?'已取消':'失败';row.message=e.message;}
+          finally{row.endedAt=Date.now();}
+        }
+      }
+      await Promise.all(Array.from({length:job.concurrency},()=>worker()));
+    }finally{job.running=false;job.endedAt=Date.now();}
+  })();return {ok:true,count:ids.length,concurrency:job.concurrency};
+}
+const islandOnlineEpoch=new Map();
+async function islandOnlineAccount(id,progress=()=>{}){
+  const acc=config.accounts.find(a=>a.id===id);if(!acc)throw new Error('账号不存在');
+  await checkZone(acc);
+  const epoch=(islandOnlineEpoch.get(id)||0)+1;islandOnlineEpoch.set(id,epoch);
+  function current(){if(islandOnlineEpoch.get(id)!==epoch)throw new Error('上线已取消');}
+  let inst=instances.get(id);
+  if(!accountWindowRunning(id)){progress('正在打开浏览器');await launchAccount(id,false);}
+  for(let n=0;n<180;n++){
+    current();inst=instances.get(id);progress((inst?.state==='injecting'?'加载起号脚本':inst?.cdp?.connected?'等待游戏页面初始化':'等待浏览器连接')+' · '+Math.floor(n/2)+'秒');
+    if(inst&&inst.cdp&&inst.cdp.connected&&inst.state==='online')break;
+    if(inst&&inst.state==='error')throw new Error(inst.lastMsg||'窗口启动失败');
+    await sleep(500);
+  }
+  current();if(!inst||!inst.cdp||!inst.cdp.connected||inst.state!=='online')throw new Error('窗口或脚本初始化超时，请检查浏览器');
+  const logged=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot && window.YDStarter.getFleetSnapshot().loggedIn');
+  const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
+  if(Number(version)<14){if(inst.snapshot?.running||inst.snapshot?.dailyRunning||inst.snapshot?.specialist?.running)throw Error('旧脚本仍在运行，请先停止起号再上线');await getBundle(config.loaderUrl,false);await inst.cdp.evalJson('window.YDStarter && window.YDStarter.dispose && window.YDStarter.dispose()');await attachAndInject(inst,false);}
+  current();
+  progress('登录角色并选服');const r=logged===true?{ok:true}:await sendAccountCommand(id,'island_login',{account:acc.account,password:acc.password,server:acc.server});
+  current();if(!r||!r.ok)return r;
+  progress('角色已登录，打开海岛战场');
+  const map=await sendAccountCommand(id,'island_refresh',{openView:true});current();
+  if(!map?.ok)throw Error('已登录，海岛加载失败：'+(map?.reason||'未确认'));
+  islandCache.set(id,map);return {ok:true,message:map.sceneReady?'已登录并加载海岛战场':'已登录，'+(map.entryText||'海岛未开放')};
+}
+async function islandOfflineAccounts(ids){
+  ids=islandAccountIds(ids);
+  await Promise.all(ids.map(async id=>{
+    islandOnlineEpoch.set(id,(islandOnlineEpoch.get(id)||0)+1);
+    for(const flow of islandImmediatePending.values())if(flow.id===id)flow.cancelled=true;
+    for(const job of [islandJob,islandLoginJob])for(const row of job.rows||[])if(row.id===id&&!row.endedAt){row.cancelled=true;if(!row.startedAt){row.status='已取消';row.message='账号已下线，未发送';row.endedAt=Date.now();}}
+    const inst=instances.get(id);if(inst&&inst.cdp&&inst.cdp.connected)await sendAccountCommand(id,'island_login_cancel').catch(()=>{});
+    await stopAccountWindow(id,{fast:true});if(inst)inst.snapshot=null;islandCache.delete(id);
+  }));
+  return {ok:true,message:'所选账号窗口已下线；不会撤回海岛已有驻防或行军'};
+}

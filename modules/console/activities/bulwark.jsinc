@@ -1,0 +1,442 @@
+  function findBulwarkBattleView(){
+    var root=window.egret&&window.egret.MainContext&&window.egret.MainContext.instance&&window.egret.MainContext.instance.stage;
+    if(!root)return null;
+    var stack=[root];
+    while(stack.length){
+      var n=stack.pop(),cls="";
+      try{cls=window.egret.getQualifiedClassName(n);}catch(_){}
+      if(!n._close&&(cls==="BulwarkBattlePanel"||String(n.skinName||"")==="BulwarkBattlePanelSkin"))return n;
+      var ch=n.$children||n.children;
+      if(ch)for(var i=0;i<ch.length;i++)stack.push(ch[i]);
+    }
+    return null;
+  }
+  async function buyBulwarkFirePack(g, wantQty){
+    var m=g&&g.BulwarkModel,act=m&&typeof m.getActivityData==="function"&&m.getActivityData();
+    var giftCfg=act&&typeof act.getGiftCfg==="function"&&act.getGiftCfg();
+    var pkgCfg=g&&g.Config&&g.Config.KnightsPackageConfig||{};
+    var goodsCfg=g&&g.Config&&g.Config.KnightsShopGoodsConfig||{};
+    if(!giftCfg)return {ok:false,msg:"未读取到上古礼包配置"};
+    var candidates=[];
+    for(var k in giftCfg){
+      var row=giftCfg[k];if(!row)continue;
+      var shopId=Number(row.shopId)||0,pkg=pkgCfg[shopId];
+      if(!pkg||!Array.isArray(pkg.item))continue;
+      var idx=pkg.item.indexOf(15460006);
+      if(idx<0)continue;
+      var goods=goodsCfg[pkg.ShopGoodsId];if(!goods)continue;
+      var limit=Number(row.limit)||0;
+      var bought=typeof act.getGiftBuyCount==="function"?Number(act.getGiftBuyCount(shopId))||0:0;
+      var rem=limit>0?Math.max(0,limit-bought):9999;
+      if(limit>0&&rem<=0)continue;
+      var rewardNum=Array.isArray(pkg.count)?Number(pkg.count[idx])||1:1;
+      candidates.push({shopId:shopId,goodsId:Number(goods.id)||0,payId:Number(goods.payId)||0,rem:rem,rewardNum:rewardNum});
+    }
+    if(!candidates.length)return {ok:false,msg:"上古补气礼包已售罄或未找到含15460006礼包"};
+    candidates.sort(function(a,b){return (b.rewardNum-a.rewardNum)||(b.payId-a.payId);});
+    var pick=candidates[0];
+    var qty=Math.max(1,Math.min(99,Number(wantQty)||99,pick.rem));
+    var before=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+    if(pick.payId>0){
+      var rm=g.RechargeModel;
+      var recharge=(rm&&typeof rm.applyVoucherPayResult==="function")?rm:(rm&&rm.constructor&&typeof rm.constructor.applyVoucherPayResult==="function"?rm.constructor:null);
+      var user=window.UserInfo&&window.UserInfo.openId,sid=window.UserInfo&&window.UserInfo.ServerID,actor=String(g.actorModel&&g.actorModel.actorID||"");
+      if(!window.VOUCHER_API||typeof window.fetch!=="function"||!recharge||!user||!sid||!actor){
+        return {ok:false,msg:"代金券静默支付接口未就绪，未弹窗购买"};
+      }
+      try{
+        var resp=await window.fetch(window.VOUCHER_API,{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          signal:typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?AbortSignal.timeout(30000):undefined,
+          body:JSON.stringify({action:"pay",key:window.VOUCHER_KEY||"",username:user,playerId:actor,payId:pick.payId,count:qty,serverId:Number(sid)})
+        });
+        var reply=await resp.json(),d=reply&&reply.data;
+        if(reply&&reply.ok===false)return {ok:false,msg:String(reply.msg||"代金券支付失败")};
+        if(!resp.ok||!reply||!reply.ok||!d||Number(d.payId)!==pick.payId||Number(d.count)!==qty||String(d.playerId)!==actor){
+          return {ok:false,msg:"代金券购买回执未确认，请核对订单"};
+        }
+        recharge.applyVoucherPayResult(d,pick.payId,qty);
+      }catch(e){
+        return {ok:false,msg:e&&e.message?e.message:String(e)};
+      }
+    }else if(g.OpenBoxModel&&typeof g.OpenBoxModel.sendBuyGoods==="function"){
+      g.OpenBoxModel.sendBuyGoods(pick.goodsId,qty);
+    }else{
+      return {ok:false,msg:"未找到可用的礼包购买接口"};
+    }
+    var after=before;
+    for(var w=0;w<40;w++){
+      await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
+      after=Number(g.OpenBoxModel&&g.OpenBoxModel.getItemCountById(15460006))||0;
+      if(after>before)break;
+    }
+    if(after>before)return {ok:true,qty:qty,gained:after-before,now:after};
+    return {ok:false,msg:"购买礼包×"+qty+"后库存未增加，请核对到账"};
+  }
+  async function runBulwarkAutoFire(){
+    uiLog("已开启上古自动用气（手打专用）：有气自动放 · 不足100%自动补气 · 没道具自动买礼包×99","info");
+    var lastUiAt=0,lastChargeAt=0,buyCooldownUntil=0;
+    try{
+      while(!STOP.bulwarkFire&&__consoleAllowed()&&featureAllowed("bulwarkFire")&&document.getElementById("yd_console_box")===box){
+        var view=findBulwarkBattleView();
+        var game=view&&view.game;
+        var fire=game&&game.fire;
+        var g0=window.GameGlobalYDXZ;
+        var inOpeningLose=false;
+        try{
+          var bs=window.YDBulwark&&window.YDBulwark.getStatus&&window.YDBulwark.getStatus();
+          var rd=Number(g0&&g0.BulwarkModel&&g0.BulwarkModel.info&&g0.BulwarkModel.info.round)||0;
+          if(bs&&bs.running&&bs.mode==="opening"&&rd>=2)inOpeningLose=true;
+        }catch(_){}
+        if(fire&&game.result===0&&!game._isPause&&!inOpeningLose){
+          var now=Date.now();
+          var cap=Number(fire.capacity)||0;
+          var ene=Number(fire.energy)||0;
+          var itemCnt=Number(g0&&g0.OpenBoxModel&&g0.OpenBoxModel.getItemCountById(15460006))||0;
+          // 1. 气不足100%时自动补气；补气道具(15460006)用完时自动买礼包×99
+          if(cap>0&&ene<cap&&!fire.waiting&&now-lastChargeAt>=600){
+            if(itemCnt<=0&&now>=buyCooldownUntil){
+              uiLog("补气道具不足，自动购买上古补气礼包 ×99…","info");
+              var buyRes=await buyBulwarkFirePack(g0,99);
+              if(buyRes.ok){
+                itemCnt=buyRes.now;
+                uiLog("已自动购买补气礼包 ×"+buyRes.qty+"（获得 +"+buyRes.gained+"，当前库存 "+buyRes.now+"）","info");
+              }else{
+                buyCooldownUntil=Date.now()+10000;
+                uiLog("自动买补气礼包未成功："+buyRes.msg+"（10秒后重试）","warn");
+              }
+            }
+            if(itemCnt>0&&!STOP.bulwarkFire&&game.result===0&&!fire.waiting){
+              lastChargeAt=Date.now();
+              try{
+                await fire.charge();
+                itemCnt=Number(g0&&g0.OpenBoxModel&&g0.OpenBoxModel.getItemCountById(15460006))||0;
+              }catch(_){}
+            }
+          }
+          // 2. 持续按住释放万法无竭
+          var cost=fire.levelConfig?Number(fire.levelConfig.frameCost)||1:1;
+          if(game.result===0&&!game._isPause&&fire.energy>=cost&&!fire.active){
+            try{fire.hold(true);if(typeof view.updateFireUI==="function")view.updateFireUI();}catch(_){}
+          }
+          if(now-lastUiAt>=600){
+            lastUiAt=now;
+            st.textContent="上古自动用气中：Lv."+(fire.level||1)+" · 能量 "+Math.floor(fire.energy||0)+"/"+cap+" · 补气道具 "+itemCnt;
+          }
+        }else{
+          var now2=Date.now();
+          if(now2-lastUiAt>=1000){
+            lastUiAt=now2;
+            st.textContent=inOpeningLose?"上古自动用气：刷开局速败阶段自动避让":"上古自动用气已待命：进入上古战斗后自动释放+补气";
+          }
+        }
+        await (typeof wait==="function"?wait(150):new Promise(function(r){setTimeout(r,150);}));
+      }
+    }finally{
+      try{
+        var vEnd=findBulwarkBattleView();
+        if(vEnd&&vEnd.game&&vEnd.game.fire){
+          vEnd.game.fire.hold(false);
+          if(typeof vEnd.updateFireUI==="function")vEnd.updateFireUI();
+        }
+      }catch(_){}
+      uiLog("已停止上古自动用气","warn");
+    }
+  }
+  var FN = { chestExchange:runChestExchange, bulwarkFire: runBulwarkAutoFire, chest: runChest, artifact: runArtifact, norm: runNormDice, gold: runGoldDice, claim: runClaimRewards, equipRefine: runEquipRefine, redeemCodes: runRedeemCodes };
+  var bulwarkLoading=null;
+  async function openBulwarkConsole(){
+    if(!__consoleAllowed()||!featureAllowed("bulwark"))return;
+    window.__YD_BULWARK_CONSOLE_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("bulwark");},
+      onStatus:function(info){var changed=!!ACTIVE.bulwark!==!!info.running;ACTIVE.bulwark=!!info.running;STOP.bulwark=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="上古："+info.action;}
+    };
+    var oldEntry=document.getElementById("yd_bulwark_launcher");if(oldEntry)oldEntry.remove();
+    if(window.YDBulwark&&window.YDBulwark.version==="console-v22-nezha4-lv6"){window.YDBulwark.openPanel();return;}
+    if(!bulwarkLoading){
+      st.textContent="正在加载上古阵容与技能配置…";
+      bulwarkLoading=(async function(){
+        var urls=[
+          "https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/b6d6acf18a989bfdd8c306a5412aed654f42a8ca/bulwark.protected.js",
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@b6d6acf18a989bfdd8c306a5412aed654f42a8ca/bulwark.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/b6d6acf18a989bfdd8c306a5412aed654f42a8ca/bulwark.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("上古脚本拉取失败");
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);uiLog("已打开上古战场全自动策略面板","info");
+      })().catch(function(e){st.textContent="上古加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){bulwarkLoading=null;});
+    }
+    await bulwarkLoading;
+  }
+  var dragonTDLoading=null;
+  async function openDragonTDConsole(){
+    if(!__consoleAllowed()||!featureAllowed("dragonTD"))return;
+    window.__YD_DRAGONT_CONSOLE_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("dragonTD");},
+      onStatus:function(info){var changed=!!ACTIVE.dragonTD!==!!info.running;ACTIVE.dragonTD=!!info.running;STOP.dragonTD=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="密卷伏龙："+info.action;}
+    };
+    if(window.YDDragonTD&&window.YDDragonTD.version==="dragontd-v5"){window.YDDragonTD.openPanel();return;}
+    if(!dragonTDLoading){
+      st.textContent="正在加载密卷伏龙全自动模块…";
+      dragonTDLoading=(async function(){
+        var urls=[
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@7b95e6c13e95fe13c749756976d847bc496c9407/dragontd.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/7b95e6c13e95fe13c749756976d847bc496c9407/dragontd.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("密卷伏龙脚本拉取失败");
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);uiLog("已打开密卷伏龙全自动：普通/困难/地狱自动配装+走位+选词条","info");
+      })().catch(function(e){st.textContent="密卷伏龙加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){dragonTDLoading=null;});
+    }
+    await dragonTDLoading;
+  }
+  var arenaPvpLoading=null;
+  async function openArenaPvpConsole(tabKey){
+    if(!__consoleAllowed()||!featureAllowed("arenaPvp"))return;
+    window.__YD_ARENA_PVP_HOST__={
+      canRun:function(){return document.getElementById("yd_console_box")===box&&__consoleAllowed()&&featureAllowed("arenaPvp");},
+      onStatus:function(info){var changed=!!ACTIVE.arenaPvp!==!!info.running;ACTIVE.arenaPvp=!!info.running;STOP.arenaPvp=!info.running;if(changed){refreshStatus();renderConsole();}if(info.running)st.textContent="角斗场："+info.action;}
+    };
+    if(window.YDArenaPvP&&window.YDArenaPvP.version==="arena-pvp-v58"){window.YDArenaPvP.openPanel(tabKey);return;}
+    if(!arenaPvpLoading){
+      st.textContent="正在加载角斗场5大PK全自动模块…";
+      arenaPvpLoading=(async function(){
+        var urls=[
+          "https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@01443d0ec9f4afff46537f00a64c4740ef5e19d1/arena_pvp.protected.js",
+          "https://raw.githubusercontent.com/15279676722/mytool-dist/01443d0ec9f4afff46537f00a64c4740ef5e19d1/arena_pvp.protected.js"
+        ];
+        var code="",lastErr=null;
+        for(var ui=0;ui<urls.length;ui++){
+          try{var r=await fetch(urls[ui],{cache:"no-store"});if(r.ok){code=await r.text();if(code&&code.length>1000)break;}else lastErr=new Error("HTTP "+r.status);}catch(er){lastErr=er;}
+        }
+        if(!code)throw lastErr||new Error("角斗场模块拉取失败");
+        if(document.getElementById("yd_console_box")!==box)return;
+        (0,window.eval)(code);
+        if(tabKey&&window.YDArenaPvP)window.YDArenaPvP.openPanel(tabKey);
+        uiLog("已打开角斗场5大PK全自动总控","info");
+      })().catch(function(e){st.textContent="角斗场加载失败："+e.message;uiLog(st.textContent,"error");}).finally(function(){arenaPvpLoading=null;});
+    }
+    await arenaPvpLoading;
+  }
+  (function autoResumeArenaPvpOnBoot(){
+    try{
+      var raw=localStorage.getItem("yd_arena_pvp_autoresume_v1");
+      if(!raw)return;
+      var info=JSON.parse(raw);
+      if(!info||!info.enabled||!info.mode||(Date.now()-Number(info.ts||0)>12*3600000))return;
+      (async function(){
+        uiLog("夜间守护：检测到续跑标记（"+info.mode+"），等待进入主城后自动续打…","info");
+        for(var wIdx=0;wIdx<180;wIdx++){
+          if(document.getElementById("yd_console_box")!==box)return;
+          var g=window.GameGlobalYDXZ;
+          var ready=!!(g&&g.actorModel&&g.actorModel.actorID&&g.MinionModel);
+          if(ready){
+            try{
+              var Sock=window.GameSocket||(window.egret&&window.egret.getDefinitionByName&&window.egret.getDefinitionByName("GameSocket"));
+              if(Sock&&Sock.ins&&Sock.ins().connected===false)ready=false;
+            }catch(_){}
+          }
+          if(ready)break;
+          await new Promise(function(r){setTimeout(r,1000);});
+        }
+        if(document.getElementById("yd_console_box")!==box)return;
+        await new Promise(function(r){setTimeout(r,3000);});
+        var stillRaw=localStorage.getItem("yd_arena_pvp_autoresume_v1");
+        if(!stillRaw)return;
+        await openArenaPvpConsole(info.mode);
+        if(window.YDArenaPvP&&typeof window.YDArenaPvP.startMode==="function"){
+          window.YDArenaPvP.startMode(info.mode);
+          uiLog("夜间守护：重启恢复完成，已自动续打【"+info.mode+"】","success");
+        }
+      })();
+    }catch(_){}
+  })();
+  var chessOwner=null;
+  var activityTab=-1,drawPanels={};
+  STOP.eggDraw=STOP.moonDraw=STOP.starWish=STOP.spellUpgrade=STOP.warlordRecruit=STOP.rarityRecruit=false;
+  ACTIVE.eggDraw=ACTIVE.moonDraw=ACTIVE.starWish=ACTIVE.spellUpgrade=ACTIVE.warlordRecruit=ACTIVE.rarityRecruit=false;
+  NAME.spellUpgrade="法术一键升级";
+  STOP_LABELS.spellUpgrade="停止法术升级";
+  NAME.warlordRecruit="群雄招募";
+  STOP_LABELS.warlordRecruit="停止群雄招募";
+  NAME.rarityRecruit="秘宝招募";
+  STOP_LABELS.rarityRecruit="停止秘宝招募";
+
+  async function consoleDisbandWarlord(g){
+    var wm=g&&g.WarlordModel,ob=g&&g.OpenBoxModel,sgTbl=(g&&g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+    if(!wm||!ob)throw Error("群雄模块未就绪");
+    var disbanded=0;
+    if(typeof wm.getExWarlordCostItem==="function"&&typeof wm.sendDisbandRequest==="function"){
+      var ex=(wm.getExWarlordCostItem()||[]).filter(function(e){return e&&Number(e.id)>0&&Number(e.count)>0;}).map(function(e){return {id:Number(e.id),count:Number(e.count)};});
+      if(ex.length){wm.sendDisbandRequest(ex);disbanded=ex.length;uiLog("群雄分解：已分解 "+ex.length+" 种满星多余碎片","success");await new Promise(function(r){setTimeout(r,420);});}
+    }
+    var bought=0,targets=[{gid:10001,unitCost:5,label:"普通招募令(半价)"},{gid:10000,unitCost:10,label:"普通招募令(无限)"}];
+    for(var i=0;i<targets.length;i++){
+      var t=targets[i],sg=sgTbl[t.gid];if(!sg)continue;
+      var cid=(Array.isArray(sg.costId)&&sg.costId[0])||15500003,uc=(Array.isArray(sg.costCount)&&Number(sg.costCount[0]))||t.unitCost,lim=Number(sg.limit)||0;
+      for(var lp=0;lp<30;lp++){
+        var have=Number(ob.getItemCountById(cid))||0,can=Math.floor(have/uc);if(can<=0)break;
+        var rem=lim>0?Math.max(0,lim-(Number(ob.getBuyItemCount(t.gid))||0)):9999,qty=Math.min(can,rem,999);if(qty<=0)break;
+        ob.sendBuyGoods(t.gid,qty);bought+=qty;
+        uiLog("群雄商店兑换："+t.label+" ×"+qty,"success");
+        await new Promise(function(r){setTimeout(r,320);});
+      }
+    }
+    if(!disbanded&&!bought)uiLog("群雄分解/换令：暂无可分解碎片或可兑换招募令","info");
+    return bought;
+  }
+
+  async function consoleDisbandRarity(g){
+    var rm=g&&g.RarityModel,ob=g&&g.OpenBoxModel,sgTbl=(g&&g.Config&&g.Config.KnightsShopGoodsConfig)||{};
+    if(!rm||!ob)throw Error("秘宝模块未就绪");
+    var disbanded=0;
+    var getEx=rm.getExRarityCostItem||rm.getDisbandCostItem||rm.getOverflowCostItem;
+    var sendDis=rm.sendDisbandRequest||rm.sendDecomposeRequest||rm.sendDecompose;
+    if(typeof getEx==="function"&&typeof sendDis==="function"){
+      var ex=(getEx.call(rm)||[]).filter(function(e){return e&&Number(e.id)>0&&Number(e.count)>0;}).map(function(e){return {id:Number(e.id),count:Number(e.count)};});
+      if(ex.length){sendDis.call(rm,ex);disbanded=ex.length;uiLog("秘宝分解：已分解 "+ex.length+" 种满星多余碎片","success");await new Promise(function(r){setTimeout(r,420);});}
+    }
+    var bought=0,targets=[{gid:11002,unitCost:8,label:"普通寻宝令(半价)"},{gid:11001,unitCost:16,label:"普通寻宝令(无限)"}];
+    for(var i=0;i<targets.length;i++){
+      var t=targets[i],sg=sgTbl[t.gid];if(!sg)continue;
+      var cid=(Array.isArray(sg.costId)&&sg.costId[0])||16100002,uc=(Array.isArray(sg.costCount)&&Number(sg.costCount[0]))||t.unitCost,lim=Number(sg.limit)||0;
+      for(var lp=0;lp<30;lp++){
+        var have=Number(ob.getItemCountById(cid))||0,can=Math.floor(have/uc);if(can<=0)break;
+        var rem=lim>0?Math.max(0,lim-(Number(ob.getBuyItemCount(t.gid))||0)):9999,qty=Math.min(can,rem,999);if(qty<=0)break;
+        ob.sendBuyGoods(t.gid,qty);bought+=qty;
+        uiLog("秘宝商店兑换："+t.label+" ×"+qty,"success");
+        await new Promise(function(r){setTimeout(r,320);});
+      }
+    }
+    if(!disbanded&&!bought)uiLog("秘宝分解/换令：暂无可分解碎片或可兑换寻宝令","info");
+    return bought;
+  }
+
+  function consolePoolQuality(p,g,isWarlord){
+    if(!p)return 0;
+    var q=Number(p.quality)||0;if(q>0)return q;
+    var cfg=(g&&g.Config)||{};
+    var rid=Number((p.reward&&p.reward.id)||p.itemId||p.id||0);
+    if(isWarlord&&cfg.WarlordConfig&&cfg.WarlordConfig[rid])return Number(cfg.WarlordConfig[rid].quality)||0;
+    if(!isWarlord&&cfg.RarityConfig&&cfg.RarityConfig[rid])return Number(cfg.RarityConfig[rid].quality)||0;
+    if(cfg.KnightsItemConfig&&cfg.KnightsItemConfig[rid])return Number(cfg.KnightsItemConfig[rid].quality)||0;
+    return 0;
+  }
+
+  async function runConsoleWarlordRecruit(onceOnly){
+    if(ACTIVE.warlordRecruit)return;
+    ACTIVE.warlordRecruit=true;STOP.warlordRecruit=false;refreshStatus();renderConsole();
+    var st=document.getElementById("yd_status")||{};
+    try{
+      var g=window.GameGlobalYDXZ,wm=g&&g.WarlordModel,ob=g&&g.OpenBoxModel,base=g&&g.Config&&g.Config.WarlordBaseConfig;
+      if(!wm||!ob||!base)throw Error("群雄模块未就绪，请先打开一次群雄界面");
+      var drawTotal=0,refTotal=0;
+      uiLog("群雄招募开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红将模式"),"info");
+      for(var step=0;step<5000&&!STOP.warlordRecruit;step++){
+        var pool=wm.warlordPoolData;
+        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error("群雄卡池未同步，请先打开群雄招募界面");
+        var avail=pool.pool.filter(function(p){return Number(p.status)!==1;});
+        var drawn=pool.pool.length-avail.length;
+        var canAbandon=drawn>=Math.max(1,Number(base.drawAbandonCount)||1);
+        var needRef=!avail.length||(onceOnly&&canAbandon);
+        if(!needRef&&!onceOnly){
+          var hasRed=avail.some(function(p){return consolePoolQuality(p,g,true)>=7;});
+          if(!hasRed&&canAbandon)needRef=true;
+        }
+        if(needRef){
+          wm.sendPoolRefreshRequest(1,0,0);
+          refTotal++;
+          await new Promise(function(r){setTimeout(r,340);});
+          continue;
+        }
+        var costs=Array.isArray(base.drawCost)?base.drawCost:[],cost=costs[Math.min(drawn,costs.length-1)];
+        if(!cost)break;
+        var have=Number(ob.getItemCountById(cost.id))||0;
+        if(have<Number(cost.count||0)&&Number(cost.id)===15500000){
+          if(await consoleDisbandWarlord(g)>0)have=Number(ob.getItemCountById(cost.id))||0;
+        }
+        if(have<Number(cost.count||0)){
+          uiLog("群雄招募结束：招募令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
+          break;
+        }
+        wm.sendPoolDrawRequest(1);
+        drawTotal++;
+        st.textContent="群雄招募("+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
+        await new Promise(function(r){setTimeout(r,280);});
+      }
+      st.textContent="群雄招募已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
+    }catch(e){
+      st.textContent="群雄招募出错："+(e&&e.message||e);uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.warlordRecruit=false;STOP.warlordRecruit=false;refreshStatus();renderConsole();
+    }
+  }
+
+  async function runConsoleRarityRecruit(poolId,onceOnly){
+    if(ACTIVE.rarityRecruit)return;
+    ACTIVE.rarityRecruit=true;STOP.rarityRecruit=false;refreshStatus();renderConsole();
+    var st=document.getElementById("yd_status")||{};
+    try{
+      var g=window.GameGlobalYDXZ,rm=g&&g.RarityModel,ob=g&&g.OpenBoxModel,base=g&&g.Config&&g.Config.RarityBaseConfig;
+      if(!rm||!ob||!base)throw Error("秘宝模块未就绪，请先打开一次秘宝界面");
+      var refFn=rm.sendPoolRefreshRequest||rm.sendRefresh,drawFn=rm.sendPoolDrawRequest||rm.sendDraw;
+      if(!refFn||!drawFn)throw Error("秘宝招募接口未就绪");
+      var drawTotal=0,refTotal=0;
+      var poolLabel=Number(poolId)===102?"限时寻宝":"常驻寻宝";
+      uiLog("秘宝·"+poolLabel+"开始："+(onceOnly?"只抽1次即放弃刷新（绝不碰第2抽）":"只抽红秘宝模式"),"info");
+      for(var step=0;step<5000&&!STOP.rarityRecruit;step++){
+        var raw=typeof rm.getPoolData==="function"?rm.getPoolData(poolId):null;
+        var pool=raw&&(raw.poolData||raw);
+        if(!pool||!Array.isArray(pool.pool)||!pool.pool.length)throw Error(poolLabel+"("+poolId+")未同步，请先打开秘宝招募界面");
+        var avail=pool.pool.filter(function(p){return Number(p.status)!==1;});
+        var drawn=Number(pool.drawCount)||(pool.pool.length-avail.length);
+        var canAbandon=drawn>=Math.max(1,Number(base.drawAbandonCount)||1);
+        var needRef=!avail.length||(onceOnly&&canAbandon);
+        if(!needRef&&!onceOnly){
+          var hasRed=avail.some(function(p){return consolePoolQuality(p,g,false)>=7;});
+          if(!hasRed&&canAbandon)needRef=true;
+        }
+        if(needRef){
+          refFn.call(rm,1,0,0,pool.poolId);
+          refTotal++;
+          await new Promise(function(r){setTimeout(r,340);});
+          continue;
+        }
+        var costs=Array.isArray(base.drawCost)?base.drawCost:[],cost=costs[Math.min(drawn,costs.length-1)];
+        if(!cost)break;
+        var have=Number(ob.getItemCountById(cost.id))||0;
+        if(have<Number(cost.count||0)&&Number(cost.id)===16100003){
+          if(await consoleDisbandRarity(g)>0)have=Number(ob.getItemCountById(cost.id))||0;
+        }
+        if(have<Number(cost.count||0)){
+          uiLog("秘宝·"+poolLabel+"结束：寻宝令不足（共抽 "+drawTotal+" 次，放弃刷新 "+refTotal+" 轮）","warn");
+          break;
+        }
+        drawFn.call(rm,pool.poolId,1);
+        drawTotal++;
+        st.textContent=poolLabel+"("+(onceOnly?"只抽1次":"只抽红")+")：已抽 "+drawTotal+" 次 · 刷新 "+refTotal+" 轮";
+        await new Promise(function(r){setTimeout(r,280);});
+      }
+      st.textContent=poolLabel+"已结束：共抽 "+drawTotal+" 次，刷新 "+refTotal+" 轮";
+    }catch(e){
+      st.textContent="秘宝招募出错："+(e&&e.message||e);uiLog(st.textContent,"error");
+    }finally{
+      ACTIVE.rarityRecruit=false;STOP.rarityRecruit=false;refreshStatus();renderConsole();
+    }
+  }
+
+  function analyzeSpellNeeds(){
+    return consoleCore.analyzeSpellNeeds(window.GameGlobalYDXZ, v =>
+      (window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText(v)) ||
+      (window.CommonUtils && window.CommonUtils.ConvertLanguageToText(v)));
+  }
+  function spellSummaryText(rep){ return consoleCore.spellSummaryText(rep); }

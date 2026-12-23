@@ -1,0 +1,471 @@
+  function renderQueueList(){
+    const el=$('attackerList');el.hidden=rosterKind<0;
+    if(el.hidden)return;
+    const number=v=>v==null?'—':Number(v).toLocaleString();
+    const member=p=>'<tr><td>'+esc(p.name)+'<br><small>'+esc(p.server||'')+'</small></td><td>'+number(p.troops)+' / '+number(p.maxTroops)+'</td><td>'+esc(power(p.power))+'</td></tr>';
+    const d=queueData;
+    if(!d){el.textContent='等待读取名单';return;}
+    let rows='';
+    if(rosterKind===2)rows=d.battles.map((pair,i)=>'<tr><td colspan="3" style="color:#ffca68">第 '+(i+1)+' 组对战</td></tr>'+pair.map(member).join('')).join('');
+    else rows=(rosterKind===0?d.attackers:d.defenders).map(member).join('');
+    el.innerHTML=(rosterKind===1?'<div style="padding:8px">驻防玩家 '+d.defenders.length+' 人 · 守卫 '+d.monsters+' 个</div>':'')+
+      (rows?'<table style="min-width:100%;width:100%;font-size:13px"><thead><tr><th>角色 / 区服</th><th>剩余 / 总兵力</th><th>战力</th></tr></thead><tbody>'+rows+'</tbody></table>':rosterKind===1?'':'当前没有排队成员');
+  }
+  $('queues').onclick=e=>{const t=e.target.closest('[data-roster]');if(t){const n=Number(t.dataset.roster);rosterKind=rosterKind===n?-1:n;renderQueueList();}};
+  function queues(p,d){
+    const key=current+'|'+d.round+'|'+p.id;
+    if(detailKey===key&&Date.now()-detailTime<10000)return;
+    if(detailKey!==key){queueData=null;rosterKind=-1;renderQueueList();}
+    detailKey=key;detailTime=Date.now();const seq=++detailSequence;
+    const show=v=>{$('queues').innerHTML=['进攻队列','防守队列','战斗队列'].map((title,i)=>'<button data-roster="'+i+'" style="padding:0;border:0;background:transparent;color:#fff"><span style="display:block">'+title+' ▾<strong>'+esc(v[i])+'</strong></span></button>').join('');};
+    if(!queueData)show(['…','…','…']);
+    api('/api/island/detail',{id:current,buildingId:p.id}).then(r=>{if(!r.ok)throw Error(r.reason||'队列数据未返回');if(key===detailKey&&seq===detailSequence){queueData=r;renderQueueList();show([r.attack,r.defense,r.battle]);}}).catch(e=>{if(key===detailKey&&seq===detailSequence){queueData=null;renderQueueList();show(['—','—','—']);$('queues').append(document.createTextNode(e.message));}});
+  }
+  function targetInfo(){const p=mapPointIndex.get(Number(selectedPoint)),a=account(current),d=a&&a.data,b=d&&(d.buildings||[]).find(b=>String(b.id)===$('mine').value),isShip=!!(p&&p.kind===1),target=!!(p&&[1,2,3].includes(p.kind)&&p.live&&d&&d.sceneReady&&(isShip||b));
+    $('mapTargetActions').style.display=p&&[1,2,3].includes(p.kind)?'flex':'none';$('mapTargetName').textContent=p?p.name+' · 坐标 ('+p.x+','+p.y+')':'';$('mapAct').dataset.unavailable=target?'0':'1';
+    if(target){
+      const v=p.live,owner=Number(v.camp)?(d.campNames||[]).find(c=>Number(c.id)===Number(v.camp))?.name||'阵营'+v.camp:'中立';
+      $('mapTargetName').textContent+=' · '+owner+(v.monsterHp!=null&&v.maxHp?' · 血量 '+v.monsterHp+'/'+v.maxHp:'')+(v.reachable===false?' · 当前不可达':v.reachable?' · 可达':' · 路径未知');
+      queues(p,d);
+    }else{detailKey='';rosterKind=-1;queueData=null;renderQueueList();$('queues').innerHTML='';}
+    $('mapAct').textContent=(isShip?(p.live&&Number(p.live.camp)===Number(d.camp)?'回营并补满兵':'进攻此船'):p?.kind===3?'进驻祭坛':'进驻此矿')+'（已选'+selected.size+'个账号）';$('mapActionHint').textContent=!selected.size?'请先在上方勾选参与账号':target?(isShip?'按账号阵营判断：己方船回营补兵，敌方船进攻':'自动判断：本方防守，其他阵营进攻'):'实时战场加载后才能下达指令';
+    if(p){$('targetInfo').textContent=p.name+' · 坐标 ('+p.x+','+p.y+') · '+(p.live?'当前归属 '+(Number(p.live.camp)===0?'中立':((d.campNames||[]).find(c=>Number(c.id)===Number(p.live.camp))?.name||'阵营'+p.live.camp)+(Number(p.live.camp)===Number(d.camp)?'（本方）':'')):d&&d.entryOpen?'正在等待实时归属，加载后可进攻':'战场未开放，暂不能进攻');return;}
+    $('targetInfo').textContent=b?'矿点 '+b.name+' · 归属阵营 '+b.camp:'点击地图上的金矿，再点击“进驻此矿”';
+  }
+  function renderPacks(d){$('packs').innerHTML=(d&&d.packs||[]).map(p=>{const v=packValues.get(p.id)||{checked:false};return '<label class="pack"><input type="checkbox" data-pack="'+p.id+'" '+(v.checked?'checked':'')+'><span style="flex:1">'+esc(p.name)+'<br><small>'+ (p.price?'代金券 '+p.price:(p.costs||[]).map(c=>(c.id===10300000?'钻石':'道具'+c.id)+' '+c.count).join(' + ')||'免费')+' / 份 · 本号剩余 '+(p.remaining===null?'未读取':p.remaining)+(p.available?'':' · 未开放')+'</small></span><span>按实际剩余份数</span></label>';}).join('');total();}
+  function total(){let voucher=0,diamond=0,unknown=0,shares=0;for(const id of selected){const a=account(id);if(!a||!a.data){unknown++;continue;}for(const p of a.data.packs||[]){const v=packValues.get(p.id);if(!v||!v.checked)continue;if(p.remaining===null){unknown++;continue;}const n=p.available?p.remaining:0;shares+=n;voucher+=p.price*n;diamond+=(p.costs||[]).filter(c=>c.id===10300000).reduce((n,c)=>n+c.count,0)*n;}}$('purchaseTotal').textContent='所选账号共剩 '+shares+' 份 · 预计 '+voucher+' 代金券 / '+diamond+' 钻石'+(unknown?' · '+unknown+'项数据待读取':'')+'（下单前再次校验）';}
+  function renderJob(){
+    const jobs=[{job:state.immediateJob||{},title:'即时操作',parallel:true,immediate:true},{job:state.buildJob||{},title:'自动建设',parallel:true,immediate:true},{job:state.loginJob||{},title:'上线队列',parallel:true},{job:state.job||{},title:'海岛行动',parallel:false}],labels={island_rewards:'战功与占船 / 邮箱 / 精炼',island_gold_store:'金矿采集 / 商店兑换',island_return_refill:'回营并补满兵',island_online:'上线',island_action:'智能进驻',island_construct:'建设',island_claim_ship:'领取船升级奖励',island_occupy:'占领',island_defend:'防守',island_purchase:'礼包购买',island_redeem:'领取 HDBUJBC',island_build:'发木材并建设',island_refill:'补兵',island_speed_max:'加速',island_refresh:'读取地图'};
+    $('jobInfo').textContent=jobs.map(x=>x.title+' '+(x.job.running?'执行中':'空闲')+(x.immediate?'（各账号独立发送，无随机等待）':x.parallel?'（'+(x.job.concurrency||3)+'并发）':x.job===state.job?(x.job.intervalMaxMs===0?'（并行下发）':'（间隔下发，不等回包）'):'（串行）')+' '+(x.job.rows||[]).filter(r=>r.endedAt).length+'/'+(x.job.rows||[]).length).join(' · ')+(state.job&&state.job.nextAt>Date.now()?' · 随机等待 '+Math.ceil((state.job.nextAt-Date.now())/1000)+'秒（本次 '+(state.job.waitMs/1000).toFixed(1)+'秒）':'');
+    const stamp=t=>t?new Date(t).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'—';
+    $('queue').innerHTML=jobs.map(x=>'<h3>'+x.title+'</h3>'+(x.job.rows||[]).slice(-150).map(r=>{const a=account(r.id),message=r.status==='上线中'&&a&&a.login&&a.login.running?a.login.phase:r.message;return '<div><span class="muted">['+stamp(r.endedAt||r.startedAt||r.queuedAt)+']</span> <b>'+esc(a&&(a.label||a.account)||r.id)+'</b> · '+esc(labels[r.action]||r.action)+' · <span class="'+(/失败|待核对/.test(r.status)?'error':'pill')+'">'+esc(r.status)+'</span> · '+esc(message)+'<small class="muted"> · 提交 '+stamp(r.queuedAt||r.startedAt)+' / 开始 '+stamp(r.startedAt)+(r.sentAt?' / 下发 '+stamp(r.sentAt)+(!r.endedAt?' · 已等待 '+Math.max(0,Math.floor((Date.now()-r.sentAt)/1000))+' 秒':''):'')+' / 结束 '+stamp(r.endedAt)+'</small></div>';}).join('')).join('');
+  }
+  function updateConstructionCountdown(){
+    const next=Number(state.nextConstructionAt)||0,left=next?Math.max(0,Math.ceil((next-Date.now())/1000)):600;
+    const clock=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
+    $('construct').textContent='建设并领奖 · 自动 '+clock;$('construct').title='点击为所选账号建设并领奖，不购买礼包；倒计时结束自动为全部在线账号建设并领取船升级奖励';
+  }
+  async function refresh(){state=await api('/api/island/state');for(const id of selected)if(!account(id))selected.delete(id);render();}
+  async function queue(action,payload,packs,onlyIds){const min=Number($('delay').value),max=Number($('delayMax').value);if(['island_action','island_occupy','island_defend','island_return_refill'].includes(action)&&(!Number.isFinite(min)||!Number.isFinite(max)||$('delay').value===''||$('delayMax').value===''||min<0||max<min))throw new Error('间隔须为非负秒数，最长间隔不能小于最短间隔');const r=await api('/api/island/queue',{ids:onlyIds||ids(),action,payload,packs,intervalMs:{min:min*1000,max:max*1000}});const msg=r.immediate?(r.count?'已立即发送 '+r.count+' 个账号操作'+(r.skipped?'，'+r.skipped+'个账号处理中已跳过':''):r.message||'账号正在加速，请勿重复提交'):'已排队 '+r.count+' 项'+(r.immediateCount?'，'+r.immediateCount+'个营地账号已立即补兵':'');notice(msg);return msg;}
+  $('accounts').onchange=e=>{if(e.target.dataset.select){e.target.checked?selected.add(e.target.dataset.select):selected.delete(e.target.dataset.select);$('selectedCount').textContent='已选 '+selected.size+' 号';total();targetInfo();}};
+  $('accounts').onclick=e=>{if(!e.target.closest('button,input')){e.target.closest('tr')?.querySelector('[data-select]')?.click();return;}if(e.target.closest('button'))return run(async()=>{const b=e.target.closest('button');if(b.dataset.online){await queue('island_online',{},null,[b.dataset.online]);return;}if(b.dataset.offline){await api('/api/island/offline',{ids:[b.dataset.offline]});return;}if(b.dataset.focus){await api('/api/instance/focus',{id:b.dataset.focus});return;}if(b.dataset.view){current=b.dataset.view;selectedPoint=0;render();return;}const id=b.dataset.label||b.dataset.role,name=prompt(b.dataset.label?'输入本地显示备注（不会修改登录账号）':'输入游戏昵称（可能消耗改名次数或道具，以游戏规则为准）');if(name===null)return;if(b.dataset.label)await api('/api/accounts/rename',{id,name});else await queue('role_rename',{name},null,[id]);});};
+  $('all').onclick=()=>{state.accounts.filter(a=>a.online).forEach(a=>selected.add(a.id));render();};$('none').onclick=()=>{selected.clear();render();};$('groupFilter').onchange=()=>{selected.clear();state.accounts.filter(a=>!$('groupFilter').value||a.group===$('groupFilter').value).forEach(a=>selected.add(a.id));render();};$('logAccountFilter').onchange=()=>{logAccountId=$('logAccountFilter').value;render();};$('logTabAll').onclick=()=>{logFilterMode='all';render();};$('logTabError').onclick=()=>{logFilterMode='error';render();};$('logTabNormal').onclick=()=>{logFilterMode='normal';render();};
+  $('loginConcurrency').onchange=()=>run(async()=>{await api('/api/island/login-settings',{concurrency:Number($('loginConcurrency').value)});notice('上线并发已保存，下次上线队列生效；海岛行动间隔不变');});
+  $('selectAll').onclick=()=>{state.accounts.forEach(a=>selected.add(a.id));render();};$('onlineSelected').onclick=()=>run(()=>queue('island_online'));$('offlineSelected').onclick=()=>run(async()=>{const r=await api('/api/island/offline',{ids:ids()});notice(r.message);});
+  $('refresh').onclick=()=>run(()=>queue('island_refresh'));
+  $('saveGroup').onclick=()=>run(()=>api('/api/island/groups',{ids:ids(),group:$('groupName').value}));[3,4].forEach(n=>$('auto'+n).onclick=()=>run(()=>api('/api/island/groups',{ids:ids(),autoSize:n})));
+  $('mapTargetName').onclick=()=>{selectedPoint=0;$('mine').value='';renderMap();};
+  $('allMap').onchange=()=>{mapFocusKey='';renderMap();};
+  $('positions').onclick=e=>{const id=e.target.closest('button')?.dataset.locate;if(id){current=id;selectedPoint=0;mapFocusKey='';render();}};
+  $('viewAccount').onchange=()=>{current=$('viewAccount').value;selectedPoint=0;renderMap();};$('mapKey').onchange=()=>{mapKey=$('mapKey').value;selectedPoint=0;renderMap();};$('mine').onchange=()=>{selectedPoint=Number($('mine').value)||0;renderMap();};
+  $('map').onclick=e=>{if(mapDragged)return;const item=e.target.closest('[data-map-point]');if(!item)return;selectedPoint=Number(item.dataset.mapPoint);$('mine').value=[...$('mine').options].some(o=>o.value&&Number(o.value)===selectedPoint)?String(selectedPoint):'';renderMap();};
+  $('map').onkeydown=e=>{if(e.key!=='Enter'&&e.key!==' ')return;const item=e.target.closest('[data-map-point]');if(item){e.preventDefault();item.dispatchEvent(new MouseEvent('click',{bubbles:true}));}};
+  $('mapReadLive').onclick=()=>readLiveMap(current,true);  const feed=$('marchFeed'),body=$('marchBody');
+  let polling=false,latestClick=0;
+  function feedback(text,error=false){
+    $('marchNote').textContent=text;
+    $('marchNote').style.color=error?'#ffada0':'#ffe19a';
+    feed.open=true;
+  }
+  async function readFeedback(){
+    if(polling||document.hidden||!feed.open)return;
+    polling=true;
+    try{
+      const data=await api('/api/island/feedback');
+      const html=data.rows.map(r=>{
+        const a=account(r.id),d=a?.data;
+        const name=a?.label||d?.roleName||a?.account||r.id;
+        const target=d?.buildings?.find(b=>Number(b.id)===Number(r.target));
+        const color=/失败|待核对/.test(r.status)?'#ff9e90':/确认|核实/.test(r.status)?'#81efbc':r.endedAt?'#b3cadc':'#ffda8d';
+        const time=new Date(r.sentAt||r.queuedAt).toLocaleTimeString('zh-CN',{hour12:false});
+        return '<div style="border-top:1px solid #ffffff22;padding:6px 0"><small>'+esc(time)+' · '+esc(target?.name||r.title||r.target||'回营补兵')+'</small><br><b>'+esc(name)+'</b> <span style="color:'+color+'">'+esc(r.status)+'</span><br>'+esc(r.message)+(r.endedAt?'':' · '+Math.max(0,Math.floor((Date.now()-r.queuedAt)/1000))+'秒')+'</div>';
+      }).join('')||'暂无行动';
+      if(body.innerHTML!==html)body.innerHTML=html;
+      $('marchLink').textContent='';
+    }catch(e){$('marchLink').textContent='反馈刷新失败 · '+e.message;}
+    finally{polling=false;}
+  }
+  feed.ontoggle=readFeedback;
+  setInterval(readFeedback,1000);
+  $('mapAct').onclick=async()=>{
+    const seq=++latestClick,p=mapPointIndex.get(Number(selectedPoint));
+    const label=(p?.name||'目标')+' · '+selected.size+'号';
+    feedback(label+' · 正在提交');body.scrollTop=0;
+    try{
+      if(!p||![1,2,3].includes(p.kind))throw Error('请先选择矿点、祭坛或舰船');
+      if(!selected.size)throw Error('请先勾选账号');
+      if($('mapAct').dataset.unavailable==='1')throw Error('战场未就绪，请读取实时战场');
+      const result=await queue('island_action',{buildingId:p.id},null,[...selected]);
+      if(seq===latestClick)feedback(label+' · '+result);
+      readFeedback();
+    }catch(e){if(seq===latestClick)feedback(label+' · '+e.message,true);}
+  };
+  $('mapOverview').onclick=e=>{const r=$('mapOverview').getBoundingClientRect();mapOffset={x:(e.clientX-r.left)/r.width*1000-500,y:(e.clientY-r.top)/r.height*850-425};mapViewBox();};
+  $('mapZoomIn').onclick=()=>{mapZoom=Math.min(6,mapZoom*1.3);mapViewBox();};$('mapZoomOut').onclick=()=>{mapZoom=Math.max(1,mapZoom/1.3);if(mapZoom===1)mapOffset={x:0,y:0};mapViewBox();};$('mapReset').onclick=()=>{mapZoom=1;mapOffset={x:0,y:0};mapViewBox();};$('mapFullscreen').onclick=()=>$('map').closest('section').requestFullscreen?.().catch(e=>notice(e.message));$('mapNames').onchange=renderMap;
+  let drag=null;$('map').onpointerdown=e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,ox:mapOffset.x,oy:mapOffset.y};mapDragged=false;};$('map').onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5)mapDragged=true;if(mapDragged){const rect=$('map').getBoundingClientRect();mapOffset={x:drag.ox-dx*1000/mapZoom/rect.width,y:drag.oy-dy*850/mapZoom/rect.height};mapViewBox();}};$('map').onpointerup=()=>{drag=null;setTimeout(()=>mapDragged=false,0);};$('map').onpointerleave=()=>{drag=null;};
+  async function applyMode(enabled){return run(async()=>{notice(enabled?'正在停止起号与日常，并同步所有在线账号…':'正在恢复普通模式…');const r=await api('/api/island/mode',{enabled});notice((r.enabled?'纯海岛模式已开启，起号相关面板已收起':'已恢复普通模式，可手动启动起号或日常')+(r.failed?'；'+r.failed+'个账号同步失败，详见日志':'，在线账号已同步'));});}
+  $('enableOnlyMode').onclick=()=>applyMode(true);$('disableOnlyMode').onclick=()=>applyMode(false);
+  $('refill').onclick=()=>run(()=>queue('island_return_refill'));$('construct').onclick=()=>run(()=>queue('island_construct'));
+  $('stopTrack').onclick=()=>run(()=>queue('island_stop'));$('cancel').onclick=()=>run(()=>api('/api/island/cancel',{}));
+  $('packs').onchange=e=>{const id=Number(e.target.dataset.pack||e.target.dataset.quantity);if(!id)return;const v=packValues.get(id)||{checked:false,count:1};if(e.target.dataset.pack)v.checked=e.target.checked;else v.count=Math.max(1,Math.min(999,Number(e.target.value)||1));packValues.set(id,v);total();};
+  $('creditRewards').onclick=()=>run(()=>queue('island_rewards'));
+  $('goldStore').onclick=()=>run(()=>queue('island_gold_store'));
+  $('openSupply').onclick=()=>{if(!selected.size)return notice('请先选账号');renderPacks(state.accounts.find(a=>selected.has(a.id)&&a.data?.packs?.length)?.data);$('supply').showModal();};$('buy').onclick=()=>run(async()=>{const packs=[...packValues].filter(([id,v])=>v.checked).map(([id,v])=>({id,actualRemaining:true}));if(!packs.length)throw new Error('请勾选礼包');await queue('island_purchase',{},packs);packValues.clear();$('supply').close();});
+  setInterval(updateConstructionCountdown,1000);refresh().catch(e=>notice(e.message));setInterval(()=>{if(!busy&&!document.hidden&&!document.querySelector('input[type=number]:focus,input[type=text]:focus')&&!$('supply').open)refresh().catch(e=>notice(e.message));},3000);
+}
+
+async function startServer() {
+  const port = await findFreePort(17880);
+  const server = http.createServer(async (req, res) => {
+    const sendJson = (obj, code = 200) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(obj));
+    };
+    try {
+      if(req.headers.host!=='127.0.0.1:'+port || (req.headers.origin&&req.headers.origin!=='http://127.0.0.1:'+port))return sendJson({error:'仅允许本机控制台访问'},403);
+      if(await fleetGuard(req,res,sendJson))return;
+      if (await handleIslandRoute(req,res,sendJson)) return;
+      if (req.method === 'GET' && req.url === '/api/config/export') {
+        return sendJson(await exportPortableConfig());
+      }
+      if (req.method === 'POST' && req.url === '/api/config/import') {
+        if ([...instances.values()].some(i => (i.cdp && i.cdp.connected) || (i.proc && !i.proc.killed && i.proc.exitCode === null && i.proc.signalCode === null))) return sendJson({error:'请先关闭全部游戏窗口，再导入配置'},409);
+        const data = await readJsonBody(req);
+        let next;
+        try { next=normalizePortableConfig(data); } catch(e) { return sendJson({error:e.message},400); }
+        const policy=await loadZones();for(const a of next.accounts)accountZone(a.server,policy);
+        if(fs.existsSync(CONFIG_PATH))fs.copyFileSync(CONFIG_PATH,CONFIG_PATH+'.backup-'+Date.now()+'.json');
+        fs.writeFileSync(CONFIG_PATH,JSON.stringify(next,null,2),'utf8');
+        config=next;roleHistory.prune(config.accounts);instances.clear();targetOwners.clear();rescheduleAutoRestart();
+        return sendJson({ok:true,accounts:config.accounts.length});
+      }
+      if(req.method==='POST'&&req.url==='/api/equipment'){
+        const {id}=await readJsonBody(req);
+        const inst=instances.get(id),cdp=inst?.cdp;
+        const acc=config.accounts.find(a=>a.id===id);
+        if(!cdp?.connected||!inst.snapshot?.loggedIn){
+          const saved=roleHistory.gear(acc);
+          return saved?sendJson({...saved,historical:true}):sendJson({error:'暂无装备记录，上线后打开预览即可保存'},409);
+        }
+        await checkZone(inst.acc,cdp,true);
+        const result=await cdp.evalJson('('+readEquipmentPreview.toString()+')()',false,5000);
+        if(instances.get(id)?.cdp!==cdp)return sendJson({error:'账号连接已变化，请重新预览'},409);
+        roleHistory.gear(acc,result);
+        return sendJson(result||{error:'暂未读到装备'});
+      }
+      if(req.method==='POST'&&req.url==='/api/remote-login'){
+        const b=await readJsonBody(req);
+        if(Number.isInteger(b.minutes)&&b.minutes>=-1&&b.minutes<=1440){
+          config.remoteLoginMinutes=b.minutes;saveConfig(config);
+        }else{
+          const inst=instances.get(b.id);
+          if(!['now','cancel'].includes(b.action)||!inst||!healthFor(inst,Date.now())?.reconnectable)throw Error('当前账号不可重连，请刷新状态');
+          inst.netCancelled=b.action==='cancel';
+          inst.netManual=!inst.netCancelled;
+          if(inst.netManual){inst.netAfter=0;inst.netAttempts=0;checkDisconnects(Date.now())}
+          addInstLog(inst,inst.netCancelled?'已取消本次重连':'已请求立即重连');
+        }
+        return sendJson({ok:true});
+      }
+      if(req.method==='POST'&&req.url==='/api/recovery'){
+        const b=await readJsonBody(req);
+        config.recoverStalled=b.enabled===true;saveConfig(config);
+        return sendJson({ok:true});
+      }
+      if (req.method === 'POST' && req.url === '/api/refresh') {
+        await pollAllSnapshotsNow(true);
+        return sendJson({ ok: true });
+      }
+      if (req.method === 'GET' && req.url === '/api/state') {
+        const items = config.accounts.map((a) => {
+          const inst = instances.get(a.id);
+          const shown=roleHistory.display(a,inst);
+          return {
+            id: a.id,
+            account: a.account,
+            label: a.label || '',
+            islandGroup: a.islandGroup || '',
+            activityConsole: !!a.activityConsole,
+            server: a.server,
+            invite: a.invite,
+            health:(accountWindowRunning(a.id)||inst?.socketUntil>Date.now()&&!inst.manualClose)?healthFor(inst,Date.now()):null,
+            windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
+            scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
+            lastMsg: inst ? inst.lastMsg : '',
+            snapshot: config.islandOnly?Object.assign({},shown,{recentLogs:(islandCache.get(a.id)||{}).logs||[],taskText:'纯海岛模式：其他任务已请求停止',statusText:'纯海岛模式'}):shown,
+            logs: config.islandOnly?[]:inst ? inst.logs.slice(-20) : []
+          };
+        });
+        return sendJson({ hostHealth, config, items, scriptUpdate, nextAutoRestartAt, restartAllInProgress, lastAutoRestartAt, fleetOperation, batchRotation });
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/start'){
+        const b=await readJsonBody(req);
+        const bids=Array.isArray(b.batchIds)?b.batchIds.filter(id=>(config.restartBatches||[]).some(x=>x.id===id)):[];
+        if(!bids.length)throw new Error('请先在上方勾选至少 1 个练号批次');
+        batchRotation.batchIds=bids;
+        batchRotation.minutesPerBatch=Math.max(1,Math.min(1440,Number(b.minutesPerBatch)||60));
+        batchRotation.switchOnIdle=!!b.switchOnIdle;
+        batchRotation.running=true;
+        batchRotation.currentIdx=0;
+        rescheduleAutoRestart();
+        switchRotationBatch(0);
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/update'){
+        const b=await readJsonBody(req);
+        batchRotation.minutesPerBatch=Math.max(1,Math.min(1440,Number(b.minutesPerBatch)||60));
+        batchRotation.switchOnIdle=!!b.switchOnIdle;
+        config.rotationMinutes=batchRotation.minutesPerBatch;
+        config.rotationSwitchIdle=batchRotation.switchOnIdle;
+        saveConfig(config);
+        if(batchRotation.running&&batchRotation.startedAt>0){
+          batchRotation.nextSwitchAt=batchRotation.startedAt+batchRotation.minutesPerBatch*60000;
+        }
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/stop'){
+        batchRotation.running=false;
+        batchRotation.nextSwitchAt=0;
+        batchRotation.status='已停止批次轮转';
+        rescheduleAutoRestart();
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/rotation/next'){
+        if(!batchRotation.running)throw new Error('当前未启动批次轮转');
+        switchRotationBatch(batchRotation.currentIdx+1);
+        return sendJson({ok:true,batchRotation});
+      }
+      if(req.method==='POST'&&req.url==='/api/fleet-transfer'){
+        const b=await readJsonBody(req);
+        const plan=mergeFleetFile(config,b);
+        if(plan.added.length){
+          const policy=await loadZones();
+          for(const a of plan.added)accountZone(a.server,policy);
+        }
+        const current=mergeFleetFile(config,b);
+        if(current.added.length!==plan.added.length)throw Error('账号列表有变化，请重新导入');
+        const counts={added:current.added.length,merged:current.merged,links:current.links,created:b.restartBatches.length-current.merged};
+        if(b.preview)return sendJson({ok:true,...counts});
+        if(batchRotation.running||batchRotation.switching||fleetOperation.running)throw Error('请先停止批次轮转或等批量操作完成');
+        if(b.newOnly&&counts.merged)throw Error('批次名称已存在，请重新分组');
+        const next={...config,accounts:current.accounts,restartBatches:current.restartBatches};
+        const tmp=CONFIG_PATH+'.transfer.tmp';
+        fs.writeFileSync(tmp,JSON.stringify(next,null,2),'utf8');
+        fs.renameSync(tmp,CONFIG_PATH);
+        config.accounts=next.accounts;config.restartBatches=next.restartBatches;
+        return sendJson({ok:true,...counts});
+      }
+      if(req.method==='POST'&&req.url==='/api/account-batches'){
+        const b=await readJsonBody(req);config.restartBatches=config.restartBatches||[];
+        if(b.action==='delete'){config.restartBatches=config.restartBatches.filter(x=>x.id!==b.id);config.autoRestartBatchIds=(config.autoRestartBatchIds||[]).filter(id=>id!==b.id);}
+        else{
+          const old=config.restartBatches.find(x=>x.id===b.id),ids=b.accountIds==null?(old?old.accountIds:[]):b.accountIds;
+          if(!Array.isArray(ids)||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('批次包含无效账号');
+          const id=old?old.id:'batch_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6),name=String(b.name==null&&old?old.name:b.name||'').trim();
+          const candidate={id,name,accountIds:ids};config.restartBatches=normalizeRestartBatches(config.restartBatches.filter(x=>x.id!==id).concat(candidate),config.accounts);
+        }
+        saveConfig(config);return sendJson({ok:true});
+      }
+      if(req.method==='POST'&&req.url==='/api/fleet-operation'){
+        const b=await readJsonBody(req),kind=b.action||'restart';
+        const ids=kind==='restart'?restartTargets(b.selection||{kind:'running'}):accountsInBatches(b.batchIds);
+        return sendJson(startFleetOperation(kind,ids,'用户选择账号/批次'));
+      }
+      if(req.method==='POST'&&req.url==='/api/fleet-operation/cancel'){restartCheckToken++;fleetOperation.cancelled=true;return sendJson({ok:true});}
+      if(req.method==='POST'&&req.url==='/api/lite'){
+        const b=await readJsonBody(req);
+        if(typeof b.enabled!=='boolean')throw Error('参数错误');
+        config.fleetLite=b.enabled;
+        saveConfig(config);
+        lastLitePoll=0;
+        return sendJson({ok:true});
+      }
+      if (req.method === 'POST' && req.url === '/api/config') {
+        const b = await readJsonBody(req);
+        if (b.gameUrl != null) config.gameUrl = String(b.gameUrl).trim();
+        if (b.loaderUrl != null) config.loaderUrl = String(b.loaderUrl).trim() || DEFAULT_LOADER_URLS[0];
+        if (b.browserPath != null) config.browserPath = String(b.browserPath).trim();
+        if (b.autoStartOnLaunch != null) config.autoStartOnLaunch = !!b.autoStartOnLaunch;
+        if (b.autoRestartEnabled != null){restartCheckToken++;config.autoRestartEnabled = !!b.autoRestartEnabled;}
+        if(b.autoRestartScope!=null){if(!['active','running','batches','all'].includes(b.autoRestartScope))throw new Error('定时重启范围无效');config.autoRestartScope=b.autoRestartScope;}
+        if(b.autoRestartBatchIds!=null){if(!Array.isArray(b.autoRestartBatchIds)||b.autoRestartBatchIds.some(id=>!(config.restartBatches||[]).some(x=>x.id===id)))throw new Error('定时批次无效');config.autoRestartBatchIds=[...new Set(b.autoRestartBatchIds)];}
+        if(b.islandLoginConcurrency!=null)config.islandLoginConcurrency=Math.max(1,Math.min(5,Math.floor(Number(b.islandLoginConcurrency)||3)));
+        if (b.autoRestartMinutes != null) config.autoRestartMinutes = Math.max(1, Math.min(1440, Number(b.autoRestartMinutes) || 60));
+        if (b.rotationMinutes != null) {
+          config.rotationMinutes = Math.max(1, Math.min(1440, Number(b.rotationMinutes) || 60));
+          batchRotation.minutesPerBatch = config.rotationMinutes;
+          if (batchRotation.running && batchRotation.startedAt > 0) batchRotation.nextSwitchAt = batchRotation.startedAt + batchRotation.minutesPerBatch * 60000;
+        }
+        if (typeof b.rotationSwitchIdle === 'boolean') {
+          config.rotationSwitchIdle = b.rotationSwitchIdle;
+          batchRotation.switchOnIdle = b.rotationSwitchIdle;
+        }
+        if(typeof b.tabMode==='boolean')config.tabMode=b.tabMode; if (b.perfMode && PERF_MODES[b.perfMode]) config.perfMode = b.perfMode;
+        if(b.recruitCaps)config.recruitCaps=normalizeRecruitCaps({...config.recruitCaps,...b.recruitCaps});
+        await Promise.allSettled([...instances.values()].map(i=>syncRecruitCaps(i, true)));
+        rescheduleAutoRestart();
+        saveConfig(config);
+        return sendJson({ ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/api/account/rename-ingame') {
+        const b = await readJsonBody(req);
+        const id = String(b.id || '').trim();
+        const newName = String(b.name || '').trim();
+        if (!id || (!b.preview && !newName)) throw new Error('参数无效');
+        const inst = instances.get(id);
+        if (!inst || !inst.cdp || !inst.cdp.connected) throw new Error('该账号未在线，无法修改游戏名');
+        if(b.preview||b.quote){
+          await checkZone(inst.acc,inst.cdp,true);
+          if(b.preview){
+            const quote=await inst.cdp.evalJson('('+readRenameQuote.toString()+')('+JSON.stringify(String(inst.acc.account))+')');
+            if(!quote?.actor)throw Error('无法读取角色');
+            return sendJson({ok:true,quote});
+          }
+          if(!/^[\u4e00-\u9fff]{2,6}$/.test(newName))throw Error('随机角色名应为2至6个汉字');
+        }
+        const expr = `(async () => {
+          const g = window.GameGlobalYDXZ, ob = g && g.OpenBoxModel;
+          if (!ob || !ob.info || typeof ob.Rpc !== 'function') return { ok: false, error: '游戏未就绪或未登录角色' };
+          const nm = ${JSON.stringify(newName)};
+          const expected=${JSON.stringify(b.quote||null)};
+          if(expected){
+            const actual=(${readRenameQuote.toString()})(${JSON.stringify(String(inst.acc.account))});
+            if(['actor','old','item','amount'].some(k=>expected[k]!==actual[k]))return {ok:false,error:'角色或费用变化，请重新预览'};
+          }
+          return await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: false, error: '改名请求超时' }), 12000);
+            try {
+              ob.Rpc(10210, { name: nm, userChange: true }, (res) => {
+                clearTimeout(timer);
+                if (res && res.result !== undefined && Number(res.result) !== 0) {
+                  resolve({ ok: false, error: res.msg || res.message || ('返回码 ' + res.result) });
+                  return;
+                }
+                ob.info.name = nm;
+                ob.info.nameChanged = true;
+                try { if (g.actorModel) g.actorModel.name = nm; } catch (e) {}
+                resolve({ ok: true, name: nm });
+              }, (err) => {
+                clearTimeout(timer);
+                resolve({ ok: false, error: String((err && (err.message || err.msg)) || err || '请求失败') });
+              });
+            } catch (e) {
+              clearTimeout(timer);
+              resolve({ ok: false, error: e.message || String(e) });
+            }
+          });
+        })()`;
+        const res = await inst.cdp.evalJson(expr, true);
+        if (!res || !res.ok) return sendJson({ ok: false, error: (res && res.error) || '修改失败' });
+        if (inst.snapshot) inst.snapshot.roleName = newName;
+        return sendJson({ ok: true, name: newName });
+      }
+      if (req.method === 'POST' && req.url === '/api/accounts/add') {
+        const b = await readJsonBody(req);
+        const list = Array.isArray(b.accounts) ? b.accounts : [];
+        const policy=await loadZones();for(const a of list)if(a&&a.account)accountZone(a.server,policy);
+        for (const a of list) {
+          if (!a || !a.account) continue;
+          config.accounts.push({
+            id: 'acc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+            account: String(a.account).trim(),
+            password: String(a.password || ''),
+            server: String(a.server || '').trim(),
+            invite: String(a.invite || '').trim(),
+            label: String(a.label || '').trim().slice(0,40)
+          });
+        }
+        saveConfig(config);
+        return sendJson({ ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/api/accounts/delete') {
+        const b = await readJsonBody(req);
+        cancelFleetAccount(b.id);await stopAccountWindow(b.id);
+        for(const batch of config.restartBatches||[])batch.accountIds=batch.accountIds.filter(id=>id!==b.id);
+        instances.delete(b.id);
+        config.accounts = config.accounts.filter((a) => a.id !== b.id);
+        roleHistory.prune(config.accounts);
+        saveConfig(config);
+        return sendJson({ ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/launch') {
+        const b = await readJsonBody(req);
+        return sendJson(await launchAccount(b.id));
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/focus') {
+        const b = await readJsonBody(req);
+        return sendJson(await focusAccountWindow(b.id));
+      }
+      if(req.method==='POST'&&req.url==='/api/starter/update'){
+        beginScriptUpdate();
+        return sendJson({ok:true});
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/reinject') {
+        if(scriptUpdate.running)return sendJson({error:'正在更新起号脚本'},409);
+        const b = await readJsonBody(req);
+        const inst = instances.get(b.id);
+        if (!inst) return sendJson({ error: '窗口未启动' }, 400);
+        await getBundle(config.loaderUrl, true);
+        attachAndInject(inst, false).catch(() => {});
+        return sendJson({ ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/activity-console') {
+        const b = await readJsonBody(req);
+        const acc = config.accounts.find((a) => a.id === b.id);
+        if (!acc) return sendJson({ error: '账号不存在' }, 404);
+        acc.activityConsole = true;
+        saveConfig();
+        const inst = instances.get(b.id);
+        if (inst && inst.cdp && inst.cdp.connected) {
+          await injectActivityConsole(inst);
+          return sendJson({ ok: true, mode: 'injected' });
+        }
+        await launchAccount(b.id, true);
+        return sendJson({ ok: true, mode: 'launched' });
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/close') {
+        const b = await readJsonBody(req);
+        cancelFleetAccount(b.id);return sendJson(await stopAccountWindow(b.id));
+      }
+      if (req.method === 'POST' && req.url === '/api/instance/cmd') {
+        const b = await readJsonBody(req);
+        if(typeof b.action!=='string'||/^(island_|role_rename)/.test(b.action))return sendJson({error:'请使用海岛入口'},403);
+        if (b.action === 'start_starter') {
+          const acc = config.accounts.find((a) => a.id === b.id);
+          if (acc && acc.activityConsole) { acc.activityConsole = false; saveConfig(); }
+          const inst0 = instances.get(b.id);
+          if (inst0 && inst0.cdp && inst0.cdp.connected) {
+            inst0.cdp.evalJson('try{var s=document.getElementById("yd_hide_starter_style");if(s)s.remove();}catch(_){}').catch(() => {});
+          }
+        }
+        return sendJson(await sendAccountCommand(b.id, b.action, b.payload || {}));
+      }
+      if (req.method === 'POST' && req.url === '/api/batch') {
+        const b = await readJsonBody(req);
+        return sendJson(await runCheckedFleetAction(b));
+      }
+      res.writeHead(404);
+      res.end('Not Found');
+    } catch (err) {
+      sendJson({ error: err && err.message ? err.message : String(err) }, 500);
+    }
+  });
+
+  server.listen(port, '127.0.0.1', () => {
+    const url = 'http://127.0.0.1:' + port + '/';
+    console.log('====================================================');
+    console.log('  跃动多开起号总控台已启动！');
+    console.log('  总控面板地址: ' + url);
+    console.log('  配置保存目录: ' + BASE_DIR);
+    console.log('  关闭本窗口将停止总控服务（按 Ctrl+C 退出）');
+    console.log('====================================================');
+    checkStartupScript();
+    refreshZones();setInterval(refreshZones,15000).unref();
+    reconnectExistingWindows().catch(() => {});
+    if (process.argv.indexOf('--no-open') < 0) {
+      exec('start "" "' + url + '"');
+    }
+  });
+}
+
+startServer();

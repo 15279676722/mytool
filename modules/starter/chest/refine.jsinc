@@ -1,0 +1,59 @@
+  async function runDailyChestConversion(g,token){
+    if(dailyConversion)return dailyConversion;
+    const alive=()=>dailyTaskStillAlive(token);
+    const report=(msg,level)=>{
+      addLog("一键开箱："+msg,level||"info");
+      if(typeof token==="string")setDailyStopReason("daily_chest_exchange",msg,level?"#ffd27a":"#a8df9b");
+      else setStatus("一键开箱："+msg);
+    };
+    let quota;
+    report.quota=(used,limit)=>{if(limit>0)quota={done:used>=limit,note:used+"/"+limit+" 箱"}};
+    if(window.__ydChestExchange)return report("已有一键开箱正在执行","warn");
+    if(!alive())return;
+    const gear=supremeProgress(g);
+    if(!gear.complete){
+      pendingSupremeConversion={actor:g.actorModel?.actorID,g};
+      const note=gear.note+"，保留宝箱和神石，先开箱补装备";
+      report(note);
+      return {done:false,note};
+    }
+    pendingSupremeConversion=null;
+    const lock=window.__ydChestExchange={};
+    dailyConversion=Promise.resolve().then(async()=>{
+      const busy=()=>chestRequestRunning||equipRefineState.running||dailyBatchState.runningFlags?.chest_auto_open||dailyBatchState.runningFlags?.equip_auto_refine;
+      for(let i=0;i<50&&alive()&&busy();i++)await sleep(100);
+      if(!alive())return;
+      if(busy())return report("开箱或精炼尚未结束，本轮跳过","warn");
+      await convertDailyChests(g,alive,report,valid=>runEquipAutoRefine(g,token,valid));
+      return quota;
+    });
+    try{return await dailyConversion}finally{dailyConversion=null;if(window.__ydChestExchange===lock)delete window.__ydChestExchange}
+  }
+
+  async function runEquipAutoRefine(g,token,valid){
+    if(!valid&&dailyConversion)await dailyConversion;
+    const alive=()=>dailyTaskStillAlive(token)&&(valid?valid():!window.__ydChestExchange);
+    if(!alive())return;
+    const result=await refineEvenly(g,alive,3000,(_,done)=>{
+      if(done===1||done%25===0)updateDailyRowBadge("equip_auto_refine","平均精炼×"+done,"#ffd27a");
+    });
+    if(!alive())return;
+    const note=result.reason+"，精炼×"+result.done+"，神石剩余 "+(g.OpenBoxModel?.getItemCountById?.(14600000)??"未知");
+    addLog("精炼自动化："+note,"info");
+    setDailyStopReason("equip_auto_refine",note,"#ffd27a");
+  }
+
+  // E8: 背包全自动开箱（动态识别新ID：资源随机包 + 碎片合成 + 魔兽/魂卡随机包 + 外观/神器/二选一自选箱）
+  function bestCollectionReward(g,rewards) {
+    const c=g.Config;
+    const choices=rewards.map(({id},index)=>{
+      const title=c.KnightsTitleConfig?.[id], row=title||c.KnightsAvatarFrameConfig?.[id];
+      if(!row || !Array.isArray(row.TitleAttributeValue))return null;
+      const owned=title?g.OpenBoxTitleModel?.getHasTitle?.(+id):g.HeadFrameModel?.isHasFrame?.(+id);
+      const score=row.TitleAttributeValue.reduce((n,v)=>n+Number(v),0);
+      return owned==null || !Number.isFinite(score)?null:{index,owned:!!owned,score};
+    });
+    if(choices.some(x=>!x))return -1;
+    return choices.sort((a,b)=>Number(a.owned)-Number(b.owned)||b.score-a.score)[0]?.index??-1;
+  }
+

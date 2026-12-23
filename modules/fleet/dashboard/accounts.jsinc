@@ -1,0 +1,482 @@
+async function renameIngameAccount(id) {
+  const it = lastData?.items?.find(x => x.id === id);
+  const cur = (it && it.snapshot && it.snapshot.roleName) || '';
+  const name = prompt('请输入新的游戏角色名（仅在线账号生效）：', cur);
+  if (name == null) return;
+  const trimmed = name.trim();
+  if (!trimmed) return alert('游戏名不能为空');
+  const r = await api('/api/account/rename-ingame', { id, name: trimmed });
+  if (r && r.ok) {
+    alert('游戏名已修改为：' + r.name);
+    refresh();
+  } else {
+    alert('修改游戏名失败：' + ((r && r.error) || '未知错误'));
+  }
+}
+
+async function addSingle() {
+  const account = document.getElementById('addAcc').value.trim();
+  const password = document.getElementById('addPwd').value;
+  const server = document.getElementById('addSrv').value.trim();
+  const invite = document.getElementById('addInv').value.trim();
+  if (!account) return alert('请填写账号');
+  if(!(await api('/api/accounts/add', { accounts: [{ account, password, server, invite }] })).ok)return;
+  document.getElementById('addAcc').value = '';
+  document.getElementById('addPwd').value = '';
+  refresh();
+}
+
+async function importBatch() {
+  const lines = document.getElementById('batchText').value.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+  const accounts = lines.map(l => {
+    const p = l.split(/[,，\\t\\s]+/);
+    return { account: p[0] || '', password: p[1] || '', server: p[2] || '', invite: p[3] || '' };
+  }).filter(a => a.account);
+  if (!accounts.length) return alert('未解析到有效账号');
+  if(!(await api('/api/accounts/add', { accounts })).ok)return;
+  document.getElementById('batchText').value = '';
+  document.getElementById('batchBox').style.display = 'none';
+  refresh();
+}
+
+async function delAcc(id) {
+  if (!confirm('确认删除该账号配置？')) return;
+  await api('/api/accounts/delete', { id });
+  refresh();
+}
+
+async function act(id, type) {
+  if (type === 'launch') await api('/api/instance/launch', { id });
+  else if (type === 'focus') await api('/api/instance/focus', { id });
+  else if (type === 'reinject') await api('/api/instance/reinject', { id });
+  else if (type === 'activity_console') await api('/api/instance/activity-console', { id });
+  else if (type === 'close') await api('/api/instance/close', { id });
+  else await api('/api/instance/cmd', { id, action: type });
+  refresh();
+}
+
+function checkedFleetIds(){
+  return visibleFleetAccounts().filter(a=>fleetSelectedAccounts.has(a.id)).map(a=>a.id);
+}
+function syncFleetChecks(){
+  const checks=document.querySelectorAll('#tbody [data-fleet-account]'),n=checkedFleetIds().length;
+  const all=document.getElementById('fleetAll'),here=Array.from(checks).filter(x=>x.checked).length;
+  if(all){all.disabled=!checks.length;all.checked=here>0&&here===checks.length;all.indeterminate=here>0&&here<checks.length;}
+  document.getElementById('fleetTargetCount').textContent='跨页已选 '+n+'/'+visibleFleetAccounts().length+' 号';
+  document.querySelectorAll('[data-fleet-action]').forEach(b=>b.disabled=!n);
+}
+function toggleFleetList(checked){
+  document.querySelectorAll('#tbody [data-fleet-account]').forEach(el=>{
+    el.checked=checked;
+    if(checked)fleetSelectedAccounts.add(el.dataset.fleetAccount);
+    else fleetSelectedAccounts.delete(el.dataset.fleetAccount);
+  });
+  if(!checked)for(const b of lastData.config.restartBatches||[])if(b.accountIds.some(id=>!fleetSelectedAccounts.has(id)))fleetSelectedBatches.delete(b.id);
+  renderFleetBatches(lastData);
+  syncFleetChecks();
+}
+async function batchAction(action) {
+  const ids=checkedFleetIds();
+  if(!ids.length)return;
+  const r=await api('/api/batch',{action,ids});
+  if(r.message)document.getElementById('fleetActionResult').textContent=r.message;
+  await refresh();
+}
+
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+const fleetSelectedAccounts=new Set(),fleetSelectedBatches=new Set();let fleetRestartDirty=false,fleetDraftScope='active',fleetDraftBatchIds=new Set();
+function markRestartDraft(){fleetRestartDirty=true;fleetDraftScope=document.getElementById('autoRestartScope').value;if(lastData)previewRestart(lastData);}
+function previewRestart(data){
+  const c=data.config,items=data.items,batches=c.restartBatches||[];
+  function group(kind,bids,title){
+    const members=new Set(batches.filter(b=>bids.has(b.id)).flatMap(b=>b.accountIds));
+    const rows=items.filter(a=>kind==='all'||(kind==='active'?a.trainingActive:a.windowRunning&&(kind==='running'||members.has(a.id))));
+    const start=rows.filter(a=>!a.windowRunning).length;
+    const why=!items.length?'尚未添加账号':kind==='batches'&&!members.size?'未勾选定时批次，请在下方勾选「纳入定时重启」':kind==='active'?'没有正在起号、日常或专项的账号':kind==='batches'?'所选批次内没有打开的窗口':'没有已打开的窗口';
+    const text=rows.map(a=>'<span style="display:inline-block;margin:3px 6px 2px 0;padding:2px 8px;border-radius:5px;background:#1c3245;color:'+(a.windowRunning?'#92e8c1':'#ffcb79')+'">'+esc(a.account)+(a.label&&a.label!==a.account?' · '+esc(a.label):'')+(a.windowRunning?' · 重启':' · 启动')+'</span>').join('');
+    return '<div><b>'+title+' · '+rows.length+' 号</b>　'+(rows.length?'重启 '+(rows.length-start)+' 个窗口，启动 '+start+' 个已关闭账号':'<span style="color:#ffac89">'+why+'，到点不会重启</span>')+'</div><div style="max-height:140px;overflow:auto">'+text+'</div>';
+  }
+  const el=document.getElementById('restartPreview');
+  const paused=c.islandOnly?'纯海岛模式，定时重启已暂停':!c.autoRestartEnabled?'定时重启未开启，以下仅显示范围':'';
+  const saved=group(c.autoRestartScope||'active',new Set(c.autoRestartBatchIds||[]),paused?'已保存范围':'按当前状态预计执行');
+  const html=(paused?'<b style="color:#ffbd77">'+paused+'</b>':'')+(fleetRestartDirty?group(fleetDraftScope,fleetDraftBatchIds,'未保存预览 · 点击「保存并下发全局设置」生效')+'<hr style="border:0;border-top:1px solid #304860">':'')+saved;
+  if(el.innerHTML!==html)el.innerHTML=html;
+}
+function renderFleetBatches(data){
+  if(!fleetRestartDirty){fleetDraftScope=data.config.autoRestartScope||'active';fleetDraftBatchIds=new Set(data.config.autoRestartBatchIds||[]);}
+  document.getElementById('autoRestartScope').value=fleetDraftScope;
+  const batches=data.config.restartBatches||[];for(const id of fleetSelectedAccounts)if(!data.items.some(a=>a.id===id))fleetSelectedAccounts.delete(id);for(const id of fleetSelectedBatches)if(!batches.some(b=>b.id===id))fleetSelectedBatches.delete(id);for(const id of fleetDraftBatchIds)if(!batches.some(b=>b.id===id))fleetDraftBatchIds.delete(id);const filter=document.getElementById('fleetBatchFilter'),old=filter.value;
+  filter.innerHTML='<option value="">显示全部账号</option><option value="unassigned">仅未分批账号</option>'+batches.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.name)+' ('+b.accountIds.length+')</option>').join('');filter.value=old;
+  document.getElementById('fleetBatchList').innerHTML=batches.map(b=>'<div class="row" style="padding:7px 0;border-bottom:1px solid #263d52"><label><input type="checkbox" data-select-batch="'+esc(b.id)+'" '+(fleetSelectedBatches.has(b.id)?'checked':'')+'> '+esc(b.name)+' · '+b.accountIds.length+'号</label><label style="color:#e9c77c"><input type="checkbox" data-timer-batch="'+esc(b.id)+'" '+(fleetDraftBatchIds.has(b.id)?'checked':'')+'> 纳入定时重启</label><button data-save-batch="'+esc(b.id)+'">用勾选账号更新成员</button><button data-rename-batch="'+esc(b.id)+'">改名</button><button data-delete-batch="'+esc(b.id)+'">删除批次</button></div>').join('')||'<p class="sub">尚未创建批次。先勾选下方账号，再输入名称创建。</p>';
+  document.getElementById('fleetSelectedCount').textContent='已勾选 '+fleetSelectedAccounts.size+' 号 / '+fleetSelectedBatches.size+' 批次';
+  previewRestart(data);
+  const op=data.fleetOperation||{},labels={restart:'重启',launch:'启动',close:'关闭'};
+  document.getElementById('fleetOperationStatus').textContent=(op.action?(labels[op.action]||op.action)+' · '+(op.running?'执行中':'已结束')+' · '+(op.rows||[]).filter(r=>r.endedAt||r.status==='已取消').length+'/'+(op.rows||[]).length+(op.message?' · '+op.message:'')+'：'+(op.rows||[]).map(r=>{const a=data.items.find(a=>a.id===r.id);return (a&&(a.label||a.account)||r.id)+' '+r.status+(r.message?'（'+r.message+'）':'');}).join(' / '):'批次操作尚未开始');
+}
+function visibleFleetAccounts(){return batchAccounts().filter(a=>filterRules.every(r=>matchesRule(a,r)))}
+function batchAccounts(){const filter=document.getElementById('fleetBatchFilter').value,batches=lastData.config.restartBatches||[];if(!filter)return lastData.items;if(filter==='unassigned')return lastData.items.filter(a=>!batches.some(b=>b.accountIds.includes(a.id)));const ids=batches.find(b=>b.id===filter)?.accountIds||[];return lastData.items.filter(a=>ids.includes(a.id));}
+function selectAllFleetAccounts(checked){if(!checked){fleetSelectedAccounts.clear();fleetSelectedBatches.clear();}else visibleFleetAccounts().forEach(a=>fleetSelectedAccounts.add(a.id));refresh();}
+async function saveFleetBatch(id){const name=id?undefined:document.getElementById('fleetBatchName').value.trim();if(!checkedFleetIds().length)return alert('请先勾选账号');if(!id&&!name)return alert('请输入批次名称');const r=await api('/api/account-batches',{id,name,accountIds:checkedFleetIds()});if(!r.error)document.getElementById('fleetBatchName').value='';refresh();}
+async function runFleetSelection(action,id){const ids=id?[id]:checkedFleetIds();if(!ids.length)return alert('请先勾选账号');const r=await api('/api/fleet-operation',{action,selection:{kind:'accounts',ids}});if(r.message)alert(r.message);refresh();}
+async function runFleetBatch(action){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先选择批次');const r=await api('/api/fleet-operation',{action,batchIds,selection:{kind:'batches',batchIds}});if(r.message)alert(r.message);refresh();}
+async function startBatchRotation(){const batchIds=[...fleetSelectedBatches];if(!batchIds.length)return alert('请先在上方勾选至少 1 个练号批次');const minutesPerBatch=Math.max(1,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;const r=await api('/api/rotation/start',{batchIds,minutesPerBatch,switchOnIdle});if(r&&r.error)return alert(r.error);refresh();}
+async function updateBatchRotationCfg(){const minutesPerBatch=Math.max(1,Number(byId('rotMinutes')?.value)||60);const switchOnIdle=!!byId('rotSwitchIdle')?.checked;await api('/api/rotation/update',{minutesPerBatch,switchOnIdle});refresh();}
+async function stopBatchRotation(){await api('/api/rotation/stop',{});refresh();}
+async function nextBatchRotation(){const r=await api('/api/rotation/next',{});if(r&&r.error)return alert(r.error);refresh();}
+async function cancelFleetOperation(){await api('/api/fleet-operation/cancel',{});refresh();}
+document.addEventListener('change',function(e){const t=e.target;if(t.dataset.fleetAccount){t.checked?fleetSelectedAccounts.add(t.dataset.fleetAccount):fleetSelectedAccounts.delete(t.dataset.fleetAccount);}if(t.dataset.selectBatch){t.checked?fleetSelectedBatches.add(t.dataset.selectBatch):fleetSelectedBatches.delete(t.dataset.selectBatch);
+    const batches=lastData.config.restartBatches||[];
+    for(const batch of batches)if(batch.id===t.dataset.selectBatch)for(const id of batch.accountIds)fleetSelectedAccounts.delete(id);
+    for(const batch of batches)if(fleetSelectedBatches.has(batch.id))for(const id of batch.accountIds)fleetSelectedAccounts.add(id);
+    document.querySelectorAll('[data-fleet-account]').forEach(el=>el.checked=fleetSelectedAccounts.has(el.dataset.fleetAccount));}if(t.dataset.timerBatch){fleetRestartDirty=true;t.checked?fleetDraftBatchIds.add(t.dataset.timerBatch):fleetDraftBatchIds.delete(t.dataset.timerBatch);}if(lastData){renderFleetBatches(lastData);syncFleetChecks();}});
+document.addEventListener('click',async function(e){const b=e.target.closest('button');if(!b)return;try{if(b.dataset.restartId){await runFleetSelection('restart',b.dataset.restartId);return;}if(b.dataset.saveBatch){await saveFleetBatch(b.dataset.saveBatch);return;}if(b.dataset.renameBatch){const name=prompt('输入批次新名称');if(name!==null){await api('/api/account-batches',{id:b.dataset.renameBatch,name});refresh();}return;}if(b.dataset.deleteBatch&&confirm('只删除批次分组，不删除账号，继续？')){await api('/api/account-batches',{action:'delete',id:b.dataset.deleteBatch});refresh();}}catch(e){alert(e.message);}});
+
+document.addEventListener('click',async function(e){var ig=e.target.closest('[data-ingame-rename-id]');if(ig){renameIngameAccount(ig.dataset.ingameRenameId);return;}var b=e.target.closest('[data-rename-id]');if(!b)return;var name=prompt('输入账号显示名（本地备注，不修改登录账号）：');if(name===null)return;try{var r=await api('/api/accounts/rename',{id:b.dataset.renameId,name:name});if(r.error)alert(r.error);else await refresh();}catch(e){alert(e.message);}});
+async function restoreNormalMode(){const r=await api('/api/restore-normal',{enabled:false});if(r.failed)alert('已退出纯海岛，但有'+r.failed+'个账号未同步');await refresh();}
+async function updateOpenTabs(){
+  const btn=document.getElementById('scriptUpdateBtn');
+  btn.disabled=true;
+  try{await api('/api/starter/update',{});await refresh();}
+  catch(e){document.getElementById('scriptProgress').textContent=e.message;btn.disabled=false;}
+}
+byId('recoverStalled').onchange=async function(){
+ this.disabled=true;
+ try{await api('/api/recovery',{enabled:this.checked})}finally{this.disabled=false;refresh()}
+};
+const remoteMode=byId('remoteMode');
+remoteMode.onchange=()=>{byId('remoteCustom').hidden=remoteMode.value!=='custom'};
+byId('remoteSave').onclick=async()=>{
+ const minutes=remoteMode.value==='custom'?byId('remoteMinutes').valueAsNumber:Number(remoteMode.value);
+ if(!Number.isInteger(minutes)||minutes>1440||minutes<(remoteMode.value==='custom'?1:-1))return alert('自定义时间请输入 1 到 1440 分钟');
+ await api('/api/remote-login',{minutes});refresh();
+};
+byId('healthRows').addEventListener('click',async e=>{
+ const b=e.target.closest('button[data-reconnect]');
+ if(!b)return;
+ b.disabled=true;
+ try{await api('/api/remote-login',{id:b.dataset.id,action:b.dataset.reconnect});refresh()}finally{b.disabled=false}
+});
+function renderHealth(data){
+ const mins=data.config.remoteLoginMinutes??30;
+ if(!remoteMode.dataset.init){
+   remoteMode.dataset.init='1';
+   remoteMode.value=[-1,0,30,60].includes(mins)?String(mins):'custom';
+   if(remoteMode.value==='custom')byId('remoteMinutes').value=mins;
+   remoteMode.onchange();
+ }
+ byId('remoteInfo').textContent='当前策略 · '+(mins<0?'不自动重连':mins?mins+' 分钟后重连':'立即重连');
+ const h=data.hostHealth||{},gb=n=>(n/1073741824).toFixed(1),clock=n=>n?new Date(n).toLocaleTimeString():'—';
+ const rows=data.items.filter(x=>x.windowRunning);
+ const risk=x=>!!(['orange','yellow','red'].includes(x.health?.color)||x.state==='error');
+ const bad=rows.filter(risk).length;
+ const el=byId('hostSummary');
+ const fleetMemStr=h.fleetMem>0?(gb(h.fleetMem)+' GB'):'采样中';
+ const fleetCpuStr=h.fleetCpu==null?'采样中':(h.fleetCpu+'%');
+ el.textContent='整机 CPU '+(h.cpu==null?'采样中':h.cpu+'%')+' · 内存 '+h.ram+'%（已用 '+gb((h.total||0)-(h.free||0))+' / '+gb(h.total)+' GB）　｜　起号占用 CPU '+fleetCpuStr+' · 内存 '+fleetMemStr+'　｜　窗口 '+rows.length+' · 异常 '+bad;
+ el.style.color=bad||h.cpu>=85||h.ram>=85?'#ef8756':'';
+ if(!byId('recoverStalled').disabled)byId('recoverStalled').checked=data.config.recoverStalled===true;
+ byId('healthRows').innerHTML=rows.sort((a,b)=>Number(risk(b))-Number(risk(a))).map(x=>{
+   const m=x.health;
+   let label=x.state==='error'?'窗口异常':esc(m?.label||'等待采样');
+   if(m?.reconnectable){
+     const btn=(action,name)=>' <button data-reconnect="'+action+'" data-id="'+esc(x.id)+'">'+name+'</button>';
+     label+=btn('now','立即重连')+(m.cancelled?'':btn('cancel','取消重连'));
+   }
+   const memStr=m&&m.memMB>0?(m.memMB+' MB'):'—';
+   return '<tr style="background:'+(healthBackground(x))+'"><td>'+esc(x.account)+'</td><td>'+label+'</td><td>'+memStr+'</td><td>'+clock(m?.changed)+'</td><td>'+(m?.timeouts??'—')+'</td><td>'+clock(m?.seen)+'</td><td>'+clock(m?.restarted)+'</td></tr>';
+ }).join('');
+}
+async function refresh() {
+  const data = await api('/api/state');
+  renderHealth(data);
+  const u=data.scriptUpdate;
+  const updateButton=document.getElementById('scriptUpdateBtn');
+  updateButton.disabled=!!(u.running||u.checking);
+  updateButton.textContent=u.running?'正在检查和更新…':'检查并更新起号脚本';
+  document.getElementById('scriptProgress').textContent=u.message;
+  applyLiteUI(data.config.fleetLite!==false);
+  lastData = data;
+
+  renderFleetBatches(data);
+  if (!byId('prefs').open && (!document.activeElement || !['gameUrl','loaderUrl','browserPath','autoRestartMinutes','tabMode','perfMode','warlordCapWan','rarityCapWan'].includes(document.activeElement.id))) {
+    document.getElementById('gameUrl').value = data.config.gameUrl || '';
+    document.getElementById('loaderUrl').value = data.config.loaderUrl || '';
+    document.getElementById('browserPath').value = data.config.browserPath || '';
+    document.getElementById('autoStartOnLaunch').checked = !!data.config.autoStartOnLaunch;
+    if(!fleetRestartDirty)document.getElementById('autoRestartEnabled').checked = !!data.config.autoRestartEnabled;
+    if(!fleetRestartDirty)document.getElementById('autoRestartMinutes').value = data.config.autoRestartMinutes || 60;
+    const rmEl = document.getElementById('rotMinutes'), rsEl = document.getElementById('rotSwitchIdle');
+    if (rmEl) rmEl.value = data.config.rotationMinutes || 60;
+    if (rsEl) rsEl.checked = data.config.rotationSwitchIdle !== false;
+    document.getElementById('warlordCapWan').value = (data.config.recruitCaps||{}).warlordWan||0;
+    document.getElementById('rarityCapWan').value = (data.config.recruitCaps||{}).rarityWan||0;
+    document.getElementById('petMainLv').value = (data.config.recruitCaps||{}).petMainLv||500;
+    document.getElementById('petAssistLv').value = (data.config.recruitCaps||{}).petAssistLv||300;
+    document.getElementById('fastChest').checked=data.config.recruitCaps?.fastChest===true;
+    document.getElementById('einherjarMode').value = (data.config.recruitCaps||{}).einherjarMode||'red_or_color';
+    document.getElementById('tabMode').value=data.config.tabMode?'tabs':'windows';const pm = document.getElementById('perfMode');
+    if (pm) pm.value = data.config.perfMode || 'standard';
+  }
+  const cdEl = document.getElementById('restartCountdown');
+  if (cdEl) {
+    if (data.batchRotation && data.batchRotation.running) {
+      const rem = Math.max(0, Math.floor(((data.batchRotation.nextSwitchAt || 0) - Date.now()) / 1000));
+      const mm = Math.floor(rem / 60), ss = rem % 60;
+      cdEl.textContent = '批次轮转中（已暂停定时重启）：第 ' + (data.batchRotation.currentIdx + 1) + '/' + data.batchRotation.batchIds.length + ' 批【' + (data.batchRotation.currentBatchName || '') + '】· 剩余 ' + mm + '分' + String(ss).padStart(2, '0') + '秒';
+    } else if (data.restartAllInProgress) {
+      cdEl.textContent = '正在执行所选账号/批次操作...';
+    } else if (data.config.autoRestartEnabled && data.nextAutoRestartAt > 0) {
+      const rem = Math.max(0, Math.floor((data.nextAutoRestartAt - Date.now()) / 1000));
+      const mm = Math.floor(rem / 60);
+      const ss = rem % 60;
+      cdEl.textContent = '距下次自动重启：' + mm + '分' + String(ss).padStart(2, '0') + '秒';
+    } else {
+      cdEl.textContent = '定时重启已关闭';
+    }
+  }
+  const rotEl = document.getElementById('batchRotationStatus');
+  if (rotEl) {
+    const r = data.batchRotation || {};
+    if (r.running) {
+      const rem = Math.max(0, Math.floor(((r.nextSwitchAt || 0) - Date.now()) / 1000));
+      rotEl.textContent = (r.switching ? '正在切换批次... ' : '') + '运行中：第 ' + (r.currentIdx + 1) + '/' + (r.batchIds?.length || 0) + ' 批【' + (r.currentBatchName || '') + '】· 剩余 ' + Math.floor(rem / 60) + '分' + String(rem % 60).padStart(2, '0') + '秒（每批 ' + (r.minutesPerBatch || 60) + ' 分钟）';
+    } else {
+      rotEl.textContent = r.status || '未启动轮转（勾选上方 2 个及以上批次后点「启动选中批次轮转」）';
+    }
+  }
+  function fmtPower(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '-';
+    if (n >= 100000000) return (n / 100000000).toFixed(2) + '亿';
+    if (n >= 10000) return (n / 10000).toFixed(1) + '万';
+    return String(Math.floor(n));
+  }
+
+  renderTable(data);
+}
+
+let lastUnfinishedIds=[];
+function selectAllUnfinishedAccounts(){
+  if(!lastUnfinishedIds.length)return alert('当前没有未完成任务的账号');
+  fleetSelectedAccounts.clear();
+  lastUnfinishedIds.forEach(id=>fleetSelectedAccounts.add(id));
+  byId('unfinishedDialog')?.close();
+  renderTable(lastData);
+  alert('已勾选 '+lastUnfinishedIds.length+' 个未完成账号，可直接点「上线所选」或「保存为新批次」');
+}
+function openUnfinishedOverview(){
+  const dlg=byId('unfinishedDialog'),body=byId('unfinishedBody'),title=byId('unfinishedTitle');
+  if(!dlg||!body)return;
+  const all=(lastData&&lastData.items)||[];
+  const byTask=new Map(), accRows=[];
+  lastUnfinishedIds=[];
+  let fullDone=0;
+  all.forEach(a=>{
+    const d=dayView(a);
+    const bad=d.rows.filter(t=>t.state!=='已完成');
+    if(d.rows.length>0&&!bad.length){fullDone++;return;}
+    lastUnfinishedIds.push(a.id);
+    const label=(a.label?a.label+' ('+a.account+')':a.account);
+    if(!d.rows.length){
+      accRows.push({label,ratio:'无今日记录',items:['尚未上线或今日未同步']});
+      byTask.set('无今日记录',(byTask.get('无今日记录')||0)+1);
+    }else{
+      accRows.push({label,ratio:d.done+'/'+d.rows.length,items:bad.map(t=>t.name+'('+t.state+(t.note?'·'+t.note.slice(0,24):'')+')')});
+      bad.forEach(t=>byTask.set(t.name,(byTask.get(t.name)||0)+1));
+    }
+  });
+  title.textContent='全部账号未完成任务总览（全完 '+fullDone+'/'+all.length+' 号 · 未完 '+accRows.length+' 号）';
+  const taskSummary=[...byTask.entries()].sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<span style="display:inline-block;margin:3px 6px 3px 0;padding:3px 8px;border-radius:6px;background:#1d3347;border:1px solid #3c5c7a;color:#ffd97d">'+esc(k)+'：<b>'+v+'</b> 号</span>').join('');
+  const listHtml=accRows.length
+    ? accRows.map(r=>'<div style="padding:7px 0;border-top:1px solid #2c4359"><b style="color:#9fd8ff">'+esc(r.label)+'</b> <span style="color:#f5c883">['+esc(r.ratio)+']</span><div style="color:#c8dce8;margin-top:2px">'+esc(r.items.join(' ｜ '))+'</div></div>').join('')
+    : '<div style="color:#7ee08f;padding:12px 0">🎉 全部 '+all.length+' 个账号今日任务均已全部完成！</div>';
+  body.innerHTML='<div style="margin-bottom:10px"><div style="color:#8fc6ff;margin-bottom:4px">按任务汇总（未完成账号数）：</div>'+(taskSummary||'<span style="color:#7ee08f">无未完成项</span>')+'</div>'+listHtml;
+  if(!dlg.open)dlg.showModal();
+}
+
+function renderLiveTasksDialog(){
+ const dlg=byId('liveTasksDialog');
+ if(!dlg||!dlg.open)return;
+ const a=lastData?.items?.find(x=>x.id===dlg.dataset.id);
+ if(!a)return dlg.close();
+ const s=a.snapshot||{};
+ const tasks=a.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
+ byId('liveTasksTitle').textContent=(a.label||a.account)+' · 当前执行 '+tasks.length+' 项';
+ byId('liveTasksList').innerHTML=tasks.length
+   ?tasks.map(t=>'<div style="padding:8px 0;border-top:1px solid #39506a"><div style="color:#ffe6a8;font-weight:bold">'+esc(t.title)+'</div><div style="margin-top:3px;color:#cfe2f5;font-size:12px;overflow-wrap:anywhere">'+esc(t.detail||'执行中')+'</div></div>').join('')
+   :'<div class="sub" style="padding:10px 0">当前没有正在执行的并发任务。</div>';
+}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-live-tasks]');if(!btn)return;
+ const dlg=byId('liveTasksDialog');if(!dlg)return;
+ dlg.dataset.id=btn.dataset.liveTasks;dlg.showModal();renderLiveTasksDialog();
+});
+function healthBackground(it){
+ const color=it.state==='error'?'red':it.health?.color;
+ return ({red:'#762d32',orange:'#753e19',yellow:'#50441e',blue:'#14395b'})[color]||(selectedId===it.id?'#152940':'transparent');
+}
+function liveProgress(it,s){
+ const tasks=it.state==='online'&&!s.historyAt&&!s.islandOnly&&Array.isArray(s.liveTasks)?s.liveTasks:[];
+ let title=s.taskText||s.statusText||it.lastMsg||'-';
+ if(tasks.length&&!s.specialist?.running&&!title.startsWith('#')){
+   title=(title.startsWith('主线已完成')?'主线已完成 · ':'')+'当前执行 '+tasks.length+' 项';
+ }
+ const shown=tasks.slice(0,2);
+ const more=tasks.length>2?'<button type="button" data-live-tasks="'+esc(it.id)+'" style="margin-top:3px;padding:1px 7px;font-size:11px;background:#1b3348;border:1px solid #487399;color:#9fd8ff;border-radius:4px;cursor:pointer">+'+(tasks.length-2)+' 项（点击查看全部）</button>':'';
+ const h=it.health;
+ const hint=h?.label?'<div style="font-weight:bold;color:'+({green:'#79e6a0',blue:'#9cd7ff',yellow:'#ffe06a',orange:'#ffbe82',red:'#ffd1cf'}[h.color]||'inherit')+'">'+esc(h.label)+'</div>':'';
+ return hint+'<div style="color:#ffe6a8;white-space:normal;overflow-wrap:anywhere" title="'+esc(s.lastErrorText||title)+'">'+esc(title)+'</div>'+
+ shown.map(t=>'<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;line-height:1.5;font-size:12px" title="'+esc(t.title+' '+(t.detail||''))+'"><b>'+esc(t.title)+'</b> '+esc(t.detail||'')+'</div>').join('')+more;
+}
+function renderTable(data) {
+  function fmtPower(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '-';
+    if (n >= 100000000) return (n / 100000000).toFixed(2) + '亿';
+    if (n >= 10000) return (n / 10000).toFixed(1) + '万';
+    return String(Math.floor(n));
+  }
+  renderProgress();
+  renderLiveTasksDialog();
+  const items = visibleFleetAccounts();
+  let onlineN = 0, runN = 0, lv165N = 0, errN = 0;
+  items.forEach(it => {
+    const s = it.snapshot || {};
+    if (roleOnline(it)==='在线') onlineN++;
+    if (s.running||s.dailyRunning) runN++;
+    if ((s.lv || 0) >= 165) lv165N++;
+    if ((s.dailyErrorCount || 0) > 0) errN += s.dailyErrorCount;
+  });
+  const sumBar = document.getElementById('fleetSummaryBar');
+  if (sumBar) {
+    sumBar.textContent = '在线 ' + onlineN + '/' + items.length + ' · 起号中 ' + runN + ' · ≥165级 ' + lv165N + (errN > 0 ? ' · 异常 ' + errN : '');
+  }
+
+  const thead = document.getElementById('thead');
+  if (thead) {
+    thead.innerHTML = detailMode
+      ? '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th><th>在线状态</th><th>今日任务</th><th>等级 / 总战力 / 装备</th><th>宝箱 / 玉符 / 极品矿 / 血符</th><th>群雄 / 秘宝 / 试炼</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂 & 状态异常</th><th>操作</th></tr>'
+      : '<tr><th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th><th>在线状态</th><th>今日任务</th><th>等级 / 总战力</th><th>群雄 / 秘宝战力</th><th>魔兽（出战 / 助战）</th><th>战宠（出战 / 助战）</th><th>战魂（品阶 / 星数）</th><th>状态 / 进度</th><th>操作</th></tr>';
+  }
+
+  const tbody = document.getElementById('tbody');
+  const pageStartIdx = (Math.max(1, pageNo) - 1) * Number(byId('pageSize')?.value || 10);
+  tbody.innerHTML = pageRows(items).map((it, rowIdx) => {
+    const s = it.snapshot || {};
+    const cap=lastData.config.recruitCaps||{},applied=s.recruitPowerCaps||{};
+    const capSynced=Number(cap.warlordWan||0)===Number(applied.warlordWan||0)&&Number(cap.rarityWan||0)===Number(applied.rarityWan||0)&&!!s.recruitPowerCaps;
+    const meta=it.scriptInfo,notice=data.scriptUpdate.results[it.id];
+    const scriptLine=s.historyAt?'<div style="font-size:11px;color:#f5c883">上次记录 · '+new Date(s.historyAt).toLocaleString('zh-CN',{hour12:false})+'</div>':'<div style="font-size:11px;color:#83dacc;overflow-wrap:anywhere">'+(meta?'脚本 '+esc(meta.source)+' '+esc(meta.version||'版本未知')+(meta.build?'<br>运行包 '+esc(meta.build):'')+(meta.commit?' · '+esc(meta.commit.slice(0,8)):''):it.windowRunning?'脚本待识别':'')+(notice&&it.windowRunning?'<br>'+esc(notice):'')+'</div>';
+    const capText=s.historyAt?'':'<div style="font-size:11px;color:#9fb5c8">战力上限：'+(capSynced?'已下发':'待下发，请重注')+' · 群雄'+(cap.warlordWan||'不限')+' / 秘宝'+(cap.rarityWan||'不限')+'万</div>';
+    const pwr = fmtPower(s.power);
+    const wPwr = fmtPower(s.warlordPower);
+    const rPwr = fmtPower(s.rarityPower);
+    const target=Number(cap.rarityWan)*10000;
+    let rarityHint='';
+    if(target>0&&s.rarityPower!=null&&Number.isFinite(+s.rarityPower)){
+      const gap=target-s.rarityPower;
+      const growth=s.dailyReport?.growth;
+      const note=Array.isArray(growth)?growth.find(t=>t.id==='rarity_goal')?.note:'';
+      const details=String(note||'').split(' · ').slice(1).join(' · ');
+      const label=(s.historyAt?'上次 · ':'')+'目标'+cap.rarityWan+'万 · '+(gap>0?'还差'+(gap<100000?gap:fmtPower(gap)):'已达标');
+      rarityHint='<button data-progress="'+esc(it.id)+'" title="'+esc((note||'暂无养成记录')+'（点击查看详情）')+'" style="display:block;text-align:left;background:none;border:0;padding:1px 0;font-size:12px;color:'+(gap>0?'#ffd27a':'#7ee08f')+'">'+esc(label)+
+        (gap>0?'<span style="display:block;max-width:19em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#abc4dc">'+esc(details||'暂无材料及原因记录')+'</span>':'')+'</button>';
+    }
+    const stMap = { stopped: ['未启动','b-off'], starting: ['启动中','b-run'], connecting: ['连接中','b-run'], injecting: ['注入中','b-run'], injected: ['已注入','b-run'], online: ['已连接','b-on'], error: ['异常','b-err'] };
+    const [stTxt, stCls] = stMap[it.state] || ['未启动','b-off'];
+    const training=s.running||s.dailyRunning; const runTxt = training ? '<span class="badge b-on">起号中</span>' : '';
+    const actConTxt = it.activityConsole ? ' <span class="badge" style="background:#342b63;color:#d6c4ff">活动控制台</span>' : '';
+    const dTxt = s.dailyRunning ? '<span class="badge b-run">日常(' + (s.dailyActiveCount || 0) + ')</span>' : '';
+    if(s.specialist && s.specialist.running){s.taskText='专项 · '+s.specialist.phase+'：'+s.specialist.message;}
+    const isAlive = it.state !== 'stopped';
+    let actBtns = '<td style="white-space:nowrap">' +
+      (!isAlive
+        ? '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'launch\\')">启动</button> ' +
+          '<button style="background:#342b63;color:#e0d4ff;border-color:#5b4b9e" onclick="act(\\'' + it.id + '\\',\\'activity_console\\')" title="启动该账号自动登录并注入活动控制台(loader.js)，不自动起号；重启后自动续注">活动控制台</button> '
+        : '<button class="btn-green" onclick="act(\\'' + it.id + '\\',\\'focus\\')" title="切换置顶该浏览器窗口">切窗</button> ' +
+          '<button onclick="act(\\'' + it.id + '\\',\\'reinject\\')" title="重新加载当前窗口的起号脚本，适用于脚本更新或面板丢失。不会自动开始起号">重注脚本</button> ' +
+          '<button style="background:#342b63;color:#e0d4ff;border-color:#5b4b9e" onclick="act(\\'' + it.id + '\\',\\'activity_console\\')" title="在当前窗口注入/刷新最新活动控制台(loader.js)，并设为重启自动续注">活动控制台</button> ' +
+          '<button class="' + (training ? 'btn-red' : 'btn-green') + '" onclick="act(\\'' + it.id + '\\',\\'' + (training ? 'stop_starter' : 'start_starter') + '\\')">' + (training ? '停起号' : '起号') + '</button> ' +
+          '<button class="btn-red" onclick="act(\\'' + it.id + '\\',\\'close\\')">关窗</button> ') +
+      '<button onclick="selectLog(\\'' + it.id + '\\')">日志</button> ' +
+      '<button onclick="delAcc(\\'' + it.id + '\\')">删</button>' +
+    '</td>';
+    if(isAlive)actBtns=actBtns.replace('</td>','<button data-restart-id="'+esc(it.id)+'">重启本号</button> <button data-ingame-rename-id="'+esc(it.id)+'" style="color:#ffd97d">改游戏名</button></td>');
+    actBtns=actBtns.replace('</td>','<button data-rename-id="'+esc(it.id)+'">改名</button> <button class="previewBtn" data-gear="'+esc(it.id)+'">预览</button></td>');
+    actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
+    const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
+    const rowNum = pageStartIdx + rowIdx + 1;
+    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
+      (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
+      '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
+
+    if (detailMode) {
+      return '<tr style="background:' + healthBackground(it) + ';vertical-align:top">' +
+        accCell + taskCell(it) +
+        '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
+          '<div>Lv.' + (s.lv || '—') + ' · <b style="color:#ffd97d">' + pwr + '</b></div>'+wallet(s) +
+          '<div style="color:#a8df9b">至尊 ' + (s.supremeCnt || 0) + '/12' + (s.minRefineStar > 0 ? ' · 精炼≥' + s.minRefineStar + '★' : '') + '</div>' +
+        '</td>' +
+        '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
+          '<div>宝箱 '+amount(s.chests)+'</div>' +
+          '<div>玉符: <b style="color:#c9a8ff">' + (s.yufu || 0) + '</b> · 极品矿: <b style="color:#7ee08f">' + (s.superOre || 0) + '</b> · 血符: <b>Lv.' + (s.hpRuneLv || 0) + '</b></div>' +
+        '</td>' +
+        '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
+          '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
+          '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' + rarityHint +
+          (s.trialStage ? '<div style="color:#9fb8cf">试炼: ' + esc(s.trialStage) + '</div>' : '') +
+        '</td>' +
+        '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
+          '<div><span style="color:#7ee08f">出:</span> ' + esc(s.petMain || '-') + '</div>' +
+          '<div style="color:#9eb7cc"><span style="color:#8fc6ff">助:</span> ' + esc(s.petAssists || '-') + '</div>' +
+        '</td>' +
+        '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
+          '<div><span style="color:#7ee08f">出:</span> ' + esc(s.partnerMain || '-') + '</div>' +
+          '<div style="color:#9eb7cc"><span style="color:#8fc6ff">助:</span> ' + esc(s.partnerAssists || '-') + '</div>' +
+        '</td>' +
+        '<td style="max-width:210px;font-size:11px;line-height:1.45">' +
+          '<div style="color:#ffb8d8">' + esc(s.einherjarText || '-') + '</div>' +
+          '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + actConTxt + ' ' + dTxt + (s.dailyErrorCount > 0 ? ' <span class="badge b-err">异常' + s.dailyErrorCount + '</span>' : '') + '</div>' +
+          scriptLine + liveProgress(it,s) +
+        '</td>' +
+        actBtns +
+      '</tr>';
+    }
+
+    return '<tr style="background:' + healthBackground(it) + ';vertical-align:top">' +
+      accCell + taskCell(it) +
+      '<td style="white-space:nowrap"><div>Lv.' + (s.lv || '—') + '</div><div style="color:#ffd97d;font-weight:bold">' + pwr + '</div>'+wallet(s)+'</td>' +
+      '<td style="white-space:nowrap;font-size:11px;line-height:1.5">' +
+        '<div>群雄: <b style="color:#9fd0ff">' + wPwr + '</b>' + (s.warlordCount ? ' <span style="color:#7e9db8">(' + esc(s.warlordCount) + ')</span>' : '') + '</div>' +
+        '<div>秘宝: <b style="color:#c9a8ff">' + rPwr + '</b>' + (s.rarityCount ? ' <span style="color:#7e9db8">(' + esc(s.rarityCount) + ')</span>' : '') + '</div>' + rarityHint +
+      '</td>' +
+      '<td style="max-width:220px;font-size:11px;line-height:1.45">' +
+        '<div><span style="color:#7ee08f">出:</span> ' + esc(s.petMain || '-') + '</div>' +
+        '<div style="color:#9eb7cc"><span style="color:#8fc6ff">助:</span> ' + esc(s.petAssists || '-') + '</div>' +
+      '</td>' +
+      '<td style="max-width:220px;font-size:11px;line-height:1.45">' +
+        '<div><span style="color:#7ee08f">出:</span> ' + esc(s.partnerMain || '-') + '</div>' +
+        '<div style="color:#9eb7cc"><span style="color:#8fc6ff">助:</span> ' + esc(s.partnerAssists || '-') + '</div>' +
+      '</td>' +
+      '<td style="white-space:nowrap;font-size:11px;color:#ffb8d8">' + esc(s.einherjarText || '-') + '</td>' +
+      '<td style="max-width:200px">' +
+        '<div><span class="badge ' + stCls + '">' + stTxt + '</span> ' + runTxt + actConTxt + ' ' + dTxt + '</div>' + scriptLine + capText +
+        liveProgress(it,s) +
+      '</td>' +
+      actBtns +
+    '</tr>';
+  }).join('');
+  syncFleetChecks();
+
+  if (!selectedId && items.length) selectedId = items[0].id;
+  const cur = items.find(x => x.id === selectedId);
+  if (cur) {
+    document.getElementById('logTitle').textContent = '实时日志 — ' + cur.account;
+    const merged = [...(cur.logs || []), '--- 游戏内脚本日志 ---', ...((cur.snapshot && cur.snapshot.recentLogs) || [])];
+    document.getElementById('logBody').textContent = merged.join('\\n');
+  }
+}
+

@@ -1,0 +1,558 @@
+  function addUiMetric(key, count, message, level) {
+    var amount = Number(count) || 0;
+    if (Object.prototype.hasOwnProperty.call(UI_STATS, key)) {
+      UI_STATS[key] += amount;
+    }
+    UI_OPERATION_EVENT_COUNT++;
+    pushBounded(UI_OPERATION_RECORDS, {
+      time: uiNow(),
+      key: key,
+      label: UI_METRICS[key] ? UI_METRICS[key].label : key,
+      count: amount,
+      message: message || "",
+      level: level || "info"
+    });
+    if (message) {
+      uiLog(
+        message,
+        level,
+        key === "rateLimit"
+          ? "rateLimit"
+          : key === "error"
+          ? "error"
+          : "normal"
+      );
+    }
+    scheduleUiStatsRender();
+  }
+
+  function resetUiSession() {
+    UI_LOGS = [];
+    UI_LOG_RECORDS = [];
+    UI_CLICK_RECORDS = [];
+    UI_OPERATION_RECORDS = [];
+    UI_REFINE_DETAILS = [];
+    UI_OPERATION_EVENT_COUNT = 0;
+    Object.keys(UI_STATS).forEach(function (key) { UI_STATS[key] = 0; });
+    UI_SESSION_STARTED_AT = Date.now();
+    var logBox = document.getElementById("yd_log");
+    if (logBox) logBox.innerHTML = "";
+    renderUiStats();
+  }
+
+  function renderStopSummary(prefix) {
+    var parts = Object.keys(UI_METRICS)
+      .map(function (key) {
+        return { meta: UI_METRICS[key], value: Number(UI_STATS[key]) || 0 };
+      })
+      .filter(function (entry) { return entry.value > 0; })
+      .map(function (entry) {
+        return entry.meta.label + entry.value + entry.meta.unit;
+      });
+    var text = (prefix || "停止汇总") + " · 本次已打开" +
+      uiDurationText() + " · 点击" + UI_CLICK_RECORDS.length +
+      "次 · 操作" + UI_OPERATION_EVENT_COUNT + "条" +
+      (parts.length ? " · " + parts.join(" · ") : " · 本次无已完成操作");
+    uiLog(text, "warn");
+    renderUiStats();
+    return text;
+  }
+
+  function reportOperationRecords() {
+    var output = [];
+    var pending = {};
+
+    function aggregate(key, bucket, remainder) {
+      var meta = UI_METRICS[key] || { label: key, unit: "" };
+      return {
+        time: bucket.startTime === bucket.endTime
+          ? bucket.startTime
+          : bucket.startTime + " - " + bucket.endTime,
+        label: meta.label + (remainder ? "（余量）" : "（合并）"),
+        count: bucket.count,
+        message:
+          "合并" + bucket.events + "条记录，共" + bucket.count +
+          meta.unit +
+          (bucket.lastMessage ? "；最后：" + bucket.lastMessage : "")
+      };
+    }
+
+    UI_OPERATION_RECORDS.forEach(function (record) {
+      var threshold = UI_REPORT_MERGE_EVERY[record.key];
+      if (!threshold) {
+        output.push(record);
+        return;
+      }
+      if (!pending[record.key]) {
+        pending[record.key] = {
+          count: 0,
+          events: 0,
+          startTime: record.time,
+          endTime: record.time,
+          lastMessage: ""
+        };
+      }
+      var bucket = pending[record.key];
+      bucket.count += record.count;
+      bucket.events++;
+      bucket.endTime = record.time;
+      bucket.lastMessage = record.message || bucket.lastMessage;
+      if (bucket.count >= threshold) {
+        output.push(aggregate(record.key, bucket, false));
+        delete pending[record.key];
+      }
+    });
+
+    Object.keys(pending).forEach(function (key) {
+      output.push(aggregate(key, pending[key], true));
+    });
+    return output;
+  }
+
+  function buildSessionReportHtml() {
+    var metrics = Object.keys(UI_METRICS).map(function (key) {
+      return {
+        label: UI_METRICS[key].label,
+        unit: UI_METRICS[key].unit,
+        value: Number(UI_STATS[key]) || 0
+      };
+    });
+    var metricRows = metrics.map(function (item) {
+      return "<tr><td>" + escapeHtml(item.label) + "</td><td>" +
+        item.value + " " + escapeHtml(item.unit) + "</td></tr>";
+    }).join("");
+    var clickRows = UI_CLICK_RECORDS.map(function (item, index) {
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.text) +
+        "</td><td>" + escapeHtml(item.id || "-") + "</td></tr>";
+    }).join("") || "<tr><td colspan='4'>暂无点击记录</td></tr>";
+    var operationRows = reportOperationRecords().map(function (item, index) {
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.label) +
+        "</td><td>" + item.count + "</td><td>" +
+        escapeHtml(item.message || "-") + "</td></tr>";
+    }).join("") || "<tr><td colspan='5'>暂无操作记录</td></tr>";
+    var refineRows = UI_REFINE_DETAILS.map(function (item, index) {
+      var current = "魂力：" + escapeHtml(item.baseCurrent) +
+        "<br>觉醒：" + escapeHtml(item.awakeCurrent) +
+        (item.divineCurrent !== "无"
+          ? "<br>天赐：" + escapeHtml(item.divineCurrent)
+          : "");
+      var washed = "魂力：" + escapeHtml(item.baseWashed) +
+        "<br>觉醒：" + escapeHtml(item.awakeWashed) +
+        (item.divineWashed !== "无"
+          ? "<br>天赐：" + escapeHtml(item.divineWashed)
+          : "");
+      return "<tr><td>" + (index + 1) + "</td><td>" +
+        escapeHtml(item.time) + "</td><td>" + escapeHtml(item.mode) +
+        "</td><td>" + escapeHtml(item.round) + "</td><td>" +
+        escapeHtml(item.target) + "<br>" + escapeHtml(item.locks) +
+        "</td><td>" + current + "</td><td>" + washed + "</td></tr>";
+    }).join("") || "<tr><td colspan='7'>暂无洗练明细</td></tr>";
+    var logSections = [
+      { key: "normal", title: "正常日志" },
+      { key: "rateLimit", title: "限频日志" },
+      { key: "error", title: "报错日志" }
+    ].filter(function (section) {
+      return UI_LOG_FILTERS[section.key] !== false;
+    }).map(function (section) {
+      var rows = UI_LOG_RECORDS.filter(function (item) {
+        if ((item.type || "normal") !== section.key) return false;
+        if (section.key === "normal") {
+          return item.level !== "info" ||
+            /启动|结束|停止|汇总|就绪|材料不足|请求/.test(item.message);
+        }
+        return true;
+      });
+      var body = rows.map(function (item, index) {
+        return "<tr class='" + escapeHtml(item.level) + "'><td>" +
+          (index + 1) + "</td><td>" + escapeHtml(item.time) +
+          "</td><td>" + escapeHtml(item.level) + "</td><td>" +
+          escapeHtml(item.message) + "</td></tr>";
+      }).join("") || "<tr><td colspan='4'>暂无记录</td></tr>";
+      return "<h2>" + section.title + "（" + rows.length + "）</h2>" +
+        "<table><thead><tr><th>#</th><th>时间</th><th>级别</th>" +
+        "<th>内容</th></tr></thead><tbody>" + body + "</tbody></table>";
+    }).join("");
+    var generated = new Date().toLocaleString("zh-CN");
+    return (
+      "<!doctype html><html><head><meta charset='utf-8'>" +
+      "<title>跃动辅助本次记录</title><style>" +
+      "body{margin:20px;background:#111811;color:#e6e0cf;font:14px/1.5 sans-serif}" +
+      "h1{color:#ffe6a8}h2{margin-top:28px;color:#9fd8ff}" +
+      "table{border-collapse:collapse;width:100%;margin-top:8px}" +
+      "th,td{border:1px solid #354231;padding:6px 8px;text-align:left;vertical-align:top}" +
+      "th{background:#1e281d;color:#ffd67d}tr:nth-child(even){background:#172018}" +
+      ".warn td{color:#ffd67d}.error td{color:#ff8f80}.success td{color:#a8d98f}" +
+      ".cards{display:flex;gap:10px;flex-wrap:wrap}.card{padding:10px 14px;" +
+      "border:1px solid #465141;border-radius:8px;background:#1c261b}" +
+      "</style></head><body><h1>跃动辅助本次记录</h1>" +
+      "<div class='cards'><div class='card'>打开时间：" +
+      escapeHtml(new Date(UI_SESSION_STARTED_AT).toLocaleString("zh-CN")) +
+      "</div><div class='card'>运行时长：" + escapeHtml(uiDurationText()) +
+      "</div><div class='card'>点击总数：" + UI_CLICK_RECORDS.length +
+      "</div><div class='card'>操作记录：" + UI_OPERATION_EVENT_COUNT +
+      "</div><div class='card'>限频次数：" +
+      (Number(UI_STATS.rateLimit) || 0) +
+      "</div><div class='card'>洗练属性记录：" +
+      UI_REFINE_DETAILS.length + "</div></div>" +
+      "<h2>分类统计</h2><table><thead><tr><th>操作</th><th>数量</th></tr>" +
+      "</thead><tbody>" + metricRows + "</tbody></table>" +
+      "<h2>点击记录</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>按钮</th><th>ID</th></tr></thead><tbody>" + clickRows +
+      "</tbody></table>" +
+      "<h2>操作数据</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>类型</th><th>数量</th><th>说明</th></tr></thead><tbody>" +
+      operationRows + "</tbody></table>" +
+      "<p style='color:#9b9f91'>高频开箱、出售、洗练和淬炼按累计100个合并；" +
+      "不足100的余量保留在最后。</p>" +
+      "<h2>魂卡洗练明细</h2><table><thead><tr><th>#</th><th>时间</th>" +
+      "<th>模式</th><th>次数</th><th>目标 / 锁定</th><th>洗练后属性</th>" +
+      "<th>本次洗出</th></tr></thead><tbody>" + refineRows +
+      "</tbody></table>" +
+      logSections + "<p style='color:#788575'>生成时间：" +
+      escapeHtml(generated) + "</p></body></html>"
+    );
+  }
+
+  function openSessionReport() {
+    var blob = new Blob(
+      [buildSessionReportHtml()],
+      { type: "text/html;charset=utf-8" }
+    );
+    var url = URL.createObjectURL(blob);
+    var opened = window.open(url, "_blank");
+    if (!opened) {
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = "跃动辅助记录_" +
+        new Date().toISOString().replace(/[:.]/g, "-") + ".html";
+      link.click();
+    }
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  function downloadSessionReport() {
+    var blob = new Blob(
+      [buildSessionReportHtml()],
+      { type: "text/html;charset=utf-8" }
+    );
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "跃动辅助记录_" +
+      new Date().toISOString().replace(/[:.]/g, "-") + ".html";
+    link.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  var CHEST_SPEEDS = [1, 2, 3, 5, 8, 10, 15];
+  var CHEST_PROFILES = {
+    1: { factor: 1, sellBatch: 20 },
+    2: { factor: 1.2, sellBatch: 20 },
+    3: { factor: 1.4, sellBatch: 25 },
+    5: { factor: 1.5, sellBatch: 50 },
+    8: { factor: 2.5, sellBatch: 80 },
+    10: { factor: 3.5, sellBatch: 100 },
+    15: { factor: 5.0, sellBatch: 150 }
+  };
+  var CHEST_SPEED_KEY = "yd_chest_speed";
+  var CHEST_UPGRADE_KEY = "yd_chest_upgrade_v1";
+  var EQUIP_REFINE_KEY = "yd_equip_refine_v1";
+  var EQUIP_REFINE_RECYCLE_MODES = ["auto", "sell", "decompose"];
+  var EQUIP_REFINE_LIMITS = window.YDConsoleCore.LIMITS;
+  var CHEST_PRIORITY_ATTRS = [
+    { type: 1, label: "速度" },
+    { type: 2, label: "生命" },
+    { type: 3, label: "攻击" },
+    { type: 4, label: "防御" }
+  ];
+  var CHEST_BASE_PRIORITY = [1, 3, 2, 4];
+  var chestSpeed = 1;
+  var chestReplaceThreshold = 0;
+  var chestLastResult = null;
+  var equipRefineLastResult = null;
+  var redeemLastResult = null;
+  var equipRefineRecycleMode = "auto";
+  var equipRefineMaxSteps = 0;
+  try {
+    var savedChestSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
+    if (CHEST_SPEEDS.indexOf(savedChestSpeed) >= 0) chestSpeed = savedChestSpeed;
+  } catch (e) {}
+  try {
+    var savedEquipRefine = JSON.parse(
+      window.localStorage.getItem(EQUIP_REFINE_KEY) || "{}"
+    );
+    if (
+      EQUIP_REFINE_RECYCLE_MODES.indexOf(
+        savedEquipRefine.recycleMode
+      ) >= 0
+    ) {
+      equipRefineRecycleMode = savedEquipRefine.recycleMode;
+    }
+    var savedEquipLimit = Number(savedEquipRefine.maxSteps);
+    if (EQUIP_REFINE_LIMITS.indexOf(savedEquipLimit) >= 0) {
+      equipRefineMaxSteps = savedEquipLimit;
+    }
+  } catch (e) {}
+  try {
+    var savedUpgrade = JSON.parse(
+      window.localStorage.getItem(CHEST_UPGRADE_KEY) || "{}"
+    );
+    var savedThreshold = Number(savedUpgrade.threshold);
+    if (!Number.isFinite(savedThreshold) && typeof savedUpgrade.autoEquip === "boolean") {
+      savedThreshold = savedUpgrade.autoEquip
+        ? Number(savedUpgrade.matchCount) || 0
+        : 0;
+    }
+    if (savedThreshold >= 0 && savedThreshold <= 4) {
+      chestReplaceThreshold = Math.floor(savedThreshold);
+    }
+    if (Array.isArray(savedUpgrade.priority)) {
+      var candidatePriority = savedUpgrade.priority.map(Number);
+      var validPriority = candidatePriority.length === 4 &&
+        [1, 2, 3, 4].every(function(type) {
+          return candidatePriority.indexOf(type) >= 0;
+        });
+      if (validPriority) CHEST_BASE_PRIORITY = candidatePriority;
+    }
+  } catch (e) {}
+
+  function chestProfile() {
+    return CHEST_PROFILES[chestSpeed] || CHEST_PROFILES[1];
+  }
+
+  function setChestSpeed(value) {
+    if (CHEST_SPEEDS.indexOf(value) < 0) return;
+    chestSpeed = value;
+    try { window.localStorage.setItem(CHEST_SPEED_KEY, String(value)); } catch (e) {}
+  }
+
+  function chestDelay(ms) {
+    return Math.max(0, Math.round((Number(ms) || 0) / chestProfile().factor));
+  }
+
+  function chestSellBatchSize(baseSize) {
+    return Math.min(150, Math.max(Number(baseSize) || 1, chestProfile().sellBatch));
+  }
+
+  function chestSpeedText() {
+    return "开箱倍速：" + chestSpeed + "x（实际约" + chestProfile().factor + "x）";
+  }
+
+  var SECRET_DICE_SPEED_KEY = "yd_secret_dice_speed_v1";
+  var SECRET_DICE_SPEEDS = [1, 2, 3, 5, 8];
+  var SECRET_DICE_PROFILES = {
+    1: { gapMs: 100, concurrency: 1, label: "稳定100ms·单发" },
+    2: { gapMs: 50,  concurrency: 1, label: "稳快50ms·单发" },
+    3: { gapMs: 25,  concurrency: 1, label: "高速25ms·单发" },
+    5: { gapMs: 15,  concurrency: 2, label: "极速15ms·2并发" },
+    8: { gapMs: 0,   concurrency: 3, label: "狂暴0ms·3并发" }
+  };
+  var secretDiceSpeed = 2;
+  try {
+    var savedDiceSpeed = Number(window.localStorage.getItem(SECRET_DICE_SPEED_KEY));
+    if (SECRET_DICE_SPEEDS.indexOf(savedDiceSpeed) >= 0) secretDiceSpeed = savedDiceSpeed;
+  } catch (e) {}
+  function secretDiceProfile() {
+    return SECRET_DICE_PROFILES[secretDiceSpeed] || SECRET_DICE_PROFILES[2];
+  }
+  function setSecretDiceSpeed(value) {
+    if (SECRET_DICE_SPEEDS.indexOf(value) < 0) return;
+    secretDiceSpeed = value;
+    try { window.localStorage.setItem(SECRET_DICE_SPEED_KEY, String(value)); } catch (e) {}
+  }
+  function secretDiceSpeedText() {
+    return "骰子倍速：" + secretDiceSpeed + "x（" + secretDiceProfile().label + "）";
+  }
+
+  function saveChestUpgradeSettings() {
+    try {
+      window.localStorage.setItem(
+        CHEST_UPGRADE_KEY,
+        JSON.stringify({
+          threshold: chestReplaceThreshold,
+          priority: CHEST_BASE_PRIORITY.slice()
+        })
+      );
+    } catch (e) {}
+  }
+
+  function chestUpgradeText() {
+    return chestReplaceThreshold
+      ? "替换更优装备：" + chestReplaceThreshold + "条"
+      : "替换更优装备：关";
+  }
+
+  function saveEquipRefineSettings() {
+    try {
+      window.localStorage.setItem(
+        EQUIP_REFINE_KEY,
+        JSON.stringify({
+          recycleMode: equipRefineRecycleMode,
+          maxSteps: equipRefineMaxSteps
+        })
+      );
+    } catch (e) {}
+  }
+
+  function equipRefineRecycleText() {
+    var labels = {
+      auto: "优先分解",
+      sell: "仅出售",
+      decompose: "仅分解"
+    };
+    return "装备回收：" + (labels[equipRefineRecycleMode] || "优先分解");
+  }
+
+  function equipRefineLimitText() {
+    return "本次精炼上限：" + window.YDConsoleCore.limitText(equipRefineMaxSteps);
+  }
+
+  function cycleEquipRefineRecycleMode() {
+    var index = EQUIP_REFINE_RECYCLE_MODES.indexOf(equipRefineRecycleMode);
+    equipRefineRecycleMode =
+      EQUIP_REFINE_RECYCLE_MODES[
+        (index + 1) % EQUIP_REFINE_RECYCLE_MODES.length
+      ];
+    saveEquipRefineSettings();
+  }
+
+  function cycleEquipRefineLimit() {
+    var index = EQUIP_REFINE_LIMITS.indexOf(equipRefineMaxSteps);
+    equipRefineMaxSteps =
+      EQUIP_REFINE_LIMITS[
+        (index + 1) % EQUIP_REFINE_LIMITS.length
+      ];
+    saveEquipRefineSettings();
+  }
+
+  var SECRET_SETTINGS_KEY = "yd_secret_settings_v1";
+  var SECRET_DIAMOND_BUDGETS = [
+    500000,
+    1000000,
+    5000000,
+    10000000,
+    50000000,
+    500000000
+  ];
+  var secretClaimRewards = true;
+  var secretAutoPurchase = true;
+  var secretDiamondBudget = 5000000;
+  try {
+    var savedSecret = JSON.parse(
+      window.localStorage.getItem(SECRET_SETTINGS_KEY) || "{}"
+    );
+    if (typeof savedSecret.autoPurchase === "boolean") {
+      secretAutoPurchase = savedSecret.autoPurchase;
+    }
+    if (typeof savedSecret.claimRewards === "boolean") {
+      secretClaimRewards = savedSecret.claimRewards;
+    }
+    var savedBudget = Number(savedSecret.diamondBudget);
+    if (SECRET_DIAMOND_BUDGETS.indexOf(savedBudget) >= 0) {
+      secretDiamondBudget = savedBudget;
+    }
+  } catch (e) {}
+
+  function saveSecretSettings() {
+    try {
+      window.localStorage.setItem(
+        SECRET_SETTINGS_KEY,
+        JSON.stringify({
+          claimRewards: secretClaimRewards,
+          autoPurchase: secretAutoPurchase,
+          diamondBudget: secretDiamondBudget
+        })
+      );
+    } catch (e) {}
+  }
+
+  function secretCompactNumber(value) {
+    var number = Number(value) || 0;
+    if (number >= 100000000) return (number / 100000000) + "亿";
+    if (number >= 10000) return (number / 10000) + "万";
+    return String(number);
+  }
+
+  function secretBudgetText() {
+    return "本次钻石消耗上限：" + secretCompactNumber(secretDiamondBudget);
+  }
+
+  function secretClaimText() {
+    return "自动领取奖励：" + (secretClaimRewards ? "开" : "关");
+  }
+
+  function secretPurchaseText() {
+    return "自动补购与钻石上限：" +
+      (secretAutoPurchase ? "开" : "关") + " · " +
+      secretCompactNumber(secretDiamondBudget) +
+      "（约" + Math.max(1, Math.floor(secretDiamondBudget / 500)) + "轮）";
+  }
+
+  function cycleSecretBudget() {
+    var index = SECRET_DIAMOND_BUDGETS.indexOf(secretDiamondBudget);
+    secretDiamondBudget =
+      SECRET_DIAMOND_BUDGETS[(index + 1) % SECRET_DIAMOND_BUDGETS.length];
+    saveSecretSettings();
+  }
+
+  function openSecretPurchasePanel() {
+    if (!featureAllowed("secretPurchase")) return;
+    var old = document.getElementById("yd_secret_purchase_panel");
+    if (old) old.remove();
+    var box = document.createElement("div");
+    box.id = "yd_secret_purchase_panel";
+    box.style.cssText =
+      "position:fixed;top:84px;right:20px;z-index:2147483600;width:330px;" +
+      "padding:12px;border:2px solid #d7b46a;border-radius:12px;" +
+      "background:rgba(20,30,22,.99);color:#eee6d2;font:13px/1.5 sans-serif;" +
+      "box-shadow:0 10px 34px #000c";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px'>" +
+        "<b style='color:#ffe6a8;font-size:17px'>自动补购与钻石上限</b>" +
+        "<button type='button' id='yd_sp_close' style='padding:5px 9px'>关闭</button>" +
+      "</div>" +
+      "<label style='display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px;" +
+      "border:1px solid #415347;border-radius:7px;background:#1a281d'>" +
+        "<input id='yd_sp_auto' type='checkbox' style='width:16px;height:16px'>" +
+        "<span>未启用礼包补购时，用钻石补普通骰子</span>" +
+      "</label>" +
+      "<div style='margin:9px 0 5px;color:#cfc7b2'>本次钻石消耗上限</div>" +
+      "<select id='yd_sp_budget' style='width:100%;box-sizing:border-box;padding:8px;" +
+      "border:1px solid #5d755f;border-radius:7px;background:#111a13;color:#f2ead4'>" +
+        SECRET_DIAMOND_BUDGETS.map(function(value) {
+          return "<option value='" + value + "'" +
+            (value === secretDiamondBudget ? " selected" : "") + ">" +
+            secretCompactNumber(value) + " 钻石（约 " +
+            Math.max(1, Math.floor(value / 500)) + " 轮十连）</option>";
+        }).join("") +
+      "</select>" +
+      "<div id='yd_sp_hint' style='margin:8px 0;color:#8fa99a;font-size:10px'>" +
+        "自动补购开启时，普通十连的最大轮数按“上限 ÷ 500 钻石/轮”计算。</div>" +
+      "<button id='yd_sp_save' type='button' style='width:100%;padding:9px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+      "color:#eaffed;font-weight:bold'>保存设置</button>";
+    document.body.appendChild(box);
+    var autoInput = box.querySelector("#yd_sp_auto");
+    var budgetInput = box.querySelector("#yd_sp_budget");
+    autoInput.checked = secretAutoPurchase;
+    box.querySelector("#yd_sp_close").onclick = function() {
+      box.remove();
+    };
+    box.querySelector("#yd_sp_save").onclick = function() {
+      secretAutoPurchase = !!autoInput.checked;
+      secretDiamondBudget = Number(budgetInput.value) || 5000000;
+      saveSecretSettings();
+      box.remove();
+      FEATURES.some(function(feature) {
+        return (feature.buttons||[]).some(function(item) {
+          if (item.key !== "secretPurchase") return false;
+          item.text = secretPurchaseText();
+          return true;
+        });
+      });
+      uiLog(secretPurchaseText(), "info");
+      renderConsole();
+    };
+  }
+

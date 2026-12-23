@@ -1,0 +1,744 @@
+  function getPoolRewardQuality(p, g, isWarlord) {
+    if (!p || !g || !g.Config) return 0;
+    var ic = g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[p.id];
+    if (ic && Number(ic.quality) > 0) return Number(ic.quality);
+    if (!isWarlord) {
+      var rc = g.Config.RarityConfig && g.Config.RarityConfig[p.id];
+      return rc ? (Number(rc.quality) || 0) : 0;
+    }
+    var lib = g.Config.WarlordDrawLibraryConfig || {};
+    var qs = Object.keys(lib);
+    for (var i = 0; i < qs.length; i++) {
+      if (lib[qs[i]] && lib[qs[i]][p.id]) return Number(qs[i]) || 0;
+    }
+    return 0;
+  }
+
+  var recruitPowerCaps = {warlordWan:0,rarityWan:0,petMainLv:500,petAssistLv:300,einherjarMode:"red_or_color"};
+  try{var savedCaps=JSON.parse(window.localStorage.getItem("yd_starter_recruit_power_caps")||"{}");recruitPowerCaps.fastChest=savedCaps.fastChest===true;recruitPowerCaps.warlordWan=Math.max(0,Number(savedCaps.warlordWan)||0);recruitPowerCaps.rarityWan=Math.max(0,Number(savedCaps.rarityWan)||0);if(Number(savedCaps.petMainLv)>0)recruitPowerCaps.petMainLv=Math.min(1000,Math.max(1,Number(savedCaps.petMainLv)));if(Number(savedCaps.petAssistLv)>0)recruitPowerCaps.petAssistLv=Math.min(1000,Math.max(1,Number(savedCaps.petAssistLv)));if(["red_or_color","all_color","all_color_atk"].indexOf(savedCaps.einherjarMode)>=0)recruitPowerCaps.einherjarMode=savedCaps.einherjarMode;}catch(e){}
+  function recruitCapReached(g,type,stage) {
+    var wan=Number(recruitPowerCaps[type+"Wan"])||0;
+    if(wan<=0)return false;
+    var metrics=collectAccountDetailedMetrics(g),power=Number(metrics[type==="warlord"?"warlordPower":"rarityPower"])||0;
+    if(power<wan*10000)return false;
+    var name=type==="warlord"?"群雄":"秘宝",id=type==="warlord"?"warlord_auto_recruit":"rarity_auto_recruit";
+    var message=name+"战力已达上限："+(power/10000).toFixed(1)+"万 / "+wan+"万，停止招募、培养与补给";
+    setDailyStopReason(id,message,"#a8df9b");setDailyStopReason(type==="warlord"?"warlord_auto_train":"rarity_auto_train",message,"#a8df9b");
+    var noticeKey=type+":"+wan+":"+(stage||"recruit");
+    if(recruitCapReached.lastNotice!==noticeKey){addLog(message,"success");recruitCapReached.lastNotice=noticeKey;}return true;
+  }
+
+  // E3: 群雄招募（参考助手品质筛选：无目标时首抽普通令后免费放弃 + 阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）
+  async function runWarlordAutoRecruit(g, token) {
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    var base = g && g.Config && g.Config.WarlordBaseConfig;
+    var tokCfgMap = (g && g.Config && g.Config.WarlordTokenRefreshConfig) || {};
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    if (!wm || !ob || !base) {
+      addLog("群雄招募：群雄模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(71, false)) {
+      addLog("群雄招募：群雄系统尚未解锁", "warn");
+      return;
+    }
+    if(recruitCapReached(g,"warlord"))return;
+    var cfg = Object.assign({
+      minQuality: 7, allowDiamond: true, maxDiamond: 500000, buyLimitPack: true, packBatch: 10, maxPackBatches: 20,
+      useCampSelectBox: true, priorityHeroes: ["吕布", "司马懿", "周瑜", "诸葛亮"]
+    }, loadDailyAdvCfg().e3 || {});
+    var minQuality = Number(cfg.minQuality) || 0;
+    var warlordCfgMap = (g && g.Config && g.Config.WarlordConfig) || {};
+    var priorityHeroes = Array.isArray(cfg.priorityHeroes) && cfg.priorityHeroes.length
+      ? cfg.priorityHeroes : ["吕布", "司马懿", "周瑜", "诸葛亮"];
+
+    function getWarlordNameByPoolOrId(wid) {
+      var idNum = Number(wid) || 0;
+      var c = warlordCfgMap[idNum] || warlordCfgMap[idNum % 1000000];
+      return c ? translatedText(c.name, String(idNum)) : String(idNum);
+    }
+
+    function getHeroPriorityRank(wid) {
+      var nm = getWarlordNameByPoolOrId(wid);
+      for (var i = 0; i < priorityHeroes.length; i++) {
+        var kw = String(priorityHeroes[i] || "").trim();
+        if (kw && nm.indexOf(kw) >= 0) return i;
+      }
+      return 9999;
+    }
+
+    function pickBestHeroFromIds(idList) {
+      if (!Array.isArray(idList) || !idList.length) return 0;
+      var bestId = Number(idList[0]) || 0;
+      var bestRank = getHeroPriorityRank(bestId);
+      for (var i = 1; i < idList.length; i++) {
+        var r = getHeroPriorityRank(idList[i]);
+        if (r < bestRank) {
+          bestRank = r;
+          bestId = Number(idList[i]) || 0;
+        }
+      }
+      return bestId;
+    }
+
+    // 扫描背包中的指定武将刷新令自选箱（useType === 5 且奖励包含 type===4 指定刷新令）
+    function findHeroTokenSelectBox() {
+      var keys = Object.keys(itemsCfg);
+      for (var i = 0; i < keys.length; i++) {
+        var it = itemsCfg[keys[i]];
+        if (!it || Number(it.useType) !== 5) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        var sRow = selectCfg[it.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (!rewards.length) continue;
+        var bestIdx = -1;
+        var bestRank = 99999;
+        var isHeroTokBox = false;
+        for (var r = 0; r < rewards.length; r++) {
+          var tc = tokCfgMap[Number(rewards[r].id)];
+          if (tc && Number(tc.type) === 4 && Array.isArray(tc.warlordId) && tc.warlordId.length) {
+            isHeroTokBox = true;
+            var bestH = pickBestHeroFromIds(tc.warlordId);
+            var rk = getHeroPriorityRank(bestH);
+            if (rk < bestRank) {
+              bestRank = rk;
+              bestIdx = r;
+            }
+          }
+        }
+        if (isHeroTokBox && bestIdx >= 0) {
+          return { itemId: Number(it.id), name: translatedText(it.name, String(it.id)), selIdx: bestIdx };
+        }
+      }
+      return null;
+    }
+    var CAMP_NAMES = { 1: "魏", 2: "蜀", 3: "吴", 4: "群" };
+    var CAMP_WEIGHTS = { 1: 1.5, 2: 1.5, 3: 1.5, 4: 1.0 };
+
+    function getLowestRatioCamp() {
+      var bestCamp = 1;
+      var bestRatio = Infinity;
+      var parts = [];
+      for (var c = 1; c <= 4; c++) {
+        var sc = typeof wm.getWarlordlistFilterScore === "function" ? Number(wm.getWarlordlistFilterScore(c) || 0) : 0;
+        var ratio = sc / CAMP_WEIGHTS[c];
+        parts.push(CAMP_NAMES[c] + ":" + sc + "(" + ratio.toFixed(1) + ")");
+        if (ratio < bestRatio) {
+          bestRatio = ratio;
+          bestCamp = c;
+        }
+      }
+      return { camp: bestCamp, summary: parts.join(" / ") };
+    }
+
+    // 扫描背包中的阵营自选刷新令箱子（useType === 5 且奖励包含 4 阵营刷新令）
+    function findCampSelectBox() {
+      var keys = Object.keys(itemsCfg);
+      for (var i = 0; i < keys.length; i++) {
+        var it = itemsCfg[keys[i]];
+        if (!it || Number(it.useType) !== 5) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        var sRow = selectCfg[it.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (rewards.length < 4) continue;
+        var campMap = {};
+        for (var r = 0; r < rewards.length; r++) {
+          var rid = Number(rewards[r].id);
+          var tc = tokCfgMap[rid];
+          if (tc && Array.isArray(tc.camp) && tc.camp.length === 1 && tc.camp[0] >= 1 && tc.camp[0] <= 4) {
+            campMap[tc.camp[0]] = r;
+          }
+        }
+        if (campMap[1] !== undefined && campMap[2] !== undefined && campMap[3] !== undefined && campMap[4] !== undefined) {
+          return { itemId: Number(it.id), name: translatedText(it.name, String(it.id)), campMap: campMap, count: cnt };
+        }
+      }
+      return null;
+    }
+
+    // 查找背包里可用的群雄刷新令（支持 type===4 指定武将刷新令优先选配置武将，以及 type===3 阵营刷新令）
+    function findBagRefreshToken(preferCamp) {
+      var cands = [];
+      Object.keys(tokCfgMap).forEach(function (k) {
+        var tc = tokCfgMap[k];
+        if (!tc) return;
+        var id = Number(tc.id || k);
+        var cnt = Number(ob.getItemCountById(id)) || 0;
+        if (cnt <= 0) return;
+        var tType = Number(tc.type);
+        if (tType !== 3 && tType !== 4) return;
+        var camp = (Array.isArray(tc.camp) && tc.camp.length) ? Number(tc.camp[0]) : 0;
+        var q = (Array.isArray(tc.quality) && tc.quality.length) ? Number(tc.quality[0]) : 0;
+        var selectId = 0;
+        var heroRank = 9999;
+        if (tType === 4) {
+          selectId = pickBestHeroFromIds(tc.warlordId || []);
+          if (!selectId) return;
+          heroRank = getHeroPriorityRank(selectId);
+        }
+        cands.push({ id: id, type: tType, camp: camp, quality: q, selectId: selectId, heroRank: heroRank });
+      });
+      if (!cands.length) return null;
+      cands.sort(function (a, b) {
+        var aSpec = (a.type === 4 && a.heroRank < 9999) ? 0 : 1;
+        var bSpec = (b.type === 4 && b.heroRank < 9999) ? 0 : 1;
+        if (aSpec !== bSpec) return aSpec - bSpec;
+        if (a.type === 4 && b.type === 4 && a.heroRank !== b.heroRank) return a.heroRank - b.heroRank;
+        var ap = a.camp === preferCamp ? 0 : 1;
+        var bp = b.camp === preferCamp ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+        return b.quality - a.quality;
+      });
+      return cands[0];
+    }
+
+    var packBatch = Math.max(1, Number(cfg.packBatch) || 10);
+    var maxBatches = Math.max(0, Number(cfg.maxPackBatches) || 20);
+    var batchesBought = 0;
+    var packDisabled = false;
+    var diaSpent = 0;
+    var maxDia = (Number(recruitPowerCaps && recruitPowerCaps.warlordWan) || 0) > 0 ? 999999999 : Math.max(0, Number(cfg.maxDiamond) || 0);
+    var drawTotal = 0;
+    var boxOpened = 0;
+
+    var warlordDefs = getWarlordPackDefs(g);
+    var warlordPlans = buildPackPlans(warlordDefs, cfg.packPlans);
+    var hasWarlordCap = (Number(recruitPowerCaps && recruitPowerCaps.warlordWan) || 0) > 0;
+    if (hasWarlordCap) Object.keys(warlordPlans).forEach(function (k) { if (warlordPlans[k] && warlordPlans[k].enabled) warlordPlans[k].maxTimes = 999999; });
+    var warlordUsed = {};
+    var warlordFailed = {};
+
+    var warlordPackRetryAt = 0, warlordProbeAt = 0;
+    async function tryBuyWarlordPack(reason) {
+      if(recruitCapReached(g,"warlord"))return false;
+      if (!cfg.buyLimitPack || packDisabled) return false;
+      var activeMapW = getActiveLimitPackMap(g);
+      var hasLiveW = warlordDefs.some(function (d) { return d && d.isLimit && activeMapW[d.id] && !warlordFailed[d.id]; });
+      if (!hasLiveW && Date.now() < warlordPackRetryAt) return false;
+      var r = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason);
+      if (r.ok) {
+        batchesBought++;
+        return true;
+      }
+      // 很多限时礼包需要点一次招募才会由服务端弹出：若未弹包则主动探针发一次招募请求再检一次
+      if (!hasLiveW && Date.now() - warlordProbeAt >= 30000 && typeof wm.sendPoolDrawRequest === "function") {
+        warlordProbeAt = Date.now();
+        try {
+          addLog("群雄招募：当前未检测到已弹出的限时礼包，主动发 1 次招募请求触发弹窗…", "info");
+          wm.sendPoolDrawRequest(1);
+          await sleep(900);
+          var r2 = await buyNextConfiguredPack(g, warlordDefs, warlordPlans, warlordUsed, warlordFailed, "群雄招募", reason + "·触发后");
+          if (r2.ok) { batchesBought++; return true; }
+          if (r2 && /不足|余额/.test(r2.reason || "")) { packDisabled = true; addLog("群雄招募：代金券不足，本轮停止购包", "warn"); return false; }
+        } catch (_) {}
+      }
+      if (r && /不足|余额/.test(r.reason || "")) {
+        packDisabled = true;
+        addLog("群雄招募：代金券不足，本轮停止购包", "warn");
+      } else {
+        warlordPackRetryAt = Date.now() + 30000;
+        addLog("群雄招募：暂无可买限时礼包（检测到新弹包会立刻购入，否则30秒后重检），先用已有道具/钻石继续", "info");
+      }
+      return false;
+    }
+
+    var maxWarlordSteps = hasWarlordCap ? 50000 : 600;
+    for (var step = 0; step < maxWarlordSteps && dailyTaskStillAlive(token); step++) {
+      if(step>0&&step%10===0&&specialistState&&specialistState.running&&Number(recruitPowerCaps.warlordWan)>0)await runWarlordAutoTrain(g,token,true);
+      if(recruitCapReached(g,"warlord")){await ensureWarlordPreferredOutbound(g,token);return;}
+      var pool = wm.warlordPoolData;
+      if (!pool || !Array.isArray(pool.pool) || !pool.pool.length) {
+        addLog("群雄招募：卡池数据尚未同步，请先打开一次群雄界面", "warn");
+        break;
+      }
+      var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
+      var drawnCount = pool.pool.length - available.length;
+      var nowMs = (window.GameServer && Number(window.GameServer.serverTimeMilli)) || Date.now();
+      var canAbandon = drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1);
+      var canTimedFree = Number(pool.lastRefreshTime) > 0 && Number(base.refreshTime) > 0 &&
+        nowMs >= Number(pool.lastRefreshTime) + Number(base.refreshTime);
+
+      // 参考助手品质过滤：若配置了只抽红(7)/只抽红橙(6)，且池内剩余项均未达标：
+      // 已抽≥1次或免费刷新就绪 → 立刻免费放弃/刷新；未抽过(drawnCount===0) → 用普通招募令首抽1次后下轮免费放弃
+      var needRefresh = !available.length;
+      if (!needRefresh && minQuality > 0) {
+        var hasTarget = available.some(function (p) { return getPoolRewardQuality(p, g, true) >= minQuality; });
+        if (!hasTarget && (canAbandon || canTimedFree)) {
+          needRefresh = true;
+        }
+      }
+
+      if (needRefresh) {
+        // 本轮已抽完或无目标放弃，刷新卡池
+        var low = getLowestRatioCamp();
+        if (cfg.useCampSelectBox) {
+          var box = findCampSelectBox();
+          if (box) {
+            var selIdx = box.campMap[low.camp];
+            try {
+              await gameRpc(ob, 10025, { index: box.itemId, count: 1, selects: [selIdx] }, 12000);
+              boxOpened++;
+              addLog("群雄招募：打开【" + box.name + "】→ 选【" + CAMP_NAMES[low.camp] + "】阵营（当前积分 " + low.summary + "）", "success");
+              await sleep(260);
+            } catch (e) {}
+          }
+        }
+        var hBox = findHeroTokenSelectBox();
+        if (hBox) {
+          try {
+            await gameRpc(ob, 10025, { index: hBox.itemId, count: 1, selects: [hBox.selIdx] }, 12000);
+            boxOpened++;
+            addLog("群雄招募：打开指定刷新令箱【" + hBox.name + "】→ 优先命中配置武将", "success");
+            await sleep(260);
+          } catch (e) {}
+        }
+        var tok = findBagRefreshToken(low.camp);
+        if (tok) {
+          if (tok.type === 4 && tok.selectId) {
+            addLog("群雄招募：使用指定刷新令（" + tok.id + "）→ 指定【" + getWarlordNameByPoolOrId(tok.selectId) + "】", "success");
+          }
+          wm.sendPoolRefreshRequest(tok.type, tok.id, tok.selectId || 0);
+          await sleep(360);
+          continue;
+        }
+        if (canAbandon || canTimedFree) {
+          wm.sendPoolRefreshRequest(1, 0, 0);
+          await sleep(360);
+          continue;
+        }
+        var refCosts = Array.isArray(base.refreshCost) ? base.refreshCost : [];
+        var canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+        if (!canRef && refCosts.some(function (c) { return Number(c.id) === 15500001; })) {
+          if (await tryBuyWarlordPack("刷新卡池缺少高级招募令")) {
+            canRef = refCosts.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+          }
+        }
+        if (!canRef) {
+          addLog("群雄招募：刷新材料不足，停止招募（本轮共抽 " + drawTotal + " 次）", "info");
+          setDailyStopReason("warlord_auto_recruit", "停：刷新令/高级令不足(抽×" + drawTotal + ")", "#ffd27a");
+          break;
+        }
+        wm.sendPoolRefreshRequest(2, 0, 0);
+        await sleep(360);
+        continue;
+      }
+
+      // 抽取当前池子
+      var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
+      var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
+      var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
+      var diaCost = diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      if (!cost) break;
+
+      var haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      if (haveCost < Number(cost.count || 0) && Number(cost.id) === 15500000) {
+        // 普通招募令不足时先尝试分解满星群雄+群雄商店换普通招募令
+        var exBought = await disbandAndExchangeWarlordShop(g, token);
+        if (exBought > 0) haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+      }
+      if (haveCost < Number(cost.count || 0)) {
+        if (Number(cost.id) === 15500001 && await tryBuyWarlordPack("高级招募令不足（需 " + cost.count + "，现有 " + haveCost + "）")) {
+          haveCost = Number(ob.getItemCountById(cost.id)) || 0;
+        }
+      }
+      var useDia = false;
+      if (haveCost < Number(cost.count || 0)) {
+        if (cfg.allowDiamond && diaCost && diaSpent + Number(diaCost.count || 0) <= maxDia) {
+          if (Number(ob.getItemCountById(diaCost.id)) < Number(diaCost.count || 0)) {
+            await topUpDiamondsWithVoucher(g, "群雄招募", 10);
+          }
+          if (Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0)) {
+            useDia = true;
+          }
+        }
+        if (!useDia) {
+          addLog("群雄招募：招募令与钻石预算均不足，停止（共抽 " + drawTotal + " 次，购礼包 " + batchesBought + " 批，开阵营箱 " + boxOpened + " 个）", "success");
+          break;
+        }
+      }
+      if(recruitCapReached(g,"warlord"))return;
+      wm.sendPoolDrawRequest(1);
+      drawTotal++;
+      if (useDia && diaCost) { diaSpent += Number(diaCost.count || 0); if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpent; }
+      if (drawTotal === 1 || drawTotal % 20 === 0) {
+        updateDailyRowBadge("warlord_auto_recruit", "已抽×" + drawTotal + (batchesBought ? (" 礼包" + batchesBought + "批") : ""), "#ffd27a");
+      }
+      await sleep(320);
+    }
+    addLog("群雄招募完成：共招募 " + drawTotal + " 次，阵营自选箱 " + boxOpened + " 个，购限时礼包 " + (batchesBought * packBatch) + " 份，耗钻 " + diaSpent, "success");
+    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["warlord_auto_recruit"]) {
+      setDailyStopReason("warlord_auto_recruit", "停：招募令/钻上限耗尽(抽×" + drawTotal + ")", "#a8df9b");
+    }
+  }
+
+  // E4: 群雄培养（激活全部武将 + 优先升级/升星吕布、司马懿、周瑜、诸葛亮，再培养其余武将）
+  async function runWarlordAutoTrain(g, token, oneShot) {
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    if (!wm || !ob || typeof wm.getWarlordList !== "function") {
+      addLog("群雄培养：群雄模块未就绪", "warn");
+      return;
+    }
+    if (typeof ob.isSystemOpen === "function" && !ob.isSystemOpen(71, false)) {
+      addLog("群雄培养：群雄系统尚未解锁", "warn");
+      return;
+    }
+    function hasEnough(costs) {
+      if (!Array.isArray(costs) || !costs.length) return false;
+      return costs.every(function (c) { return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0); });
+    }
+    function isCoreHero(w) {
+      var c = w && (w.Config || w.config);
+      var nm = c ? translatedText(c.name, "") : "";
+      return /吕布|司马懿|周瑜|诸葛亮/.test(nm);
+    }
+
+    if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
+    var activated = 0;
+    var starred = 0;
+    var upgraded = 0;
+    var YUFU_ID = 15500002; // 传奇玉符
+    var e4Cfg = Object.assign({ autoGashaponYufu: true, gashapon648Batch: 10, gashapon648MaxBatches: 5 }, loadDailyAdvCfg().e4 || {});
+    var yufuState = { boughtRounds: 0, boughtPacks: 0, draws: 0, exhausted: false };
+
+    function findMissingYufuNeed(wList) {
+      var curYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      for (var k = 0; k < wList.length; k++) {
+        var wk = wList[k];
+        var ck = wk && (wk.Config || wk.config);
+        if (!ck) continue;
+        if (typeof wk.IsMaxStar === "function" && wk.IsMaxStar()) continue;
+        if (typeof wk.IsCanStarUp !== "function" || !wk.IsCanStarUp()) continue;
+        if (Array.isArray(ck.starUpTask) && ck.starUpTask.length) continue;
+        var costs = typeof wk.getStarUpCost === "function" ? wk.getStarUpCost() : null;
+        if (!Array.isArray(costs) || !costs.length) continue;
+        var yufuReq = 0;
+        var otherOk = true;
+        for (var ci = 0; ci < costs.length; ci++) {
+          var it = costs[ci];
+          if (!it) continue;
+          if (Number(it.id) === YUFU_ID) {
+            yufuReq += Number(it.count || 0);
+          } else if (Number(ob.getItemCountById(it.id)) < Number(it.count || 0)) {
+            otherOk = false;
+            break;
+          }
+        }
+        if (otherOk && yufuReq > 0 && curYufu < yufuReq) {
+          return { warlord: wk, need: yufuReq, have: curYufu };
+        }
+      }
+      return null;
+    }
+
+    async function replenishYufuViaGashapon52(needCount) {
+      if(recruitCapReached(g,"warlord","supply"))return false;
+      if (e4Cfg.autoGashaponYufu === false || yufuState.exhausted) return false;
+      var actModel = g.OpenBoxActivityModel;
+      if (!actModel) { yufuState.exhausted = true; return false; }
+      var act = null;
+      try { act = actModel.GetActivityDataByType(52); } catch (e) {}
+      if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+        addLog("群雄培养：升阶缺传奇玉符（需 " + needCount + "），但幸运扭蛋（Type 52）当前未开启，跳过补给", "warn");
+        yufuState.exhausted = true;
+        return false;
+      }
+      var base = (g.Config && g.Config.KnightsActivityType52BaseConfig && g.Config.KnightsActivityType52BaseConfig[act.id]) || {};
+      var costId = Number(base.cost && base.cost.id) || 15400001;
+      var costCnt = Number(base.cost && base.cost.count) || 1;
+      var freeId = Number(base.freeCost && base.freeCost.id) || 0;
+      var beforeYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+
+      // 1. 先开背包里已有的扭蛋宝箱
+      await openGashapon52Chests(g, token, base);
+      var afterPreOpen = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      if (afterPreOpen >= needCount) {
+        addLog("群雄培养：开启已有扭蛋宝箱后传奇玉符已足够（" + afterPreOpen + "/" + needCount + "），继续升阶", "success");
+        return true;
+      }
+
+      // 2. 若没有现成扭蛋券，则按配置买 648×N 幸运扭蛋礼包（受上限控制）
+      var tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+      if (tickets <= 0) {
+        var maxRounds = Math.max(0, Number(e4Cfg.gashapon648MaxBatches) || 0);
+        var batch = Math.max(1, Number(e4Cfg.gashapon648Batch) || 10);
+        if (maxRounds <= 0 || yufuState.boughtRounds >= maxRounds) {
+          addLog("群雄培养：幸运扭蛋 648 补玉符已达配置上限（" + yufuState.boughtRounds + "/" + maxRounds + " 轮），停止购买", "warn");
+          yufuState.exhausted = true;
+          return false;
+        }
+        var pack = findActivity648Pack(g, act, "KnightsActivityType52ShopConfig", costId) || { payId: 520007, limit: 9999 };
+        var remain = getActivityPackRemain(act, pack);
+        if (remain <= 0) {
+          addLog("群雄培养：幸运扭蛋 648 礼包已达活动限购上限，停止购买", "warn");
+          yufuState.exhausted = true;
+          return false;
+        }
+        var buyQty = Math.min(batch, remain);
+        addLog("群雄培养：升阶缺传奇玉符（" + afterPreOpen + "/" + needCount + "），参与幸运扭蛋买 648×" + buyQty + "（第 " + (yufuState.boughtRounds + 1) + "/" + maxRounds + " 轮）", "success");
+        updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符: 买648×" + buyQty, "#ffd27a");
+        if(recruitCapReached(g,"warlord","supply"))return false;
+        var pr = await voucherPayOnce(pack.payId, buyQty, "幸运扭蛋648礼包(补玉符)");
+        if (!pr.ok) {
+          addLog("群雄培养：购买幸运扭蛋 648 礼包失败：" + (pr.reason || "未知错误"), "error");
+          yufuState.exhausted = true;
+          return false;
+        }
+        yufuState.boughtRounds++;
+        yufuState.boughtPacks += buyQty;
+        await sleep(800);
+      }
+
+      // 3. 把当前所有扭蛋券全部扭完
+      var drawThisRound = 0;
+      for (var dStep = 0; dStep < 600 && dailyTaskStillAlive(token); dStep++) {
+        if(recruitCapReached(g,"warlord","supply"))return false;
+        act = actModel.GetActivityDataByType(52) || act;
+        tickets = Math.floor((Number(ob.getItemCountById(costId)) || 0) / costCnt) + (freeId ? (Number(ob.getItemCountById(freeId)) || 0) : 0);
+        if (tickets <= 0) break;
+        var pity = Number(act.record || 0) >= Math.max(1, Number(base.basePoint) || 350);
+        var mult = pity ? 1 : Math.min(3, tickets);
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, mult, 0);
+        drawThisRound += mult;
+        yufuState.draws += mult;
+        if(specialistState.running&&specialistState.type==="warlord"){
+          await openGashapon52Chests(g,token,base);
+          if(Number(ob.getItemCountById(YUFU_ID))>=needCount)break;
+        }
+        if (drawThisRound % 15 === 0) {
+          updateDailyRowBadge("warlord_auto_train", "扭蛋补玉符(扭" + yufuState.draws + "/购" + yufuState.boughtPacks + "份)", "#ffd27a");
+        }
+        await sleep(180);
+      }
+
+      // 4. 开启全部扭蛋宝箱拿玉符
+      var opened = await openGashapon52Chests(g, token, base);
+      var afterYufu = Number(ob.getItemCountById(YUFU_ID)) || 0;
+      addLog("群雄培养：幸运扭蛋补玉符完成（扭蛋×" + drawThisRound + "，开箱×" + opened + "，传奇玉符 " + beforeYufu + "→" + afterYufu + "，已购 " + yufuState.boughtRounds + "/" + Math.max(0, Number(e4Cfg.gashapon648MaxBatches) || 0) + " 轮）", "success");
+      return afterYufu > beforeYufu || afterYufu >= needCount;
+    }
+
+    // 1~2. 循环培养：激活 + 升星 + 升级；若群雄招募(E3)仍在并行运行，则等待新碎片继续培养+分解换令，直到 E3 结束且无剩余可培养项
+    var waitNoticeLogged = false;
+    for (var round = 0; round < 1200 && dailyTaskStillAlive(token); round++) {
+      if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
+      var did = false;
+      // 激活可激活武将
+      var list0 = wm.getWarlordList() || [];
+      for (var i = 0; i < list0.length && dailyTaskStillAlive(token); i++) {
+        var w0 = list0[i];
+        var c0 = w0 && (w0.Config || w0.config);
+        if (!c0 || Number(w0.uid) > 0) continue;
+        var canAct = false;
+        if (Number(c0.activateType) === 1) canAct = hasEnough(c0.activateCost);
+        else if (Number(c0.activateType) === 2) {
+          var tk = ob.getTask && ob.getTask(8, c0.activateTask);
+          canAct = !!tk && Number(tk.status) === 10;
+        }
+        if (canAct) {
+          if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
+          await artifactDailyNative(wm,"sendWarlordActive",[w0.id],13400);
+          activated++;
+          did = true;
+          await sleep(240);
+        }
+      }
+      if (!window.__ydWarlordSkipUids || window.__ydWarlordSkipTok !== token) { window.__ydWarlordSkipUids = {}; window.__ydWarlordSkipTok = token; }
+      var skipUids = window.__ydWarlordSkipUids;
+      async function safeWarlordStep(method, uid, tag, snapFn) {
+        var beforeSnap = snapFn();
+        for (var att = 1; att <= 2 && dailyTaskStillAlive(token); att++) {
+          try {
+            await artifactDailyNative(wm, method, [uid], tag, { timeoutMs: 12000 });
+            return true;
+          } catch (err) {
+            await sleep(600);
+            if (snapFn() !== beforeSnap) return true;
+            var msg = errorText(err);
+            if (/action_rate_limited/i.test(msg)) { await sleep(1800); continue; }
+            if (att === 1 && /等待.*未确认|超时|timeout/i.test(msg)) {
+              addLog("群雄培养：" + method + "(#" + uid + ") 超时，等待状态核对后重试（1/2）", "warn");
+              await sleep(1000);
+              if (snapFn() !== beforeSnap) return true;
+              continue;
+            }
+            addLog("群雄培养：跳过异常武将 #" + uid + "（" + method + "：" + msg + "），继续培养其他武将", "warn");
+            skipUids[uid] = true;
+            return false;
+          }
+        }
+        skipUids[uid] = true;
+        return false;
+      }
+      var list = (wm.getWarlordList() || []).filter(function (w) { return w && Number(w.uid) > 0 && !skipUids[w.uid]; });
+      list.sort(function (a, b) {
+        return (Number(b.quality) || 0) - (Number(a.quality) || 0) || (Number(a.id) - Number(b.id));
+      });
+      for (var j = 0; j < list.length && dailyTaskStillAlive(token); j++) {
+        var w = list[j];
+        var c = w.Config || w.config;
+        if (!c) continue;
+        // 优先升星
+        if (typeof w.IsMaxStar === "function" && !w.IsMaxStar() && typeof w.IsCanStarUp === "function" && w.IsCanStarUp()) {
+          var canStar = false;
+          if (Array.isArray(c.starUpTask) && c.starUpTask.length) {
+            var stk = ob.getTask && ob.getTask(8, c.starUpTask[w.star]);
+            canStar = !!stk && Number(stk.status) === 10;
+          } else if (typeof w.getStarUpCost === "function") {
+            canStar = hasEnough(w.getStarUpCost());
+          }
+          if (canStar) {
+            if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
+            var okS = await safeWarlordStep("sendWarlordStarUp", w.uid, 13402, function(){ return Number(w.star||0)+":"+Number(w.lv||w.level||0); });
+            if (okS) { starred++; did = true; await sleep(150); }
+            break;
+          }
+        }
+        // 其次升级
+        if (typeof w.IsLimitMaxLevel === "function" && !w.IsLimitMaxLevel() && typeof w.getLevelUpCost === "function") {
+          if (hasEnough(w.getLevelUpCost())) {
+            if(recruitCapReached(g,"warlord","train")){await ensureWarlordPreferredOutbound(g,token);return;}
+            var okU = await safeWarlordStep("sendWarlordUpgrade", w.uid, 13401, function(){ return Number(w.star||0)+":"+Number(w.lv||w.level||0); });
+            if (okU) { upgraded++; did = true; await sleep(120); }
+            break;
+          }
+        }
+      }
+      if (did) {
+        waitNoticeLogged = false;
+        if ((activated + starred + upgraded) % 10 === 0) {
+          updateDailyRowBadge("warlord_auto_train", "激活" + activated + " 升星" + starred + " 升级" + upgraded, "#ffd27a");
+        }
+        continue;
+      }
+      // 当前无直接可培养项：先检查是否仅缺「传奇玉符(15500002)」卡住升阶，若是则走幸运扭蛋买648×N扭蛋开箱补玉符
+      var yufuNeed = findMissingYufuNeed(list);
+      if (yufuNeed && e4Cfg.autoGashaponYufu !== false && !yufuState.exhausted) {
+        var gotYufu = await replenishYufuViaGashapon52(yufuNeed.need);
+        if (gotYufu) {
+          waitNoticeLogged = false;
+          continue;
+        }
+      }
+      // 当前无碎片可培养：顺手分解溢满碎片换普通令反哺招募
+      await disbandAndExchangeWarlordShop(g, token);
+      if (!oneShot && dailyBatchState.runningFlags && dailyBatchState.runningFlags["warlord_auto_recruit"]) {
+        if (!waitNoticeLogged) {
+          waitNoticeLogged = true;
+          updateDailyRowBadge("warlord_auto_train", "跟抽待新碎片(升星" + starred + ")", "#9fd8ff");
+        }
+        await sleep(1500);
+        continue;
+      }
+      break;
+    }
+    addLog("群雄培养完成：激活 " + activated + " 名，升星 " + starred + " 次，升级 " + upgraded + " 次" + (yufuState.boughtPacks > 0 ? ("，扭蛋补玉符购648×" + yufuState.boughtPacks) : ""), "success");
+    await ensureWarlordPreferredOutbound(g, token);
+    await disbandAndExchangeWarlordShop(g, token);
+    setDailyStopReason("warlord_auto_train", "停：无可用碎片/玉符(活" + activated + " 星" + starred + " 级" + upgraded + (yufuState.boughtPacks > 0 ? (" 补包" + yufuState.boughtPacks) : "") + ")", "#a8df9b");
+  }
+
+  // 群雄自动按序出战：1号位典韦、2号位周瑜、3号位小乔
+  async function ensureWarlordPreferredOutbound(g, token) {
+    var wm = g && g.WarlordModel;
+    var cfgTbl = (g && g.Config && g.Config.WarlordHeroConfig) || {};
+    if (!wm || typeof wm.sendWarlordOutbound !== "function" || typeof wm.getWarlordList !== "function") return;
+    var wanted = ["典韦", "周瑜", "小乔"];
+    var list = wm.getWarlordList() || [];
+    function heroName(w) {
+      var hc = w && (w.config || cfgTbl[w.id]);
+      if (!hc) return "";
+      try {
+        return String((window.OpenBoxUtil && window.OpenBoxUtil.ConvertLanguageToText(hc.name)) || translatedText(hc.name, "") || hc.name || "").trim();
+      } catch (_) { return String(hc.name || "").trim(); }
+    }
+    function curSlotOf(uid) {
+      if (typeof wm.getIndexByUid === "function") return Number(wm.getIndexByUid(uid)) || 0;
+      var ob = wm.Outbounds || (wm._warlordInfo && wm._warlordInfo.outbounds) || {};
+      for (var s = 1; s <= 3; s++) if (Number(ob[s]) === Number(uid)) return s;
+      return 0;
+    }
+    function uidAtSlot(slot) {
+      var ob = wm.Outbounds || (wm._warlordInfo && wm._warlordInfo.outbounds) || {};
+      return Number(ob[slot]) || 0;
+    }
+    var changed = [];
+    for (var i = 0; i < wanted.length && dailyTaskStillAlive(token); i++) {
+      var targetName = wanted[i], slot = i + 1;
+      var hero = list.find(function (w) { return w && Number(w.uid) > 0 && Number(w.Status) === 2 && heroName(w) === targetName; });
+      if (!hero) continue;
+      var curSlot = curSlotOf(hero.uid);
+      if (curSlot === slot) continue;
+      if (curSlot > 0) {
+        try { wm.sendWarlordOutbound(0, curSlot); await sleep(260); } catch (_) {}
+      }
+      var occupy = uidAtSlot(slot);
+      if (occupy > 0 && occupy !== Number(hero.uid)) {
+        try { wm.sendWarlordOutbound(0, slot); await sleep(260); } catch (_) {}
+      }
+      try {
+        wm.sendWarlordOutbound(hero.uid, slot);
+        changed.push(slot + "号位:" + targetName);
+        await sleep(300);
+      } catch (_) {}
+    }
+    if (changed.length) addLog("群雄出战：已按序上阵 " + changed.join("、"), "success");
+  }
+
+  // 辅助：群雄满星多余碎片自动分解 + 群雄商店优先换普通招募令（10001 半价限100 → 10000 无限）
+  async function disbandAndExchangeWarlordShop(g, token) {
+    if(recruitCapReached(g,"warlord","supply"))return 0;
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    if (!wm || !ob) return 0;
+    // 1. 分解全部满星多余群雄碎片（Rpc 13407）
+    try {
+      if (typeof wm.getExWarlordCostItem === "function" && typeof wm.sendDisbandRequest === "function") {
+        var exList = wm.getExWarlordCostItem() || [];
+        var costList = exList.filter(function (e) { return e && Number(e.id) > 0 && Number(e.count) > 0; })
+          .map(function (e) { return { id: Number(e.id), count: Number(e.count) }; });
+        if (costList.length) {
+          wm.sendDisbandRequest(costList);
+          addLog("群雄分解：自动分解 " + costList.length + " 种满星多余群雄碎片", "success");
+          await sleep(420);
+        }
+      }
+    } catch (e) {}
+    // 2. 群雄商店（货币 15500003）：优先换普通招募令（10001:5币限100 → 10000:10币无限）
+    var totalBought = 0;
+    var targets = [
+      { gid: 10001, unitCost: 5, label: "普通招募令(半价)" },
+      { gid: 10000, unitCost: 10, label: "普通招募令(无限)" }
+    ];
+    for (var i = 0; i < targets.length && dailyTaskStillAlive(token); i++) {
+      var t = targets[i];
+      var sg = sgTbl[t.gid];
+      if (!sg) continue;
+      var costId = (Array.isArray(sg.costId) && sg.costId[0]) || 15500003;
+      var unitCost = (Array.isArray(sg.costCount) && Number(sg.costCount[0])) || t.unitCost;
+      var lim = Number(sg.limit);
+      for (var loop = 0; loop < 30 && dailyTaskStillAlive(token); loop++) {
+        var have = Number(ob.getItemCountById(costId)) || 0;
+        var canBuy = Math.floor(have / unitCost);
+        if (canBuy <= 0) break;
+        var remain = lim > 0 ? Math.max(0, lim - (Number(ob.getBuyItemCount(t.gid)) || 0)) : 9999;
+        var qty = Math.min(canBuy, remain, 999);
+        if (qty <= 0) break;
+        try {
+          ob.sendBuyGoods(t.gid, qty);
+          totalBought += qty;
+          addLog("群雄商店兑换：" + t.label + " ×" + qty + "（消耗 " + (qty * unitCost) + " 币）", "success");
+          await sleep(320);
+        } catch (e) { break; }
+      }
+    }
+    return totalBought;
+  }
+
+  // E5: 秘宝招募（允许耗钻 + 缺高级寻宝令买限时礼包×10）
+  let crystalTable, crystalId;

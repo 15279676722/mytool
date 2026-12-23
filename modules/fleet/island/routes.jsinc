@@ -1,0 +1,219 @@
+async function handleIslandRoute(req,res,sendJson) {
+
+  if(req.method==='POST'&&req.url==='/api/accounts/rename'){
+    const b=await readJsonBody(req),a=config.accounts.find(a=>a.id===b.id);
+    if(!a){sendJson({error:'账号不存在'},400);return true;}
+    a.label=String(b.name||'').trim().slice(0,40);saveConfig(config);sendJson({ok:true});return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/detail'){
+    const b=await readJsonBody(req);islandAccountIds([b.id]);
+    sendJson(await sendAccountCommand(b.id,'island_detail',{buildingId:Number(b.buildingId)}));return true;
+  }
+  if(req.method==='GET'&&req.url==='/api/island/feedback'){
+    const items=[...(islandEnqueue.history||[]),...(islandImmediateJob.rows||[]).filter(r=>r.action==='island_return_refill')];
+    sendJson({rows:items.sort((a,b)=>b.queuedAt-a.queuedAt).slice(0,100).map(r=>({
+      id:r.id,target:r.payload?.buildingId,title:r.action==='island_return_refill'?'回营补兵':'',
+      status:r.status,message:r.message,queuedAt:r.queuedAt,sentAt:r.sentAt,endedAt:r.endedAt
+    }))});return true;
+  }
+  if(req.method==='GET'&&req.url==='/api/island/state'){
+    sendJson({islandOnly:!!config.islandOnly,accounts:config.accounts.map(a=>{const inst=instances.get(a.id);return {id:a.id,account:a.account,label:a.label||'',group:a.islandGroup||'',server:a.server,online:!!(inst&&inst.cdp&&inst.cdp.connected),loggedIn:!!(inst&&inst.cdp&&inst.cdp.connected&&inst.snapshot&&inst.snapshot.loggedIn),login:inst&&inst.snapshot&&inst.snapshot.islandLogin||null,rolePower:inst&&inst.snapshot&&inst.snapshot.power||0,lv:inst&&inst.snapshot&&inst.snapshot.lv||0,roleName:inst&&inst.snapshot&&inst.snapshot.roleName,data:islandCache.get(a.id)||null};}),job:islandJob,loginJob:islandLoginJob,speedJob:islandSpeedJob,buildJob:islandBuildJob,immediateJob:islandImmediateJob,nextConstructionAt:islandNextConstructionAt,loginConcurrency:config.islandLoginConcurrency||3});return true;
+  }
+  if(req.method==='POST'&&(req.url==='/api/island/mode'||req.url==='/api/restore-normal')){
+    const b=await readJsonBody(req);config.islandOnly=req.url==='/api/island/mode'&&b.enabled===true;saveConfig(config);rescheduleAutoRestart();
+    const enabled=config.islandOnly;
+    var upgradeBundle;
+    const results=await Promise.allSettled(config.accounts.map(async a=>{
+      const inst=instances.get(a.id);if(!inst||!inst.cdp||!inst.cdp.connected)return;
+      const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
+      if(Number(version)<2&&enabled){
+        if(!upgradeBundle)upgradeBundle=getBundle(config.loaderUrl,true);await upgradeBundle;
+        await inst.cdp.evalJson('window.YDStarter && window.YDStarter.dispose && window.YDStarter.dispose()');
+        await attachAndInject(inst,false);
+      }
+      const r=await sendAccountCommand(a.id,'island_mode',{enabled});if(!r||!r.ok)throw new Error(r&&r.reason||'模式同步失败');
+      const snap=await sendAccountCommand(a.id,'island_snapshot');if(snap&&snap.ok)islandCache.set(a.id,snap);
+    }));
+    const failed=results.filter(r=>r.status==='rejected').length;
+    sendJson({ok:true,enabled,failed});return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/map/read'){
+    const b=await readJsonBody(req);islandAccountIds([b.id]);const snap=await sendAccountCommand(b.id,'island_refresh');
+    if(!snap||!snap.ok)throw new Error(snap&&(snap.reason||snap.error)||'实时战场读取失败');
+    islandCache.set(b.id,snap);sendJson({ok:true,sceneReady:!!snap.sceneReady,count:(snap.buildings||[]).filter(x=>Number(x.type)===2).length,message:snap.sceneReady?'实时矿点已加载':'战场未开放，当前仅显示静态地图'});return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/login-settings'){const b=await readJsonBody(req);config.islandLoginConcurrency=Math.max(1,Math.min(5,Math.floor(Number(b.concurrency)||3)));saveConfig(config);sendJson({ok:true});return true;}
+  if(req.method==='POST'&&req.url==='/api/island/offline'){const b=await readJsonBody(req);sendJson(await islandOfflineAccounts(b.ids));return true;}
+  if(req.method==='POST'&&req.url==='/api/island/groups'){
+    const b=await readJsonBody(req),ids=islandAccountIds(b.ids);
+    if(b.autoSize!=null){const size=Number(b.autoSize);if(size!==3&&size!==4)throw new Error('每组仅支持3或4个账号');ids.forEach((id,i)=>{config.accounts.find(a=>a.id===id).islandGroup='小组'+(1+Math.floor(i/size));});}
+    else{const group=String(b.group||'').trim().slice(0,40);ids.forEach(id=>{config.accounts.find(a=>a.id===id).islandGroup=group;});}
+    saveConfig(config);sendJson({ok:true});return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/queue'){
+    const b=await readJsonBody(req);sendJson(islandEnqueue(b.ids,b.action,b.payload,b.intervalMs,b.packs));return true;
+  }
+  if(req.method==='POST'&&req.url==='/api/island/cancel'){
+    islandJob.cancelled=true;islandLoginJob.cancelled=true;for(const flow of islandImmediatePending.values())flow.cancelled=true;sendJson({ok:true,message:'已取消未发起的操作；已确认行军请另发停止支援指令'});return true;
+  }
+  return false;
+}
+async function islandBenefits(action){
+  const g=window.GameGlobalYDXZ,m=g?.IslandModel,ob=g?.OpenBoxModel,actor=g?.actorModel?.actorID;
+  if(!actor||!m||!ob)return {ok:false,reason:'角色未上线'};
+  if(window.__ydIslandBenefits)return {ok:false,reason:'本号正在领取或兑换，请勿重复操作'};
+  const state=window.__ydIslandBenefits={log:[]},log=t=>state.log.push(t);
+  const alive=()=>{window.YDStarter?.checkFleetZone?.();if(window.GameGlobalYDXZ!==g||g.actorModel.actorID!==actor||window.__ydIslandBenefits!==state)throw Error('角色已变化，已停止')};
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const count=id=>Number(ob.getItemCountById(id));
+  async function sync(check,label,ms=6500){
+    const end=Date.now()+ms;
+    while(true){alive();if(check())return;if(Date.now()>=end)throw Error(label+'未确认，不重复发送');await wait(150)}
+  }
+  async function rpc(model,tag,data){
+    alive();
+    const r=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error(tag+' 请求超时，结果待确认')),45000);
+      const finish=v=>{clearTimeout(timer);resolve(v)};
+      try{model.Rpc(tag,data,finish,e=>{clearTimeout(timer);reject(Error(e?.errInfo||tag+' 请求未确认'))})}catch(e){clearTimeout(timer);reject(e)}
+    });
+    alive();
+    if(!r||r.pending||Number(r.result||0)!==0)throw Error(r?.errInfo||r?.error||tag+' 请求未确认');
+    return r
+  }
+  async function shop(){
+    const gold=17000001;
+    if(m.canCollectMine()){
+      const before=count(gold),r=await rpc(m,13110,{});
+      const amount=(r.rewards||[]).filter(x=>Number(x.id)===gold).reduce((sum,x)=>sum+Number(x.count||0),0);
+      if(amount)await sync(()=>count(gold)>before,'采集金块到账');
+      if(m.campInfo?.mines)for(const key in m.campInfo.mines)m.campInfo.mines[key]=0;
+      m._lastCollectMineTime=window.GameServer?.serverTimeMilli||Date.now();
+      log('采集金块 '+Math.max(0,count(gold)-before));
+    }else log('当前不可采集，使用已有金块');
+    for(const [id,item,name] of [[3700003,14600000,'至尊神石'],[3700001,17000000,'补给箱']]){
+      const good=g.Config.KnightsShopGoodsConfig[id],price=Number(good?.costCount?.[0]);
+      if(Number(good?.showAwardType)!==item||good.costId?.length!==1||Number(good.costId[0])!==gold||good.payId>0||!(price>0)||!(good.limit>0))throw Error(name+'商品配置不符，停止兑换');
+      if(ob.isOpenGoods&&!ob.isOpenGoods(id)){log(name+'未开放');continue}
+      const before=count(gold),bought=Number(ob.getBuyItemCount(id)),remaining=Math.max(0,good.limit-bought);
+      const qty=Math.min(remaining,Math.floor(before/price));
+      if(!Number.isSafeInteger(qty)||qty<0)throw Error('金块或限购数据异常');
+      if(!qty){log(name+(remaining?'金块不足':'已兑完'));continue}
+      const r=await rpc(ob,10020,{index:id,count:qty});
+      if(Number(ob.getBuyItemCount(id))===bought)ob.recordGoodsId(id,qty);
+      await sync(()=>count(gold)<=before-price*qty,name+'扣款');
+      log(name+'兑换 '+qty+' 份，消耗 '+qty*price+' 金块');
+    }
+    log('剩余金块 '+count(gold));
+  }
+  async function rewards(){
+    const mail=g.OpenBoxMailModel,em=g.EquipModel;
+    if(!mail?.getMailByReceive||!em?.sendEquipRefine)throw Error('邮件或精炼模块未就绪');
+    const ids=[...new Set(m.getCanReceiveCreditList()||[])];
+    if(ids.length){
+      const r=await rpc(m,13113,{creditList:ids});
+      if(!r.rewards?.length)throw Error('战功奖励未确认');
+      m._creditRewardsRecord=[...new Set([...(m._creditRewardsRecord||[]),...ids])];
+    }
+    log('战功 '+ids.length+' 档');
+    const status=(await rpc(m,13113,{creditList:[],shipReward:'status'})).shipReward;
+    let claimed=0;
+    if(status?.season!=null&&Array.isArray(status.history)){
+      for(const round of new Set(status.history.filter(x=>!x.claimed&&Number(x.round)>0).map(x=>x.round))){
+        const r=await rpc(m,13113,{creditList:[],shipReward:'claim',season:status.season,round});
+        if(!r.shipReward?.history?.some(x=>Number(x.round)===Number(round)&&x.claimed)&&!r.rewards?.length)throw Error('第'+round+'轮占船领取未确认');
+        claimed++;
+      }
+      log('占船 '+claimed+' 轮');
+    }else log('当前无占船记录');
+    const stone=14600000,beforeMail=count(stone),sent=new Set();
+    for(let tick=0;tick<=80;tick++){
+      alive();
+      const handles=[...new Set((mail.getMailByReceive()||[]).map(v=>v.handle).filter(h=>h&&!sent.has(String(h))))];
+      if(handles.length){
+        for(const h of handles)sent.add(String(h));
+        mail.sendGetItem(handles);
+      }
+      if(count(stone)>beforeMail)break;
+      if(!sent.size&&!claimed&&!ids.length&&tick>=8)break;
+      if(tick===80)break;
+      state.step='已请求领取 '+sent.size+' 封，等待神石到账';
+      await wait(150);
+    }
+    const initial=count(stone);
+    state.step='';
+    log('邮件请求 '+sent.size+' 封，'+(initial>beforeMail?'神石到账 +'+(initial-beforeMail):'未检测到新增神石')+'，当前 '+initial);
+    if(window.YDStarter?.getFleetSnapshot?.()?.dailyRunning)throw Error('日常正在执行，避免同时精炼，请停止日常后再试');
+    let times=0;
+    while(times<3000&&count(stone)>0){
+      alive();
+      const slots=[];
+      for(let part=1;part<=12;part++){
+        const eq=ob.getEquipByPart(part);
+        if(!eq||em.checkRefineOpenById&&!em.checkRefineOpenById(eq.id))continue;
+        const lv=Number(em.getLvBySlot(part)),cost=g.Config.KnightsRefineConfig[lv]?.cost;
+        if(!cost?.length||!cost.some(x=>Number(x.id)===stone&&x.count>0)||cost.some(x=>Number(x.id)!==stone))continue;
+        const sum=Object.values((eq.getProtoData?.()||eq).refineMap||{}).reduce((n,v)=>n+Number(v),0);
+        slots.push({part,lv,sum,cost});
+      }
+      const best=slots.sort((a,b)=>a.lv-b.lv||a.sum-b.sum)[0];
+      if(!best||!best.cost.every(x=>count(x.id)>=x.count))break;
+      const before=count(stone);
+      em.sendEquipRefine(best.part);
+      await sync(()=>count(stone)<before,'装备精炼扣料');
+      times++;
+      if(times%25===0)state.step='精炼 '+times+' 次，剩余神石 '+count(stone);
+      await wait(100);
+    }
+    log('精炼 '+times+' 次，消耗神石 '+(initial-count(stone))+'，剩余 '+count(stone));
+  }
+  try{
+    if(action==='island_rewards')await rewards();
+    else if(action==='island_gold_store')await shop();
+    else throw Error('无效操作');
+    return {ok:true,message:state.log.join(' · ')};
+  }catch(e){return {ok:false,reason:state.log.concat(e.message).join(' · ')}}
+  finally{if(window.__ydIslandBenefits===state)delete window.__ydIslandBenefits}
+}
+function installIslandReadCompat(){
+ const api=window.YDStarter;
+ if(!api?.executeFleetCommand||api.islandReadCompat===40)return;
+ const original=api.executeFleetCommand;
+ api.executeFleetCommand=function(action,payload){
+   if((api.islandModeVersion>=14&&action!=='island_detail')||!['island_snapshot','island_refresh','island_detail'].includes(action))return original.apply(this,arguments);
+   const g=window.GameGlobalYDXZ,m=g?.IslandModel,scene=g?.IslandSceneModel;
+   if(action==='island_detail'){
+     const id=Number(payload?.buildingId);
+     if(!m||!scene?._isEnterScene||!scene.getBuildingInfo(id))return Promise.resolve({ok:false,reason:'战场尚未加载'});
+     return new Promise(resolve=>{
+       const timer=setTimeout(()=>resolve({ok:false,reason:'队列读取超时'}),12000);
+       function done(r){clearTimeout(timer);resolve(r)}
+       try{m.Rpc(13105,{id},r=>{
+         try{
+           const b=r?.detailInfo;
+           if(!b||Number(b.id)!==id||Number(r.result||0))return done({ok:false,reason:r?.errInfo||'队列回包未确认'});
+           const players=Object.values(b.players||{}),guards=players.filter(p=>Number(p.camp)===Number(b.camp)).length;
+           const now=Number(window.GameServer?.serverTimeMilli)||Date.now();
+           const player=p=>({name:String(p.name||'匿名'),server:String(p.serverName||''),troops:p.troops??null,maxTroops:p.maxTroops??null,power:p.power??null});
+           const attackers=players.filter(p=>Number(p.camp)!==Number(b.camp)).map(player);
+           const defenders=players.filter(p=>Number(p.camp)===Number(b.camp)).map(player);
+           const monsters=Object.keys(b.monsters||{}).length;
+           const battles=Object.values(b.battleInfos||{}).filter(v=>Number(v.endTime)>now+1000).map(v=>[v.left,v.right].map(side=>side?.player?player(side.player):{name:side?'守卫':'未知'}));
+           done({ok:true,attackers,defenders,monsters,battles,attack:attackers.length,defense:guards+monsters,battle:battles.length*2});
+         }catch(e){done({ok:false,reason:e.message})}
+       },()=>done({ok:false,reason:'队列请求失败'}))}catch(e){done({ok:false,reason:e.message})}
+     })
+   }
+   return Promise.resolve(original.apply(this,arguments)).then(snap=>{
+     if(!snap?.sceneReady||!scene||!m)return snap;
+     for(const b of snap.buildings||[]){
+       b.maxHp=Number(scene.getBuildingInfo(b.id)?.maxHp)||null;
+       if(!b.maxHp)try{const row=scene.getBuildingConfigDataByUid(b.id);b.maxHp=Math.floor(row.monsterHp*(100+Number(scene.getAltarEffectValueByCamp(2,b.camp)||0))/100*row.monsterCount)||null}catch{}
+       try{b.reachable=Number(m.building)===Number(b.id)||!!m.isCanMoveToBuilding(b.id,false,[])}catch{b.reachable=null}
+     }
+     if(action==='island_refresh'&&payload?.openView)scene.openIslandMapView();
+     return snap
+   })
+ };
+ api.islandReadCompat=40
+}

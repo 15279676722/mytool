@@ -1,0 +1,905 @@
+  function toggleDiscountShop() {
+    if(islandOnlyMode)return;
+    if (discountShop.enabled) { stopDiscountShop("用户点击停止"); return; }
+    if (discountShop.busy) return;
+    discountShop.enabled = true;
+    discountShop.errors = 0;
+    updateDiscountShopButton();
+    addLog("折扣商店后台已开启：购买已勾选的宝石券/符文石，买完刷新，每10次刷新统计累计；独立于主线与日常", "success");
+    discountShopTick();
+  }
+
+  function itemAliases(itemId) {
+    return Number(itemId) === GOLD_ITEM_ID
+      ? [GOLD_ITEM_ID, GOLD_MARKET_ITEM_ID]
+      : [Number(itemId)];
+  }
+
+  function lootRewardsItem(lootId, aliases, seen) {
+    var g = window.GameGlobalYDXZ;
+    var lootConfig = g && g.Config && g.Config.KnightsLootConfig;
+    var loot = lootConfig && lootConfig[lootId];
+    if (!loot || !seen) return false;
+    seen[lootId] = true;
+    var itemIds = (loot.weightItemId || []).concat(
+      loot.randomItemId || []
+    );
+    if (itemIds.some(function (id) {
+      return aliases.indexOf(Number(id)) >= 0;
+    })) return true;
+    var nested = (loot.weightLootId || []).concat(
+      loot.randomLootId || []
+    );
+    return nested.some(function (id) {
+      return !seen[id] && lootRewardsItem(id, aliases, seen);
+    });
+  }
+
+  function goodsRewardsItem(goods, itemId) {
+    var aliases = itemAliases(itemId);
+    var lootIds = goods && goods.lootId || [];
+    if (lootIds.length) {
+      return lootIds.some(function (lootId) {
+        return lootRewardsItem(lootId, aliases, {});
+      });
+    }
+    return aliases.indexOf(Number(goods && goods.showAwardType)) >= 0;
+  }
+
+  function diamondShopGoods(itemId) {
+    var g = window.GameGlobalYDXZ;
+    var goodsConfig = g && g.Config && g.Config.KnightsShopGoodsConfig;
+    if (!goodsConfig) return [];
+    return Object.keys(goodsConfig).map(function (id) {
+      return goodsConfig[id];
+    }).filter(function (goods) {
+      if (!goods || Number(goods.switch) === 0 ||
+        !goodsRewardsItem(goods, itemId)) return false;
+      var index = (goods.costId || []).indexOf(DIAMOND_ITEM_ID);
+      return index >= 0 && Number(goods.costCount[index]) > 0;
+    }).map(function (goods) {
+      var index = goods.costId.indexOf(DIAMOND_ITEM_ID);
+      return {
+        id: Number(goods.id),
+        cost: Number(goods.costCount[index]),
+        limit: Number(goods.limit)
+      };
+    }).sort(function (left, right) {
+      return right.cost - left.cost;
+    });
+  }
+
+  async function buyResourceWithDiamondBudget(
+    itemId, budget, label, token
+  ) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") return false;
+    var goods = diamondShopGoods(itemId);
+    if (!goods.length) {
+      addLog("商店中未找到" + label + "商品", "error");
+      return false;
+    }
+    var diamonds = Number(model.getItemCountById(DIAMOND_ITEM_ID)) || 0;
+    var spent = 0;
+    var bought = 0;
+    for (var i = 0; i < 30 && spent < budget; i++) {
+      ensureRunning(token);
+      var remaining = budget - spent;
+      var candidate = goods.find(function (goodsItem) {
+        if (goodsItem.cost > remaining || goodsItem.cost > diamonds) {
+          return false;
+        }
+        var buyCount = 0;
+        try {
+          buyCount = Number(model.getBuyItemCount(goodsItem.id)) || 0;
+        } catch (e) {}
+        return goodsItem.limit < 0 ||
+          buyCount < goodsItem.limit;
+      });
+      if (!candidate) break;
+      var purchaseCount = Math.max(1, Math.min(
+        999,
+        Math.floor(remaining / candidate.cost),
+        Math.floor(diamonds / candidate.cost)
+      ));
+      if (candidate.limit >= 0) {
+        var alreadyBought = 0;
+        try {
+          alreadyBought =
+            Number(model.getBuyItemCount(candidate.id)) || 0;
+        } catch (e) {}
+        purchaseCount = Math.min(
+          purchaseCount,
+          Math.max(0, candidate.limit - alreadyBought)
+        );
+      }
+      if (purchaseCount <= 0) break;
+      var buyReply = await gameRpc(
+        model,
+        10020,
+        { index: candidate.id, count: purchaseCount },
+        15000
+      );
+      if (!rpcSucceeded(buyReply)) {
+        addLog(
+          label + "购买失败：" +
+          responseMessage(buyReply, "未知原因"),
+          "warn"
+        );
+        break;
+      }
+      spent += candidate.cost * purchaseCount;
+      diamonds -= candidate.cost * purchaseCount;
+      bought += purchaseCount;
+      addLog(
+        "正在购买" + label + "：本批 " + purchaseCount +
+        " 份，累计 " + bought + " 份，已花费 " +
+        spent.toLocaleString() + " 钻石"
+      );
+      await sleep(80);
+    }
+    addLog(
+      label + "自动购买完成：购买 " + bought +
+      " 份，花费 " + spent.toLocaleString() +
+      " 钻石，剩余约 " + Math.max(0, diamonds).toLocaleString(),
+      bought > 0 ? "success" : "warn"
+    );
+    return bought > 0;
+  }
+
+  function triggerChestGrowthAsync(token, reason) {
+    if (boxGrowthRunning || !running || token !== runToken) return;
+    upgradeChestForStarter(token, reason).catch(function (error) {
+      if (error && error.code === "STARTER_STOPPED") return;
+      addLog("后台宝箱成长异常：" + errorText(error), "warn");
+    });
+  }
+
+  async function upgradeChestForStarter(token, reason) {
+    if (boxGrowthRunning) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.getBoxInfo !== "function" ||
+      typeof model.Rpc !== "function") return false;
+    var hasChestRank = !!(model.info && model.info.raidinfo);
+    if (chestLevelMaxed && (!hasChestRank || chestTierMaxed)) return false;
+    boxGrowthRunning = true;
+    var changed = false;
+    var boughtGoldOnce = false;
+    var boughtSpeedOnce = false;
+    var nextTierLairAt = 0;
+    try {
+      var growthQuiet = Date.now() - lastChestGrowthLogAt < 25000;
+      if (!growthQuiet) {
+        lastChestGrowthLogAt = Date.now();
+        addLog("检查宝箱等级：" + (reason || "自动成长"));
+      }
+      for (var step = 0; step < 400; step++) {
+        ensureRunning(token);
+        var info = model.getBoxInfo();
+        var level = Number(info.level) || 1;
+        var exp = Number(info.exp) || 0;
+        var upgradeTime = Number(info.upgradetime) || 0;
+        var levelConfig = null;
+        try { levelConfig = g.Config.KnightsChestConfig[level]; } catch (e) {}
+        var nextLevelConfig = null;
+        try { nextLevelConfig = g.Config.KnightsChestConfig[level + 1]; } catch (e) {}
+        if (!levelConfig || !nextLevelConfig) {
+          chestLevelMaxed = true;
+          syncChestMaxOptionVisibility();
+          if (!chestLevelMaxNoticeLogged) {
+            chestLevelMaxNoticeLogged = true;
+            addLog("宝箱等级已达到配置上限，后续不再重复检查", "success");
+          }
+          break;
+        }
+        var nowSeconds = Date.now() / 1000;
+        if (upgradeTime > nowSeconds) {
+          var needTickets = Math.max(
+            1,
+            Math.ceil((upgradeTime - nowSeconds) / 300)
+          );
+          var tickets = Number(
+            model.getItemCountById(SPEED_TICKET_ITEM_ID)
+          ) || 0;
+          if (tickets < needTickets) {
+            addLog(
+              "宝箱升级暂停：加速券不足，需要 " + needTickets +
+              "，现有 " + tickets,
+              "warn"
+            );
+            if (starterOption("ys_buy_speed") && !boughtSpeedOnce) {
+              boughtSpeedOnce = true;
+              var speedBought = await buyResourceWithDiamondBudget(
+                SPEED_TICKET_ITEM_ID,
+                SPEED_PURCHASE_DIAMOND_BUDGET,
+                "加速券",
+                token
+              );
+              if (speedBought) continue;
+            }
+            break;
+          }
+          var speedReply = await gameRpc(
+            model, 10005, {
+              count: needTickets,
+              useDiamond: false
+            }
+          );
+          if (!rpcSucceeded(speedReply)) {
+            addLog("宝箱加速失败，暂停升级", "warn");
+            break;
+          }
+          info.upgradetime = Number(speedReply.upgradetime) || 0;
+          changed = true;
+          await sleep(50);
+          var checkReply = await gameRpc(model, 10006, {});
+          if (rpcSucceeded(checkReply)) {
+            info.level = Number(checkReply.level) || info.level;
+            info.exp = Number(checkReply.exp) || 0;
+            info.upgradetime = Number(checkReply.upgradetime) || 0;
+          }
+          try { model.refreshTask(); } catch (e) {}
+          continue;
+        }
+        var goldCosts = levelConfig.orderGoldCost || [];
+        if (exp < goldCosts.length) {
+          var goldCost = Number(goldCosts[exp]) || 0;
+          var gold = Number(model.getItemCountById(GOLD_ITEM_ID)) || 0;
+          if (goldCost <= 0 || gold < goldCost) {
+            addLog(
+              "宝箱升级暂停：金币不足，需要 " + goldCost +
+              "，现有 " + gold,
+              "warn"
+            );
+            if (starterOption("ys_buy_gold") && !boughtGoldOnce) {
+              boughtGoldOnce = true;
+              var goldBought = await buyResourceWithDiamondBudget(
+                GOLD_ITEM_ID,
+                GOLD_PURCHASE_DIAMOND_BUDGET,
+                "金币",
+                token
+              );
+              if (goldBought) continue;
+            }
+            break;
+          }
+          var buyReply = await gameRpc(model, 10003, {});
+          if (!rpcSucceeded(buyReply)) {
+            addLog("宝箱经验购买失败，暂停升级", "warn");
+            break;
+          }
+          info.exp = Number(buyReply.exp);
+          if (!Number.isFinite(info.exp)) info.exp = exp + 1;
+          changed = true;
+          await sleep(30);
+          continue;
+        }
+        if (!upgradeTime) {
+          var upgradeReply = await gameRpc(model, 10004, {});
+          if (!rpcSucceeded(upgradeReply)) {
+            addLog("宝箱升级启动失败，暂停升级", "warn");
+            break;
+          }
+          info.upgradetime = Number(upgradeReply.upgradetime) || 0;
+          changed = true;
+          await sleep(30);
+          continue;
+        }
+      }
+
+      if (hasChestRank && !chestTierMaxed) {
+        if (!growthQuiet) addLog("检查宝箱升阶");
+        for (var tierStep = 0; tierStep < 30; tierStep++) {
+          ensureRunning(token);
+          var boxInfo = model.getBoxInfo();
+          var tier = Number(boxInfo.tier) || 1;
+          var tierExp = Number(boxInfo.tierExp) || 0;
+          var tierUpTime = Number(boxInfo.tierUpTime) || 0;
+          var rankConfig = null;
+          var nextRankConfig = null;
+          try { rankConfig = g.Config.KnightsChestRankConfig[tier]; } catch (e) {}
+          try { nextRankConfig = g.Config.KnightsChestRankConfig[tier + 1]; } catch (e) {}
+          if (!rankConfig || !nextRankConfig) {
+            chestTierMaxed = true;
+            if (!chestTierMaxNoticeLogged) {
+              chestTierMaxNoticeLogged = true;
+              addLog("宝箱升阶已达到配置上限，后续不再重复检查", "success");
+            }
+            break;
+          }
+          var pendingTasks = [];
+          var pendingLairTask = null;
+          var chestTaskIds = rankConfig.task || [];
+          for (var taskIndex = 0;
+            taskIndex < chestTaskIds.length; taskIndex++) {
+            var chestTaskId = chestTaskIds[taskIndex];
+            var chestTaskInfo = null;
+            try {
+              chestTaskInfo = model.getTask &&
+                model.getTask(5, chestTaskId);
+            } catch (e) {}
+            if (chestTaskInfo &&
+              Number(chestTaskInfo.status) === 1) {
+              var chestTaskConfig = null;
+              try {
+                chestTaskConfig =
+                  g.Config.KnightsChestTaskConfig[chestTaskId];
+              } catch (e) {}
+              var chestTaskType =
+                Number(chestTaskConfig && chestTaskConfig.type) || 0;
+              pendingTasks.push(
+                chestTaskTypeLabel(chestTaskType) + " " + chestTaskId +
+                "（" + (Number(chestTaskInfo.progress) || 0) + "/" +
+                (Number(chestTaskConfig &&
+                  chestTaskConfig.targetValue1) || 0) + "）"
+              );
+              var isLegendChestTask = chestTaskType === 7 ||
+                /传奇角斗士/.test(translatedText(
+                  chestTaskConfig && chestTaskConfig.desc, ""));
+              if (isLegendChestTask && !pendingLairTask) {
+                pendingLairTask = {
+                  id: chestTaskId,
+                  progress: Number(chestTaskInfo.progress) || 0,
+                  target: Number(
+                    chestTaskConfig && chestTaskConfig.targetValue1
+                  ) || 0
+                };
+              }
+            }
+          }
+          if (pendingTasks.length > 0) {
+            if (Date.now() - lastChestPendingLogAt > 15000) {
+              lastChestPendingLogAt = Date.now();
+              addLog(
+                "宝箱升阶暂停：升阶任务未完成[" +
+                pendingTasks.join("，") + "]，继续开箱推进",
+                "warn"
+              );
+            }
+            if (pendingLairTask && !battleLayerActive() &&
+              !wildBossRequestRunning && Date.now() >= nextTierLairAt &&
+              !(wildBossTaskState.cooldownUntil && Date.now() < wildBossTaskState.cooldownUntil)) {
+              nextTierLairAt = Date.now() + 4000;
+              if (Date.now() - lastChestLairLogAt > 20000) {
+                lastChestLairLogAt = Date.now();
+                addLog(
+                  "宝箱升阶需要击败传奇角斗士（" + pendingLairTask.progress +
+                  "/" + pendingLairTask.target + "），自动挑战野外BOSS",
+                  "warn"
+                );
+              }
+              startLegendGladiatorTask({ id: pendingLairTask.id }, null);
+            }
+            break;
+          }
+          var tierNow = Date.now() / 1000;
+          if (tierUpTime > tierNow) {
+            var tierNeed = Math.max(
+              1,
+              Math.ceil((tierUpTime - tierNow) / 300)
+            );
+            var tierTickets = Number(
+              model.getItemCountById(SPEED_TICKET_ITEM_ID)
+            ) || 0;
+            if (tierTickets < tierNeed) {
+              addLog(
+                "宝箱升阶暂停：加速券不足，需要 " + tierNeed +
+                "，现有 " + tierTickets,
+                "warn"
+              );
+              if (starterOption("ys_buy_speed") && !boughtSpeedOnce) {
+                boughtSpeedOnce = true;
+                var tierSpeedBought = await buyResourceWithDiamondBudget(
+                  SPEED_TICKET_ITEM_ID,
+                  SPEED_PURCHASE_DIAMOND_BUDGET,
+                  "加速券",
+                  token
+                );
+                if (tierSpeedBought) continue;
+              }
+              break;
+            }
+            var tierSpeedReply = await gameRpc(
+              model, 10152, {
+                count: tierNeed,
+                useDiamond: false
+              }
+            );
+            if (!rpcSucceeded(tierSpeedReply)) break;
+            boxInfo.tierUpTime = Number(tierSpeedReply.tierUpTime) || 0;
+            changed = true;
+            await sleep(250);
+            var tierCheck = await gameRpc(model, 10153, {});
+            if (rpcSucceeded(tierCheck)) {
+              boxInfo.tier = Number(tierCheck.tier) || boxInfo.tier;
+              boxInfo.tierExp = Number(tierCheck.tierExp) || 0;
+              boxInfo.tierUpTime = Number(tierCheck.tierUpTime) || 0;
+            }
+            continue;
+          }
+          var tierCosts = rankConfig.orderCost || [];
+          if (tierExp < tierCosts.length) {
+            var tierCost = Number(tierCosts[tierExp]) || 0;
+            var tierCurrency = Number(
+              model.getItemCountById(rankConfig.orderCostItem)
+            ) || 0;
+            if (tierCost <= 0 || tierCurrency < tierCost) {
+              addLog(
+                "宝箱升阶暂停：升阶材料不足，需要 " + tierCost +
+                "，现有 " + tierCurrency,
+                "warn"
+              );
+              if (Number(rankConfig.orderCostItem) === GOLD_ITEM_ID &&
+                starterOption("ys_buy_gold") && !boughtGoldOnce) {
+                boughtGoldOnce = true;
+                var tierGoldBought = await buyResourceWithDiamondBudget(
+                  GOLD_ITEM_ID,
+                  GOLD_PURCHASE_DIAMOND_BUDGET,
+                  "金币",
+                  token
+                );
+                if (tierGoldBought) continue;
+              }
+              break;
+            }
+            var tierBuyReply = await gameRpc(model, 10150, {});
+            if (!rpcSucceeded(tierBuyReply)) break;
+            boxInfo.tierExp = Number(tierBuyReply.tierExp);
+            if (!Number.isFinite(boxInfo.tierExp)) boxInfo.tierExp = tierExp + 1;
+            changed = true;
+            await sleep(150);
+            continue;
+          }
+          if (!tierUpTime) {
+            var tierStartReply = await gameRpc(model, 10151, {});
+            if (!rpcSucceeded(tierStartReply)) break;
+            boxInfo.tierUpTime = Number(tierStartReply.tierUpTime) || 0;
+            changed = true;
+            await sleep(150);
+          }
+        }
+      }
+      if (changed) {
+        addLog("本次宝箱成长处理完成", "success");
+      }
+      return changed;
+    } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") throw error;
+      addLog("宝箱成长异常：" + errorText(error), "warn");
+      return changed;
+    } finally {
+      boxGrowthRunning = false;
+    }
+  }
+
+  function refreshComparePower(model) {
+    try {
+      if (typeof model.addBoxlistComparePower === "function") {
+        model.addBoxlistComparePower();
+      }
+    } catch (e) {}
+  }
+
+  function equipmentTokenAlive(token) {
+    if(token===undefined)return true;
+    if(typeof token==="string")return dailyTaskStillAlive(token);
+    try{ensureRunning(token);return true;}catch(e){return false;}
+  }
+  var equipmentWearTickets={};
+  function equipKeptItem(model,equip,part,previous) {
+    return new Promise(function(resolve){
+      var settled=false,info=model.info,key=String(equip.uid),ticket=equipmentWearTickets[key];
+      if(!ticket||ticket.info!==info){
+        var payload={uid:Number(equip.uid),assistantAck:1,requestId:"starter-wear-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
+        var slot=model.__equipmentCraftInheritanceSlots&&model.__equipmentCraftInheritanceSlots[part];
+        if(!(model.__equipmentCraftInheritanceDirty&&model.__equipmentCraftInheritanceDirty[part])&&slot&&Number.isFinite(Number(slot.slotVersion)))payload.craftSlotVersion=Number(slot.slotVersion);
+        ticket=equipmentWearTickets[key]={info:info,payload:payload};
+      }
+      var timer=setTimeout(function(){finish(false);},12000);
+      function finish(ok){if(settled)return;settled=true;clearTimeout(timer);resolve(ok);}
+      try{model.Rpc(10001,ticket.payload,function(reply){
+        if(settled||model.info!==info)return;
+        if(!reply||(reply.result!=null&&Number(reply.result)!==0)){finish(false);return;}
+        try{
+        var raw=reply.equip,authoritative=!!raw;
+        if(!raw){if(window.EquipmentCraft){addParallelLog("chest","换装未返回完整装备信息，保留待处理装备，不出售","warn");finish(false);return;}raw=equip;}
+        if(Number(raw.uid)!==Number(equip.uid)||!Array.isArray(raw.attrs)||(raw.type!=null&&Number(raw.type)!==Number(part))){finish(false);return;}
+        var old=authoritative?(reply.previous||null):previous,inheritance=reply.craftInheritance;
+        if(inheritance&&Number(inheritance.slot)!==Number(part)){finish(false);return;}
+        var slots=model.__equipmentCraftInheritanceSlots||(model.__equipmentCraftInheritanceSlots={}),last=slots[part];
+        if(inheritance&&last&&(Number(inheritance.slotVersion)<Number(last.slotVersion)||(Number(inheritance.slotVersion)===Number(last.slotVersion)&&last._equippedUid!=null&&Number(last._equippedUid)!==Number(raw.uid)))){finish(false);return;}
+        raw=JSON.parse(JSON.stringify(raw));delete raw.comparePower;
+        if(authoritative){raw.craftProtected=!!raw.craftProtected;raw.__equipmentCraftProtected=!!raw.craftProtected;}
+        model.updateEquipByPart(part,raw);
+        var worn=model.getEquipByPart&&model.getEquipByPart(part),proto=worn&&(worn.getProtoData?worn.getProtoData():worn._protoData||worn);
+        if(authoritative&&worn){worn.__equipmentCraftProtected=!!raw.craftProtected;if(proto){proto.craftProtected=!!raw.craftProtected;proto.__equipmentCraftProtected=!!raw.craftProtected;}}
+        if(authoritative&&info&&info.equipinfo&&Array.isArray(info.equipinfo.equiplist)){
+          var equipped=info.equipinfo.equiplist,found=false;for(var i=0;i<equipped.length;i++)if(Number(equipped[i].type)===Number(part)){equipped[i]=raw;found=true;break;}if(!found)equipped.push(raw);
+        }
+        var open=model.getOpenList()||[];
+        for(var j=open.length-1;j>=0;j--)if(Number(open[j].uid)===Number(equip.uid)||(old&&Number(open[j].uid)===Number(old.uid)))open.splice(j,1);
+        if(old){var oldRaw=JSON.parse(JSON.stringify(old.getProtoData?old.getProtoData():old));if(authoritative){oldRaw.craftProtected=!!oldRaw.craftProtected;oldRaw.__equipmentCraftProtected=!!oldRaw.craftProtected;}delete oldRaw.comparePower;open.push(oldRaw);}
+        if(inheritance){slots[part]=Object.assign({},inheritance,{_equippedUid:Number(raw.uid)});if(model.__equipmentCraftInheritanceDirty)delete model.__equipmentCraftInheritanceDirty[part];}
+        delete equipmentWearTickets[key];delete keptEquipmentUids[equip.uid];model.attrCachePower=0;
+        try{model.refreshTask();var g=window.GameGlobalYDXZ;g.MessageCenter.ins().dispatch(16);g.MessageCenter.ins().dispatch(18);g.MessageCenter.ins().dispatch(25);}catch(e){}
+        finish(true);
+        }catch(error){addParallelLog("chest","换装数据同步失败："+errorText(error),"warn");finish(false);}
+      },function(){finish(false);});}catch(e){finish(false);}
+    });
+  }
+
+  async function keepHighPowerEquipment(token) {
+    if (keepEquipRunning) return 0;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.getOpenList !== "function") return 0;
+    keepEquipRunning = true;
+    var equippedCount = 0;
+    try {
+      refreshComparePower(model);
+      var list = model.getOpenList() || [];
+      if (!list.length) return 0;
+      var bestByPart = {};
+      list.forEach(function (equip) {
+        if (!equip || Number(equip.uid) <= 0) return;
+        var comparePower = Number(equip.comparePower)||0;
+        var itemConfig = null;
+        try {
+          itemConfig = g.Config.KnightsItemConfig[equip.id];
+        } catch (e) {}
+        if (!itemConfig) return;
+        var part = Number(itemConfig.subtype) || 0;
+        if (part < 1 || part > 12) return;
+        var quality = Number(itemConfig.quality) || 0;
+        var currentEquip = previousOf(model, part);
+        var currentCfg = currentEquip && g.Config.KnightsItemConfig[currentEquip.id];
+        var currentQuality = Number(currentCfg && currentCfg.quality) || 0;
+        const fills=quality>=EQUIP_SUPREME_QUALITY&&currentQuality<EQUIP_SUPREME_QUALITY;
+        if(currentQuality>=EQUIP_SUPREME_QUALITY&&quality<EQUIP_SUPREME_QUALITY)return;
+        if(!fills&&comparePower<=0)return;
+        var lv = Number(equip.lv) || 0;
+        var score = comparePower;
+        var current = bestByPart[part];
+        if (!current || (fills && current.quality<EQUIP_SUPREME_QUALITY) ||
+            ((current.quality>=EQUIP_SUPREME_QUALITY)===(quality>=EQUIP_SUPREME_QUALITY)&&score>current.score)) {
+          bestByPart[part] = {
+            equip: equip, part: part, quality: quality, lv: lv,
+            score: score, comparePower: comparePower
+          };
+        }
+      });
+      var parts = Object.keys(bestByPart);
+      for (var index = 0; index < parts.length; index++) {
+        if(!equipmentTokenAlive(token))return equippedCount;
+        var best = bestByPart[parts[index]];
+        var equip = best.equip;
+        var stillOpen = false;
+        var openNow = model.getOpenList() || [];
+        for (var oi = 0; oi < openNow.length; oi++) {
+          if (Number(openNow[oi].uid) === Number(equip.uid)) {
+            stillOpen = true;
+            break;
+          }
+        }
+        if (!stillOpen) continue;
+        var label = "UID " + equip.uid + "（品质 " + best.quality +
+          "，等级 " + best.lv + "，战力 +" + best.comparePower + "）";
+        var curPrev = previousOf(model, best.part);
+        if (curPrev && lockedEquipParts[best.part]) {
+          delete lockedEquipParts[best.part];
+        }
+        if (lockedEquipParts[best.part]) {
+          keptEquipmentUids[equip.uid] = true;
+          addParallelLog("chest",
+            "保留高战力装备 部位 " + best.part + " " + label +
+            "，该部位未解锁，留在背包", "success");
+          continue;
+        }
+        var worn = await equipKeptItem(model, equip, best.part, curPrev);
+        if (worn) {
+          equippedCount++;
+          addParallelLog("chest",
+            "已穿戴高战力装备 部位 " + best.part + " " + label,
+            "success");
+        } else if (!curPrev) {
+          lockedEquipParts[best.part] = true;
+          keptEquipmentUids[equip.uid] = true;
+          addParallelLog("chest",
+            "保留高战力装备 部位 " + best.part + " " + label +
+            "，该部位暂不可穿戴", "success");
+        } else {
+          addParallelLog("chest",
+            "穿戴高战力装备 部位 " + best.part + " 暂未生效，稍后重试（不锁定该部位）",
+            "warn");
+        }
+        await sleep(50);
+      }
+      if (equippedCount > 0) refreshComparePower(model);
+    } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") throw error;
+      addParallelLog("chest",
+        "保留高战力装备异常：" + errorText(error), "warn");
+    } finally {
+      keepEquipRunning = false;
+    }
+    return equippedCount;
+  }
+
+  function findMissingSupremeInOpenList(g, model) {
+    if (!g || !model || allEquippedSupreme(g)) return [];
+    var list = [];
+    try { list = model.getOpenList() || []; } catch (e) {}
+    if (!list.length) return [];
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var bestByPart = {};
+    for (var i = 0; i < list.length; i++) {
+      var equip = list[i];
+      if (!equip || Number(equip.uid) <= 0) continue;
+      var cfg = itemTable[equip.id];
+      if (!cfg) continue;
+      var quality = Number(cfg.quality) || 0;
+      if (quality < EQUIP_SUPREME_QUALITY) continue;
+      var part = Number(cfg.subtype) || 0;
+      if (part < 1 || part > 12 || lockedEquipParts[part]) continue;
+      var cur = previousOf(model, part);
+      var curCfg = cur && itemTable[cur.id];
+      if (curCfg && Number(curCfg.quality) >= EQUIP_SUPREME_QUALITY) continue;
+      var lv = Number(equip.lv) || 0;
+      var prev = bestByPart[part];
+      if (!prev || quality > prev.quality ||
+        (quality === prev.quality && lv > prev.lv)) {
+        bestByPart[part] = { equip: equip, part: part, quality: quality, lv: lv };
+      }
+    }
+    return Object.keys(bestByPart).map(function (p) { return bestByPart[p]; });
+  }
+
+  async function equipMissingSupremeInOpenList(token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    var targets = findMissingSupremeInOpenList(g, model);
+    if (!targets.length || keepEquipRunning) return 0;
+    keepEquipRunning = true;
+    var wornCount = 0;
+    try {
+      for (var i = 0; i < targets.length; i++) {
+        if (token !== undefined) ensureRunning(token);
+        var item = targets[i];
+        var ok = await equipKeptItem(model, item.equip, item.part, previousOf(model, item.part));
+        if (ok) {
+          wornCount++;
+          addParallelLog("chest",
+            "极速开箱凑齐至尊：自动穿戴部位 " + item.part + "（品质 " +
+            item.quality + "，等级 " + item.lv + "，UID " + item.equip.uid + "）",
+            "success");
+        } else {
+          lockedEquipParts[item.part] = true;
+        }
+        await sleep(30);
+      }
+      if (wornCount > 0 && allEquippedSupreme(g)) {
+        addLog("12 件至尊装备已全部凑齐！后续极速开箱直接全卖", "success");
+      }
+    } finally {
+      keepEquipRunning = false;
+    }
+    return wornCount;
+  }
+
+  function previousOf(model, part) {
+    var previous = null;
+    try { previous = model.getEquipByPart(part); } catch (e) {}
+    return previous;
+  }
+
+  var nextSlowChestAt=0;
+  function openTaskChest(task, config, force, independent) {
+    if(!fastOpenEnabled()&&(Date.now()<nextSlowChestAt||sellRequestRunning||keepEquipRunning))return false;
+    if(window.__ydChestExchange)return false;
+    if (chestRequestRunning) return false;
+    if (!force && !isOpenBoxTask(task, config)) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (lastChestFailure !== "missing") {
+        lastChestFailure = "missing";
+        addParallelLog("chest",
+          "未找到网页版开箱接口 OpenBoxModel.Rpc，已停止重复无效点击",
+          "error"
+        );
+      }
+      return false;
+    }
+    var stock = 0;
+    try {
+      stock = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+    } catch (e) {}
+    if (stock <= 0) {
+      if (lastChestFailure !== "empty") {
+        lastChestFailure = "empty";
+        addParallelLog("chest", "宝箱库存为 0，等待游戏同步", "warn");
+      }
+      return false;
+    }
+    var openList = [];
+    try {
+      if (typeof model.getOpenList === "function") {
+        openList = model.getOpenList() || [];
+      }
+    } catch (e) {}
+    if (openList.length > 0) {
+      if (lastChestFailure !== "openlist") {
+        lastChestFailure = "openlist";
+        addParallelLog("chest",
+          "宝箱里还有 " + openList.length +
+          " 件装备未处理，先保留/出售再继续开箱",
+          "warn"
+        );
+      }
+      return false;
+    }
+    var capacity = 1;
+    var boxTier = 1;
+    try {
+      boxTier = Number(model.getBoxTier()) || 1;
+      capacity = Number(model.getChestCount(boxTier)) || 1;
+    } catch (e) {}
+    if (capacity < 1) capacity = 1;
+    if (boxTier > lastKnownBoxTier) {
+      lastKnownBoxTier = boxTier;
+      chestBatchCap = 50;
+    }
+    var openCount = 1;
+    if (force) {
+      var targetBatch = currentChestOpenStrategy() === "equip"
+        ? capacity
+        : Math.max(capacity, chestBatchCap);
+      openCount = Math.max(1, Math.min(stock, targetBatch));
+    } else {
+      var remaining = 1;
+      var target = Number(config && config.targetValue1) || 0;
+      if (target > 0) {
+        remaining = Math.max(
+          1,
+          target - (Number(task && task.progress) || 0)
+        );
+      }
+      openCount = Math.max(1, Math.min(stock, remaining, capacity));
+    }
+    lastChestFailure = "";
+    if(!fastOpenEnabled()){openCount=Math.min(openCount,capacity);nextSlowChestAt=Date.now()+2000;}
+    chestRequestRunning = true;
+    var requestRunToken = independent ? parallelChest.runToken : runToken;
+    var requestStillActive = function () {
+      return independent ? parallelChestEnabled() :
+        (running && requestRunToken === runToken);
+    };
+    var openLogNow = Date.now();
+    var verboseChestLog = openLogNow - lastChestOpenLogAt > 2500;
+    if (verboseChestLog) {
+      lastChestOpenLogAt = openLogNow;
+      addParallelLog("chest",
+        "自动开启 " + openCount + " 个宝箱（库存 " +
+        stock + "，单次上限 " + capacity + "）"
+      );
+    }
+    closeStartupPopups();
+    setTimeout(function () {
+      if (!requestStillActive()) {
+        chestRequestRunning = false;
+        return;
+      }
+      var settled = false;
+      var timeout = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        chestRequestRunning = false;
+        addParallelLog("chest", "开启宝箱请求超时，将重新尝试", "warn");
+      }, 8000);
+      try {
+        model.Rpc(10000, { count: openCount }, function (reply) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          chestRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            var openFailMsg = responseMessage(reply, "result=" + reply.result);
+            var stockAfterFail = stock;
+            try { stockAfterFail = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || stock; } catch (e) {}
+            if (Number(reply.result) === 1 && stockAfterFail >= stock && openCount > capacity) {
+              var nextCap = stepDownChestBatchCap(openCount, capacity);
+              addParallelLog("chest",
+                "服务端拒绝单次开启 " + openCount + " 箱（result=1），自动降级为 " + nextCap + " 箱", "warn");
+            } else {
+              fastChestThrottle.okStreak = 0;
+              fastChestThrottle.count += 1;
+              var retryAfter = Number(reply.retryAfterMs || reply.retryAfter || 0) || 0;
+              fastChestThrottle.extraMs = Math.min(
+                500,
+                Math.max((fastChestThrottle.extraMs || 0) + 50, retryAfter)
+              );
+              addParallelStat("chest", "rateLimits", 1);
+              var rlText = "开箱触发限频/拒绝（第 " + fastChestThrottle.count +
+                " 次，原因：" + openFailMsg +
+                (retryAfter > 0 ? "，服务端建议等待 " + retryAfter + "ms" : "") +
+                "），单轮间隔调整为 " + starterChestGapMs() + "ms（额外 +" +
+                fastChestThrottle.extraMs + "ms）";
+              addParallelLog("chest", rlText, "warn");
+              addLog(rlText, "warn");
+            }
+          } else {
+            if (fastChestThrottle.extraMs > 0) {
+              fastChestThrottle.okStreak += 1;
+              if (fastChestThrottle.okStreak >= 5) {
+                fastChestThrottle.okStreak = 0;
+                fastChestThrottle.extraMs = Math.max(0, fastChestThrottle.extraMs - 5);
+                if (fastChestThrottle.extraMs === 0) {
+                  addParallelLog("chest",
+                    "开箱限频退避已完全恢复满速（当前间隔 " + starterChestGapMs() + "ms）",
+                    "success");
+                }
+              }
+            }
+            addParallelStat("chest", "operations", 1);
+            addParallelStat("chest", "items", openCount);
+            if (verboseChestLog) {
+              addParallelLog("chest",
+                "宝箱已开启 " + openCount + " 个，等待主线进度更新",
+                "success"
+              );
+            }
+          }
+          var fastPost = fastOpenEnabled();
+          setTimeout(function () {
+            if (!requestStillActive()) return;
+            if (!fastPost) closeStartupPopups();
+            var strategy = currentChestOpenStrategy();
+            // 穿戴装备主线（如 #1003）：绝不自动出售刚开出的装备，交给 equipTaskItems 优先穿戴
+            if (strategy === "equip") {
+              chestNeedsAutoSell = false;
+              return;
+            }
+            chestNeedsAutoSell = true;
+            if (strategy === "fast") {
+              // 新号身上装备未满 12 件时先穿戴高战力装备，避免极速开箱把装备全卖光导致裸奔
+              if (equippedCountAtQuality(model, 1) < 12) {
+                keepHighPowerEquipment(requestRunToken).then(function () {
+                  if (!sellRequestRunning && currentChestOpenStrategy() === "fast") {
+                    autoSellOpenList(requestRunToken, true, true).catch(function () {});
+                  }
+                }).catch(function () {});
+                return;
+              }
+              // 尚未凑齐 12 件至尊时，纯内存扫描是否开出了缺口部位的至尊；凑齐后直接全卖不替换
+              if (findMissingSupremeInOpenList(g, model).length > 0) {
+                equipMissingSupremeInOpenList(requestRunToken).then(function () {
+                  if (!sellRequestRunning && currentChestOpenStrategy() === "fast") {
+                    autoSellOpenList(requestRunToken, true, true).catch(function () {});
+                  }
+                }).catch(function () {});
+                return;
+              }
+              if (!sellRequestRunning) {
+                autoSellOpenList(requestRunToken, true, true).catch(
+                  function () {}
+                );
+              }
+              return;
+            }
+            keepHighPowerEquipment(runToken);
+          }, fastPost ? 0 : 200);
+        });
+      } catch (error) {
+        settled = true;
+        clearTimeout(timeout);
+        chestRequestRunning = false;
+        addParallelLog("chest",
+          "开启宝箱请求异常：" + errorText(error), "error");
+      }
+    }, fastOpenEnabled() ? 0 : 150);
+    return true;
+  }
+

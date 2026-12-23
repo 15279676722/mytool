@@ -1,0 +1,248 @@
+  async function runIslandWeekendPacks(g, tok) {
+    const bj = new Date(Date.now() + 28800000), wd = bj.getUTCDay(), hr = bj.getUTCHours();
+    if (!((wd === 5 || wd === 6 || wd === 0) && hr >= 10)) {
+      const note = "非周五~周日10:00后，跳过";
+      addLog("海岛礼包：" + note);
+      return { done: true, note };
+    }
+    const ob = g && g.OpenBoxModel, cfg = g && g.Config || {};
+    const packIds = (cfg.IslandBaseConfig && cfg.IslandBaseConfig.islandBoxPack) || [];
+    if (!ob || !packIds.length) return { done: true, note: "未读取到海岛礼包配置" };
+    let boughtTiers = 0, boughtTotal = 0;
+    for (let i = 0; i < packIds.length && dailyTaskStillAlive(tok); i++) {
+      const id = Number(packIds[i]);
+      const pkg = (cfg.KnightsPackageConfig || {})[id] || {};
+      const good = (cfg.KnightsShopGoodsConfig || {})[pkg.ShopGoodsId] || {};
+      const pay = (cfg.PayItemsConfig || {})[good.payId || id] || {};
+      const gid = Number(good.id || pkg.ShopGoodsId) || 0;
+      if (!gid || (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid))) continue;
+      const limit = Number(good.limit) || 0;
+      const bought = Number(ob.getBuyItemCount(gid)) || 0;
+      const remain = limit > 0 ? Math.max(0, limit - bought) : 0;
+      if (remain <= 0) continue;
+      const name = pay.nameCN || (id === 830000 ? "钻石补给礼包" : ("海岛礼包#" + id));
+      if (Number(good.payId) > 0) {
+        const res = await voucherPayOnce(Number(good.payId), remain, "海岛礼包 " + name, () => dailyTaskStillAlive(tok) && Number(ob.getBuyItemCount(gid)) === bought);
+        if (res && res.ok) {
+          boughtTiers++; boughtTotal += remain;
+          addLog("海岛礼包：已代金券屯购 " + name + " ×" + remain, "success");
+        } else {
+          addLog("海岛礼包：" + name + " 购买未完成（" + ((res && res.reason) || "未知") + "）", "warn");
+        }
+        await sleep(300);
+      } else if (Array.isArray(good.costId) && good.costId.length === 1 && Number(good.costCount?.[0]) > 0) {
+        const cid = Number(good.costId[0]), price = Number(good.costCount[0]);
+        const have = Number(ob.getItemCountById(cid)) || 0;
+        const qty = Math.min(remain, Math.floor(have / price));
+        if (qty <= 0) continue;
+        const rep = await gameRpc(ob, 10020, { index: gid, count: qty }, 12000);
+        if (rpcSucceeded(rep)) {
+          if (Number(ob.getBuyItemCount(gid)) === bought) ob.recordGoodsId(gid, qty);
+          boughtTiers++; boughtTotal += qty;
+          addLog("海岛礼包：已屯购 " + name + " ×" + qty, "success");
+        }
+        await sleep(260);
+      }
+    }
+    const packNote = boughtTotal > 0 ? ("已屯购 " + boughtTiers + " 档共 " + boughtTotal + " 份") : "今日限购已买光";
+    let woodNote = "";
+    try {
+      const im = g && g.IslandModel;
+      if (im && Number(im.stage) === 2) {
+        if (boughtTotal > 0) await sleep(800);
+        let wRes = null;
+        try {
+          wRes = await buildIslandWithWood(g, false);
+        } catch (e1) {
+          if (/unconfirmed|未确认/i.test(errorText(e1))) {
+            await sleep(1500);
+            wRes = await buildIslandWithWood(g, false);
+          } else { throw e1; }
+        }
+        woodNote = (wRes && wRes.message) ? (" · " + wRes.message) : "";
+      } else {
+        woodNote = " · 当前非海岛阶段/未入阵营，跳过发木材";
+      }
+    } catch (e) {
+      woodNote = " · 发木材建设：" + errorText(e);
+    }
+    const note = packNote + woodNote;
+    addLog("海岛礼包：" + note, boughtTotal > 0 ? "success" : "info");
+    return { done: true, note };
+  }
+
+  async function runAutoJoinFirstGuild(g,token) {
+    var model=g&&g.OpenBoxGuildModel,ob=g&&g.OpenBoxModel,id="guild_auto_join";
+    if(!model||!ob||typeof model.isJoinGuild!=="function")throw new Error("联盟模块尚未就绪");
+    function finish(text){addLog("自动联盟："+text,"success");setDailyStopReason(id,text,"#a8df9b");}
+    if(model.isJoinGuild()){finish("已有联盟，跳过加入");return;}
+    if(ob.isSystemOpen&&!ob.isSystemOpen(11,false)){finish("联盟尚未解锁，下次启动再检查");return;}
+    if(!dailyTaskStillAlive(token))return;
+    var reply=await gameRpc(model,10400,{},15000);
+    if(!rpcSucceeded(reply)||!Array.isArray(reply.guilds))throw new Error("读取联盟列表失败");
+    var list=reply.guilds.slice().sort(function(a,b){return Number(b.level||0)-Number(a.level||0);}),first=list[0];
+    if(!first){finish("当前无联盟，下次启动再检查");return;}
+    if(!dailyTaskStillAlive(token))return;
+    if(model.isJoinGuild()){finish("已加入联盟，跳过重复申请");return;}
+    var lv=Number(ob.getPlayerLv());
+    if(lv<Number(first.needLevel||0)){finish("第一家联盟等级要求未满足，保留现状");return;}
+    if(typeof model.getMemmberNumByLv==="function"&&Number(first.playercount)>=Number(model.getMemmberNumByLv(first.level))){finish("第一家联盟已满，下次启动再检查");return;}
+    if(!first.id)throw new Error("第一家联盟ID无效");
+    addLog("自动联盟：加入列表第一家「"+String(first.name||first.id)+"」","info");
+    var joined=await gameRpc(model,10402,{id:first.id},15000);
+    if(!rpcSucceeded(joined))throw new Error("联盟加入失败："+responseMessage(joined,"服务器拒绝"));
+    for(var i=0;i<12&&!model.isJoinGuild()&&dailyTaskStillAlive(token);i++)await sleep(250);
+    if(model.isJoinGuild())finish("已加入「"+String(first.name||first.id)+"」");
+    else if(first.needApproval)finish("已向「"+String(first.name||first.id)+"」申请，等待审核");
+    else throw new Error("加入请求成功但联盟状态未同步，下次启动重新检查");
+  }
+
+  var grangeAutomationState={running:false};
+  function grangeHarvestKey(f){return [f.id,f.plantId,f.endTime].join(":");}
+  function grangeAutomationNow() {
+    var server=window.GameServer||resolveGameBinding("Tet");
+    var now=Number(server&&server.serverTimeMilli);
+    return Number.isFinite(now)&&now>0?now:NaN;
+  }
+
+  function planGrangeAutomation(g,model,claimed,deferredHarvest) {
+    var ob=g.OpenBoxModel,cfg=g.Config,now=grangeAutomationNow(),fields=(model.fieldList||[]).filter(function(f){return Number(f.status)===1;});
+    function enough(cost){return Array.isArray(cost)&&cost.every(function(c){return Number(c.id)!==10300000&&Number(ob.getItemCountById(c.id))>=Number(c.count);});}
+    var tasks=model.getUpgradeTasks().concat(model.getDailyTasks());
+    var claim=tasks.find(function(t){return Number(t.status)===10&&!claimed[String(t.type)+":"+t.id];});
+    if(claim)return {kind:"领取任务",method:"sendGardeTaskReq",args:[claim.type,claim.id],tag:14407,claimKey:String(claim.type)+":"+claim.id};
+    var upgrades=model.getUpgradeTasks();
+    if(!model.isMaxGrangeLv()&&upgrades.length&&upgrades.every(function(t){return Number(t.status)===20;}))
+      return {kind:"升级家园",method:"sendGrangeUpgradeReq",args:[],tag:14406};
+    var manure=cfg.GrangeBaseConfig.manure||{},growing=fields.filter(function(f){return Number(f.plantId)>0&&Number(f.endTime)>now;});
+    for(var n=0;n<growing.length;n++){
+      var field=growing[n],items=Object.keys(manure).filter(function(id){return Number(manure[id])>0&&Number(id)!==10300000&&Number(ob.getItemCountById(id))>0;})
+        .sort(function(a,b){return Number(manure[b])-Number(manure[a]);});
+      if(items.length){var item=Number(items[0]),count=Math.min(Number(ob.getItemCountById(item)),Math.ceil((Number(field.endTime)-now)/(Number(manure[item])*1000)));
+        if(count>0)return {kind:"施肥",method:"sendGrangeFieldFertilizerReq",args:[field.id,item,count],tag:14402};}
+    }
+    var mature=fields.find(function(f){return Number(f.plantId)>0&&Number(f.endTime)>0&&Number(f.endTime)<=now&&!(deferredHarvest||{})[grangeHarvestKey(f)];});
+    if(mature)return {kind:"收获",method:"sendGrangeFieldOneKeyHarvestReq",args:[[mature.id]],tag:14415,harvestId:mature.id,harvestKey:grangeHarvestKey(mature)};
+    if(model.getCanUnlockFieldCount()>0){
+      var locked=(model.calCanUnlockId()||[]).map(function(id){return model.getField(id);}).filter(function(f){return f&&Number(f.status)===0;});
+      locked.sort(function(a,b){return model.getUnlockFieldCount(a.type)-model.getUnlockFieldCount(b.type)||Number(a.id)-Number(b.id);});
+      if(locked.length)return {kind:"解锁土地",method:"sendGrangeUnlockFieldReq",args:[locked[0].id],tag:14400};
+    }
+    for(var type=1;type<=3;type++){
+      var level=model.getPlantLevel(type),plantLevel=(cfg.GrangePlantLevelConfig[type]||{})[level];
+      if(model.isPlantCanUpgrade(type)&&plantLevel&&enough([plantLevel.cost]))return {kind:"升级种植",method:"sendGrangePlantUpgradeReq",args:[type],tag:14405};
+    }
+    var fieldUp=fields.find(function(f){var c=(cfg.GrangeFieldConfig[f.type]||{})[f.level];return c&&enough(c.cost)&&model.isCanUpgradeField(f);});
+    if(fieldUp)return {kind:"升级土地",method:"sendGrangeFieldUpgradeReq",args:[fieldUp.id],tag:14404};
+    // Sow every empty field before spending fertilizer, using owned seeds first.
+    var empty=fields.filter(function(f){return !Number(f.plantId);});
+    if(model.isEnoughStrength(false))for(var i=0;i<empty.length;i++){
+      var f=empty[i],seeds=Object.values(cfg.GrangePlantConfig||{}).filter(function(p){return Number(p.type)===Number(f.type)&&Number(ob.getItemCountById(p.id))>0;})
+        .sort(function(a,b){return Number(b.level)-Number(a.level);});
+      if(seeds.length)return {kind:"补种",method:"sendGrangeFieldSowReq",args:[f.id,seeds[0].id],tag:14401};
+      // Only buy basic seeds paid entirely in home coins; never buy diamond seeds.
+      var seedGood=Object.values(cfg.KnightsShopGoodsConfig||{}).find(function(row){
+        var plant=cfg.GrangePlantConfig[row.showAwardType];
+        return plant&&Number(plant.type)===Number(f.type)&&Number(row.payId||0)===0&&Number(row.switch)!==0&&
+          Number(row.grangeLevel||0)<=Number(model.grangeLevel)&&Array.isArray(row.costId)&&row.costId.length>0&&
+          row.costId.every(function(id,j){return Number(id)===4000000&&Number(row.costCount[j])>0&&Number(ob.getItemCountById(id))>=Number(row.costCount[j]);})&&
+          (Number(row.limit)<=0||Number(ob.getBuyItemCount(row.id))<Number(row.limit))&&(!ob.isOpenGoods||ob.isOpenGoods(row.id));
+      });
+      if(seedGood)return {kind:"家园币补种子",method:"sendBuyItem",args:[seedGood.id,1],tag:10020,model:ob,seedId:seedGood.showAwardType};
+    }
+    var talents=model.talentList||[];
+    for(var k=0;k<talents.length;k++){
+      var talent=talents[k],end=Number(talent.endTime)||0;
+      if(end>0&&end<=now)return {kind:"完成科技",method:"sendGrangeTalentCheck",args:[talent.id],tag:14412};
+      var row=model.getBlockConfig(talent);
+      if(!end&&row&&enough(row.cost)&&model.checkBlockCanUpgrade(row))return {kind:"升级科技",method:"sendGrangeTalentUpgrade",args:[talent.id],tag:14410};
+    }
+    return null;
+  }
+
+  async function runGrangeAutomation(g,token) {
+    var model=g&&g.GrangeModel,ob=g&&g.OpenBoxModel,id="grange_auto_growth";
+    if(!model||!ob||!g.Config.GrangeBaseConfig)throw new Error("家园模块尚未就绪");
+    if(!model.isOpen(false)){setDailyStopReason(id,"家园未解锁或尚未加入联盟，下次启动再检查","#ffd27a");return;}
+    if(!Array.isArray(model.fieldList)||!model.fieldList.length)throw new Error("家园数据尚未加载，请稍后重试");
+    if(!Number.isFinite(grangeAutomationNow()))throw new Error("家园服务器时间未同步，请稍后重试");
+    if(grangeAutomationState.running)throw new Error("家园任务已在运行");
+    grangeAutomationState.running=true;
+    try{
+    var claimed={},stats={},actions=0,deferredHarvest={};
+    addLog("家园：每日肥料礼包 → 收获/补种/施肥 → 任务领奖/家园升级 → 土地、种植和科技升级","info");
+    await buyMallShopByIds(g,token,[41],"家园每日肥料礼包",false,function(sid,gid){return goodsContainsMatcher(g,gid,function(iid,nm){return iid===4000011||/肥料/.test(nm);});});
+    function fingerprint(plan){
+      if(plan.seedId)return String(ob.getItemCountById(plan.seedId));
+      return JSON.stringify([model.grangeLevel,model.fieldList,[1,2,3].map(function(t){return model.getPlantLevel(t);}),model.talentList]);
+    }
+    for(var step=0;step<5000&&dailyTaskStillAlive(token);step++){
+      var plan=planGrangeAutomation(g,model,claimed,deferredHarvest);if(!plan)break;
+      var before=fingerprint(plan);updateDailyRowBadge(id,plan.kind+"（已执行"+actions+"步）","#ffd27a");
+      try{await artifactDailyNative(plan.model||model,plan.method,plan.args,plan.tag,plan.harvestId?{timeoutMs:12000}:{});}
+      catch(e){if(!plan.harvestId)throw e;deferredHarvest[plan.harvestKey]=true;addLog("家园：地块"+plan.harvestId+"收获待核对，继续其他地块；"+errorText(e),"warn");continue;}
+      if(plan.harvestId){
+        var harvested=(model.fieldList||[]).find(function(f){return Number(f.id)===Number(plan.harvestId);});
+        if(!harvested||Number(harvested.plantId)!==0){deferredHarvest[plan.harvestKey]=true;addLog("家园：地块"+plan.harvestId+"收获回包未确认空地，本轮跳过，继续施肥和其他步骤","warn");continue;}
+      }
+      if(plan.claimKey)claimed[plan.claimKey]=true;
+      else{
+        for(var wait=0;wait<12&&fingerprint(plan)===before;wait++)await sleep(150);
+        if(fingerprint(plan)===before)throw new Error("家园"+plan.kind+"未同步状态，停止重复请求");
+      }
+      stats[plan.kind]=(stats[plan.kind]||0)+1;actions++;await sleep(150);
+      if(actions%10===0)addLog("家园进度："+Object.keys(stats).map(function(k){return k+"×"+stats[k];}).join(" / "),"info");
+      if(step===4999)throw new Error("家园达到单轮操作保护上限，请检查后再启动");
+    }
+    var growing=(model.fieldList||[]).filter(function(f){return f.plantId&&Number(f.endTime)>grangeAutomationNow();}).length;
+    var text="本轮结束："+(Object.keys(stats).map(function(k){return k+"×"+stats[k];}).join(" / ")||"无可执行项")+
+      "；生长中"+growing+"块，肥料剩"+ob.getItemCountById(4000011)+"，体力剩"+ob.getItemCountById(g.Config.GrangeBaseConfig.strengthCost.id)+"；等待生长或资源恢复，下次启动继续";
+    var pending=Object.keys(deferredHarvest).length;
+    if(pending)text+="；待核对收获"+pending+"块，本轮未计为成功";
+    addLog("家园："+text,pending?"warn":"success");setDailyStopReason(id,text,pending?"#ffd27a":"#a8df9b");
+    }finally{grangeAutomationState.running=false;}
+  }
+
+  async function pushGladiators(g,tok){
+    const actor=g.actorModel?.actorID, fm=g.CkFightingModel;
+    const alive=()=>dailyTaskStillAlive(tok)&&actor&&g.actorModel?.actorID===actor&&window.GameGlobalYDXZ===g;
+    const stage=()=>Number(wildBossInfo(g)?.id);
+    const end=(reason,ready=false)=>({ready,note:"传奇角斗士 · "+reason});
+    if(!fm?.sendFight||!stage()||!wildBossMaxId(g))return end("挑战数据未就绪，保留扫荡次数");
+    let losses=0,last=0;
+    while(alive()){
+      for(let i=0;i<160&&alive()&&(wildBossRequestRunning||battleLayerActive());i++){
+        if(!wildBossRequestRunning)handleBattleLayers();
+        await sleep(250);
+      }
+      if(!alive())break;
+      if(wildBossRequestRunning||battleLayerActive())return end("等待战斗结束超时，保留次数");
+      const id=stage(),row=wildBossConfigOf(g,id);
+      if(id>wildBossMaxId(g))return end("已全部通关",true);
+      if(!row?.monsterId||!(id>0))return end("关卡数据异常，保留次数");
+      if(Number(row.unlockLevel)>Number(g.OpenBoxModel.getPlayerLv()))return end("第 "+id+" 关需要 "+row.unlockLevel+" 级",true);
+      if(last!==id){losses=0;last=id}
+      if(losses>=2)return end("第 "+id+" 关连续两次未通过，已通过 "+(id-1)+" 关",true);
+      const enemy=createWildBossEnemyModel(g,row.monsterId);
+      if(!enemy)return end("第 "+id+" 关怪物数据未就绪，保留次数");
+      updateDailyRowBadge("onekey_sweep_auto","挑战传奇角斗士 "+id,"#ffd27a");
+      wildBossRequestRunning=true;
+      let reply;
+      try{
+        reply=await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error("等待战斗结果超时")),45000);
+          function fail(e){clearTimeout(timer);reject(Error(responseMessage(e,"战斗请求未确认")))}
+          try{fm.sendFight(102,String(row.monsterId),enemy,0,false,r=>{clearTimeout(timer);resolve(r)},fail)}catch(e){clearTimeout(timer);reject(e)}
+        });
+      }finally{wildBossRequestRunning=false}
+      if(!alive())break;
+      if(!rpcSucceeded(reply))return end("第 "+id+" 关请求未确认，保留次数");
+      for(let i=0;i<12&&alive()&&reply.win&&stage()===id;i++)await sleep(200);
+      if(stage()>id){addLog("传奇角斗士 "+id+" 已通过","success");losses=0}
+      else if(reply.win===false||reply.win===0)losses++;
+      else return end("第 "+id+" 关进度待确认，保留次数");
+      await sleep(1800);
+    }
+    return end("已停止");
+  }
+

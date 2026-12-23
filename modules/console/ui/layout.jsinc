@@ -1,0 +1,136 @@
+  function moveBox(e) {
+    if (!dragging) return;
+    var point = e.touches ? e.touches[0] : e;
+    box.style.left = Math.max(0, Math.min(window.innerWidth - box.offsetWidth, point.clientX - dragX)) + "px";
+    box.style.top = Math.max(0, Math.min(window.innerHeight - 60, point.clientY - dragY)) + "px";
+    box.style.right = "auto";
+    if (e.cancelable) e.preventDefault();
+  }
+  function endDrag() {
+    dragging = false;
+    document.removeEventListener("mousemove", moveBox);
+    document.removeEventListener("mouseup", endDrag);
+    document.removeEventListener("touchmove", moveBox);
+    document.removeEventListener("touchend", endDrag);
+  }
+  function beginDrag(e) {
+    var point = e.touches ? e.touches[0] : e;
+    var rect = box.getBoundingClientRect();
+    dragging = true;
+    dragX = point.clientX - rect.left;
+    dragY = point.clientY - rect.top;
+    document.addEventListener("mousemove", moveBox);
+    document.addEventListener("mouseup", endDrag);
+    document.addEventListener("touchmove", moveBox, { passive: false });
+    document.addEventListener("touchend", endDrag);
+    if (e.cancelable) e.preventDefault();
+  }
+  dragHeader.addEventListener("mousedown", beginDrag);
+  dragHeader.addEventListener("touchstart", beginDrag, { passive: false });
+
+  renderConsole();
+  uiLog("加载成功｜" + currentVersionSummary(), "success");
+  renderUiLog();
+  renderUiStats();
+
+  // 跃动控制台主面板 + 所有子面板（战宠/魂卡/战魂/神器/秘境/功勋/至尊保留等）通用最小化/展开
+  function bindConsolePanelMinimize(panelEl, btnEl, headerEl) {
+    if (!panelEl || !btnEl || btnEl.getAttribute("data-yd-min-bound")) return;
+    btnEl.setAttribute("data-yd-min-bound", "1");
+    var minimized = false;
+    var saved = {};
+    btnEl.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      minimized = !minimized;
+      var header = headerEl || panelEl.firstElementChild;
+      if (minimized) {
+        saved.width = panelEl.style.width;
+        saved.maxHeight = panelEl.style.maxHeight;
+        saved.height = panelEl.style.height;
+        saved.overflow = panelEl.style.overflow;
+        saved.padding = panelEl.style.padding;
+        for (var i = 0; i < panelEl.children.length; i++) {
+          var ch = panelEl.children[i];
+          if (ch === header || ch.tagName === "STYLE") continue;
+          ch.setAttribute("data-yd-min-prev", ch.style.display || "");
+          ch.style.display = "none";
+        }
+        panelEl.style.maxHeight = "none";
+        panelEl.style.height = "auto";
+        panelEl.style.overflow = "visible";
+        panelEl.style.padding = "7px 10px";
+        btnEl.textContent = "展开";
+      } else {
+        for (var j = 0; j < panelEl.children.length; j++) {
+          var ch2 = panelEl.children[j];
+          if (ch2 === header || ch2.tagName === "STYLE") continue;
+          var prev = ch2.getAttribute("data-yd-min-prev");
+          ch2.style.display = prev != null ? prev : "";
+          ch2.removeAttribute("data-yd-min-prev");
+        }
+        panelEl.style.width = saved.width || "";
+        panelEl.style.maxHeight = saved.maxHeight || "";
+        panelEl.style.height = saved.height || "";
+        panelEl.style.overflow = saved.overflow || "";
+        panelEl.style.padding = saved.padding || "";
+        btnEl.textContent = "最小化";
+      }
+    });
+  }
+
+  bindConsolePanelMinimize(box, box.querySelector("#yd_console_min"), box.querySelector("#yd_drag"));
+
+  var SUB_PANEL_IDS = {
+    yd_chest_sup_attr_modal: 1,
+    yd_secret_purchase_panel: 1,
+    yd_einherjar_refine_panel: 1,
+    yd_einherjar_color_panel: 1,
+    yd_artifact_compose_panel: 1,
+    yd_merit_shop_panel: 1,
+    yd_soul_evolve_panel: 1,
+    yd_soul_panel: 1,
+    yd_partner_panel: 1,
+    yd_gift_panel: 1
+  };
+  function enhanceSubPanelWithMinimize(el) {
+    if (!el || !el.id || !SUB_PANEL_IDS[el.id]) return;
+    if (el.querySelector(".yd-sub-min-btn")) return;
+    var header = null;
+    for (var i = 0; i < el.children.length; i++) {
+      if (el.children[i].tagName !== "STYLE") { header = el.children[i]; break; }
+    }
+    if (!header) return;
+    var closeBtn = null;
+    var btns = header.querySelectorAll("button");
+    for (var b = btns.length - 1; b >= 0; b--) {
+      if (/关闭|×|✕/.test(btns[b].textContent || "")) { closeBtn = btns[b]; break; }
+    }
+    var minBtn = document.createElement("button");
+    minBtn.type = "button";
+    minBtn.className = "yd-sub-min-btn";
+    minBtn.textContent = "最小化";
+    minBtn.style.cssText =
+      "padding:3px 8px;margin-right:6px;border:1px solid #6b715f;border-radius:6px;" +
+      "background:#282d25;color:#e8d9a8;font-size:12px;cursor:pointer";
+    if (closeBtn && closeBtn.parentNode) {
+      closeBtn.parentNode.insertBefore(minBtn, closeBtn);
+    } else {
+      header.appendChild(minBtn);
+    }
+    bindConsolePanelMinimize(el, minBtn, header);
+  }
+  if (typeof window.MutationObserver === "function" && document.body) {
+    var ydSubObs = new MutationObserver(function (muts) {
+      muts.forEach(function (m) {
+        for (var i = 0; i < m.addedNodes.length; i++) {
+          var n = m.addedNodes[i];
+          if (n && n.nodeType === 1) enhanceSubPanelWithMinimize(n);
+        }
+      });
+    });
+    ydSubObs.observe(document.body, { childList: true });
+  }
+
+  checkGiftEntry();
+  console.log("[跃动控制台] 已加载（并行版）");
+})();

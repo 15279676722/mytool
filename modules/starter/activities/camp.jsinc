@@ -1,0 +1,490 @@
+  async function runCampStartup(g,token,manual,selected) {
+    const m=g.CampWarModel, ob=g.OpenBoxModel,c=g.Config,base=c.KnightsCampWarBaseConfig;
+    const role=campKey(g),generation=starterGeneration;
+    const alive=()=>campKey(g)===role && (manual?(!manual.stop&&!islandOnlyMode&&window.__YD_STARTER_GENERATION__===generation&&checkFleetZone()!==false):dailyTaskStillAlive(token)&&(selected||campSettings(g).campEnabled));
+    if(campBusy)return addLog("三军：已有攻城任务");
+    if(!alive()||!m||!base)return;
+    if(!manual)scheduleCampSettlement(g);
+    campBusy=true;
+    const tickets=()=>Number(ob.getItemCountById(base.actionItem)||0);
+    async function refresh(){
+      const info=await gameRpc(m,11800,{},12000);
+      if(!rpcSucceeded(info))throw Error("战场信息未确认");
+      m.onCampWarInfo(info);
+    }
+    try{
+      await refresh();
+      if(!alive())return;
+      let meritNote="";
+      if(!manual){
+        try{meritNote=await exchangeCampMerit(g,alive)||"";}catch(e){meritNote="功勋兑换异常："+errorText(e);}
+      }
+      if(!m.checkSeasonOpen()||!m.isFighting()){
+        addLog("三军：未入阵营或非战斗期");
+        return {done:true,note:"非战斗期"+(meritNote?" · "+meritNote:"")};
+      }
+      if(!siegeTargets(g).length){
+        addLog("三军：暂无可攻城池，不购买礼包");
+        return {done:true,note:"暂无可攻城池"+(meritNote?" · "+meritNote:"")};
+      }
+      try{await prepareCampRune(g,alive,true);}catch(e){addLog("三军：符文处理异常，沿用当前符文 "+errorText(e),"warn");}
+      if(!manual&&!ob.info?.rechargeinfo?.records)addLog("三军：购买记录未同步，仅使用现有票","warn");
+      if(!manual&&ob.info?.rechargeinfo?.records)
+      for(const pid of new Set(base.campDailyPack||[])){
+        if(!alive()||!m.isFighting())return;
+        const pkg=c.KnightsPackageConfig[pid],gid=pkg?.ShopGoodsId,v=c.KnightsShopGoodsConfig[gid];
+        if(!v?.switch || !(v.limit>0) || !v.payId || !pkg.item?.includes(base.actionItem) || typeof ob.getBuyItemCount!=="function")continue;
+        const left=v.limit-getGoodsBoughtCount(ob,gid);
+        if(!(left>0))continue;
+        const before=tickets(),res=await voucherPayOnce(v.payId,left,"三军礼包#"+pid).catch(e=>({ok:false,reason:errorText(e)}));
+        addLog("三军礼包 #"+pid+(res.ok?" 已购 ×"+left:" 未确认："+res.reason));
+        for(let i=0;i<25 && alive() && tickets()<=before;i++)await sleep(200);
+      }
+      const rejected=new Set();
+      let waits=0;
+      while(alive() && m.isFighting()){
+        const remaining=tickets();
+        if(!remaining){
+          if(++waits>2)break;
+          await sleep(900);
+          continue;
+        }
+        const city=siegeTargets(g).find(v=>!rejected.has(v.id));
+        if(!city){
+          if(++waits>2){addLog("三军：无其他可达城池或候选均未通过，保留 "+remaining+" 票","warn");break;}
+          await sleep(1500);
+          if(alive())await refresh();
+          rejected.clear();
+          continue;
+        }
+        rejected.add(city.id);
+        const detail=await gameRpc(m,11800,{cityId:city.id,requirePlayers:false},12000);
+        if(!alive())return;
+        if(!rpcSucceeded(detail)||!siegeTargets(g).some(v=>v.id===city.id)||!tickets()){
+          addLog("三军：城池 #"+city.id+" 状态改变或详情未确认，重新选城","warn");
+          continue;
+        }
+        addLog("三军：攻城 "+translatedText(city.name,"#"+city.id)+"，剩余 "+remaining+" 票");
+        let reply;
+        try{reply=await gameRpc(g.CkFightingModel,10600,{type:115,enemyid:null,index:city.id,gm:false,rewardType:0},20000);}
+        catch(e){addLog("三军："+errorText(e)+"，核对票数","warn");}
+        if(!alive())return;
+        if(reply&&!rpcSucceeded(reply)){
+          addLog("三军：城池 #"+city.id+" 被拒绝 "+responseMessage(reply,"结果 "+reply.result)+"，切换城池","warn");
+          await sleep(1200);
+          if(alive())await refresh();
+          continue;
+        }
+        if(reply)m.idolumBattleUpdate(reply,city.id);
+        for(let i=0;i<50 && alive() && tickets()>=remaining;i++)await sleep(250);
+        if(!alive())return;
+        await refresh();
+        if(tickets()>=remaining)throw Error("攻城后未确认扣票，余票 "+tickets()+"，请核对后点只打剩余票");
+        addLog("三军：已扣票，剩余 "+tickets()+" 票");
+        waits=0;rejected.clear();
+        await sleep(700);
+      }
+      addLog("三军：本轮结束，余票 "+tickets());
+      if(!manual && alive()){
+        try{const m2=await exchangeCampMerit(g,alive)||"";if(m2)meritNote=m2;}catch(e){meritNote="功勋兑换异常："+errorText(e);}
+      }
+      return {done:tickets()===0,note:"剩余 "+tickets()+" 票"+(meritNote?" · "+meritNote:"")};
+    }finally{
+      campBusy=false;
+    }
+  }
+
+  // A9: 荣耀之路一直领取任务并晋升
+  async function runHonorRoadAutoPromote(g, token) {
+    var bm = g && g.BoxBookModel;
+    if (!bm || !bm.baseData || typeof bm.getTaskData !== "function") {
+      addLog("荣耀之路：数据尚未加载");
+      return;
+    }
+    var claimedTasks = 0;
+    var promoted = 0;
+    for (var step = 0; step < 60 && dailyTaskStillAlive(token); step++) {
+      var tasks = [];
+      try { tasks = bm.getTaskData() || []; } catch (e) {}
+      if (!tasks.length) break;
+      var did = false;
+      var finishedCount = 0;
+      for (var i = 0; i < tasks.length && dailyTaskStillAlive(token); i++) {
+        var t = tasks[i];
+        var info = null;
+        try { info = bm.getTaskDataInfo(t.id); } catch (e) {}
+        var st = info ? Number(info.status) : 0;
+        if (st === 10) {
+          try { bm.sendTaskFinish(t.id); } catch (e) {}
+          claimedTasks++;
+          did = true;
+          await sleep(260);
+        } else if (st === 20) {
+          finishedCount++;
+        }
+      }
+      if (did) { await sleep(200); continue; }
+      var gloryCfg = (g.Config && g.Config.KnightsGloryConfig) || {};
+      var nextLv = (Number(bm.baseData.level) || 0) + 1;
+      if (finishedCount >= tasks.length && gloryCfg[nextLv]) {
+        try { bm.sendBookUpgrade(); } catch (e) { break; }
+        promoted++;
+        addLog("荣耀之路：自动晋升至第 " + nextLv + " 阶", "success");
+        await sleep(450);
+        try { if (g.ViewManager && typeof g.ViewManager.closeEasy === "function") g.ViewManager.closeEasy("OpenBoxCommonGetRewardWin"); } catch (e) {}
+        continue;
+      }
+      break;
+    }
+    addLog("荣耀之路：本轮共领取任务 " + claimedTasks + " 项，晋升 " + promoted + " 阶", (claimedTasks + promoted) > 0 ? "success" : "info");
+  }
+
+  // 判断某个道具 ID 是否为「对应幻铠已全部满阶」的升阶材料
+  function isMaxedHuankaiMaterial(g, itemId) {
+    var id = Number(itemId);
+    if (!(id > 0) || !g) return false;
+    var ssm = g.SuperSkinModel;
+    var changeCfg = (g.Config && g.Config.KnightsDressChangeConfig) || null;
+    if (!ssm || typeof ssm.getHasSkin !== "function" || !changeCfg) return false;
+    var matched = 0;
+    var keys = Object.keys(changeCfg);
+    for (var i = 0; i < keys.length; i++) {
+      var cfg = changeCfg[keys[i]];
+      if (!cfg) continue;
+      if (Number(cfg.costId) === id || (cfg.addId && Number(cfg.addId) === id)) {
+        matched++;
+        var endId = Number(cfg.endId) || 0;
+        if (!endId) return false;
+        var hasEnd = false;
+        try { hasEnd = !!ssm.getHasSkin(endId); } catch (e) {}
+        if (!hasEnd) return false;
+      }
+    }
+    return matched > 0;
+  }
+
+  function extractRewardItemIds(obj) {
+    var ids = [];
+    if (!obj) return ids;
+    if (Array.isArray(obj)) {
+      for (var i = 0; i < obj.length; i++) {
+        var r = obj[i];
+        var rid = Number(r && typeof r === "object" ? (r.id || r.itemId || r.itemID) : r);
+        if (rid > 0 && ids.indexOf(rid) < 0) ids.push(rid);
+      }
+      return ids;
+    }
+    var single = Number(obj.showAwardType || obj.itemId || obj.itemID || obj.rewardId || 0);
+    if (single > 0) ids.push(single);
+    var arr = obj.rewards || obj.rewardItems || obj.rewarditems || obj.reward || obj.award || obj.items || obj.getitems;
+    if (Array.isArray(arr)) {
+      for (var j = 0; j < arr.length; j++) {
+        var a = arr[j];
+        var aid = Number(a && typeof a === "object" ? (a.id || a.itemId || a.itemID) : a);
+        if (aid > 0 && ids.indexOf(aid) < 0) ids.push(aid);
+      }
+    }
+    return ids;
+  }
+
+  function isMaxedHuankaiShopReward(g, obj) {
+    var ids = extractRewardItemIds(obj);
+    if (!ids.length) return false;
+    for (var i = 0; i < ids.length; i++) {
+      if (!isMaxedHuankaiMaterial(g, ids[i])) return false;
+    }
+    return true;
+  }
+
+  // B4: 幻铠自动升阶（扫描全部永久拥有且材料足够的幻铠，自动调用 sendKnightDressUp）
+  async function runHuankaiAutoUpgrade(g, token) {
+    var ssm = g && g.SuperSkinModel;
+    var esm = g && g.OpenBoxEquipmentSkinModel;
+    var ob = g && g.OpenBoxModel;
+    var changeCfg = (g && g.Config && g.Config.KnightsDressChangeConfig) || {};
+    var dressCfg = (g && g.Config && g.Config.KnightsDressConfig) || {};
+    if (!ssm || !esm || !ob || typeof esm.sendKnightDressUp !== "function") {
+      addLog("幻铠升阶：幻铠模块未就绪");
+      return;
+    }
+    var upgraded = 0;
+    for (var pass = 0; pass < 40 && dailyTaskStillAlive(token); pass++) {
+      var did = false;
+      var keys = Object.keys(changeCfg);
+      for (var i = 0; i < keys.length && dailyTaskStillAlive(token); i++) {
+        var sid = Number(keys[i]);
+        var cfg = changeCfg[sid];
+        if (!cfg || !cfg.costId || !cfg.costCount) continue;
+        var owned = false;
+        var isPermanent = false;
+        var alreadyEnd = false;
+        try {
+          owned = typeof ssm.getHasSkin === "function" && !!ssm.getHasSkin(sid);
+          isPermanent = Number(ob.getItemTimeOut(sid)) === 0;
+          alreadyEnd = cfg.endId ? (typeof ssm.getHasSkin === "function" && !!ssm.getHasSkin(cfg.endId)) : false;
+        } catch (e) {}
+        if (!owned || !isPermanent || alreadyEnd) continue;
+        var haveMain = Number(ob.getItemCountById(cfg.costId)) || 0;
+        var haveAdd = cfg.addId ? (Number(ob.getItemCountById(cfg.addId)) || 0) : 0;
+        if (haveMain + haveAdd < Number(cfg.costCount)) continue;
+        var dRow = dressCfg[sid] || {};
+        var nm = translatedText(dRow.name, String(sid));
+        addLog("幻铠升阶：自动升阶「" + nm + "」（" + sid + " → " + (cfg.endId || "") + "）", "success");
+        try { esm.sendKnightDressUp(sid); } catch (e) { continue; }
+        upgraded++;
+        did = true;
+        await sleep(450);
+      }
+      if (!did) break;
+    }
+    addLog("幻铠升阶：本轮共升阶 " + upgraded + " 次", upgraded > 0 ? "success" : "info");
+  }
+
+  // E1: 宝石全自动（开随机包 + 开选择包选蓝 + 宝石券每批99买光 + 一键合6级 + 20孔平均升阶7/8/9/10级）
+  async function runGemAutoPipeline(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var jm = g && g.JewelModel;
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var gemCfg = (g && g.Config && g.Config.KnightsGemConfig) || {};
+    if (!ob || !jm) {
+      addLog("宝石自动化：宝石模块未就绪");
+      return;
+    }
+
+    // 1. 打开背包里所有宝石随机包
+    var randOpened = 0;
+    var allItemIds = Object.keys(itemsCfg);
+    for (var i = 0; i < allItemIds.length && dailyTaskStillAlive(token); i++) {
+      var it = itemsCfg[allItemIds[i]];
+      if (!it || Number(it.useType) === 5 || Number(it.useType) === 0) continue;
+      var nm = translatedText(it.name, "");
+      if (!/宝石/.test(nm) || !/包|箱|袋/.test(nm)) continue;
+      for (var tries = 0; tries < 20 && dailyTaskStillAlive(token); tries++) {
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) break;
+        var batch = Math.min(cnt, 999);
+        try {
+          await gameRpc(ob, 10025, { index: it.id, count: batch, selects: null }, 15000);
+          randOpened += batch;
+          await sleep(220);
+        } catch (e) { break; }
+      }
+    }
+    if (randOpened > 0) addLog("宝石自动化：已打开宝石随机包 ×" + randOpened, "success");
+
+    // 2. 打开背包里所有宝石选择包（全部选蓝色宝石）
+    var selOpened = 0;
+    for (var j = 0; j < allItemIds.length && dailyTaskStillAlive(token); j++) {
+      var sit = itemsCfg[allItemIds[j]];
+      if (!sit || Number(sit.useType) !== 5) continue;
+      var snm = translatedText(sit.name, "");
+      if (!/宝石/.test(snm)) continue;
+      var sRow = selectCfg[sit.useArg];
+      var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+      if (!rewards.length) continue;
+      var blueIdx = rewards.findIndex(function (r) {
+        var gc = gemCfg[r.id];
+        if (gc && Number(gc.colour) === 3) return true;
+        var rit = itemsCfg[r.id] || {};
+        return /lanbaoshi/i.test(String(rit.icon || "")) || /蓝/.test(translatedText(rit.name, ""));
+      });
+      if (blueIdx < 0) blueIdx = 0;
+      for (var st = 0; st < 20 && dailyTaskStillAlive(token); st++) {
+        var scnt = Number(ob.getItemCountById(sit.id)) || 0;
+        if (scnt <= 0) break;
+        var sbatch = Math.min(scnt, 999);
+        try {
+          await gameRpc(ob, 10025, { index: sit.id, count: sbatch, selects: [blueIdx] }, 15000);
+          selOpened += sbatch;
+          await sleep(220);
+        } catch (e) { break; }
+      }
+    }
+    if (selOpened > 0) addLog("宝石自动化：已打开宝石选择包（选蓝）×" + selOpened, "success");
+
+    // 3. 把宝石券（10800000）全部买完宝石包（goodsId=1003，每批 999）
+    var initTk = Number(ob.getItemCountById(10800000)) || 0;
+    var ticketBought = 0;
+    if (initTk > 0) {
+      addLog("宝石自动化：检测到 " + initTk + " 张宝石券，开始按每批 999 购买宝石包", "success");
+    } else {
+      addLog("宝石自动化：当前背包无宝石券（10800000），跳过买券");
+    }
+    for (var tb = 0; tb < 500 && dailyTaskStillAlive(token); tb++) {
+      var haveTk = Number(ob.getItemCountById(10800000)) || 0;
+      if (haveTk <= 0) break;
+      var buyN = Math.min(haveTk, 999);
+      try {
+        ob.sendBuyGoods(1003, buyN);
+        ticketBought += buyN;
+        var leftTk = Math.max(0, haveTk - buyN);
+        updateDailyRowBadge("gem_auto_upgrade", "买券×" + ticketBought + " (剩" + leftTk + ")", "#ffd27a");
+        if (tb === 0 || (tb + 1) % 10 === 0 || leftTk === 0) {
+          addLog("宝石自动化：宝石券已购宝石包 ×" + ticketBought + "（剩余宝石券 " + leftTk + "）", "info");
+        }
+      } catch (e) {
+        addLog("宝石自动化：宝石券购买异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(320);
+    }
+    if (ticketBought > 0) addLog("宝石自动化：宝石券购买完毕，共购宝石包 ×" + ticketBought, "success");
+
+    // 4. 一键合成全部低级宝石到 6 级（Rpc 10014）
+    for (var ac = 0; ac < 2 && dailyTaskStillAlive(token); ac++) {
+      try {
+        await gameRpc(jm, 10014, { level: 6 }, 15000);
+      } catch (e) {}
+      await sleep(450);
+    }
+    addLog("宝石自动化：已完成一键合成至 6 级，开始 25 孔平均升阶（优先消耗蓝色宝石）", "success");
+
+    // 辅助：读取各宝石的背包空闲数（总库存 - 已镶嵌数）
+    function getEquippedCountMap() {
+      var map = {};
+      var setList = (typeof jm.getSetJewels === "function" ? jm.getSetJewels() : jm._setJewelList) || [];
+      for (var s = 0; s < setList.length; s++) {
+        var id = Number(setList[s] && setList[s].id) || 0;
+        if (id > 0) map[id] = (map[id] || 0) + 1;
+      }
+      return map;
+    }
+
+    function getBagCount(gemId, eqMap) {
+      var total = Number(ob.getItemCountById(gemId)) || 0;
+      var eq = (eqMap && eqMap[gemId]) || 0;
+      return Math.max(0, total - eq);
+    }
+
+    // 辅助：用背包里更高级宝石替换 1..25 孔中最低级孔位（同级 6 级时优先穿非蓝色，把蓝色留在背包装配 7 级）
+    var SLOT_COUNT = 25;
+    async function equipBestToSlots() {
+      var changed = 0;
+      for (var k = 0; k < 50 && dailyTaskStillAlive(token); k++) {
+        var eqMap = getEquippedCountMap();
+        // 找 1..25 孔里等级最低的槽位
+        var lowestPos = -1;
+        var lowestLv = 999;
+        for (var pos = 1; pos <= SLOT_COUNT; pos++) {
+          var cur = typeof jm.getSetJewelByPos === "function" ? jm.getSetJewelByPos(pos) : null;
+          var curLv = cur && gemCfg[cur.id] ? Number(gemCfg[cur.id].quality || 0) : 0;
+          if (curLv < lowestLv) { lowestLv = curLv; lowestPos = pos; }
+        }
+        // 找背包空闲宝石里等级最高的（同为 6 级时优先选非蓝色，把蓝色 40100002 留给 7 级合成）
+        var bestId = 0;
+        var bestLv = lowestLv;
+        var bestIsBlue6 = true;
+        var gIds = Object.keys(gemCfg);
+        for (var gi = 0; gi < gIds.length; gi++) {
+          var gid = Number(gIds[gi]);
+          var gRow = gemCfg[gid];
+          var ql = Number(gRow && gRow.quality) || 0;
+          if (ql <= lowestLv || getBagCount(gid, eqMap) <= 0) continue;
+          var isBlue6 = (ql === 6 && Number(gRow.colour) === 3);
+          if (ql > bestLv || (ql === bestLv && bestIsBlue6 && !isBlue6)) {
+            bestLv = ql;
+            bestId = gid;
+            bestIsBlue6 = isBlue6;
+          }
+        }
+        if (!bestId || lowestPos <= 0) break;
+        var unid = 0;
+        var allList = (typeof jm.getAllJewel === "function" ? jm.getAllJewel() : jm._jewelList) || [];
+        for (var ui = 0; ui < allList.length; ui++) {
+          if (Number(allList[ui].id) === bestId && Number(allList[ui].status) === 0) {
+            unid = Number(allList[ui].unid) || 0;
+            break;
+          }
+        }
+        try { jm.sendSetJewel(unid, lowestPos, bestId); } catch (e) { break; }
+        changed++;
+        await sleep(260);
+      }
+      return changed;
+    }
+
+    // 5. 水位线平均升阶循环（25 孔先全 6 → 全 7 → 全 8 → 全 9 → 全 10，优先消耗蓝色宝石）
+    var crafted = 0;
+    for (var step = 0; step < 350 && dailyTaskStillAlive(token); step++) {
+      await equipBestToSlots();
+      var eqMap = getEquippedCountMap();
+      var minLv = 999;
+      for (var pos = 1; pos <= SLOT_COUNT; pos++) {
+        var cur = typeof jm.getSetJewelByPos === "function" ? jm.getSetJewelByPos(pos) : null;
+        var lv = cur && gemCfg[cur.id] ? Number(gemCfg[cur.id].quality || 0) : 0;
+        if (lv < minLv) minLv = lv;
+      }
+      if (minLv < 6) {
+        addLog("宝石自动化：25 孔尚未全达 6 级（当前最低 " + minLv + " 级），已铺满最高级宝石并停止", "info");
+        break;
+      }
+      var targetLv = minLv + 1;
+      if (targetLv > 10) {
+        addLog("宝石自动化：25 孔已全部满阶（" + minLv + " 级）！", "success");
+        break;
+      }
+      // 优先合成目标等级，缺材料时从低级配方逐级补齐，只使用背包空闲宝石
+      var candidates = Object.keys(gemCfg).map(function (id) { return gemCfg[id]; }).filter(function (row) {
+        if (!row || Number(row.quality) > targetLv || Number(row.quality) < 2) return false;
+        var costs = Array.isArray(row.composeCost) ? row.composeCost : [];
+        if (!costs.length) return false;
+        return costs.every(function (c) { return getBagCount(c.id, eqMap) >= Number(c.count || 1); });
+      });
+      if (!candidates.length) {
+        addLog("宝石自动化：背包已无可继续逐级合成的配方，目标把 25 孔平均升至 " + targetLv + " 级（当前最低 " + minLv + " 级，本轮进阶合成 " + crafted + " 颗）", "success");
+        break;
+      }
+      // 优先选：1) 消耗蓝色 6 级宝石（40100003 / colour===3）的配方；2) 总数 % 3 !== 0；3) 材料最充裕
+      function usesBlueGem(row) {
+        return (row.composeCost || []).some(function (c) {
+          var cg = gemCfg[c.id];
+          return Number(c.id) === 40100003 || (cg && Number(cg.colour) === 3);
+        });
+      }
+      candidates.sort(function (a, b) {
+        var levelOrder = Number(b.quality) - Number(a.quality);
+        if (levelOrder) return levelOrder;
+        var ab = usesBlueGem(a) ? 0 : 1;
+        var bb = usesBlueGem(b) ? 0 : 1;
+        if (ab !== bb) return ab - bb;
+        var aMod = (Number(ob.getItemCountById(a.id)) || 0) % 3 !== 0 ? 0 : 1;
+        var bMod = (Number(ob.getItemCountById(b.id)) || 0) % 3 !== 0 ? 0 : 1;
+        if (aMod !== bMod) return aMod - bMod;
+        var aMin = Math.min.apply(null, a.composeCost.map(function (c) { return Math.floor(getBagCount(c.id, eqMap) / Number(c.count || 1)); }));
+        var bMin = Math.min.apply(null, b.composeCost.map(function (c) { return Math.floor(getBagCount(c.id, eqMap) / Number(c.count || 1)); }));
+        return bMin - aMin;
+      });
+      var pick = candidates[0];
+      try {
+        var reply = await gameRpc(jm, 10015, { id: Number(pick.id) }, 12000);
+        if (reply && reply.result !== undefined && Number(reply.result) !== 0) {
+          addLog("宝石进阶合成失败（id=" + pick.id + "）：" + responseMessage(reply, "result=" + reply.result), "warn");
+          break;
+        }
+        crafted++;
+        updateDailyRowBadge("gem_auto_upgrade", "均阶Lv" + minLv + "→" + targetLv + " (已合×" + crafted + ")", "#ffd27a");
+      } catch (e) {
+        addLog("宝石进阶合成异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(200);
+    }
+
+    // 6. 激活所有可点亮的宝石共鸣行
+    var awoke = 0;
+    for (var row = 1; row <= 5 && dailyTaskStillAlive(token); row++) {
+      try {
+        if (typeof jm.getAwakeStatusByRow === "function" && Number(jm.getAwakeStatusByRow(row)) === 2) {
+          jm.sendJewelActiveFetterRequest(row);
+          awoke++;
+          await sleep(280);
+        }
+      } catch (e) {}
+    }
+    if (awoke > 0) addLog("宝石自动化：已自动激活 " + awoke + " 行宝石共鸣", "success");
+    setDailyStopReason("gem_auto_upgrade", "停：材料/宝石券用完(合×" + crafted + " 共鸣+" + awoke + ")", "#a8df9b");
+  }
+
+  // ===== 通用：钻石不足时用代金券优先买带魔兽蛋的礼包（成长礼包每次最多99，648每次10）→ 飞刀648 → 极品魔能矿648 =====
+  // 严禁买保级花/保护石（400041/400042）与回溯石（400045/400046）礼包！

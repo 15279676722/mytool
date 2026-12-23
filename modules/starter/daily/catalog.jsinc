@@ -1,0 +1,749 @@
+  var DAILY_TASK_CATALOG = [
+    {id:"hunt_auto_growth",group:"growth",costTag:"材料 / 钻石 / 代金券",defaultChecked:true,
+      title:"E18. 自动捕猎（优先解锁农场 · 最高15倍）",
+      desc:"10级前洗齐4活力再捕猎，可购买节日捕猎礼包。10级起停购，改洗4饲养员。优先雪鹿王、恐鸭、疣猪、灵魂鹿，限定优先攻击力。",
+      run:runHuntDaily},
+    {id:"grange_auto_growth",group:"growth",costTag:"肥料礼包/家园材料",defaultChecked:true,
+      title:"E16. 家园一轮全自动（肥料礼包/种植/施肥/升级）",
+      desc:"买完每日肥料礼包；成熟收获、空地补种、施肥循环，缺种子只花家园币。领取任务，条件满足时升级家园、种植、土地和科技；无即时操作后结束，不等待生长。",
+      run:async function(g,tok){await runGrangeAutomation(g,tok);}},
+    {id:"soulcard_auto_growth",group:"growth",costTag:"材料/奇迹魂石礼包",defaultChecked:true,
+      title:"E15. 魂卡召唤与成长（红卡觉醒至超凡即停）",
+      desc:"买完含奇迹魂石的魂卡礼包；用完现有召唤材料，不耗钻抽卡。分解未装备、未锁定的红色以下卡；优先当前装备红卡，突破、升级、觉醒至超凡，超凡卡不再培养。",
+      run:async function(g,tok){await runSoulCardAutomation(g,tok);}},
+    {
+      id: "island_pack_weekend",
+      group: "voucher",
+      costTag: "周五~日10点后",
+      defaultChecked: true,
+      title: "海岛周末礼包屯购（周五/六/日 10:00 后自动买光）",
+      desc: "仅在北京时间周五、周六、周日 10:00 后执行，自动买光海岛全部可用礼包（含钻石与代金券档）屯着备用。",
+      run: async function (g, tok) { return await runIslandWeekendPacks(g, tok); }
+    },
+    {id:"guild_inspire",group:"voucher",costTag:"钻石+代金券",defaultChecked:true,
+      title:"联盟 BOSS 助力（普通鼓舞＋高级鼓舞）",
+      desc:"仅备战期执行，参与后绑定当前联盟。普通最多10万金币和970钻，鼓舞礼包30券×1、68券×2，按剩余限购补齐并使用令旗，不买挑战券。",
+      run:dailyGuildBoss},
+    {id:"guild_auto_join",group:"free",costTag:"免费",defaultChecked:true,
+      title:"B15. 自动加入第一个联盟",
+      desc:"已有联盟即跳过；按页面等级排序加入第一家联盟，需要审核则提交申请并结束。满员或未达等级要求时保留现状，下次启动再检查。",
+      run:async function(g,tok){await runAutoJoinFirstGuild(g,tok);}},
+    {id:"artifact_daily_once",group:"growth",costTag:"钻石/神器",defaultChecked:false,
+      title:"E14. 神器一轮全自动（转盘/矿脉/锻造/战力换装）",
+      desc:"领取矿脉产出、开发可升级矿脉；买完每日快速挖矿和体力并转完；矿石锻造至不足，高战力换装，低/同战力未锁定神器分解。单轮结束，不等待产出。",
+      run:async function(g,tok){await runArtifactDailyOnce(g,tok);}},
+
+    // 一、特权月卡 & 商城礼包
+    {
+      id: "mall_cards",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M1. 月卡 + 终身卡自动开通",
+      desc: "检测月卡（300050，¥30）与终身卡（300051，¥198），未买或到期自动代金券购买，每日奖励由邮件自动发放。",
+      run: async function (g, tok) { await buyMonthAndLifeCards(g, tok); }
+    },
+    {
+      id: "mall_suit48",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M2. 日常礼包 · 套装礼包（Shop 48）",
+      desc: "买光 4 档 648 套装礼包：完美坐骑、完美战旗、完美战鹰、完美神器礼包（547001~547004）。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [48], "套装礼包", false); }
+    },
+    {
+      id: "mall_huankai49",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M3. 日常礼包 · 幻铠礼包（Shop 49，默认不勾）",
+      desc: "兑换码已包含大量幻铠，避免溢出默认不勾选；勾选后会买光豪华/至臻幻铠自选礼包并开箱选未拥有幻铠。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [49], "幻铠礼包", true); }
+    },
+    {
+      id: "mall_daily_free",
+      group: "mall",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "每日礼包免费全领",
+      desc: "领取每日礼包中已开放且还有次数的免费档，不花钻石或代金券。",
+      run: async function (g, tok) {
+        var ob = g.OpenBoxModel, cfg = g.Config || {};
+        var shop = (cfg.KnightsShopConfig || {})[41];
+        if (!ob || !shop || !Array.isArray(shop.goods)) throw new Error("每日礼包数据未就绪");
+        const pending=[],blocked=[],rows=cfg.KnightsShopGoodsConfig||{};
+        let checked=0,claimed=0;
+        const finish=(done,note)=>{addLog("每日免费礼包："+note,done?"success":"warn");return {done,note}};
+        if(!ob.info?.rechargeinfo?.records)return finish(null,"商城领取记录未同步");
+        for(const gid of new Set(shop.goods.map(Number))){
+          const row=rows[gid];
+          if(!gid||!row){blocked.push("商品配置缺失 #"+gid);continue}
+          // timesForFree=-1 仅表示没有累计赠送。只走零成本、无支付档位的原生领取接口。
+          if(Number(row.payId??0)!==0||[row.costId,row.costCount].flat().some(v=>v!=null&&Number(v)!==0))continue;
+          if(gid!==400011&&ob.isOpenGoods&&!ob.isOpenGoods(gid))continue;
+          const limit=Number(row.limit??1),before=Number(ob.getBuyItemCount(gid));
+          if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(limit)||limit<1){blocked.push("限购数据异常 #"+gid);continue}
+          checked++;
+          if(before>=limit)continue;
+          if(gid===400011&&!(Number(ob.getBoxOpenCount?.())>=100)){blocked.push("需累计开箱 100 次");continue}
+          if(!(Number(ob.getMonthCardSuperDay?.())>0)){blocked.push("需高级月卡或手动观看广告");continue}
+          pending.push({gid,before,limit});
+        }
+        if(!checked)return finish(null,blocked[0]||"每日礼包未找到零成本免费档");
+        if(pending.length){
+          if(!dailyTaskStillAlive(tok))return finish(false,"已停止");
+          if(!ob.sendBuyItemsRequest)return finish(null,"一键领取接口未就绪");
+          ob.sendBuyItemsRequest(pending.map(x=>x.gid),pending.map(()=>1));
+          for(let i=0;i<60&&dailyTaskStillAlive(tok)&&pending.some(x=>!(ob.getBuyItemCount(x.gid)>x.before));i++)await sleep(150);
+          for(const x of pending){
+            const now=Number(ob.getBuyItemCount(x.gid));
+            if(!(now>x.before))return finish(null,"免费档 #"+x.gid+" 领取未确认，未重发");
+            claimed++;
+            if(now<x.limit)blocked.push("免费档 #"+x.gid+" 剩 "+(x.limit-now)+" 份");
+          }
+        }
+        if(blocked.length)return finish(false,blocked.join("；"));
+        return finish(true,claimed?"本次已领取 "+claimed+" 档":"今日已领取全部免费档");
+      }
+    },
+    {
+      id: "mall_daily_chest",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4a. 日常礼包 · 每日礼包（宝箱 + 符文 + 战鹰未满时辉晶宝珠）",
+      desc: "买光每日礼包（Shop 41）中的宝箱礼包与符文（10900000）礼包；同时检测战鹰是否已满，未满时一并买光辉晶宝珠（30100005）礼包。",
+      run: async function (g, tok) {
+        var elfMax = isElfinMaxed(g);
+        if (elfMax) addLog("每日礼包：检测到战鹰已满阶，跳过辉晶宝珠礼包", "info");
+        await buyMallShopByIds(g, tok, [41], "每日宝箱/符文/辉晶宝珠礼包", false, function (sid, gid) {
+          return goodsContainsMatcher(g, gid, function (iid, nm) {
+            if (iid === 10400000 || /宝箱/.test(nm)) return true;
+            if (iid === 10900000 || /符文/.test(nm)) return true;
+            if (!elfMax && (iid === 30100005 || /辉晶宝珠/.test(nm))) return true;
+            return false;
+          });
+        });
+      }
+    },
+    {
+      id: "mall_pet_ore",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4b. 日常礼包 · 魔兽礼包（仅带极品魔能矿）",
+      desc: "自动筛选魔兽礼包（Shop 46）中包含极品魔能矿的礼包并买光限购；若已有 4 只璀璨+25 魔兽则自动跳过。",
+      run: async function (g, tok) {
+        var pm = g && g.PetModel, wCfg = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+        if (pm) {
+          var seen = {}, list = [pm.petSlot].concat(pm.petList || [], typeof pm.getAssistPetList === "function" ? pm.getAssistPetList() : []);
+          var b25 = 0;
+          for (var i = 0; i < list.length; i++) {
+            var p = list[i]; if (!p || !p.uid || seen[p.uid]) continue; seen[p.uid] = true;
+            var c = wCfg[p.id];
+            if (c && Number(c.type) === 1 && Number(c.quality) === 9 && Number(p.enhanceLv || 0) >= 25) b25++;
+          }
+          if (b25 >= 4) {
+            addLog("日常魔兽礼包：已有 " + b25 + " 只璀璨+25 魔兽，跳过购买极品魔能矿礼包", "info");
+            setDailyStopReason("mall_pet_ore", "停：已有" + b25 + "只璀璨+25，跳过买矿", "#a8df9b");
+            return;
+          }
+        }
+        await buyMallShopByIds(g, tok, [46], "魔兽极品魔能矿礼包", false, function (sid, gid) {
+          return goodsContainsMatcher(g, gid, function (iid, nm) { return /极品魔能矿/.test(nm); });
+        });
+      }
+    },
+    {
+      id: "mall_warlord43",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4c. 日常礼包 · 群雄礼包（Shop 43，默认全部买）",
+      desc: "买光日常礼包「群雄礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [43], "群雄礼包", false); }
+    },
+    {
+      id: "mall_relic47",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M4d. 日常礼包 · 秘宝礼包（Shop 47，默认全部买）",
+      desc: "买光日常礼包「秘宝礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [47], "秘宝礼包", false); }
+    },
+    {
+      id: "mall_einherjar42",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4e. 日常礼包 · 战魂礼包（Shop 42，默认不勾）",
+      desc: "买光日常礼包「战魂礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [42], "战魂礼包", false); }
+    },
+    {
+      id: "mall_soulcard44",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4f. 日常礼包 · 魂卡奇迹魂石礼包（Shop 44）",
+      desc: "只买含奇迹魂石（99000041）的魂卡礼包，并买光限购；E15 魂卡流程也会检查该项限购。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [44], "魂卡奇迹魂石礼包", false, function(sid,gid){return soulCardMiraclePack(g,gid);}); }
+    },
+    {
+      id: "mall_partner45",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: false,
+      title: "M4g. 日常礼包 · 战宠礼包（Shop 45，默认不勾）",
+      desc: "买光日常礼包「战宠礼包」页签中的所有限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [45], "战宠礼包", false); }
+    },
+    {
+      id: "login_priv33",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M5. 登录特权（Type 33）购买并领奖",
+      desc: "未买时自动购买登录特权（330001），并自动领取所有已解锁天数的免费与特权奖励。",
+      run: async function (g, tok) { await runLoginPrivileges33(g, tok); }
+    },
+    {
+      id: "mall_daily_special",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M6. 商城 · 每日特价（Shop 29）",
+      desc: "自动领取免费档并买光商城「每日特价」页签中的全部限购礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [29], "每日特价", false); }
+    },
+    {
+      id: "mall_growth",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M7. 商城 · 成长礼包（Shop 21 / 12 / 13）",
+      desc: "自动购买商城「成长礼包」及人物等级/宝箱等级成长基金礼包。",
+      run: async function (g, tok) { await buyMallShopByIds(g, tok, [21, 12, 13], "成长礼包", false); }
+    },
+    {
+      id: "mall_privileges",
+      group: "mall",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "M8. 商城 · 全部特权卡（高级月卡/领地/捕猎特权）",
+      desc: "自动检测并开通未生效的：高级月卡、捕猎特权令、领地特权30天。",
+      run: async function (g, tok) { await buyMallPrivilegeCards(g, tok); }
+    },
+
+    // 二、零成本领奖 & 白嫖钻石组
+    {
+      id: "daily_chest_exchange",
+      group: "growth",
+      costTag: "消耗宝箱",
+      defaultChecked: true,
+      title: "E17. 一键开箱（每日最多100万箱）",
+      desc: "未穿齐12件至尊时保留宝箱、优先补装。穿齐后将宝箱转换为经验和至尊神石，不产出装备，神石到账后逐次平均精炼。",
+      run: runDailyChestConversion
+    },
+    {
+      id: "claim_mails",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A0. 自动一键领取全部邮件",
+      desc: "自动领取邮箱中所有带附件的未领邮件（月卡/周基金/兑换码等奖励）。",
+      run: async function (g, tok) { return claimAllMails(g, tok); }
+    },
+    {
+      id:"camp_war",group:"voucher",costTag:"代金券",configBtn:"camp",
+      title:"三军攻城与功勋商店",
+      desc:"有可达城池时购买三军日礼包（30＋68券），只攻城，开始和结束时兑换功勋，在线时北京时间21:01补兑。取消勾选不执行。",
+      smartDefault:function(){return campSettings(window.GameGlobalYDXZ).campEnabled;},
+      run:async function(g,tok){return runCampStartup(g,tok,null,true);}
+    },
+    {
+      id: "addup_recharge",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A1. 累充回馈一键领取（Type 7）",
+      desc: "领取累充回馈中所有已达标且尚未领取的档位奖励（钻石、宝箱、挑战券、金币）。",
+      run: async function (g, tok) { await claimAddupRechargeRewards(g, tok); }
+    },
+    {
+      id: "fortune_59",
+      group: "free",
+      costTag: "钻石白嫖",
+      defaultChecked: true,
+      title: "A2. 招财进宝（Type 59）稳赚钻石",
+      desc: "先领招财任务奖励，再在钻石足够时摇光所有招财档位，稳赚翻倍钻石。",
+      run: async function (g, tok) { await runFortune59(g, tok); }
+    },
+    {
+      id: "lucky_wheel",
+      group: "free",
+      costTag: "钻石白嫖",
+      defaultChecked: true,
+      title: "A3. 幸运转盘全部转完（Type 45）",
+      desc: "检测幸运转盘剩余累充次数，在钻石足够时自动把剩余次数全部抽完。",
+      run: async function (g, tok) { return runLuckyTurntableAll(g, tok); }
+    },
+    {
+      id: "daily_turntable",
+      group: "free",
+      costTag: "少量钻石",
+      defaultChecked: true,
+      title: "A4. 每日转盘（1~9抽）",
+      desc: "首抽走免费选项，第 2～9 抽消耗钻石，按游戏价格逐次核对余额。高级月卡自动双倍领奖。",
+      run: async function (g, tok) { return runDailyTurntable(g, tok); }
+    },
+    {
+      id: "mysterious_gift50",
+      group: "free",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "A5. 神秘馈赠（Type 50，免费+付费全链买光）",
+      desc: "自动沿神秘馈赠链条一路领免费档、代金券买光所有付费档直到领完。",
+      run: async function (g, tok) { await runMysteriousGift50(g, tok); }
+    },
+    {
+      id: "back_new2001",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A6. 全新征程领奖（Type 2001~2003）",
+      desc: "自动领取新服战力达标奖励与已完成的全新征程活动任务奖励。",
+      run: async function (g, tok) { await runBackNew2001(g, tok); }
+    },
+    {
+      id: "back_old2101",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A7. 回归活动领奖（Type 2101~2106）",
+      desc: "自动领取回归签到奖励与已完成的回归任务/战令奖励。",
+      run: async function (g, tok) { await runBackOld2101(g, tok); }
+    },
+    {
+      id: "claim_all_acts",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A8. 全局活动红点一键领奖（兜底补漏）",
+      desc: "放在整轮最后，扫描所有已开启且带红点的无消耗活动，自动批量领取其余可领奖励。",
+      run: async function (g, tok) { await claimAllClaimableActivities(g, tok); }
+    },
+    {
+      id: "honor_road",
+      group: "free",
+      costTag: "免费",
+      defaultChecked: true,
+      title: "A9. 荣耀之路自动领取任务并晋升",
+      desc: "自动循环领取荣耀之路全部已完成任务并一键晋升，直到当前最高可晋升阶数。",
+      run: async function (g, tok) { await runHonorRoadAutoPromote(g, tok); }
+    },
+
+    // 三、代金券活动直购 & 幻铠收集组
+    {
+      id: "custom_gifts",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      configBtn: "b1",
+      title: "B1. 定制礼包 1-9 自选并买光限购（Type 41）",
+      desc: "点击右侧「⚙ 配置」可自定义各槽位选奖优先级；自动保存每档自选奖励并买光 1-9 档限购。",
+      run: async function (g, tok) {
+        await buyOptionalGiftPack41(g, tok);
+        await buyHonourCustomGifts(g, tok);
+      }
+    },
+    {
+      id: "weekfund_huankai",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "B2. 幻铠特惠 / 周基金（Type 42 / 1042，已有幻铠自动跳过）",
+      desc: "购买前先检测当期幻铠是否全部已拥有，已拥有则跳过避免浪费；未拥有则买下并自动开箱选未拥有幻铠。",
+      run: async function (g, tok) { await buyWeekFundAndOpenHuankaiChest(g, tok); }
+    },
+    {
+      id: "limited_huankai",
+      group: "voucher",
+      costTag: "代金券",
+      defaultChecked: true,
+      title: "B3. 限定幻铠全量直购（Type 53 / 35xxxx）",
+      desc: "全量扫描限定幻铠（江湖侠客、月宫素娥、大话西游、诛仙、风云、功夫、卡卡等），未拥有款全部直购。",
+      run: async function (g, tok) { await buyLimitedHuankaiGifts(g, tok); }
+    },
+    {
+      id: "huankai_upgrade",
+      group: "voucher",
+      costTag: "自动升阶",
+      defaultChecked: true,
+      title: "B4. 幻铠自动升阶（秘境/宝盒清完后执行）",
+      desc: "在秘境与时光宝盒拿完升阶材料后，自动扫描所有永久拥有的幻铠并把材料足够的全部升阶。",
+      run: async function (g, tok) { await runHuankaiAutoUpgrade(g, tok); }
+    },
+
+    // 四、积分 / 钻石定向兑换商店组
+    {
+      id: "bounty_shop",
+      group: "exchange",
+      costTag: "积分",
+      defaultChecked: true,
+      configBtn: "c1",
+      title: "C1. 赏金福利换购（Type 35，可配置材料与优先级）",
+      desc: "点击右侧「⚙ 配置」可勾选并排序赏金福利全部可兑换材料（默认优先换宝箱）。",
+      run: async function (g, tok) { await exchangeBountyWelfare(g, tok); }
+    },
+    {
+      id: "secret_shop",
+      group: "exchange",
+      costTag: "秘境币",
+      defaultChecked: true,
+      configBtn: "c2",
+      title: "C2. 秘境寻宝商店兑换（可配置全商品优先级）",
+      desc: "点击右侧「⚙ 配置」可拉出全部秘境商品，自定义勾选与优先级顺序（默认：至尊神石 > 完美魔兽蛋 > 超凡魔兽碎片）。",
+      run: async function (g, tok) { await exchangeSecret36Shop(g, tok); }
+    },
+    {
+      id: "limit_exchange40",
+      group: "exchange",
+      costTag: "道具/钻石",
+      defaultChecked: true,
+      configBtn: "c3",
+      title: "C3. 限时兑换（1&2）+ 宝库兑换（34040，可配置优先级与勾选）",
+      desc: "点击右侧「⚙ 配置」可分别查看两个限时兑换（含花钻石项）与宝库兑换的全部商品，逐项勾选并排优先级。",
+      run: async function (g, tok) { await runLimitTimeExchanges(g, tok); }
+    },
+    {
+      id: "discount_shop_buy",
+      group: "exchange",
+      costTag: "折扣商店",
+      defaultChecked: true,
+      title: "C4. 折扣商店购买（宝石券 + 符文石，血量符文50级自动停购）",
+      desc: "自动刷新并购买折扣商店中的宝石券（10800000）与符文石（10900000）；当血量符文达到 50 级时两个都不再购买。",
+      run: async function (g, tok) { await runDiscountShopDaily(g, tok); }
+    },
+
+    // 五、核心大活动抽奖 & 养成组
+    {
+      id: "secret_roll",
+      group: "events",
+      costTag: "可配策略",
+      defaultChecked: true,
+      configBtn: "d1",
+      title: "D1. 秘境寻宝（可配钻石/648上限、领奖与清空商店自动停）",
+      desc: "点击右侧「⚙ 配置」设置：花钻石还是648代金、上限多少、是否领奖、积分够时按 C2 优先级清商店且清完自动停。",
+      run: async function (g, tok) { await runSecret36Configured(g, tok); }
+    },
+    {
+      id: "classic_treasury8011",
+      group: "events",
+      costTag: "可配钻石",
+      defaultChecked: true,
+      configBtn: "d3",
+      title: "D3. 经典宝库（Activity 8011，可配钻石上限与清完自动停）",
+      desc: "点击右侧「⚙ 配置」设置是否消耗钻石与上限，并按宝库兑换（34040）优先级清空后自动停止跑经典宝库。",
+      run: async function (g, tok) { await runClassicTreasury8011(g, tok); }
+    },
+    {
+      id: "smashing_eggs39",
+      group: "events",
+      costTag: "已有锤子",
+      defaultChecked: true,
+      title: "D4. 一锤定音（Type 39，自动选大奖+砸蛋）",
+      desc: "自动领免费锤子，按「完美魔兽蛋 > 符文碎片 > 战宠炼魂果 > 传说剑石 > 荣耀之血」选大奖并砸蛋换轮。",
+      run: async function (g, tok) { await runSmashingEggs39(g, tok); }
+    },
+    {
+      id: "pagoda_einherjar48",
+      group: "events",
+      costTag: "战魂养成",
+      defaultChecked: true,
+      configBtn: "d5",
+      title: "D5. 珍宝塔（Type 48，领免费令+买珍宝礼包+合超凡+洗星）",
+      desc: "点击右侧「⚙ 配置」可配珍宝礼包1~6（450001~450006）单次份数与次数、以及洗练目标（红/彩星或全彩星）；自动爬塔领积分奖→优先补战魂图鉴→剩余包准备6死神合超凡→洗星。",
+      run: async function (g, tok) {
+        try { await runPagoda48AndEinherjar(g, tok); }
+        catch(e){
+          if(!(e instanceof SoulRollbackStop))throw e;
+          addLog("珍宝塔（D5）："+e.message,"warn");
+          setDailyStopReason("pagoda_einherjar48","停："+e.message,"#ffd27a");
+        }
+      }
+    },
+    {
+      id: "gashapon52",
+      group: "events",
+      costTag: "代金清店",
+      defaultChecked: true,
+      configBtn: "d6",
+      title: "D6. 幸运扭蛋（Type 52，按配置优先级清店即停）",
+      desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包扭蛋，勾选商品全部换完即停止。",
+      run: async function (g, tok) { await runGashapon52UntilCleared(g, tok); }
+    },
+    {
+      id: "knife54",
+      group: "events",
+      costTag: "代金+可配",
+      defaultChecked: true,
+      configBtn: "d7",
+      title: "D7. 飞刀夺宝（Type 54，买礼包爬到100层+优先级换店）",
+      desc: "自动买 648 礼包飞刀直到 100 层并领任务/次数奖，随后按右侧「⚙ 配置」优先级兑换飞刀商店。",
+      run: async function (g, tok) { await runKnife54To100AndShop(g, tok); }
+    },
+    {
+      id: "magic55",
+      group: "events",
+      costTag: "免费领奖",
+      defaultChecked: true,
+      title: "D8. 魔术狂欢（Type 55，可领奖励全点）",
+      desc: "自动领取魔术狂欢中所有已解锁帽子、次数宝箱及最后一天额外帽子奖励。",
+      run: async function (g, tok) { await runMagicCarnival55(g, tok); }
+    },
+    {
+      id: "moonbox57",
+      group: "events",
+      costTag: "代金清店",
+      defaultChecked: true,
+      configBtn: "d9",
+      title: "D9. 时光宝盒（Type 57，按配置优先级清店即停）",
+      desc: "点击右侧「⚙ 配置」选择要兑换的商品与优先级；自动买 648 礼包开盒，勾选商品全部换完即停止。",
+      run: async function (g, tok) { await runMoonBox57UntilCleared(g, tok); }
+    },
+    // 六、养成自动化组（宝石 / 魔兽 / 群雄 / 秘宝 / 精炼）
+    {
+      id: "gem_auto_upgrade",
+      group: "growth",
+      costTag: "宝石养成",
+      defaultChecked: true,
+      title: "E1. 宝石全自动（开包+买券999+合6级+25孔平均升阶）",
+      desc: "开宝石随机包 → 宝石选择包全选蓝 → 宝石券每批999买光 → 一键合6级 → 优先耗蓝宝石、25孔平均推7/8/9/10级并激活共鸣。",
+      run: async function (g, tok) { await runGemAutoPipeline(g, tok); }
+    },
+    {
+      id: "pet_auto_enhance",
+      group: "growth",
+      costTag: "魔兽全自动",
+      defaultChecked: true,
+      configBtn: "e2",
+      title: "E2. 魔兽全自动（合经验精灵 + 4底子觉醒 + 超凡1星极品矿强化）",
+      desc: "经验精灵合并释放格子 → 5超凡碎片/低阶合成 → 保留雷神/德古拉/史矛格/月之祭司4底子，多余超凡自动觉醒(1/2/3星满20升星) → 极品魔能矿强化超凡1星+目标。",
+      run: async function (g, tok) { await runPetAutoEnhance(g, tok); }
+    },
+    {
+      id: "warlord_auto_recruit",
+      group: "growth",
+      costTag: "群雄招募",
+      defaultChecked: true,
+      configBtn: "e3",
+      title: "E3. 群雄招募（阵营1.5:1.5:1.5:1 + 指定将优先 + 耗钻 + 限时礼包×10）",
+      desc: "点击右侧「⚙ 配置」可配指定武将优先级（默认吕布/司马懿/周瑜/诸葛亮）；阵营自选令按1.5:1.5:1.5:1择低，允许耗钻，按配置补高级令。",
+      run: async function (g, tok) { await runWarlordAutoRecruit(g, tok); }
+    },
+    {
+      id: "warlord_auto_train",
+      group: "growth",
+      costTag: "群雄培养",
+      defaultChecked: true,
+      configBtn: "e4",
+      title: "E4. 群雄培养（全自动激活 + 升星 + 升级 + 缺玉符扭蛋补给）",
+      desc: "自动激活、升星、升级群雄；升阶缺传奇玉符时可自动参与幸运扭蛋买 648×10 扭蛋开箱补玉符（点击右侧「⚙ 配置」设上限）。",
+      run: async function (g, tok) { await runWarlordAutoTrain(g, tok); }
+    },
+    {
+      id: "rarity_auto_recruit",
+      group: "growth",
+      costTag: "秘宝招募",
+      defaultChecked: true,
+      configBtn: "e5",
+      title: "E5. 秘宝招募（允许耗钻 + 缺令买限时礼包×10）",
+      desc: "星淬晶不足10个时停招。可配置常驻/限时卡池与预算，允许耗钻补抽，缺高级寻宝令且本抽不支持钻石时，本轮已抽过且无可购礼包时，每次运行最多请求一次寻宝限时礼包。用代金券按勾选档位逐批补足，到账未确认时暂停补购。",
+      run: async function (g, tok) { await runRarityAutoRecruit(g, tok); }
+    },
+    {
+      id: "rarity_auto_train",
+      group: "growth",
+      costTag: "秘宝培养",
+      defaultChecked: true,
+      title: "E6. 秘宝培养（激活 + 升星 + 升级）",
+      desc: "按高品质优先顺序，自动激活全部秘宝并批量升星、升级。",
+      run: async function (g, tok) { await runRarityAutoTrain(g, tok); }
+    },
+    {
+      id: "equip_auto_refine",
+      group: "growth",
+      costTag: "装备精炼",
+      defaultChecked: true,
+      title: "E7. 精炼自动化（一键精炼至尊神石）",
+      desc: "穿齐12件至尊后才消耗神石。每次精炼后重选最低星级部位，同星优先精炼进度最低的部位。",
+      run: async function (g, tok) { await runEquipAutoRefine(g, tok); }
+    },
+    {
+      id: "backpack_auto_open",
+      group: "growth",
+      costTag: "背包开箱",
+      defaultChecked: true,
+      configBtn: "e8",
+      title: "E8. 背包全自动开箱（动态识别新ID：随机包/碎片/自选箱）",
+      desc: "点击右侧「⚙ 配置」可设各类箱子策略；动态读取游戏配置表，未来新增 ID 自动识别：秒开资源随机包与碎片、补未拥有外观/神器图鉴、全拥有自动换橙蛋/剑石/魂核。",
+      run: async function (g, tok) { await runBackpackAutoOpen(g, tok); }
+    },
+    {
+      id: "trial_tower_climb",
+      group: "growth",
+      costTag: "自动爬塔",
+      defaultChecked: true,
+      title: "E9. 挑战试炼自动爬塔（无三选一，一直爬到打不过即停）",
+      desc: "自动逐关挑战试炼关卡并正常领取通关奖励，通关或连续失败 2 次自动停止。",
+      run: async function (g, tok) { await runTrialTowerAutoClimb(g, tok); }
+    },
+    {
+      id: "four_slots_auto",
+      group: "growth",
+      costTag: "四部位养成",
+      defaultChecked: true,
+      configBtn: "e10",
+      title: "E10. 坐骑 / 战鹰 / 战旗 / 神器 四部位全自动",
+      desc: "点击右侧「⚙ 配置」可分别开关 4 个部位：坐骑领寻宝+升级（不买商店）、战鹰一键升级升阶、战旗耗材全进阶、神器升星+装最高战力。",
+      run: async function (g, tok) { await runFourSlotsAuto(g, tok); }
+    },
+    {
+      id: "rune_auto_draw",
+      group: "growth",
+      costTag: "符文连抽",
+      defaultChecked: true,
+      title: "E11. 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽）",
+      desc: "自动抽完免费次数并消耗背包全部符文石（10900000，每十连 100 个）进行连抽。",
+      run: async function (g, tok) { await runRuneAutoDraw(g, tok); }
+    },
+    {
+      id: "partner_pig_auto",
+      group: "growth",
+      costTag: "战宠养成",
+      defaultChecked: true,
+      configBtn: "e12",
+      title: "E12. 战宠培养（猫3-9，猪/兔/狗3-3，每类仅最高品阶1只）",
+      desc: "每类只选最高品阶1只：猪为主战至3-9，兔/狗/猫为助战各至3-3，达到目标即停；果子不够可按「⚙ 配置」自动买战宠果子礼包。",
+      run: async function (g, tok) { await runPartnerPigAuto(g, tok); }
+    },
+    {
+      id: "chest_auto_open",
+      group: "growth",
+      costTag: "宝箱开启",
+      defaultChecked: true,
+      configBtn: "e13",
+      title: "E13. 宝箱自动开启（参考助手配置：倍速/品质/双属性筛选）",
+      desc: "点击右侧「⚙ 配置」可设 1~15x 倍速、最低保留品质、指定属性筛选、自动穿戴/遇目标停止/纯出售及数量/等级上限。",
+      run: async function (g, tok) { await runDailyChestAutoOpen(g, tok); }
+    },
+    {
+      id: "onekey_sweep_auto",
+      group: "growth",
+      costTag: "一键扫荡",
+      defaultChecked: true,
+      title: "E14. 一键扫荡（挑战/洞穴探宝/魂卡塔/特殊玩法/轮回对决）",
+      desc: "先挑战传奇角斗士至通关、等级不足或连续两次落败，再按最高已过关卡扫荡。无扫荡次数也会推关。同步扫荡、洞穴探宝、魂卡塔、特殊玩法与轮回对决。",
+      run: async function (g, tok) {
+        var sm = g && g.OneKeySweepModel, ob = g && g.OpenBoxModel, cfg = (g && g.Config) || {};
+        if (!sm || typeof sm.Rpc !== "function") {
+          setDailyStopReason("onekey_sweep_auto", "停：一键扫荡模块未就绪", "#ffd27a");
+          return;
+        }
+        const sweepActor=g.actorModel?.actorID;
+        let push;
+        try{push=await pushGladiators(g,tok)}catch(e){push={ready:false,note:"传奇角斗士："+errorText(e)+"，保留扫荡次数"}}
+        if(!dailyTaskStillAlive(tok)||!sweepActor||window.GameGlobalYDXZ!==g||g.actorModel.actorID!==sweepActor)return;
+        addLog(push.note,push.ready?"info":"warn");
+        var totalSweeps = 0,challengeSent=false;
+        for (var round = 0; round < 15 && dailyTaskStillAlive(tok); round++) {
+          var params = {};
+          // 1. 挑战 / 野外首领 (fieldBoss)
+          try {
+            var fbModel = g.OpenBoxFieldBossModel, wbCfg = cfg.KnightsWildBossConfig || {};
+            if (push.ready && !challengeSent && fbModel && typeof fbModel.getFieldBossStatu === "function") {
+              var curBoss = null;
+              for (var bk in wbCfg) { if (Number(fbModel.getFieldBossStatu(wbCfg[bk])) === 3) { curBoss = wbCfg[bk]; break; } }
+              if (curBoss && Array.isArray(curBoss.sweepCost)) {
+                var used1 = Number(ob.getItemCountById(-11));
+                if(!Number.isSafeInteger(used1)||used1<0)throw Error("挑战次数未同步");
+                var rem1 = curBoss.sweepCost.length - used1;
+                if (rem1 > 0) {
+                  var have1 = Number(ob.getItemCountById(curBoss.sweepCostType)) || 0;
+                  var canA = 0, costSum = 0;
+                  for (var ci = used1; ci < used1 + rem1; ci++) {
+                    var c1 = Number(curBoss.sweepCost[ci]) || 0;
+                    if (costSum + c1 <= have1) { costSum += c1; canA++; } else break;
+                  }
+                  if (canA > 0) params[1] = [canA];
+                }
+              }
+            }
+          } catch (e) {}
+          // 2. 洞穴探宝 (lairBoss)
+          try {
+            if (ob.isSystemOpen && ob.isSystemOpen(46) && g.LairBossModel && g.LairBossModel.bossData && Number(g.LairBossModel.bossData.counts) > 0) {
+              params[2] = [];
+            }
+          } catch (e) {}
+          // 3. 魂卡塔 (elementBoss)
+          try {
+            if (g.ElementBossModel && typeof g.ElementBossModel.getMaxTier === "function" && g.ElementBossModel.getMaxTier() > 0) {
+              var max3 = Number(cfg.SoulCardTowerBaseConfig && cfg.SoulCardTowerBaseConfig.sweepCount) || 0;
+              var used3 = Number(ob.getItemCountById(-29)) || 0;
+              if (max3 - used3 > 0) params[3] = [];
+            }
+          } catch (e) {}
+          // 4. 特殊玩法 (specialPlay)
+          try {
+            var spm = g.SpecialPlayModel;
+            if (spm && typeof spm.GetRewardCount === "function") {
+              var max4 = Number(cfg.SynthTowerBaseConfig && cfg.SynthTowerBaseConfig.dailyRewardTimes) || 0;
+              var used4 = Number(spm.GetRewardCount()) || 0;
+              if (max4 - used4 > 0) {
+                var subType = 0, chap = 0;
+                var stChap = typeof spm.GetSynthTowerMaxChapter === "function" ? spm.GetSynthTowerMaxChapter(3) : 0;
+                if (cfg.SynthTowerSectionConfig && cfg.SynthTowerSectionConfig[stChap]) { subType = 3; chap = stChap; }
+                else if (g.SurviveModel && typeof g.SurviveModel.getMopUpLevel === "function" && g.SurviveModel.getMopUpLevel() > 0) { subType = 2; chap = g.SurviveModel.getMopUpLevel(); }
+                else if (g.BagFightModel && typeof g.BagFightModel.getPassMaxLevel === "function") {
+                  var bfLv = g.BagFightModel.getPassMaxLevel(4);
+                  if (cfg.BagFightChapterConfig && cfg.BagFightChapterConfig[bfLv]) { subType = 4; chap = bfLv; }
+                }
+                if (subType > 0) params[4] = [subType, chap];
+              }
+            }
+          } catch (e) {}
+          // 5. 轮回对决 (loopDuel)
+          try {
+            if (g.LoopDuelModel && Number(g.LoopDuelModel.level) > 1) {
+              var max5 = Number(cfg.LoopDuelSettingConfig && cfg.LoopDuelSettingConfig.dailyRewardsLimit) || 0;
+              var used5 = Number(ob.getItemCountById(-20)) || 0;
+              if (max5 - used5 > 0) params[5] = [max5 - used5];
+            }
+          } catch (e) {}
+          var keys = Object.keys(params);
+          if (!keys.length) break;
+          updateDailyRowBadge("onekey_sweep_auto", "一键扫荡第" + (round + 1) + "次（项:" + keys.join(",") + "）", "#ffd27a");
+          try {
+            var rep = await gameRpc(sm, 10202, { params: params }, 15000);
+            if(!rpcSucceeded(rep))throw Error(responseMessage(rep,"扫荡未确认"));
+            if(params[1]){challengeSent=true;try{g.MessageCenter?.dispatch(36)}catch{}push.note+=" · 已提交挑战扫荡 "+params[1][0]+" 次"}
+            if (params[2] && g.LairBossModel && g.LairBossModel.bossData) g.LairBossModel.bossData.counts = Math.max(0, Number(g.LairBossModel.bossData.counts || 0) - 1);
+            if (params[4] && g.SpecialPlayModel && typeof g.SpecialPlayModel.updateRewardCount === "function") g.SpecialPlayModel.updateRewardCount(Number(g.SpecialPlayModel.GetRewardCount() || 0) + 1);
+            try { g.ViewManager && g.ViewManager.closeEasy && g.ViewManager.closeEasy("OpenBoxCommonGetRewardWin"); } catch (e) {}
+            totalSweeps++;
+            addLog("一键扫荡：第 " + totalSweeps + " 次完成（类型 " + keys.join("/") + "）", "success");
+          } catch (e) {
+            push.note+=" · 扫荡异常："+errorText(e);push.ready=false;addLog("一键扫荡异常：" + errorText(e), "warn");
+            break;
+          }
+          await sleep(400);
+        }
+        setDailyStopReason("onekey_sweep_auto",push.note+" · 共扫荡 "+totalSweeps+" 轮",push.ready?"#a8df9b":"#ffd27a");
+      }
+    }
+  ];
+

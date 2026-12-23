@@ -1,0 +1,19 @@
+[
+  "bootstrap.jsinc",
+  "assets/island-map.jsinc",
+  "runtime.jsinc",
+  "bundle.jsinc",
+  "windows.jsinc",
+  "monitor.jsinc",
+  "batch.jsinc",
+  "accounts.jsinc",
+  "settings.jsinc",
+  "dashboard/page.jsinc",
+  "dashboard/network.jsinc",
+  "dashboard/gear.jsinc",
+  "dashboard/accounts.jsinc",
+  "server.jsinc",
+  "island/routes.jsinc",
+  "island/page.jsinc",
+  "island/queue.jsinc"
+]

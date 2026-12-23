@@ -1,0 +1,176 @@
+  async function runSoulCardAutomation(g,token) {
+    var model=g&&g.SoulCardModel,ob=g&&g.OpenBoxModel,id="soulcard_auto_growth";
+    if(!model||!ob||!model.getBaseInfo())throw new Error("魂卡系统尚未解锁或数据未就绪");
+    while(dailyTaskStillAlive(token)&&(soulCardAutomationState.running||soulCardGrowthState.running||soulCardSummonState.running||soulCardInlayState.running))await sleep(250);
+    if(!dailyTaskStillAlive(token))return;
+    soulCardAutomationState.running=true;
+    var stats={draws:0,decomposed:0,levels:0,stars:0,promoted:0,levelFailures:0},capacityBlocked=false;
+    function alive(){return dailyTaskStillAlive(token);}
+    function badge(text){updateDailyRowBadge(id,text,"#ffd27a");}
+    async function waitFor(check,message){for(var i=0;i<12;i++){if(check())return;await sleep(150);}throw new Error(message+"，停止重复发送");}
+    async function cleanup(){
+      var inv=soulCardAutomationInventory(g,model),uids=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)<7&&!c.lock&&!c.isLock&&!c.temp&&!inv.worn.has(String(c.uid));}).map(function(c){return c.uid;});
+      for(var start=0;start<uids.length&&alive();start+=50){
+        var batch=uids.slice(start,start+50);badge("分解红色以下魂卡 ×"+batch.length);
+        var r=await gameRpc(model,11106,{smeltList:batch},15000);
+        if(!rpcSucceeded(r)||!Array.isArray(r.uids)||!r.uids.length||r.uids.some(function(uid){return !batch.some(function(x){return String(x)===String(uid);});}))throw new Error("魂卡分解未获服务器确认");
+        r.uids.forEach(function(uid){model.onSoulCardBagDelete({uid:uid});});stats.decomposed+=r.uids.length;
+        await sleep(150);
+      }
+    }
+    async function grow(){
+      var count=0;
+      for(var step=0;step<3000&&alive();step++){
+        var plan=planSoulCardAutomation(g,model);if(!plan)return count;
+        var uid=String(plan.card.uid),before=JSON.stringify([plan.card.id,plan.card.lv,plan.card.starLv]);
+        badge(plan.kind+"魂卡 "+plan.card.id+"（仅至超凡）");
+        var costBefore={};
+        if(plan.kind==="升级")Object.keys(plan.args[1]).forEach(function(id){costBefore[id]=Number(ob.getItemCountById(id));});
+        var growthReply=await artifactDailyNative(model,plan.method,plan.args,plan.tag,plan.kind==="升级"?{allowFailureResult:1}:{});
+        if(plan.kind==="升级"&&Number(growthReply.result)===1){
+          await waitFor(function(){return Object.keys(costBefore).some(function(id){return Number(ob.getItemCountById(id))<costBefore[id];});},"魂卡升级失败后的材料扣减未同步");
+          stats.levelFailures++;badge("魂卡升级未成功，继续尝试（失败"+stats.levelFailures+"次）");
+          addLog("魂卡：概率升级本次未成功，已消耗材料，继续尝试（累计失败"+stats.levelFailures+"次）","info");
+          await sleep(350);continue;
+        }
+        await waitFor(function(){var card=model.getBaseInfo().realSoulCards.find(function(c){return String(c.uid)===uid;});return card&&JSON.stringify([card.id,card.lv,card.starLv])!==before;},"魂卡"+plan.kind+"状态未变化");
+        // Material deletions are server pushes; wait before planning another consumption.
+        if(plan.materials.length)await waitFor(function(){return plan.materials.every(function(m){return !model.getBaseInfo().realSoulCards.some(function(c){return String(c.uid)===String(m);});});},"魂卡消耗材料未同步");
+        count++;
+        if(plan.kind==="觉醒"){stats.promoted++;addLog("魂卡："+plan.card.id+"已觉醒为超凡，后续不再突破或升级该卡","success");}
+        else if(plan.kind==="突破")stats.stars++;else stats.levels++;
+        if(count%10===0)addLog("魂卡培养：升级"+stats.levels+" / 突破"+stats.stars+" / 超凡"+stats.promoted,"info");
+        await sleep(150);
+      }
+      if(alive())throw new Error("魂卡培养达到单轮安全次数，请检查状态后再启动");
+      return count;
+    }
+    try{
+      await buyMallShopByIds(g,token,[44],"魂卡奇迹魂石礼包",false,function(sid,gid){return soulCardMiraclePack(g,gid);});
+      await cleanup();
+      var pools=Object.values(g.Config.SoulCardGachaConfig||{}).filter(function(p){return p&&p.cost&&Number(p.cost.id)>0&&Number(p.cost.id)!==10300000&&Number(p.cost.count)>0;}).sort(function(a,b){return Number(b.id)-Number(a.id);});
+      for(var p=0;p<pools.length&&alive();p++){
+        var pool=pools[p],costId=Number(pool.cost.id),unit=Number(pool.cost.count),remaining=Math.floor(Number(ob.getItemCountById(costId))/unit);
+        while(remaining>0&&alive()){
+          var available=Math.min(remaining,Math.floor(Number(ob.getItemCountById(costId))/unit));if(available<=0)break;
+          var info=model.getBaseInfo(),limit=Number(g.Config.SoulCardBaseConfig.cardCountLimit)||300,space=limit-info.realSoulCards.length-1;
+          if(space<1){await grow();await cleanup();space=limit-model.getBaseInfo().realSoulCards.length-1;}
+          if(space<1){capacityBlocked=true;addLog("魂卡背包已满且无可安全分解项，保留剩余召唤材料","warn");break;}
+          var times=available>=10&&space>=10?10:1;
+          if(typeof model.checkSoulCardNumber==="function"&&!model.checkSoulCardNumber(times)){capacityBlocked=true;break;}
+          var before=Number(ob.getItemCountById(costId));badge("材料召唤 ×"+times+"（累计"+stats.draws+"）");
+          var reply=await gameRpc(model,11105,{type:Number(pool.id),times:times},15000);
+          if(!rpcSucceeded(reply))throw new Error("魂卡召唤失败："+responseMessage(reply,"服务器拒绝"));
+          await waitFor(function(){return Number(ob.getItemCountById(costId))<=before-unit*times;},"魂卡召唤材料未扣减");
+          remaining-=times;stats.draws+=times;await sleep(200);await cleanup();
+          addLog("魂卡材料召唤：本次"+times+"，累计"+stats.draws+"；剩余材料 "+ob.getItemCountById(costId),"success");
+        }
+        if(capacityBlocked)break;
+      }
+      await grow();await cleanup();
+      var inlaid=0,page=model.getPage();
+      while(alive()&&model.getPage()===page&&inlaid<Object.keys(g.Config.SoulCardEquipConfig||{}).length){
+        var next=findSoulCardInlayPlan(g,model,true);
+        if(!next.card||model.getEquipSoulCardBySlotId(next.slot))break;
+        badge("镶嵌魂卡 "+next.card.id+" → "+next.slot);
+        await artifactDailyNative(model,"sendSoulCardEquip",[next.card,next.slot],11100);
+        await waitFor(function(){return model.getPage()===page&&String(model.getEquipSoulCardBySlotId(next.slot)?.uid)===String(next.card.uid);},"魂卡镶嵌未同步");
+        inlaid++;addLog("魂卡：已将 "+next.card.id+" 镶嵌至空槽 "+next.slot,"success");
+      }
+      var inv=soulCardAutomationInventory(g,model),protectedLow=inv.cards.filter(function(c){return Number(inv.defs[c.id].quality)<7;}).length;
+      var text=(alive()?"本轮完成":"用户停止")+"：召唤"+stats.draws+"、分解"+stats.decomposed+"、升级"+stats.levels+"、突破"+stats.stars+"、镶嵌"+inlaid+"、觉醒超凡"+stats.promoted+"、升级失败"+stats.levelFailures+
+        (capacityBlocked?"；背包满，保留剩余抽卡材料":"；材料不足或已达超凡停止")+(protectedLow?"；保留已装备/锁定的低品质卡"+protectedLow+"张":"");
+      addLog("魂卡："+text,"success");setDailyStopReason(id,text,"#a8df9b");
+    }finally{soulCardAutomationState.running=false;}
+  }
+
+  let guildBossBusy=false;
+  async function dailyGuildBoss(g,tok){
+    const b=g.WorldBossModel,ob=g.OpenBoxModel,c=g.Config,base=c.WorldBossBaseConfig;
+    const role=g.actorModel?.actorID,guild=()=>g.OpenBoxGuildModel?.guildinfo?.summary?.id,id=guild(),end=b?.endTime;
+    function finish(text){setDailyStopReason("guild_inspire",text,"#a8df9b");addLog("联盟BOSS："+text);}
+    if(!role||!id||!g.OpenBoxGuildModel.isJoinGuild())return finish("未加入联盟");
+    if(!b||!base||!Number.isInteger(b.stage)||end==null||!Number.isFinite(Number(end)))return finish("备战数据未同步");
+    if(b.stage===1&&!Number.isFinite(grangeAutomationNow()))return finish("备战时间未同步");
+    if(b.stage!==1||!(end>grangeAutomationNow())){
+      const note="当前不在备战期，本次无需助力";
+      finish(note);return {done:true,note};
+    }
+    if(!b.isCanJoin())return finish("本期已绑定其他联盟");
+    if(guildBossBusy)return finish("已有鼓舞任务在执行");
+    const active=()=>dailyTaskStillAlive(tok)&&role===g.actorModel.actorID&&guild()===id&&b.isCanJoin()&&b.stage===1&&b.endTime===end&&end>grangeAutomationNow();
+    const counts=[0,0],issues=[];
+    const inventory=i=>Number(ob.getItemCountById(i));
+    const limits=base.inspireCount;
+    if(![0,1].every(i=>Number.isInteger(limits?.[i])&&limits[i]>=0&&limits[i]<=10))throw Error("鼓舞上限变化，请核对");
+    async function inspire(type){
+      const costs=type?base.exInspireCost:base.inspireCost;
+      let boughtGold=false;
+      while(active()&&counts[type]<limits[type]){
+        const cost=costs?.[counts[type]]||costs?.[costs.length-1];
+        if(!cost||!(cost.count>0)||(type?cost.id!==19000001||cost.count!==1:!((cost.id===10100000&&cost.count<=100000)||(cost.id===10300000&&cost.count<=120))))throw Error("鼓舞消耗配置变化");
+        if(!(inventory(cost.id)>=cost.count)){
+          if(cost.id===10100000&&!boughtGold){
+            boughtGold=true;
+            addLog("联盟BOSS：金币不足，尝试用钻石购买金币补充鼓舞","info");
+            try{
+              const goods=diamondShopGoods(GOLD_ITEM_ID)||[];
+              const dia=Number(ob.getItemCountById(DIAMOND_ITEM_ID)||0);
+              const cand=goods.find(x=>x&&x.cost>0&&x.cost<=dia);
+              if(cand){
+                const cnt=Math.max(1,Math.min(10,Math.floor(dia/cand.cost)));
+                await gameRpc(ob,10020,{index:cand.id,count:cnt},12000);
+                await sleep(350);
+              }
+            }catch(e){addLog("联盟BOSS：买金币异常 "+errorText(e),"warn");}
+          }
+          if(!(inventory(cost.id)>=cost.count)){issues.push(({10100000:"金币",10300000:"钻石",19000001:"精英令旗"})[cost.id]+"不足");break;}
+        }
+        const r=await gameRpc(b,14100,{type,guildId:id},12000);
+        if(!rpcSucceeded(r)){issues.push(responseMessage(r,"鼓舞未成功"));break;}
+        if(!active())return;
+        if(b.getMyInspireCount(type)===counts[type])b.addMyInspireCount(type);
+        b.updateBindGuildKey();
+        counts[type]++;
+        if(Number(b.getMyInspireCount(type))!==counts[type])throw Error("鼓舞次数变化，暂停核对");
+        await sleep(250);
+      }
+    }
+    guildBossBusy=true;
+    try{
+      if(!active())return;
+      const info=await gameRpc(b,14104,{guildId:id},12000);
+      if(!active())return;
+      if(!rpcSucceeded(info)||(!info.guildInspire&&!info.guildExInspire))throw Error("鼓舞记录未确认，不购买");
+      b._guildInspire=info.guildInspire||{};b._guildExInspire=info.guildExInspire||{};
+      for(const type of [0,1]){
+        const n=Number(b.getMyInspireCount(type));
+        if(!Number.isInteger(n)||n<0||n>limits[type])throw Error("个人鼓舞次数异常");
+        counts[type]=n;
+      }
+      await inspire(0);
+      for(const pid of [860001,860002]){
+        if(!active())return;
+        if(counts[1]>=limits[1])break;
+        if(!Array.isArray(ob.info?.rechargeinfo?.records)){issues.push("购买记录未同步");break;}
+        const pkg=c.KnightsPackageConfig[pid],sg=c.KnightsShopGoodsConfig[pkg?.ShopGoodsId],pay=c.PayItemsConfig[pid];
+        const [price,max,flags]=pid===860001?[30,1,2]:[68,2,4];
+        if(!base.inspirePackage?.includes(pid)||!sg?.switch||sg.payId!==pid||sg.id!==pid||sg.limit!==max||pay?.cash!==price||pkg.count[pkg.item.indexOf(19000001)]!==flags){issues.push("礼包配置变化 #"+pid);continue;}
+        const before=Number(ob.getBuyItemCount(pid)),stock=inventory(19000001);
+        if(!Number.isInteger(before)||before<0||!Number.isFinite(stock))throw Error("礼包记录异常");
+        const qty=max-before;
+        if(qty<=0)continue;
+        const result=await voucherPayOnce(pid,qty,"联盟BOSS鼓舞礼包 #"+pid,()=>active()&&Number(ob.getBuyItemCount(pid))===before);
+        if(!result.ok){issues.push("礼包 #"+pid+" "+result.reason);break;}
+        for(let i=0;i<25&&active()&&inventory(19000001)<stock+qty*flags;i++)await sleep(200);
+        if(inventory(19000001)<stock+qty*flags){issues.push("令旗到账未确认，不重复购买");break;}
+      }
+      await inspire(1);
+      if(!active())return;
+      const summary="普通 "+counts[0]+"/"+limits[0]+"，高级 "+counts[1]+"/"+limits[1];
+      if(issues.length)throw Error(summary+" · "+issues.join("，"));
+      finish(summary);
+      return {done:counts[0]>=limits[0]&&counts[1]>=limits[1],note:summary};
+    }finally{guildBossBusy=false;}
+  }
+

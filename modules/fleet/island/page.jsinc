@@ -1,0 +1,173 @@
+function getIslandDashboardHtml(key=''){return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>海岛指挥台</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#09131f;color:#d9e8f4;font:14px/1.6 "Microsoft YaHei",sans-serif}main{max-width:1560px;margin:auto;padding:24px}h1{font-size:26px;margin:0;color:#a5eadd}h2{font-size:17px;color:#b5d8f5;margin:0 0 12px}.muted{color:#829bb2}a{color:#8de1d3}button,input,select{font:inherit;border:1px solid #35526e;border-radius:8px;padding:7px 12px;background:#132b40;color:#e1edf7}button{cursor:pointer}button:hover{background:#24465c}button:disabled{opacity:.5;cursor:wait}.primary{background:#176251}.danger{background:#682e34}.card{background:#101f2e;border:1px solid #294050;border-radius:14px;padding:18px;margin:16px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.split{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);gap:16px}.scroll{max-height:430px;overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #24394b;white-space:nowrap}th{color:#91b5d3;position:sticky;top:0;background:#132536}.pill{color:#9ae0c2}.map{width:100%;height:660px;background:#103445;border:1px solid #396372;border-radius:12px;touch-action:none;cursor:grab}.map-viewport{position:relative}.map-overview{position:absolute;right:16px;top:16px;width:145px;height:125px;z-index:2;border:4px solid #c19a57;border-radius:10px;background:#24517b;box-shadow:0 3px 14px #0008;cursor:crosshair}.map-overview use{pointer-events:none}#mapTargetActions{position:absolute;z-index:5!important;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 28px);bottom:14px;z-index:3;background:rgba(11,31,43,.95);border:1px solid #d3b96f;border-radius:12px;padding:12px;box-shadow:0 8px 24px #0008}#mapTargetActions button{min-height:40px}.map:active{cursor:grabbing}.map-label{paint-order:stroke;stroke:#172d2a;stroke-width:3;stroke-linejoin:round;fill:#fff0c5;font-size:12px;font-weight:bold;text-anchor:middle;pointer-events:none}.map-legend{display:flex;gap:12px;flex-wrap:wrap;padding:10px 0;font-size:12px;color:#b9d6d9}.map-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}.map-card:fullscreen{background:#101f2e;padding:18px;overflow:auto}.map-card:fullscreen .map{height:calc(100vh - 230px)}.map-card [data-map-point]{cursor:pointer}.pack{display:flex;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #294050}.pack small{color:#87a3bc}.pack input[type=number]{width:72px}.queue{max-height:240px;overflow:auto;font-size:13px}.error{color:#ffb3a8}#notice{color:#ffe0a0;min-height:24px}@media(max-width:1000px){.split{grid-template-columns:1fr}}input[type=checkbox]{accent-color:#57c6aa}svg text{fill:#cde3ee;font-size:9px}.map-label{font-size:11px;stroke-width:2.5px}.map-card{background:linear-gradient(160deg,#152e40,#101f2e)}svg circle{cursor:pointer}input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36be9b;cursor:pointer;vertical-align:middle}label:has(input[type=checkbox]){cursor:pointer;padding:6px}td:has(input[type=checkbox]){cursor:pointer}</style>
+<style>
+#mapTargetActions{background:linear-gradient(#75432b,#39251e);border:2px solid #dfa354;color:#ffefcf;width:min(520px,90%);flex-wrap:wrap;gap:7px;max-height:72%;overflow:auto}
+#mapActionHint{color:#ffe0b6}#queues{display:grid;width:100%;grid-template-columns:repeat(3,1fr);gap:6px}#queues span{background:linear-gradient(#ad6936 35%,#ffda96 36%);border:1px solid #f2c584;text-align:center;border-radius:7px;font-size:13px;line-height:22px}#queues strong{display:block;color:#662e18;font-size:19px;padding:8px}
+#positions{margin:8px 0}#positions button{font-size:12px;padding:5px 9px}#supply::backdrop{background:#030e1bc9}#supply{margin:auto;color:#d9eeff!important}#mapTargetName{cursor:pointer}#mapTargetName:after{content:'关闭 ×';float:right;font-size:13px}
+</style><main><div class="row" style="justify-content:space-between"><div><h1>海岛指挥台</h1><div class="muted">分组调度 · 仅行军错峰 · 补给与建设跨账号并行</div></div><a href="/">← 返回起号总控台</a></div>
+<div id="notice" role="status"></div><div id="islandAutomationInfo" class="muted"></div><div id="islandSummary" class="card muted"></div><section class="card row"><button id="enableOnlyMode" class="primary">开启纯海岛模式（停止全部起号任务）</button><button id="disableOnlyMode">恢复普通模式</button><button class="primary" id="creditRewards" title="领取战功和已结算占船奖励，再领取全部可领邮件附件，用现有至尊神石平均精炼12个装备部位">战令与占船 → 邮箱 → 精炼</button><button class="primary" id="goldStore" title="采集后仅使用金块，先兑至尊神石，再兑补给箱">采集金矿 → 商店兑换</button><button id="openSupply" class="primary">购买礼包 → 发木材 → 建设</button><button id="construct" class="primary">建设并领奖 · 自动 10:00</button><span id="modeStatus" class="muted">开启后停止起号、日常、专项及自动重启；关闭后不自动恢复。</span></section>
+<section class="card"><div class="row"><button id="all">全选窗口在线</button><button id="selectAll">全选账号</button><button id="onlineSelected" class="primary">上线所选</button><label>同时上线 <select id="loginConcurrency"><option value="1">1号</option><option value="2">2号</option><option value="3">3号</option><option value="4">4号</option><option value="5">5号</option></select></label><button id="offlineSelected" class="danger">下线所选</button><button id="none">清空选择</button><select id="groupFilter"><option value="">全部分组</option></select><span id="selectedCount"></span><button id="refresh" class="primary">读取所选账号地图 / 阵营</button></div><div class="muted" style="margin-top:10px">上线：登录选服后自动打开海岛，不执行起号或日常。下线：关闭本账号窗口，不撤销已有驻防、行军。窗口连接不代表角色已登录；海岛战力为入场战力，角色战力为当前总战力。</div><div class="scroll" style="margin-top:14px"><table><thead><tr><th></th><th>账号 / 昵称</th><th>分组</th><th>角色 / 海岛战力</th><th>阵营 / 轮次</th><th>剩余 / 总兵力</th><th>状态 / 位置</th><th>操作</th></tr></thead><tbody id="accounts"></tbody></table></div><div class="row" style="margin-top:14px"><input id="groupName" placeholder="分组名称"><button id="saveGroup">将所选账号加入分组</button><button id="auto3">所选每3号分组</button><button id="auto4">所选每4号分组</button></div></section>
+<div><section class="card map-card"><div class="row"><h2>战场地图</h2><label><input type="checkbox" id="allMap" checked>全账号定位</label> 参照阵营<select id="viewAccount"></select><select id="mapKey"></select></div><div class="muted" id="mapInfo">读取账号后显示地图。灰点为配置建筑，彩点为当前战场归属。</div><div class="row" style="margin:10px 0"><button id="mapZoomIn" title="放大">＋</button><button id="mapZoomOut" title="缩小">－</button><button id="mapReset">查看全图</button><button id="mapFullscreen">全屏地图</button><button id="mapReadLive" class="primary">读取实时战场</button><label><input id="mapNames" type="checkbox"> 建筑名称</label><span class="muted">可拖动地图，点击建筑查看</span></div><div class="map-viewport"><svg id="mapOverview" class="map-overview" viewBox="0 0 1000 850" title="点击小地图移动视野"></svg><svg id="map" class="map" viewBox="0 0 1000 850" aria-label="海岛原生地形战场地图"></svg><details open id="marchFeed" style="position:absolute;right:12px;top:158px;max-height:calc(100% - 172px);width:min(254px,42%);box-sizing:border-box;z-index:3;background:#071f34ed;color:#e0eff8;border:1px solid #79aec7;border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.45;overflow:auto;overflow-wrap:anywhere;box-shadow:0 5px 16px #00284940"><summary style="cursor:pointer;font-weight:bold">行动反馈</summary><div id="marchNote" role="status" style="color:#ffe19a">点击进驻后查看各账号进度</div><div id="marchLink" style="color:#ffada0"></div><div id="marchBody" style="max-height:min(38vh,335px);overflow:auto;overscroll-behavior:contain"></div></details><div id="mapTargetActions" class="row" style="margin-top:10px;display:none"><b id="mapTargetName" style="width:100%;color:#ffe5a1"></b><div id="queues"></div><div id="attackerList" hidden style="width:100%;max-height:190px;overflow:auto;background:#291b14;border-radius:6px"></div><button id="mapAct" class="primary">进驻此矿</button><span id="mapActionHint" class="muted">对勾选账号执行，各账号会再次校验归属</span></div></div><div id="positions" class="row"></div><div id="mapLegend" class="map-legend"></div><div class="row"><select id="mine" style="flex:1;min-width:180px"><option value="">请选择矿点</option></select></div><div id="targetInfo" class="muted"></div><div class="row" style="margin-top:12px"><label>整批最短间隔 <input id="delay" type="number" min="0" step="any" value="5" style="width:80px"> 秒</label><label>整批最长间隔 <input id="delayMax" type="number" min="0" step="any" value="10" style="width:80px"> 秒</label><button id="refill">回营并补满兵</button><button id="stopTrack">停止所选自动支援</button></div><p class="muted">0～0 秒并行下发，其他范围按本批总时长随机错开（如 10 号设 5～10 秒则总共 5～10 秒内发完），不等其他账号回包。间隔按每次提交时的设置执行，已排队的账号不变。相同目标正在进攻、防守或追踪行军时自动跳过。进驻会按每个账号的阵营自动选择进攻或防守。补兵须在己方兵营，预备兵不足时补至可用上限。加速独立即时执行，不等待购买/进攻队列和随机间隔；每次20钻、移动时间减半，逐次确认后继续，不能继续或钻石不足即停。</p></section>
+</div><dialog id="supply" class="card" style="color:inherit;background:#112637;width:min(620px,90vw);max-height:80vh"><button style="float:right" onclick="this.closest('dialog').close()">关闭</button><h2>购买礼包 · 发木材 · 建设</h2><div class="muted">勾选礼包后，默认买完各账号实际剩余可购份数；各账号并行，按实际余量购买，确认后发木材并建设，满级船跳过木材。</div><div id="packs" class="scroll"></div><div id="purchaseTotal" class="muted"></div><button id="buy" class="primary" style="margin-top:12px">确认购买并发木材、建设</button></dialog>
+<p class="muted">礼包顺序：领取 HDBUJBC → 购买礼包 → 发放背包木材 → 建设船舰。已满级不再发木材。</p><section class="card"><div class="row" style="margin-bottom:10px"><h2 style="margin:0">海岛详细日志</h2><select id="logAccountFilter"><option value="">全部账号</option></select><button id="logTabAll" class="primary">全部</button><button id="logTabError">异常日志 (0)</button><button id="logTabNormal">普通日志 (0)</button></div><div id="islandLogs" class="queue" style="max-height:320px"></div></section><section class="card"><div class="row"><h2>行动队列</h2><span id="jobInfo"></span><button id="cancel" class="danger">取消未执行项</button></div><div class="queue" id="queue"></div><div class="muted">取消队列不会撤回已确认的购买或行军。需停止已下达的原生追踪时，使用“停止所选自动支援”。行军待核对时不重发，其他账号继续。</div></section></main><script>window.__YD_ISLAND_MAP_ART__=${JSON.stringify(typeof ISLAND_MAP_ART==='undefined'?{}:ISLAND_MAP_ART)};(${islandDashboardClient.toString()})(${JSON.stringify(key)});</script></html>`;}
+function islandDashboardClient(key){
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+
+
+  const $=id=>document.getElementById(id),selected=new Set(),packValues=new Map();let state={accounts:[],job:{}},current='',mapKey='',busy=false,selectedPoint=0,mapZoom=3,mapFocusKey='',mapOffset={x:0,y:0},mapPointIndex=new Map(),mapDragged=false,mapReadPending=new Set(),mapReadAttempts=new Map(),logFilterMode='all',logAccountId='';
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  async function api(path,data){const r=await fetch(path,{headers:{'X-Fleet-Key':key,'Content-Type':'application/json'},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});if(r.status===401)location.replace('/island');const j=await r.json();if(!r.ok||j.error||j.ok===false)throw new Error(j.error||j.reason||'操作失败');return j;}
+  function notice(t){$('notice').textContent=t;}
+  async function run(fn){if(busy)return;busy=true;try{await fn();await refresh();}catch(e){notice(e.message);}finally{busy=false;}}
+  function ids(){if(!selected.size)throw new Error('请先选择账号');return [...selected];}
+  const account=id=>state.accounts.find(a=>a.id===id);
+  function render(){
+    $('islandAutomationInfo').textContent='每次行军自动加速（已启用 '+state.accounts.filter(a=>a.data&&a.data.autoSpeedEnabled).length+' 号） · 购后自动发木材并建设 · 下次全账号建设及领奖：'+(state.nextConstructionAt?new Date(state.nextConstructionAt).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'10分钟后');
+    if(document.activeElement!==$('loginConcurrency'))$('loginConcurrency').value=String(state.loginConcurrency||3);
+    const connected=state.accounts.filter(a=>a.online),logged=connected.filter(a=>a.loggedIn),ready=logged.filter(a=>a.data&&a.data.maxTroops>0),sum=ready.reduce((x,a)=>({left:x.left+Number(a.data.troops||0),total:x.total+Number(a.data.maxTroops||0)}),{left:0,total:0});
+    $('islandSummary').textContent='角色已登录 '+logged.length+' / '+state.accounts.length+' · 窗口已连接 '+connected.length+' · 已读取海岛兵力 '+sum.left.toLocaleString()+' / '+sum.total.toLocaleString()+' · 低于30%兵力 '+ready.filter(a=>a.data.troops/a.data.maxTroops<0.3).length+' 号';
+    $('enableOnlyMode').disabled=!!state.islandOnly&&state.accounts.filter(a=>a.online).every(a=>a.data&&a.data.islandOnly);$('disableOnlyMode').disabled=!state.islandOnly&&!state.accounts.some(a=>a.data&&a.data.islandOnly);
+    $('modeStatus').textContent=state.islandOnly?'纯海岛模式：自动重启已暂停；请确认各在线账号均已同步模式':'普通模式：关闭纯海岛不会自动恢复任务';
+    const isErrLog=line=>/失败|异常|超时|待核对|未确认|不足|停止：|取消|cross_battle_retry|action_rate_limited|回包\s+\d+：[1-9]/.test(line);
+    const allLogs=state.accounts.flatMap(a=>((a.data&&a.data.logs)||[]).map((line,idx)=>({id:a.id,line,err:isErrLog(line),ts:(line.match(/^\[(\d{2}:\d{2}:\d{2})\]/)||[])[1]||'',idx})));
+    const errByAcc=new Map();for(const x of allLogs)if(x.err)errByAcc.set(x.id,(errByAcc.get(x.id)||0)+1);
+    const logSel=$('logAccountFilter');
+    if(logSel){
+      if(logAccountId&&!state.accounts.some(a=>a.id===logAccountId))logAccountId='';
+      logSel.innerHTML='<option value="">全部账号（'+allLogs.length+'）</option>'+state.accounts.map(a=>{const cnt=((a.data&&a.data.logs)||[]).length,ec=errByAcc.get(a.id)||0;return '<option value="'+esc(a.id)+'">'+esc(a.label||a.account)+' · '+cnt+'条'+(ec?'（异常 '+ec+'）':'')+'</option>';}).join('');
+      logSel.value=logAccountId;
+    }
+    const scoped=logAccountId?allLogs.filter(x=>x.id===logAccountId):allLogs;
+    const errCnt=scoped.filter(x=>x.err).length,normCnt=scoped.length-errCnt;
+    $('logTabAll').textContent='全部 ('+scoped.length+')';$('logTabAll').className=logFilterMode==='all'?'primary':'';
+    $('logTabError').textContent='异常日志 ('+errCnt+')';$('logTabError').className=logFilterMode==='error'?'danger':(errCnt?'error':'');
+    $('logTabNormal').textContent='普通日志 ('+normCnt+')';$('logTabNormal').className=logFilterMode==='normal'?'primary':'';
+    const shown=(logFilterMode==='error'?scoped.filter(x=>x.err):logFilterMode==='normal'?scoped.filter(x=>!x.err):scoped).sort((a,b)=>b.ts.localeCompare(a.ts)||b.idx-a.idx).slice(0,300);
+    $('islandLogs').innerHTML=shown.map(x=>'<div'+(x.err?' class="error"':'')+'><b>'+esc((account(x.id)||{}).label||(account(x.id)||{}).account)+'</b> '+esc(x.line)+'</div>').join('')||(logFilterMode==='error'?'当前筛选范围内暂无异常日志':'尚无海岛操作日志');
+    const filter=$('groupFilter').value,groups=[...new Set(state.accounts.map(a=>a.group).filter(Boolean))];$('groupFilter').innerHTML='<option value="">全部分组</option>'+groups.map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join('');$('groupFilter').value=filter;
+
+    $('accounts').innerHTML=state.accounts.filter(a=>!filter||a.group===filter).map(a=>{
+      const d=a.data,logged=!!a.loggedIn,ready=logged&&d&&d.maxTroops>0,percent=ready?Math.max(0,Math.min(100,Math.round(d.troops/d.maxTroops*100))):0;
+      const building=id=>((d&&d.buildings||[]).find(b=>Number(b.id)===Number(id))||{}).name||('矿点 / 建筑 '+id);
+      const moving=logged&&d&&d.moveInfo;
+      const location=moving?'行军至 '+building(moving.toBuilding):logged&&d&&d.building?'驻守 '+building(d.building):'未进入海岛';
+      const seconds=moving?Math.max(0,Math.ceil((moving.arriveTime-(Number(d.serverTime)||Date.now())-(Date.now()-d.updatedAt))/1000)):0;
+      const pending=state.loginJob?.rows?.find(r=>r.id===a.id&&!r.endedAt);const status=pending?(a.login?.running?a.login.phase:pending.message):!a.online?'窗口离线':a.login&&a.login.running?'上线中：'+a.login.phase:!logged?'窗口已连接，角色未登录':d&&d.inBattle?'战斗中':moving?'行军中':d&&d.restore?'恢复兵力中':'角色在线';
+      return '<tr><td><input type="checkbox" data-select="'+esc(a.id)+'" '+(selected.has(a.id)?'checked':'')+'></td><td><b>'+esc(a.label||a.account)+'</b><br><small>'+esc(a.roleName||a.account)+(logged?' · Lv.'+a.lv:'')+'</small></td><td>'+esc(a.group||'未分组')+'</td><td>角色 '+esc(logged?power(a.rolePower):'未登录')+'<br><small>海岛 '+esc(logged&&d?power(d.seaPower):'未读取')+'</small></td><td>'+esc(logged&&d?d.campName:'未读取')+'<br><small>'+esc(logged&&d?'第'+d.round+'轮 · '+d.floor+'层':'')+'</small></td><td>'+esc(ready?Number(d.troops).toLocaleString()+' / '+Number(d.maxTroops).toLocaleString():'—')+(ready?'<div style="height:5px;background:#24394b;border-radius:4px;margin:5px 0"><div style="width:'+percent+'%;height:5px;background:'+(percent<30?'#e99880':'#6dc8af')+'"></div></div><small>'+percent+'% · 预备兵 '+Number(d.barracksTroops||0).toLocaleString()+' / '+Number(d.barracksMaxTroops||0).toLocaleString()+'</small>':'')+'</td><td>'+esc(status)+'<br><small>'+esc(location)+(moving?' · '+seconds+'秒后到达':'')+'</small>'+(state.islandOnly?'<br>'+esc(d&&d.islandOnly?'纯海岛已同步':'模式待同步'):'')+'</td><td><button data-online="'+esc(a.id)+'">上线</button> <button data-offline="'+esc(a.id)+'">下线</button> <button data-focus="'+esc(a.id)+'">切窗</button> <button data-view="'+esc(a.id)+'">查看</button> <button data-label="'+esc(a.id)+'">改备注</button> <button data-role="'+esc(a.id)+'">游戏改名</button></td></tr>';
+    }).join('');
+    $('selectedCount').textContent='已选 '+selected.size+' 号';
+    $('viewAccount').innerHTML=state.accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.label||a.account)+'</option>').join('');if(!account(current)||($('allMap').checked&&!account(current)?.data?.sceneReady&&state.accounts.some(a=>a.loggedIn&&a.data?.sceneReady)))current=state.accounts.find(a=>a.loggedIn&&a.data?.sceneReady)?.id||state.accounts[0]&&state.accounts[0].id||'';$('viewAccount').value=current;renderMap();renderJob();updateConstructionCountdown();
+  }
+  async function readLiveMap(id,force=false){
+    if(mapReadPending.has(id))return;
+    const a=account(id);if(!a||!a.loggedIn){if(force)notice('请先上线该账号');return;}
+    if(!a.data||!a.data.entryOpen){if(force)notice('海岛入口尚未开放，当前只能查看静态布局');return;}
+    if(!force&&Date.now()-(mapReadAttempts.get(id)||0)<15000)return;
+    mapReadAttempts.set(id,Date.now());mapReadPending.add(id);if(id===current)$('mapInfo').textContent='正在读取实时战场与矿点…';
+    try{const r=await api('/api/island/map/read',{id});if(force||!r.sceneReady)notice(r.message);}
+    catch(e){notice('实时地图未加载：'+e.message);}
+    finally{mapReadPending.delete(id);await refresh().catch(e=>notice(e.message));}
+  }
+  function mapViewBox(){const w=1000/mapZoom,h=850/mapZoom;const x=(1000-w)/2+mapOffset.x,y=(850-h)/2+mapOffset.y;$('map').setAttribute('viewBox',[x,y,w,h].join(' '));const box=$('mapViewportRect');if(box)for(const [k,v] of Object.entries({x,y,width:w,height:h}))box.setAttribute(k,v);}
+    function power(n){n=Number(n)||0;return n<=0?'—':n>=1e8?(n/1e8).toFixed(2)+'亿':n>=1e4?(n/1e4).toFixed(1)+'万':n.toLocaleString();}
+  function renderMap(){
+    const a=account(current),d=a&&a.data,maps=Array.isArray(d&&d.maps)?d.maps.filter(m=>m&&typeof m.key==='string'):[];if(!maps.some(m=>m.key===mapKey))mapKey=maps[0]&&maps[0].key||'';
+    $('mapKey').innerHTML=maps.map(m=>'<option value="'+esc(m.key)+'">'+esc(m.name)+'</option>').join('');$('mapKey').value=mapKey;
+    const map=maps.find(m=>m.key===mapKey),tiles=Array.isArray(map&&map.tiles)?map.tiles.filter(t=>t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y))):[],live=d&&d.sceneReady&&mapKey==='IslandMapConfig'?d.buildings||[]:[],liveReady=!!(d&&d.sceneReady&&mapKey==='IslandMapConfig');
+    $('mapInfo').textContent=d?(liveReady?'实时战场 · '+d.campName:'静态地图布局 · 尚无实时阵营归属')+' · '+(d.entryOpen?'入口开放':d.entryText):'选择账号后读取地图；地形来自游戏地图配置';
+    if($('mapReadLive'))$('mapReadLive').disabled=!a||!a.loggedIn;
+    if(!map||!tiles.length){
+      $('positions').innerHTML='';mapPointIndex=new Map();selectedPoint=0;if(typeof mapFocusKey!=='undefined')mapFocusKey='';
+      const text=!a?'请先添加并选择账号':!a.online?'账号未上线，请先点击上线':!a.loggedIn?'账号登录中，地图就绪后自动显示':'角色已登录，等待海岛地图数据';
+      $('map').setAttribute('viewBox','0 0 1000 850');$('map').innerHTML='<rect width="1000" height="850" fill="#133b54"/><text x="500" y="420" text-anchor="middle" style="font-size:22px;fill:#cde8ed">'+esc(text)+'</text>';
+      if($('mapOverview'))$('mapOverview').innerHTML='';$('mapLegend').innerHTML='';$('mapInfo').textContent=text;
+      $('mine').disabled=true;$('mine').innerHTML='<option value="">地图尚未加载</option>';$('mine').value='';
+      if(!$('supply').open)renderPacks(d);targetInfo();return;
+    }
+    const category=t=>Number(t.buildingType)||(!t.buildingId?0:t.buildingId===1?1:t.buildingId>=2&&t.buildingId<=5?2:t.buildingId>=6&&t.buildingId<=9?3:t.buildingId===14?5:4);
+    const nativeArt=typeof window!=='undefined'&&window.__YD_ISLAND_MAP_ART__||{};
+    const typeName={1:'船舰',2:'金矿',3:'祭坛',5:'深渊'},symbol={1:'ship',2:'mine',3:'altar',5:'abyss'};
+    const terrainTheme=d&&d.bigIsland?Math.max(0,Math.min(2,Number(d.round||1)-1)):0;
+    const land=[['#6b885a','#759261','#5b7950'],['#b9d8d8','#cce4dc','#9abcc7'],['#c8b17a','#d4be86','#ad995f']][terrainTheme];
+    let minX=Math.min(0,...tiles.map(t=>t.x)),minY=Math.min(0,...tiles.map(t=>t.y)),maxX=Math.max(1,...tiles.map(t=>t.x)),maxY=Math.max(1,...tiles.map(t=>t.y));
+    const r=Math.min(880/(1.5*(maxX-minX)+2),720/(Math.sqrt(3)*(maxY-minY+1.5))),dx=(1000-r*(1.5*(maxX-minX)+2))/2+r,dy=(850-r*Math.sqrt(3)*(maxY-minY+1.5))/2+r;
+    const pos=t=>[dx+(t.x-minX)*1.5*r,dy+((t.y-minY)*2+(Number(t.x)&1))*Math.sqrt(3)*r/2];
+    if(typeof mapFocusKey!=='undefined'&&mapFocusKey!==current+'|'+map.key+'|'+liveReady){mapFocusKey=current+'|'+map.key+'|'+liveReady;const home=tiles.find(t=>((t.x<<16)|t.y)===Number(d&&d.building));if(home){const p=pos(home);mapOffset={x:p[0]-500,y:p[1]-425};}}
+    const points=(x,y)=>Array.from({length:6},(_,i)=>{const angle=i*Math.PI/3;return (x+r*Math.cos(angle)).toFixed(1)+','+(y+r*Math.sin(angle)).toFixed(1);}).join(' ');
+    const campIds=[...new Set(live.map(b=>Number(b.camp)).filter(n=>n>0))].sort((a,b)=>a-b),colors=['#e47b69','#69b6ed','#caa0ec','#edcf74','#75cca7','#eca6cf','#e9a76d','#9fb8dc'];
+    const campIndex=id=>Number((d&&d.campNames||[]).find(c=>Number(c.id)===Number(id))?.colorIndex)||Number(id)||1;
+    const campColor=id=>Number(id)===0?'#ceb98a':colors[(Math.max(1,campIndex(id))-1)%colors.length];
+    const campName=id=>(d&&d.campNames||[]).find(c=>Number(c.id)===Number(id))?.name||('阵营'+id);
+    let defs='<defs><linearGradient id="sea" x2="0" y2="1"><stop stop-color="#68b7ff"/><stop offset="1" stop-color="#4295e4"/></linearGradient><radialGradient id="portal"><stop stop-color="#dcb9ff"/><stop offset=".4" stop-color="#8a5ed6"/><stop offset="1" stop-color="#2c2252"/></radialGradient><pattern id="waves" width="90" height="60" patternUnits="userSpaceOnUse"><path d="M5 22 Q17 17 29 22 T53 22 M45 49 Q57 44 69 49 T93 49" stroke="#80becc" stroke-opacity=".15" fill="none"/></pattern><filter id="buildingShadow" x="-80%" y="-60%" width="260%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="2" flood-opacity=".6"/></filter><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#ffe087"/></marker>'+
+      '<symbol id="map-art-ship" viewBox="-28 -34 56 68"><ellipse cy="22" rx="25" ry="6" fill="#163e4f" opacity=".5"/><path d="M-25 10L24 10L15 24H-16Z" fill="#805237" stroke="#e1b76a" stroke-width="2"/><path d="M-14 14H16M-10 19H13" stroke="#b88a52"/><path d="M0-30V12" stroke="#724c30" stroke-width="4"/><path d="M-2-26L-20 7H-2Z" fill="#f5e8be" stroke="#ae9b6f"/><path d="M4-22L19 4H4Z" fill="currentColor" stroke="#f3d492" stroke-width="1.5"/><path d="M1-30L18-26L1-21Z" fill="currentColor" stroke="#ffe4a0"/></symbol>'+
+      '<symbol id="map-art-mine" viewBox="-28 -30 56 60"><path d="M-26 19L-17-6L-7-18L2-10L12-25L24 1L27 19Z" fill="#56646b" stroke="#263f49" stroke-width="2"/><path d="M-17-6L-7-18L-2-2L6-10L12-25L18-7" fill="none" stroke="#91a1a1" stroke-width="3"/><path d="M-8 17V5Q0-8 9 5V17" fill="#192e38" stroke="#8c7f60" stroke-width="3"/><path d="M-23 17L-17 8L-9 13L-10 22H-22Z M8 15L15 5L24 14L20 23H10Z" fill="#e7b33e" stroke="#fff0a0"/><path d="M13 9L14 19L21 15" fill="none" stroke="#fff0b8"/></symbol>'+
+      '<symbol id="map-art-altar" viewBox="-28 -36 56 72"><ellipse cy="23" rx="24" ry="8" fill="#626d7d" stroke="#b0b5a4"/><path d="M-18 21V12H18V21Z" fill="#798682" stroke="#d0ccb1"/><path d="M-13 13V-16H-5V13 M5 13V-16H13V13" fill="#a8b3a0" stroke="#e0ddbc" stroke-width="2"/><path d="M-19-16L0-30L19-16Z" fill="currentColor" stroke="#eddda8" stroke-width="2"/><path d="M0-13L5-4L0 5L-5-4Z" fill="#dbf4c9" stroke="#fff"/><path d="M-20 17H20" stroke="#d7d2b4" stroke-width="3"/></symbol>'+
+      '<symbol id="map-art-abyss" viewBox="-28 -34 56 68"><ellipse cy="19" rx="26" ry="9" fill="#302f4d"/><path d="M-23 19L-20-16L-11-27L-6-10L4-31L18-19L23 19Z" fill="#5f5779" stroke="#b6a3cc" stroke-width="2"/><ellipse cy="-2" rx="15" ry="21" fill="url(#portal)" stroke="#d7b3ff" stroke-width="2"/><path d="M1-17Q-14-7 1 0T0 15" fill="none" stroke="#e9ccff" stroke-width="2"/></symbol></defs>';
+    const artDefs=Object.entries(nativeArt).map(([key,a])=>'<symbol id="native-art-'+key+'" viewBox="'+(a.box||[0,0,a.width,a.height]).join(' ')+'"><image href="'+a.url+'" width="'+a.width+'" height="'+a.height+'"/></symbol>').join('');
+    defs=defs.replace('</defs>',artDefs+'</defs>');
+    const sprite=(key,x,y,w,h)=>nativeArt[key]?'<use data-native-art="'+key+'" href="#native-art-'+key+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" pointer-events="none"/>':'';
+    const groundKeys=[['caodi','shumu','shanshidikuai','shumu','shumu'],['bingkuai','bingshan','shanshidikuai','bingshan','bingshan'],['shadi','shulin','shanshidikuai','shulin','shulin']][terrainTheme];
+    const hasNative=!!nativeArt[groundKeys[0]];
+    const coast=hasNative?'':tiles.map(t=>{const p=pos(t);return '<polygon points="'+points(...p)+'" fill="#d1c393" stroke="#d1c393" stroke-width="5"/>';}).join('');
+    const terrain=tiles.map(t=>{const p=pos(t),blocked=category(t)===4,fill=land[(t.x+t.y)%3];let feature='';
+      if(t.type===2)feature='<path d="M-10 7L-3-8L1-3L5-10L12 7Z" fill="#6f7b7e" stroke="#b3b8a1" stroke-width=".7"/><path d="M-3-8L-1-2L-5-1 M5-10L8-3L3-3" fill="#d1d3b8"/>';
+      else if(Number(t.type)>0)feature='<path d="M-8 4L-2-9L4 4Z M-2 7L5-9L12 7Z" fill="'+(terrainTheme===1?'#7597a4':'#315842')+'" stroke="'+(terrainTheme===1?'#d8eeee':'#8ca06b')+'" stroke-width=".6"/><path d="M-2 4V9M5 7V11" stroke="#514c35" stroke-width="1.4"/>';
+      if(hasNative)return '<g data-terrain="'+t.type+'">'+sprite(groundKeys[t.type]||groundKeys[0],p[0]-r,p[1]-Math.sqrt(3)*r/2,2*r,2*r*194/180)+(liveReady&&Number(t.camp)>0?sprite('ui_hdzb_zjm_bm_dik'+campIndex(t.camp),p[0]-r,p[1]-Math.sqrt(3)*r/2,2*r,Math.sqrt(3)*r):'')+'</g>';
+      return '<g data-terrain="'+t.type+'"><polygon points="'+points(...p)+'" fill="'+fill+'" stroke="#355c4b" stroke-opacity=".35" stroke-width=".65"/>'+(blocked||Number(t.type)>0?'<g transform="translate('+p.join(' ')+') scale('+(r/14)+')">'+feature+'</g>':'')+'</g>';
+    }).join('');
+    const decor=hasNative?tiles.filter(t=>category(t)===4).sort((a,b)=>pos(a)[1]-pos(b)[1]).map(t=>{const p=pos(t),key=({10:'shanshi_1',11:'shanshi_2',12:'shanshi_3',13:['shumu_1','bingshan_1','shulin_1'][terrainTheme]})[t.buildingId],a=nativeArt[key];if(!a)return '';const w=t.buildingId===12?r*4:r*2,h=w*a.box[3]/a.box[2];return sprite(key,p[0]-w/2,p[1]+r*.8-h,w,h);}).join(''):'';
+    mapPointIndex=new Map();
+    const pois=tiles.filter(t=>[1,2,3,5].includes(category(t))).sort((a,b)=>pos(a)[1]-pos(b)[1]);
+    const overlays=[];
+    const buildings=pois.map(t=>{const id=(t.x<<16)|t.y,kind=category(t),b=live.find(b=>Number(b.id)===id),p=pos(t),color=b?campColor(b.camp):'#c5b68d',chosen=Number(selectedPoint)===id,mineLevel=kind===2?Math.max(1,t.buildingId-1):0;
+      let name=(b&&b.name)||t.name;if(!name||/^\d+$/.test(name))name=t.buildingName;if(!name||/^\d+$/.test(name))name=typeName[kind]+(kind===2?' '+mineLevel+'级':'');
+      const point={...t,id,kind,name,live:b||null};mapPointIndex.set(id,point);
+      const size=kind===1?r*4.4:kind===5?r*2.5:kind===3?r*2.4:r*(1.8+mineLevel*.45);
+      const shipLevel=[0,6,15,24,30].filter(l=>Number(b&&b.shipLv||0)>=l).length;
+      const artKey=kind===1?'fanchuan_'+Math.max(1,shipLevel):kind===2?'jinkuang_'+mineLevel:kind===3?'jitang_'+(t.buildingId-5):'shenyuan';
+      const aArt=nativeArt[artKey],artH=aArt?size*aArt.box[3]/aArt.box[2]:size;
+      const nativeBuilding=sprite(artKey,p[0]-size/2,p[1]+r*.65-artH,size,artH);
+      if(b&&kind!==5){
+        const friend=Number(b.camp)===Number(d.camp),neutral=!Number(b.camp),tone=neutral?'#ffcf68':friend?'#58ffa8':'#ff796d';
+
+        const hp=b.monsterHp!=null&&b.maxHp>0?Number(b.monsterHp):null;
+        const health=hp===null?'':'<rect x="-15" y="-6" width="30" height="4" rx="2" fill="#221917"/><rect x="-15" y="-6" width="'+(30*Math.min(1,Math.max(0,hp/b.maxHp)))+'" height="4" fill="'+tone+'"/><text y="-2.7" style="font-size:3.7px;fill:white;stroke:#191614;stroke-width:.8;paint-order:stroke">'+power(hp).replace('—','0')+'/'+power(b.maxHp)+'</text>';
+        overlays.push('<g pointer-events="none" text-anchor="middle" transform="translate('+p[0]+' '+(p[1]+r*.71)+')">'+(mapZoom>=2&&health?health:'<rect x="-10" y="-4" width="20" height="2.5" rx="1" fill="'+tone+'"/>')+(b.reachable===false?'<circle cx="-18" cy="1" r="3" fill="#2a1420" stroke="#ff473a"/><path d="M-20 -1l4 4" stroke="#ff473a" stroke-width="1.4"/>':'')+'</g>');
+      }
+      const label=$('mapNames').checked||chosen||mapZoom>=2.6;
+      return '<g data-map-point="'+id+'" tabindex="0" role="button" aria-label="'+esc(name)+'"><title>'+esc(name)+' ('+t.x+','+t.y+') · '+esc(b?Number(b.camp)===0?'中立':campName(b.camp):'配置位置，归属未读取')+'</title>'+
+        (chosen?'<ellipse cx="'+p[0]+'" cy="'+(p[1]+11)+'" rx="'+(size*.58)+'" ry="12" fill="#ffe19b" fill-opacity=".22" stroke="#ffe18c" stroke-width="3"/>':'')+
+        (nativeBuilding||'<use href="#map-art-'+symbol[kind]+'" x="'+(p[0]-size/2)+'" y="'+(p[1]-size*.7)+'" width="'+size+'" height="'+size+'" style="color:'+color+'" filter="url(#buildingShadow)"/>')+
+        (b?'<path d="M'+(p[0]+size*.35)+' '+(p[1]-size*.5)+'v18m0-18l13 4-13 5" fill="'+color+'" stroke="#fff3cf" stroke-width="1.2"/>':'')+
+        '<rect data-map-hit="'+id+'" x="'+(p[0]-size*.6)+'" y="'+(p[1]+r*.65-artH)+'" width="'+(size*1.2)+'" height="'+(artH+r)+'" fill="transparent" pointer-events="all" rx="6"/>'+
+        (label?'<text class="map-label" style="font-size:'+(mapZoom>=2?5:10)+'px;stroke-width:1.5px" x="'+p[0]+'" y="'+(p[1]+r*.71+3)+'">'+esc(name)+'</text>':'')+'</g>';
+    }).join('');
+    let movement='';if(liveReady&&d.moveInfo){const from=mapPointIndex.get(Number(d.moveInfo.fromBuilding||d.building)),to=mapPointIndex.get(Number(d.moveInfo.toBuilding));if(from&&to){const p=pos(from),q=pos(to);movement='<path d="M'+p.join(' ')+'L'+q.join(' ')+'" stroke="#ffe087" stroke-width="3" stroke-dasharray="8 6" fill="none" marker-end="url(#arrow)"/>';}}
+    let pins='',roster='',stacks=new Map();
+    if(liveReady)state.accounts.forEach((a,i)=>{
+      const v=a.data;
+      if(!a.loggedIn||!v?.sceneReady||(!$('allMap').checked&&a.id!==current))return;
+      const same=['round','floor','bigIsland'].every(k=>String(d[k])===String(v[k]))&&JSON.stringify((v.campNames||[]).map(c=>c.name).sort())===JSON.stringify((d.campNames||[]).map(c=>c.name).sort());
+      const src=same&&mapPointIndex.get(Number(v.moveInfo?.fromBuilding||v.building)),dst=same&&mapPointIndex.get(Number(v.moveInfo?.toBuilding)),site=dst||src;
+      const tag=a.roleName||a.label||a.account;
+      roster+='<button data-locate="'+esc(a.id)+'">'+esc(tag+' · '+(!same?'其他战场':!site?'位置未知':(dst?'前往 ':'')+site.name))+'</button>';
+      if(!site)return;
+      const [x,y]=pos(site),n=stacks.get(site.id)||0;stacks.set(site.id,n+1);
+      const color=selected.has(a.id)?'#087450':'#254d82';
+      if(src&&dst&&a.id!==current)movement+='<path d="M'+pos(src).join(' ')+'L'+x+' '+y+'" stroke="#ffdc74" stroke-dasharray="4 3" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>';
+      const caption=(dst?'→ ':'')+tag,w=Math.max(20,Math.min(58,Array.from(caption).length*4.7+5));
+      pins+='<g pointer-events="none" transform="translate('+(x+Math.floor(n/5)*44)+' '+(y-20-n%5*8)+')"><rect x="'+(-w/2)+'" y="-3.6" width="'+w+'" height="7.2" rx="2" fill="'+color+'" stroke="#e4f9ff" stroke-width=".5"/><text text-anchor="middle" y="1.7" style="font-size:4.6px;fill:white;font-weight:bold">'+esc(caption)+'</text></g>';
+    });
+    $('positions').innerHTML=roster;
+
+    $('map').innerHTML=defs+'<rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#sea)"/><rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#waves)"/>'+'<g id="island-world-layer">'+coast+terrain+decor+movement+buildings+overlays.join('')+pins+'</g><text x="45" y="42" style="font-size:18px;fill:#c6e4dc;font-weight:bold">'+(liveReady?'海岛战场':'海岛地形 · 静态布局')+'</text><text x="45" y="65" style="font-size:12px;fill:#99c4c8">'+(liveReady?'旗帜颜色代表实时阵营，虚线为行军方向示意':'未加载实时战场，建筑不表示已被占领')+'</text>';
+    if($('mapOverview'))$('mapOverview').innerHTML='<use href="#island-world-layer"/><rect id="mapViewportRect" fill="none" stroke="#fff3b3" stroke-width="8" pointer-events="none"/>';
+    mapViewBox();
+    $('mapLegend').innerHTML='<span>🟢 本方　🔴 敌方　⛔ 当前不可达　→ 行军目标　⛵ 船舰</span><span>⛰ 金矿</span><span>◇ 祭坛</span><span>◉ 深渊</span><span>🌲 林地 / 岩地为障碍</span>'+(liveReady?'<span><i style="background:#ceb98a"></i>中立</span>'+campIds.map(id=>'<span><i style="background:'+campColor(id)+'"></i>'+esc(campName(id))+(Number(id)===Number(d.camp)?'（本方）':'')+'</span>').join(''):'<span style="color:#e7cb8d">归属尚未读取</span>');
+    const prior=$('mine').value;$('mine').disabled=!liveReady;$('mine').innerHTML='<option value="">'+(liveReady?'请选择矿点或祭坛':d&&d.entryOpen?'实时地图未加载，请点读取实时战场':'入口未开放，暂不能选择进攻矿点')+'</option>'+live.filter(b=>[2,3].includes(Number(b.type))).map(b=>'<option value="'+b.id+'">'+esc(b.name)+' ('+b.x+','+b.y+') · '+esc(Number(b.camp)===0?'中立':campName(b.camp))+'</option>').join('');if([...$('mine').options].some(o=>o.value===prior))$('mine').value=prior;
+    if(live.some(b=>Number(b.id)===Number(selectedPoint)&&[2,3].includes(Number(b.type))))$('mine').value=String(selectedPoint);
+    if(!$('supply').open)renderPacks(d);targetInfo();
+    if(a&&a.loggedIn&&d&&d.entryOpen&&!liveReady)readLiveMap(a.id);
+  }
+  let detailKey='',detailTime=0;
+  let rosterKind=-1,queueData=null,detailSequence=0;

@@ -1,0 +1,408 @@
+  async function topUpDiamondsWithVoucher(g, reason, wantBatch) {
+    var ob = g && g.OpenBoxModel;
+    var actModel = g && g.OpenBoxActivityModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var pkgTbl = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var batch648 = Math.max(1, Number(wantBatch) || 10);
+    if (!ob) return false;
+
+    // 1. 优先扫描所有带魔兽蛋的成长礼包 / 常驻礼包（排除保级花304000003、回溯石304000001、未触发限时弹窗礼包）
+    var eggPacks = [];
+    Object.keys(sgTbl).forEach(function (k) {
+      var sg = sgTbl[k];
+      if (!sg || !sg.payId) return;
+      var pid = Number(sg.payId);
+      if (pid >= 600000 && pid < 700000) return; // 6xxxxx 属于限时弹窗礼包，后面单独查已触发列表
+      if (pid === 400041 || pid === 400042 || pid === 400045 || pid === 400046) return;
+      var pay = payTbl[pid];
+      if (!pay || Number(pay.cash || 0) <= 0) return;
+      var pname = String(pay.nameCN || "");
+      if (/保护|保级|回溯/.test(pname)) return;
+      var pk = pkgTbl[pid] || pkgTbl[sg.id];
+      var items = (pk && Array.isArray(pk.item)) ? pk.item : [];
+      var hasEgg = items.indexOf(301000003) >= 0 || items.indexOf(301000002) >= 0 || /魔兽成长|魔兽蛋/.test(pname);
+      if (!hasEgg) return;
+      if (items.indexOf(304000003) >= 0 || items.indexOf(304000001) >= 0) return;
+      var lim = Number(sg.limit || 0);
+      var bought = 0;
+      try { bought = Number(ob.getBuyItemCount(sg.id)) || 0; } catch (e) {}
+      var remain = lim > 0 ? Math.max(0, lim - bought) : 99;
+      if (remain > 0) {
+        eggPacks.push({ gid: Number(sg.id), payId: pid, name: pname || ("魔兽蛋礼包" + pid), cash: Number(pay.cash), remain: remain });
+      }
+    });
+    eggPacks.sort(function (a, b) { return b.cash - a.cash || a.payId - b.payId; });
+    for (var e = 0; e < eggPacks.length; e++) {
+      var ep = eggPacks[e];
+      var buyN = Math.min(ep.remain, ep.cash >= 648 ? batch648 : 99);
+      addLog(reason + "：钻石不足，花代金购买【" + ep.name + "】(payId=" + ep.payId + ") ×" + buyN + " 补钻+拿魔兽蛋", "success");
+      var eRes = await voucherPayOnce(ep.payId, buyN, ep.name);
+      if (eRes.ok) { await sleep(450); return true; }
+      addLog(reason + "：购买【" + ep.name + "】失败：" + eRes.reason, "warn");
+    }
+
+    // 2. 检查已触发且未过期的魔兽限时礼包（优先 1~6 链式礼包，非648 每次买 99 个，648 每次买 10 个）
+    var livePetEggPack = findLimitPackPayIdForItem(g, 301000003, [608061, 608062, 608063, 608064, 608065, 608066]);
+    if (livePetEggPack) {
+      var lpCash = Number((payTbl[livePetEggPack] && payTbl[livePetEggPack].cash) || 648);
+      var buyLp = lpCash >= 128 ? batch648 : 99;
+      addLog(reason + "：钻石不足，花代金购买已触发魔兽限时礼包(payId=" + livePetEggPack + ") ×" + buyLp + " 补钻+拿魔兽蛋", "success");
+      var lpRes = await voucherPayOnce(livePetEggPack, buyLp, "魔兽限时礼包补钻");
+      if (lpRes.ok) { await sleep(450); return true; }
+    }
+
+    // 3. 飞刀夺宝（Type 54）648 礼包（每次买 10 个）
+    try {
+      var act54 = actModel && actModel.GetActivityDataByType(54);
+      var pack54 = act54 ? getActivity648Pack(g, act54) : null;
+      if (act54 && pack54) {
+        var rem54 = getActivityPackRemain(act54, pack54);
+        if (rem54 > 0) {
+          var buy54 = Math.min(rem54, batch648);
+          addLog(reason + "：钻石不足，花代金购买飞刀夺宝 648 礼包(payId=" + pack54.payId + ") ×" + buy54 + " 补钻", "success");
+          var res54 = await voucherPayOnce(pack54.payId, buy54, "飞刀夺宝648补钻");
+          if (res54.ok) { await sleep(450); return true; }
+          addLog(reason + "：购买飞刀夺宝648礼包失败：" + res54.reason, "warn");
+        }
+      }
+    } catch (e) {}
+
+    // 4. 兜底：商城 Shop 46 极品魔能矿 648（400044），严禁买保级花与回溯石
+    var sg44 = sgTbl[400044];
+    var lim44 = Number(sg44 && sg44.limit) || 30;
+    var bought44 = 0;
+    try { bought44 = Number(ob.getBuyItemCount(400044)) || 0; } catch (e) {}
+    var rem44 = lim44 > 0 ? Math.max(0, lim44 - bought44) : 99;
+    if (rem44 > 0) {
+      var buy44 = Math.min(rem44, batch648);
+      addLog(reason + "：钻石不足，花代金购买【高级强化礼包2(极品魔能矿)】(payId=400044) ×" + buy44 + " 补钻", "success");
+      var r44 = await voucherPayOnce(400044, buy44, "高级强化礼包2");
+      if (r44.ok) { await sleep(450); return true; }
+      addLog(reason + "：购买高级强化礼包2失败：" + r44.reason, "warn");
+    }
+    return false;
+  }
+
+  var PET_ENHANCE_ORE_PACK_DEFS = [
+    { id: 400043, name: "高级强化礼包1(极品矿1)", cash: 328, desc: "1极品矿+20魔能矿+3280钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false, hasSuper: true },
+    { id: 400044, name: "高级强化礼包2(极品矿2)", cash: 648, desc: "2极品矿+40魔能矿+6480钻(限30)", defBatch: 1, defTimes: 30, defEn: true, isLimit: false, hasSuper: true },
+    { id: 643005, name: "魔兽强化礼包5(魔能矿)",  cash: 328, desc: "350魔能矿+3280钻(限触发)",      defBatch: 1, defTimes: 20, defEn: true, isLimit: true,  hasSuper: false },
+    { id: 643006, name: "魔兽强化礼包6(魔能矿)",  cash: 648, desc: "700魔能矿+6480钻(限触发)",      defBatch: 1, defTimes: 20, defEn: true, isLimit: true,  hasSuper: false }
+  ];
+
+  var PET_LIMIT_PACK_DEFS = [
+    { id: 608061, name: "魔兽限时礼包1", cash: 30,  desc: "4蓝蛋+300钻+20宝箱", defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608062, name: "魔兽限时礼包2", cash: 68,  desc: "9蓝蛋+680钻+40宝箱", defBatch: 99, defTimes: 1, defEn: true },
+    { id: 608063, name: "魔兽限时礼包3", cash: 128, desc: "2橙+2蓝+1280钻",     defBatch: 10, defTimes: 1, defEn: true },
+    { id: 608064, name: "魔兽限时礼包4", cash: 198, desc: "3橙+4蓝+1980钻",     defBatch: 10, defTimes: 1, defEn: true },
+    { id: 608065, name: "魔兽限时礼包5", cash: 328, desc: "5橙+6蓝+3280钻",     defBatch: 10, defTimes: 1, defEn: true },
+    { id: 608066, name: "魔兽限时礼包6", cash: 648, desc: "10橙+10蓝+6480钻",   defBatch: 10, defTimes: 5, defEn: true }
+  ];
+
+  function getPetPackPlans(cfg) {
+    var saved = (cfg && cfg.packPlans && typeof cfg.packPlans === "object") ? cfg.packPlans : null;
+    var plans = {};
+    PET_LIMIT_PACK_DEFS.forEach(function (d) {
+      var s = saved && (saved[d.id] || saved[String(d.id)]);
+      if (s && typeof s === "object") {
+        plans[d.id] = {
+          enabled: !!s.enabled,
+          batch: Math.max(1, Math.min(99, Number(s.batch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(s.maxTimes) || 0)
+        };
+      } else if (d.id === 608066 && cfg && (cfg.packEggBatch != null || cfg.maxPackEggBatches != null)) {
+        plans[d.id] = {
+          enabled: true,
+          batch: Math.max(1, Math.min(99, Number(cfg.packEggBatch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(cfg.maxPackEggBatches != null ? cfg.maxPackEggBatches : d.defTimes))
+        };
+      } else {
+        plans[d.id] = { enabled: d.defEn, batch: d.defBatch, maxTimes: d.defTimes };
+      }
+    });
+    return plans;
+  }
+
+  var WARLORD_PACK_DEFS = [
+    { id: 611061, name: "群雄限时礼包1", cash: 30,  desc: "4高级令+300钻",       defBatch: 99, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611062, name: "群雄限时礼包2", cash: 68,  desc: "9高级令+680钻",       defBatch: 99, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611063, name: "群雄限时礼包3", cash: 128, desc: "16高级令+1280钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611064, name: "群雄限时礼包4", cash: 198, desc: "25高级令+1980钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611065, name: "群雄限时礼包5", cash: 328, desc: "40高级令+3280钻",     defBatch: 10, defTimes: 1, defEn: true,  isLimit: true },
+    { id: 611066, name: "群雄限时礼包6", cash: 648, desc: "80高级令+6480钻",     defBatch: 10, defTimes: 10, defEn: true, isLimit: true },
+    { id: 400034, name: "群雄升星礼包1", cash: 68,  desc: "2高级令+6材料+680钻", defBatch: 5,  defTimes: 1, defEn: true,  isLimit: false },
+    { id: 400035, name: "群雄升星礼包2", cash: 198, desc: "5高级令+18材料+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400036, name: "群雄升星礼包3", cash: 648, desc: "12高级令+60材料+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+
+
+  var RARITY_PACK_DEFS = [
+    { id: 546021, name: "秘宝培养礼包1", cash: 68,  desc: "4星淬晶+10石+680钻",  defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546022, name: "秘宝培养礼包2", cash: 198, desc: "12星淬晶+25石+1980钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false },
+    { id: 546023, name: "秘宝培养礼包3", cash: 648, desc: "40星淬晶+80石+6480钻", defBatch: 5, defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+  var PARTNER_FRUIT_PACK_DEFS = [
+    { id: 610061, name: "战宠限时礼包1", cash: 30,  desc: "3绿果+3蓝果+300钻",       defBatch: 99, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610062, name: "战宠限时礼包2", cash: 68,  desc: "3金果(+100)+680钻",       defBatch: 99, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610063, name: "战宠限时礼包3", cash: 128, desc: "5金果+1280钻",            defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610064, name: "战宠限时礼包4", cash: 198, desc: "8金果+1980钻",            defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610065, name: "战宠限时礼包5", cash: 328, desc: "12金果+3280钻",           defBatch: 10, defTimes: 1,  defEn: true, isLimit: true },
+    { id: 610066, name: "战宠限时礼包6", cash: 648, desc: "24金果+6480钻",           defBatch: 10, defTimes: 15, defEn: true, isLimit: true },
+    { id: 400038, name: "战宠晋升礼包1", cash: 128, desc: "2金果+1晋升石+1280钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400039, name: "战宠晋升礼包2", cash: 648, desc: "10金果+5晋升石+6480钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400040, name: "元素亲和礼包",  cash: 328, desc: "5金果+1元素亲和+3280钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 400026, name: "战宠每日礼包1", cash: 198, desc: "3金果+战宠蛋+1980钻(限4)",  defBatch: 4,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 400027, name: "战宠每日礼包2", cash: 648, desc: "8金果+战宠蛋+6480钻(限4)",  defBatch: 4,  defTimes: 1, defEn: true, isLimit: false }
+  ];
+
+  var PAGODA48_PACK_DEFS = [
+    { id: 450001, name: "珍宝礼包1", cash: 6,   desc: "2珍宝令+60钻(限5)",     defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450002, name: "珍宝礼包2", cash: 30,  desc: "8珍宝令+300钻(限5)",    defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450003, name: "珍宝礼包3", cash: 98,  desc: "20珍宝令+980钻(限5)",   defBatch: 5,  defTimes: 1, defEn: true, isLimit: false },
+    { id: 450004, name: "珍宝礼包4", cash: 198, desc: "40珍宝令+1980钻(限10)", defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 450005, name: "珍宝礼包5", cash: 328, desc: "60珍宝令+3280钻",       defBatch: 10, defTimes: 1, defEn: true, isLimit: false },
+    { id: 450006, name: "珍宝礼包6", cash: 648, desc: "120珍宝令+6480钻",      defBatch: 10, defTimes: 5, defEn: true, isLimit: false }
+  ];
+
+  function getActiveLimitPackMap(g) {
+    var ob = g && g.OpenBoxModel;
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var actList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+    var map = {};
+    actList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) map[Number(pkg.id)] = true;
+    });
+    return map;
+  }
+
+  function getDynamicPackDefsForItem(g, targetItemId, fallbackDefs, disableBelowCash) {
+    var pkgCfg = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var itemTbl = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var activeMap = getActiveLimitPackMap(g);
+    var seen = {};
+    var out = [];
+
+    function fmtRewards(items, counts) {
+      var parts = [];
+      for (var i = 0; i < items.length; i++) {
+        var iid = Number(items[i]) || 0;
+        var cnt = Number(counts[i]) || 0;
+        if (!iid || cnt <= 0) continue;
+        var nm = iid === 10300000 ? "钻"
+          : (iid === 15500001 ? "高级招募令"
+          : (iid === 15500000 ? "普通招募令"
+          : (iid === 16100000 ? "高级寻宝令"
+          : (iid === 16100003 ? "普通寻宝令"
+          : (iid === 16100001 ? "秘宝石"
+          : translatedText((itemTbl[iid] && itemTbl[iid].name) || "", String(iid)))))));
+        parts.push(cnt + nm);
+      }
+      return parts.join("+");
+    }
+
+    Object.keys(pkgCfg).forEach(function (k) {
+      var pid = Number(k);
+      var pk = pkgCfg[k];
+      if (!Array.isArray(pk?.item)) return;
+      if (!pk.item.includes(Number(targetItemId)) && !(targetItemId===16100000 && pk.item.includes("16100000"))) return;
+      var pay = payTbl[pid];
+      var cash = Number(pay && pay.cash || 0);
+      if (!(cash > 0)) return;
+      seen[pid] = true;
+      var sg = sgTbl[pid] || {};
+      var lim = Number(sg.limit || 0);
+      var isLimit = Number(pk.type) === 2 || lim <= 0;
+      var tag = isLimit ? (activeMap[pid] ? " [已触发]" : " [未触发]") : (lim > 0 ? (" [限" + lim + "]") : "");
+      var rawName = (pay && pay.nameCN) ? String(pay.nameCN) : ("礼包" + pid);
+      var defBatch = !isLimit && lim > 0 ? Math.min(lim, 10) : (cash >= 128 ? 10 : 99);
+      var defTimes = isLimit ? (cash >= 648 ? 10 : 1) : 1;
+      var defEn = isLimit && disableBelowCash > 0 ? (cash >= disableBelowCash) : true;
+      out.push({
+        id: pid,
+        name: rawName + tag,
+        cash: cash,
+        desc: fmtRewards(pk.item, pk.count || []),
+        defBatch: defBatch,
+        defTimes: defTimes,
+        defEn: defEn,
+        isLimit: isLimit
+      });
+    });
+
+    if (!out.length && Array.isArray(fallbackDefs)) return fallbackDefs;
+    out.sort(function (a, b) {
+      if (a.isLimit !== b.isLimit) return a.isLimit ? -1 : 1;
+      return (a.cash - b.cash) || (a.id - b.id);
+    });
+    return out;
+  }
+
+  function getWarlordPackDefs(g) {
+    // 群雄限时礼包 1~3 默认不勾（用户反馈仅 4/5/6 可买，面板仍列出并实时标出[已触发]/[未触发]）
+    return getDynamicPackDefsForItem(g, 15500001, WARLORD_PACK_DEFS, 198);
+  }
+
+  function getRarityPackDefs(g) {
+    const group=g?.Config?.KnightsPopupPackagesConfig?.[39]?.packages;
+    const grouped=Array.isArray(group)&&group.length>0;
+    const inGroup=d=>grouped&&group.some(id=>Number(id)===d.id);
+    return getDynamicPackDefsForItem(g,16100000,[],0).filter(d=>!grouped||!d.isLimit||inGroup(d)).map(d=>({
+      ...d, isLimit:d.isLimit||inGroup(d), defEn:true, defBatch:Number(d.cash)===648?10:1, defTimes:10
+    }));
+  }
+
+  function buildPackPlans(defs, savedMap) {
+    var saved = (savedMap && typeof savedMap === "object") ? savedMap : null;
+    var plans = {};
+    defs.forEach(function (d) {
+      var s = saved && (saved[d.id] || saved[String(d.id)]);
+      if (s && typeof s === "object") {
+        plans[d.id] = {
+          enabled: !!s.enabled,
+          batch: Math.max(1, Math.min(99, Number(s.batch) || d.defBatch)),
+          maxTimes: Math.max(0, Number(s.maxTimes) || 0)
+        };
+      } else {
+        plans[d.id] = { enabled: d.defEn !== false, batch: d.defBatch, maxTimes: d.defTimes };
+      }
+    });
+    return plans;
+  }
+
+  function getPackPurchasedStatusHtml(d) {
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var actMap = getActiveLimitPackMap(g);
+    var hist = (dailyBatchState.packPurchaseHistory && dailyBatchState.packPurchaseHistory[d.id]) || null;
+    var sessionTxt = (hist && hist.count > 0) ? ("(本轮+" + hist.count + ")") : "";
+    var sg = sgTbl[d.id] || {};
+    var lim = Number(sg.limit || 0);
+    // Type 48 珍宝塔活动内限购优先读 act.buyRecords
+    var bought = 0;
+    try {
+      if (d.id >= 450000 && d.id <= 450010 && g && g.OpenBoxActivityModel) {
+        var act48 = g.OpenBoxActivityModel.GetActivityDataByType(48);
+        var shop48 = act48 && g.Config && g.Config.KnightsActivityType48ShopConfig && g.Config.KnightsActivityType48ShopConfig[act48.id];
+        if (shop48 && shop48[d.id]) lim = Number(shop48[d.id].limit || lim);
+        bought = Number(act48 && act48.buyRecords && act48.buyRecords[d.id]) || 0;
+      } else if (ob && typeof ob.getBuyItemCount === "function") {
+        bought = Number(ob.getBuyItemCount(d.id)) || 0;
+      }
+    } catch (e) {}
+    if (!d.isLimit && lim > 0 && lim < 9000) {
+      if (bought >= lim) return "<span style='color:#8ef2a8;white-space:nowrap'>已买满 " + bought + "/" + lim + sessionTxt + "</span>";
+      if (bought > 0) return "<span style='color:#ffd27a;white-space:nowrap'>已购 " + bought + "/" + lim + sessionTxt + "</span>";
+      return "<span style='color:#93a89b;white-space:nowrap'>未购 0/" + lim + sessionTxt + "</span>";
+    }
+    if (d.isLimit) {
+      if (hist && hist.count > 0) {
+        return "<span style='color:#8ef2a8;white-space:nowrap'>已购 ×" + hist.count + (actMap[d.id] ? "·可续" : "") + "</span>";
+      }
+      if (actMap[d.id]) return "<span style='color:#7ce6ff;white-space:nowrap'>已触发(未购)</span>";
+      return "<span style='color:#7d8f84;white-space:nowrap'>未触发</span>";
+    }
+    if (bought > 0 || (hist && hist.count > 0)) {
+      return "<span style='color:#8ef2a8;white-space:nowrap'>已购 ×" + Math.max(bought, (hist && hist.count) || 0) + "</span>";
+    }
+    return "<span style='color:#93a89b;white-space:nowrap'>未购</span>";
+  }
+
+  function renderPackPlanTable(defs, plans, clsPrefix, colTitle) {
+    var rows = defs.map(function (d) {
+      var p = plans[d.id];
+      return "<tr>" +
+        "<td style='padding:3px 4px;white-space:nowrap'><label><input class='" + clsPrefix + "_en' data-id='" + d.id + "' type='checkbox' " + (p.enabled ? "checked" : "") + "> " + escapeHtml(d.name) + "</label></td>" +
+        "<td style='padding:3px 4px;color:#ffd27a;white-space:nowrap'>¥" + d.cash + "</td>" +
+        "<td style='padding:3px 4px;color:#b8d4c2;font-size:11px'>" + escapeHtml(d.desc) + "</td>" +
+        "<td style='padding:3px 4px;font-size:11px'>" + getPackPurchasedStatusHtml(d) + "</td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_batch' data-id='" + d.id + "' type='number' min='1' max='99' value='" + p.batch + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+        "<td style='padding:3px 4px'><input class='" + clsPrefix + "_times' data-id='" + d.id + "' type='number' min='0' max='100' value='" + p.maxTimes + "' style='width:44px;padding:2px;background:#16241b;color:#fff;border:1px solid #587064'></td>" +
+      "</tr>";
+    }).join("");
+    return "<table style='width:100%;border-collapse:collapse;font-size:12px;background:#111d16;border:1px solid #354c3e;border-radius:4px'>" +
+      "<thead><tr style='color:#9ed0ab;border-bottom:1px solid #354c3e'>" +
+        "<th style='text-align:left;padding:3px 4px'>" + escapeHtml(colTitle || "礼包名称") + "</th>" +
+        "<th style='text-align:left;padding:3px 4px'>单价</th>" +
+        "<th style='text-align:left;padding:3px 4px'>每份内容</th>" +
+        "<th style='text-align:left;padding:3px 4px'>已购状态</th>" +
+        "<th style='text-align:left;padding:3px 4px'>单次份数</th>" +
+        "<th style='text-align:left;padding:3px 4px'>购买次数</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table>";
+  }
+
+  function readPackPlanTable(modal, defs, clsPrefix) {
+    var next = {};
+    defs.forEach(function (d) {
+      var enEl = modal.querySelector("." + clsPrefix + "_en[data-id='" + d.id + "']");
+      var bEl = modal.querySelector("." + clsPrefix + "_batch[data-id='" + d.id + "']");
+      var tEl = modal.querySelector("." + clsPrefix + "_times[data-id='" + d.id + "']");
+      next[d.id] = {
+        enabled: !!(enEl && enEl.checked),
+        batch: Math.max(1, Math.min(99, Number(bEl && bEl.value) || d.defBatch)),
+        maxTimes: Math.max(0, Number(tEl && tEl.value) || 0)
+      };
+    });
+    return next;
+  }
+
+  async function buyNextConfiguredPack(g, defs, plans, usedMap, failedMap, logPrefix, reason, guard) {
+    var ob = g && g.OpenBoxModel;
+    var sgTbl = (g && g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var actList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+    var activeIds = {};
+    actList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) activeIds[Number(pkg.id)] = true;
+    });
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      var p = plans[d.id];
+      if (!p || !p.enabled || p.maxTimes <= 0) continue;
+      if (failedMap[d.id]) continue;
+      var used = usedMap[d.id] || 0;
+      if (used >= p.maxTimes) continue;
+      if (d.isLimit && !activeIds[d.id]) continue;
+      var buyQty = p.batch;
+      if (!d.isLimit) {
+        var sg = sgTbl[d.id];
+        var lim = Number(sg && sg.limit);
+        if (lim > 0) {
+          var bought = 0;
+          try { bought = Number(ob.getBuyItemCount(d.id)) || 0; } catch (e) {}
+          var rem = Math.max(0, lim - bought);
+          if (rem <= 0) { failedMap[d.id] = true; continue; }
+          buyQty = Math.min(buyQty, rem);
+        }
+      }
+      addLog(logPrefix + "：" + reason + "，购买【" + d.name + "】(" + d.id + ") ×" + buyQty +
+        "（¥" + (d.cash * buyQty) + "，第 " + (used + 1) + "/" + p.maxTimes + " 次）", "success");
+      var res = await voucherPayOnce(d.id, buyQty, d.name, guard?()=>guard(d.id):undefined);
+      if (res.ok) {
+        usedMap[d.id] = used + 1;
+        await sleep(450);
+        return { ok: true, def: d, qty: buyQty };
+      } else {
+        if(guard)return {ok:false,reason:res.reason||"付款未确认"};
+        failedMap[d.id] = true;
+        addLog(logPrefix + "：购买【" + d.name + "】(" + d.id + ")失败（跳过该档）：" + res.reason, "error");
+      }
+    }
+    return { ok: false };
+  }
+
+  // E13: 宝箱自动开启（参考助手配置：倍速 / 最低品质 / 双属性筛选 / 穿戴或停止 / 回收方式 / 数量与等级上限）
+  var CHEST_ASSIST_ATTR_DEFS = [
+    { id: 7, name: "连击" }, { id: 10, name: "击晕" }, { id: 9, name: "暴击" },
+    { id: 6, name: "反击" }, { id: 8, name: "闪避" }, { id: 5, name: "吸血" },
+    { id: 311, name: "抗连击" }, { id: 303, name: "抗击晕" }, { id: 302, name: "抗暴击" },
+    { id: 304, name: "抗反击" }, { id: 301, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+  ];
+

@@ -1,0 +1,679 @@
+(function(){
+  if(!window.__YD_RUNTIME_BUILD__)window.__YD_RUNTIME_BUILD__="local";
+  if (document.getElementById('yd_console_box')) { alert('控制台已存在'); return; }
+  if(window.YDBulwark)window.YDBulwark.dispose();if(window.YDDragonTD)window.YDDragonTD.dispose();if(window.YDArenaPvP)window.YDArenaPvP.dispose();delete window.__YD_DRAGONT_CONSOLE_HOST__;delete window.__YD_ARENA_PVP_HOST__;
+  delete window.__YD_BULWARK_CONSOLE_HOST__;
+  var legacyBulwarkEntry=document.getElementById('yd_bulwark_launcher');if(legacyBulwarkEntry)legacyBulwarkEntry.remove();
+  var FEATURE_KEYS = {
+    bulwark: "bulwarkAutomation",
+    bulwarkFire: "bulwarkAutomation",
+    dragonTD: "bulwarkAutomation",
+    arenaPvp: "bulwarkAutomation",
+    arenaCrossSports: "bulwarkAutomation",
+    arenaCardWar: "bulwarkAutomation",
+    arenaAutoChess: "bulwarkAutomation",
+    arenaDefenceTower: "bulwarkAutomation",
+    arenaMinionTower: "bulwarkAutomation",
+    starWish: "bulwarkAutomation",
+    spellUpgrade: "bulwarkAutomation",
+    spellCheck: "bulwarkAutomation",
+    spellUpgradeAvg: "bulwarkAutomation",
+    warlordDrawOnce: "bulwarkAutomation",
+    warlordDrawRed: "bulwarkAutomation",
+    warlordDisband: "bulwarkAutomation",
+    rarityDrawOnce101: "bulwarkAutomation",
+    rarityDrawOnce102: "bulwarkAutomation",
+    rarityDrawRed101: "bulwarkAutomation",
+    rarityDisband: "bulwarkAutomation",
+    petSkill: "petSkillRefine",
+    petGrowth: "petSkillRefine",
+    gemPanel: "gemAutomation",
+    norm: "normalDice",
+    gold: "goldDice",
+    claim: "secretClaim",
+    secretClaim: "secretClaim",
+    secretPurchase: "secretPurchase",
+    secret648Gift: "secret648Gift",
+    secretDiceSpeed: "normalDice",
+    soul: "soulRefine",
+    soulOneClick: "soulRefine",
+    soulEvolve: "soulEvolve",
+    einherjarRefine: "einherjarRefine",
+    einherjarColorRefine: "einherjarColorRefine",
+    chest: "chestOpen",
+    chestSpeed: "chestSpeed",
+    chestReplaceThreshold: "chestReplaceThreshold",
+    chestPriorityConfig: "chestPriorityConfig",
+    chestSupremeAttr: "chestSupremeAttr",
+    equipRefineRecycle: "equipRefineRecycle",
+    chestExchange: "chestOpen",
+    equipRefine: "equipRefine",
+    equipRefineLimit: "equipRefineLimit",
+    artifact: "artifactForge",
+    artifactRetainConfig: "artifactForge",
+    artifactCompose: "artifactCompose",
+    giftPanel: "giftPanel",
+    redeemCodes: "redeemCodes",
+    meritShop: "meritShop"
+  };
+
+  // 1. 静默屏蔽「找不到语言包id」刷屏警告
+  (function muteMissingLangWarnings() {
+    if (window.__YD_LANG_WARN_MUTED__) return;
+    window.__YD_LANG_WARN_MUTED__ = true;
+    ["warn", "error", "log"].forEach(function (m) {
+      var orig = window.console && window.console[m];
+      if (typeof orig !== "function") return;
+      window.console[m] = function () {
+        if (arguments.length && typeof arguments[0] === "string" && arguments[0].indexOf("找不到语言包id") >= 0) {
+          return;
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+  })();
+
+  // 2. 后台标签页保活防节流（Web Worker 驱动 sleep + 后台 Egret 补帧）
+  var ydBgWorker = null;
+  var ydBgWorkerOk = false;
+  var ydBgNextId = 1;
+  var ydBgCbs = {};
+  (function initConsoleBgWorker() {
+    if (typeof window.Worker !== "function" || typeof window.Blob !== "function") return;
+    try {
+      var code =
+        "var t={};self.onmessage=function(e){var d=e.data||{};" +
+        "if(d.c==='s'){t[d.i]=setTimeout(function(){delete t[d.i];self.postMessage({i:d.i});},Math.max(0,Number(d.m)||0));}" +
+        "else if(d.c==='x'&&t[d.i]){clearTimeout(t[d.i]);delete t[d.i];}};";
+      var blob = new Blob([code], { type: "application/javascript" });
+      var url = URL.createObjectURL(blob);
+      ydBgWorker = new Worker(url);
+      ydBgWorker.onmessage = function (e) {
+        var id = e.data && e.data.i;
+        var fn = ydBgCbs[id];
+        if (fn) { delete ydBgCbs[id]; try { fn(); } catch (err) {} }
+      };
+      ydBgWorker.onerror = function () { ydBgWorkerOk = false; ydBgWorker = null; };
+      ydBgWorkerOk = true;
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 5000);
+    } catch (e) { ydBgWorkerOk = false; }
+  })();
+
+  function ydWorkerSetTimeout(fn, ms) {
+    if (ydBgWorker && ydBgWorkerOk) {
+      var id = ydBgNextId++;
+      ydBgCbs[id] = fn;
+      try {
+        ydBgWorker.postMessage({ c: "s", i: id, m: Math.max(0, Number(ms) || 0) });
+        return id;
+      } catch (e) { delete ydBgCbs[id]; }
+    }
+    return setTimeout(fn, ms);
+  }
+
+  (function startConsoleBgEgretPump() {
+    function pump() {
+      ydWorkerSetTimeout(function () {
+        if (document.hidden) {
+          try {
+            if (window.egret && window.egret.ticker && typeof window.egret.ticker.update === "function") {
+              window.egret.ticker.update();
+            }
+          } catch (e) {}
+        }
+        pump();
+      }, 160);
+    }
+    pump();
+  })();
+
+  // 3. 开箱至尊装备目标属性保留配置（严格按游戏 CkAttrType：连击=7 击晕=10 暴击=9 反击=6 闪避=8 吸血=5）
+  var CHEST_SUPREME_ATTR_KEY = "yd_console_chest_supreme_attr_v2";
+  var CHEST_SUPREME_ATTR_OPTIONS = [
+    { id: 7, name: "连击" }, { id: 10, name: "击晕" }, { id: 9, name: "暴击" },
+    { id: 6, name: "反击" }, { id: 8, name: "闪避" }, { id: 5, name: "吸血" },
+    { id: 311, name: "抗连击" }, { id: 303, name: "抗击晕" }, { id: 302, name: "抗暴击" },
+    { id: 304, name: "抗反击" }, { id: 301, name: "抗闪避" }, { id: 312, name: "抗吸血" }
+  ];
+  function loadChestSupremeAttrCfg() {
+    var def = { enabled: false, attrIds: [7, 10], mode: "all", requirePower:true };
+    try {
+      var raw = window.localStorage.getItem(CHEST_SUPREME_ATTR_KEY);
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          def.enabled = !!p.enabled; def.requirePower = p.requirePower !== false;
+          if (Array.isArray(p.attrIds)) def.attrIds = p.attrIds.map(Number).filter(Boolean);
+          if (p.mode === "any" || p.mode === "all") def.mode = p.mode;
+
+        }
+      }
+    } catch (e) {}
+    return def;
+  }
+  function saveChestSupremeAttrCfg(cfg) {
+    try { window.localStorage.setItem(CHEST_SUPREME_ATTR_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+  var chestSupremeAttrCfg = loadChestSupremeAttrCfg();
+
+  function formatChestSupremeAttrNames(ids) {
+    var map = {};
+    CHEST_SUPREME_ATTR_OPTIONS.forEach(function (o) { map[o.id] = o.name; });
+    return (ids || []).map(function (id) { return map[id] || String(id); }).join("+");
+  }
+
+  function chestSupremeAttrText() {
+    if (!chestSupremeAttrCfg.enabled || !chestSupremeAttrCfg.attrIds.length) {
+      return "至尊目标属性保留：关闭";
+    }
+    var names = formatChestSupremeAttrNames(chestSupremeAttrCfg.attrIds);
+    var act = chestSupremeAttrCfg.requirePower ? "战力提升才换" : "只看属性";
+    return "至尊保留：" + names + "(" + (chestSupremeAttrCfg.mode === "all" ? "全中" : "任一") + "/" + act + ")";
+  }
+
+  function matchesChestSupremeAttr(equip) {
+    if (!chestSupremeAttrCfg || !chestSupremeAttrCfg.enabled || !equip) return false;
+    var want = Array.isArray(chestSupremeAttrCfg.attrIds) ? chestSupremeAttrCfg.attrIds : [];
+    if (!want.length) return false;
+    var g = window.GameGlobalYDXZ;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id]) || null;
+    var q = Number((ic && ic.quality) || equip.quality || 0);
+    if (q !== 10) return false;
+    var have = {};
+    var arr = (equip.attrs || equip.attr || equip.attrList || equip.extraAttr || []);
+    if (Array.isArray(arr)) {
+      arr.forEach(function (a) {
+        var t = Number(a && (a.type || a.id || a.attrType));
+        var v = Number(a && (a.value !== undefined ? a.value : (a.val !== undefined ? a.val : 1)));
+        if (t > 0 && v > 0) have[t] = true;
+      });
+    }
+    if (chestSupremeAttrCfg.mode === "any") {
+      return want.some(function (id) { return !!have[id]; });
+    }
+    return want.every(function (id) { return !!have[id]; });
+  }
+
+  function openChestSupremeAttrPanel(buttonEl, itemObj) {
+    var old = document.getElementById("yd_chest_sup_attr_modal");
+    if (old) { old.remove(); return; }
+    var m = document.createElement("div");
+    m.id = "yd_chest_sup_attr_modal";
+    m.style.cssText =
+      "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483645;" +
+      "width:min(420px,92vw);padding:14px;border:2px solid #d7b46a;border-radius:10px;" +
+      "background:#111b15;color:#eef4ec;box-shadow:0 14px 40px rgba(0,0,0,.8);font:12px/1.5 sans-serif";
+    m.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px'>" +
+        "<b style='font-size:15px;color:#ffe6a8'>开箱：至尊装备目标属性保留</b>" +
+        "<button id='ycs_close' type='button' style='padding:3px 8px'>关闭</button>" +
+      "</div>" +
+      "<label style='display:block;margin-bottom:8px;color:#a8df9b;font-weight:bold'>" +
+        "<input id='ycs_en' type='checkbox' " + (chestSupremeAttrCfg.enabled ? "checked" : "") + "> 开启至尊目标属性保留（仅针对品质=10 至尊装备）" +
+      "</label>" +
+      "<div style='display:flex;gap:10px;margin-bottom:8px;flex-wrap:wrap'>" +
+        "<label>匹配方式：<select id='ycs_mode' style='padding:3px 6px;background:#0c140f;color:#ffe6a8;border:1px solid #587064;border-radius:4px'>" +
+          "<option value='all'" + (chestSupremeAttrCfg.mode === "all" ? " selected" : "") + ">全部命中（如 连击+击晕 双属性）</option>" +
+          "<option value='any'" + (chestSupremeAttrCfg.mode === "any" ? " selected" : "") + ">任一命中</option>" +
+        "</select></label>" +
+        "<label style='display:block;cursor:pointer;padding:6px 0'><input type='checkbox' id='ycs_power' "+(chestSupremeAttrCfg.requirePower?"checked":"")+"> 要求战力提升</label><div style='color:#ffcf87'>取消勾选后，只要属性命中就换装，即使战力下降也会出售旧装备并继续开箱。</div>" +
+      "</div>" +
+      "<div style='margin-bottom:6px;color:#9fc0a8'>勾选目标属性（如同时勾选 连击 + 击晕）：</div>" +
+      "<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px;border:1px solid #354c3e;border-radius:6px;background:#0c150f;margin-bottom:10px'>" +
+        CHEST_SUPREME_ATTR_OPTIONS.map(function (o) {
+          var ck = chestSupremeAttrCfg.attrIds.indexOf(o.id) >= 0 ? " checked" : "";
+          return "<label style='cursor:pointer'><input type='checkbox' data-ycs-id='" + o.id + "'" + ck + "> " + o.name + "</label>";
+        }).join("") +
+      "</div>" +
+      "<button id='ycs_save' type='button' style='width:100%;padding:8px;border:1px solid #8ecf9b;border-radius:7px;background:#265e3a;color:#eaffed;font-weight:bold;cursor:pointer'>保存至尊保留配置</button>";
+    document.body.appendChild(m);
+    m.querySelector("#ycs_close").onclick = function () { m.remove(); };
+    m.querySelector("#ycs_save").onclick = function () {
+      var ids = [];
+      m.querySelectorAll("input[data-ycs-id]:checked").forEach(function (el) {
+        ids.push(Number(el.getAttribute("data-ycs-id")));
+      });
+      if(m.querySelector("#ycs_en").checked&&!ids.length){st.textContent="请至少选择一个目标属性";return;}
+      chestSupremeAttrCfg = {
+        enabled: !!m.querySelector("#ycs_en").checked,
+        attrIds: ids, requirePower:m.querySelector("#ycs_power").checked,
+        mode: m.querySelector("#ycs_mode").value === "any" ? "any" : "all"
+      };
+      saveChestSupremeAttrCfg(chestSupremeAttrCfg);
+      if (itemObj) itemObj.text = chestSupremeAttrText();
+      if (buttonEl) {
+        var titleEl = buttonEl.querySelector("div");
+        if (titleEl) titleEl.textContent = chestSupremeAttrText();
+      }
+      uiLog("已保存" + chestSupremeAttrText(), "success");
+      st.textContent = chestSupremeAttrText();
+      m.remove();
+    };
+  }
+  function featureControl() {
+    return window.YDFeatureControl || null;
+  }
+  function currentServerId() {
+    var info = window.UserInfo;
+    var value = info && info.ServerID;
+    var number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+  function currentServerCompareId() {
+    var serverId = currentServerId();
+    return serverId > 0 ? serverId / 1000 : 0;
+  }
+  function allowedServerIds() {
+    var control = featureControl();
+    if (!control || !Array.isArray(control.allowedServerIds)) return [];
+    return control.allowedServerIds
+      .map(Number)
+      .filter(function(value) {
+        return Number.isFinite(value) && value > 0;
+      });
+  }
+  function serverAllowed() {
+    var serverId = currentServerCompareId();
+    var allowed = allowedServerIds();
+    return serverId > 0 && allowed.indexOf(serverId) >= 0;
+  }
+  function denyServerAccess() {
+    var control = featureControl();
+    var compareServerId = currentServerCompareId();
+    var allowed = allowedServerIds();
+    var message = control && control.serverDeniedMessage ||
+      "当前账号所在区服未获授权";
+    var detail = "（当前区服：" +
+      (compareServerId > 0 ? compareServerId + "区" : "未读取") +
+      "；允许区服：" +
+      (allowed.length
+        ? allowed.join("、") + "区"
+        : "未配置") + "）";
+    if (st) st.textContent = message + detail;
+    uiLog(message + detail, "error", "error");
+    return false;
+  }
+  function featureState(actionKey) {
+    var control = featureControl();
+    var featureId = FEATURE_KEYS[actionKey] || actionKey;
+    return {
+      id: featureId,
+      enabled: !!(
+        control &&
+        control.enabled === true &&
+        control.features &&
+        control.features[featureId] === true
+      ),
+      control: control
+    };
+  }
+  function denyFeature(actionKey) {
+    var state = featureState(actionKey);
+    var control = state.control;
+    var message = !control
+      ? "功能控制文件未加载，已拒绝执行"
+      : (state.enabled
+        ? ""
+        : (control.deniedMessage || "该功能已失效，请联系管理员"));
+    if (st) st.textContent = message;
+    uiLog(
+      message + "（" + (NAME[actionKey] || state.id) + "）",
+      "error",
+      "error"
+    );
+    return false;
+  }
+  function featureAllowed(actionKey) {
+    if (!serverAllowed()) return denyServerAccess();
+    var state = featureState(actionKey);
+    if (!state.enabled) return denyFeature(actionKey);
+    return true;
+  }
+  function __consoleAllowed() {
+    var control = featureControl();
+    if (!control || control.enabled !== true) {
+      denyFeature("global");
+      return false;
+    }
+    if (!serverAllowed()) return denyServerAccess();
+    return true;
+  }
+  var STOP = { chess:false, chestExchange:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, gift: false, giftPanel:false, equipRefine: false, redeemCodes: false };
+  var ACTIVE = { chess:false, chestExchange:false, chest: false, artifact: false, artifactCompose: false, norm: false, gold: false, claim: false, equipRefine: false, redeemCodes: false };
+  var UI_LOG_LIMIT = 80;
+  var UI_LOG_RECORD_LIMIT = 2500;
+  var UI_RECORD_LIMIT = 20000;
+  var UI_LOGS = [];
+  var UI_LOG_RECORDS = [];
+  var UI_CLICK_RECORDS = [];
+  var UI_OPERATION_RECORDS = [];
+  var UI_REFINE_DETAILS = [];
+  var UI_OPERATION_EVENT_COUNT = 0;
+  var UI_SESSION_STARTED_AT = Date.now();
+  var UI_REPORT_MERGE_EVERY = {
+    chestOpen: 100,
+    chestSell: 100,
+    soulRefine: 100,
+    soulEvolve: 100
+  };
+  var UI_LOG_FILTER_KEY = "yd_ui_log_filters_v1";
+  var UI_LOG_FILTERS = {
+    normal: true,
+    rateLimit: true,
+    error: true
+  };
+  var uiLogRenderPending = false;
+  var uiStatsRenderPending = false;
+  try {
+    var savedLogFilters = JSON.parse(
+      window.localStorage.getItem(UI_LOG_FILTER_KEY) || "{}"
+    );
+    ["normal", "rateLimit", "error"].forEach(function (type) {
+      if (typeof savedLogFilters[type] === "boolean") {
+        UI_LOG_FILTERS[type] = savedLogFilters[type];
+      }
+    });
+  } catch (e) {}
+  var UI_METRICS = {
+    chestOpen: { label: "开箱", unit: "个", color: "#8fc6ff" },
+    chestSell: { label: "出售装备", unit: "件", color: "#82d6c3" },
+    equipUpgrade: { label: "装备替换", unit: "件", color: "#c6e86b" },
+    equipRefine: { label: "装备精炼", unit: "次", color: "#ffd27a" },
+    einherjarRefine: { label: "战魂洗练", unit: "次", color: "#ff9fc8" },
+    giftBuy: { label: "购买礼包", unit: "个", color: "#ff9fc8" },
+    artifactForge: { label: "神器锻造", unit: "次", color: "#ffb879" },
+    artifactDecompose: { label: "神器分解", unit: "件", color: "#ff8f70" },
+    artifactCompose: { label: "神器合成", unit: "次", color: "#ff9fc8" },
+    normalDraw: { label: "普通十连", unit: "次", color: "#ffd67d" },
+    goldDraw: { label: "黄金骰子", unit: "次", color: "#f2ca52" },
+    claimReward: { label: "领取奖励", unit: "次", color: "#8fe3b3" },
+    redeemCode: { label: "兑换码", unit: "个", color: "#ffd27a" },
+    diceBought: { label: "补购骰子", unit: "颗", color: "#a8d98f" },
+    soulRefine: { label: "魂卡洗练", unit: "次", color: "#c6a8ff" },
+    soulEvolve: { label: "魂卡淬炼", unit: "次", color: "#a890ff" },
+    rateLimit: { label: "限频", unit: "次", color: "#ff9f5a" },
+    error: { label: "异常", unit: "次", color: "#ff6b6b" }
+  };
+  var UI_STATS = {};
+  Object.keys(UI_METRICS).forEach(function (key) { UI_STATS[key] = 0; });
+
+  function uiNow() {
+    var date = new Date();
+    return [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map(function (part) { return String(part).padStart(2, "0"); })
+      .join(":");
+  }
+
+  function uiDurationText() {
+    var seconds = Math.max(
+      0,
+      Math.floor((Date.now() - UI_SESSION_STARTED_AT) / 1000)
+    );
+    var minutes = Math.floor(seconds / 60);
+    seconds %= 60;
+    return minutes ? minutes + "分" + seconds + "秒" : seconds + "秒";
+  }
+
+  function pushBounded(list, item, limit) {
+    list.push(item);
+    if (list.length > (limit || UI_RECORD_LIMIT)) list.shift();
+  }
+
+  function scheduleUiLogRender() {
+    if (uiLogRenderPending) return;
+    uiLogRenderPending = true;
+    setTimeout(function() {
+      uiLogRenderPending = false;
+      renderUiLog();
+    }, 40);
+  }
+
+  function scheduleUiStatsRender() {
+    if (uiStatsRenderPending) return;
+    uiStatsRenderPending = true;
+    setTimeout(function() {
+      uiStatsRenderPending = false;
+      renderUiStats();
+    }, 120);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+    try {
+      return String(
+        error && (
+          error.message ||
+          error.error ||
+          error.reason ||
+          JSON.stringify(error)
+        ) || error
+      );
+    } catch (e) {
+      return String(error);
+    }
+  }
+
+  function installPetDragGuard() {
+    var petModel = window.GameGlobalYDXZ && window.GameGlobalYDXZ.PetModel;
+    if (!petModel || typeof petModel.checkCompOrUpgrade !== "function" ||
+      petModel.__ydPetDragGuard) {
+      return false;
+    }
+    var original = petModel.checkCompOrUpgrade;
+    petModel.checkCompOrUpgrade = function(mainUid, materialUid) {
+      try {
+        if (
+          typeof this.getPetByUid === "function" &&
+          (
+            !this.getPetByUid(mainUid) ||
+            !this.getPetByUid(materialUid)
+          )
+        ) {
+          return 0;
+        }
+        var result = original.apply(this, arguments);
+        return result === undefined ? 0 : result;
+      } catch (error) {
+        console.warn("[跃动助手] 已忽略失效魔兽拖拽条目", error);
+        return 0;
+      }
+    };
+    petModel.__ydPetDragGuard = true;
+    return true;
+  }
+
+  function recordUiClick(button) {
+    if (!button) return;
+    var text = String(button.innerText || button.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+    pushBounded(UI_CLICK_RECORDS, {
+      time: uiNow(),
+      text: text || "(无文字按钮)",
+      id: button.id || "",
+      tag: button.tagName || "BUTTON"
+    });
+    renderUiStats();
+  }
+
+  function uiLogType(level, type) {
+    if (type) return type;
+    return level === "error" ? "error" : "normal";
+  }
+
+  function pushUiLogEntry(message, level, type, segments) {
+    var entry = {
+      time: uiNow(),
+      message: String(message),
+      level: level || "info",
+      type: uiLogType(level, type)
+    };
+    if (segments && segments.length) {
+      entry.segments = segments.map(function(part) {
+        return {
+          text: String(part && part.text || ""),
+          color: part && part.color || "",
+          primary: !!(part && part.primary)
+        };
+      }).filter(function(part) {
+        return part.text.length > 0;
+      });
+    }
+    UI_LOGS.push(entry);
+    if (UI_LOGS.length > UI_LOG_LIMIT) UI_LOGS.shift();
+    pushBounded(UI_LOG_RECORDS, {
+      time: entry.time,
+      message: entry.message,
+      level: entry.level,
+      type: entry.type
+    }, UI_LOG_RECORD_LIMIT);
+    scheduleUiLogRender();
+    scheduleUiStatsRender();
+  }
+
+  function uiLog(message, level, type) {
+    pushUiLogEntry(message, level, type, null);
+  }
+
+  function uiLogRich(segments, level, type) {
+    var filtered = (segments || []).filter(function(part) {
+      return part && String(part.text || "").length > 0;
+    });
+    var normalized = [];
+    filtered.forEach(function(part) {
+      var previous = normalized[normalized.length - 1];
+      if (previous &&
+        !!previous.primary === !!part.primary &&
+        String(previous.color || "") === String(part.color || "")) {
+        previous.text += String(part.text || "");
+      } else {
+        normalized.push({
+          text: String(part.text || ""),
+          color: part.color || "",
+          primary: !!part.primary
+        });
+      }
+    });
+    var message = normalized.map(function(part) {
+      return String(part.text || "");
+    }).join("");
+    pushUiLogEntry(message, level, type, normalized);
+  }
+
+  function renderUiLog() {
+    var logBox = document.getElementById("yd_log");
+    if (!logBox) return;
+    var colors = {
+      info: "#9fd8ff",
+      success: "#a8d98f",
+      warn: "#ffd67d",
+      error: "#ff8f80"
+    };
+    var typeLabels = {
+      normal: "正常",
+      rateLimit: "限频",
+      error: "报错"
+    };
+    logBox.innerHTML = "";
+    var fragment = document.createDocumentFragment();
+    UI_LOGS.filter(function (entry) {
+      return UI_LOG_FILTERS[entry.type] !== false;
+    }).forEach(function (entry) {
+      var row = document.createElement("div");
+      row.style.cssText =
+        "display:flex;gap:5px;padding:3px 0;border-bottom:1px solid #263126;" +
+        "color:" + (colors[entry.level] || colors.info) +
+        ";font:11px/1.35 monospace;";
+      var time = document.createElement("span");
+      time.style.cssText = "color:#788575;flex:none";
+      time.textContent = entry.time;
+      var type = document.createElement("span");
+      type.style.cssText =
+        "flex:none;padding:0 3px;border-radius:3px;background:#263126;color:" +
+        (entry.type === "error" ? "#ff8f80" :
+          entry.type === "rateLimit" ? "#ffb86b" : "#9fd8ff");
+      type.textContent = typeLabels[entry.type] || "正常";
+      var message = document.createElement("span");
+      message.style.cssText = "min-width:0;word-break:break-all";
+      if (entry.segments && entry.segments.length) {
+        entry.segments.forEach(function(part) {
+          var segment = document.createElement("span");
+          segment.textContent = part.text;
+          if (part.primary) {
+            segment.setAttribute("data-artifact-main-attr", "1");
+            segment.style.color = "#ff6b6b";
+            segment.style.fontWeight = "bold";
+          } else if (part.color) {
+            segment.style.color = part.color;
+          }
+          message.appendChild(segment);
+        });
+      } else {
+        message.textContent = entry.message;
+      }
+      row.appendChild(time);
+      row.appendChild(type);
+      row.appendChild(message);
+      fragment.appendChild(row);
+    });
+    logBox.appendChild(fragment);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function renderUiStats() {
+    var statsBox = document.getElementById("yd_stats");
+    if (!statsBox) return;
+    var entries = Object.keys(UI_METRICS)
+      .map(function (key) {
+        return {
+          key: key,
+          value: Number(UI_STATS[key]) || 0,
+          meta: UI_METRICS[key]
+        };
+      })
+      .filter(function (entry) { return entry.value > 0; })
+      .sort(function (a, b) { return b.value - a.value; });
+
+    var summary =
+      "<div style='display:grid;grid-template-columns:1fr auto;gap:4px;" +
+      "margin-bottom:5px;color:#9b9f91;font-size:10px'>" +
+      "<span>本次打开辅助 · 用时 " + uiDurationText() + "</span>" +
+      "<span>点击 " + UI_CLICK_RECORDS.length + " · 操作 " +
+      UI_OPERATION_EVENT_COUNT + " · 限频 " +
+      (Number(UI_STATS.rateLimit) || 0) + "</span></div>";
+    if (!entries.length) {
+      statsBox.innerHTML = summary +
+        "<div style='color:#788575;font-size:10px'>等待操作数据...</div>";
+      return;
+    }
+
+    var max = Math.max.apply(
+      null,
+      entries.map(function (entry) { return entry.value; })
+    );
+    statsBox.innerHTML = summary +
+      entries.slice(0, 7).map(function (entry) {
+        var width = Math.max(3, Math.round(entry.value / max * 100));
+        return (
+          "<div style='display:grid;grid-template-columns:64px 1fr 66px;" +
+          "gap:5px;align-items:center;margin:3px 0;font-size:10px'>" +
+          "<span style='color:#c8c5b8'>" + entry.meta.label + "</span>" +
+          "<span style='height:7px;border-radius:4px;background:#222d23;" +
+          "overflow:hidden'><span style='display:block;width:" + width +
+          "%;height:100%;background:" + entry.meta.color + "'></span></span>" +
+          "<span style='text-align:right;color:" + entry.meta.color + "'>" +
+          entry.value + " " + entry.meta.unit + "</span></div>"
+        );
+      }).join("");
+  }
+

@@ -1,0 +1,1233 @@
+  async function runPetAutoEnhance(g, token) {
+    var pm = g && g.PetModel;
+    var ob = g && g.OpenBoxModel;
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var qMap = (g && g.Config && g.Config.KnightsWarcraftQualityConfig) || {};
+    var compMap = (g && g.Config && g.Config.KnightsWarcraftComposeConfig) || {};
+    var awakeMap = (g && g.Config && g.Config.KnightsWarcraftAwakeConfig) || {};
+    var exchMap = (g && g.Config && g.Config.KnightsUseItemExchangeConfig) || {};
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!pm || !ob) {
+      addLog("魔兽自动化：魔兽模块未就绪", "warn");
+      return;
+    }
+    var cfg = Object.assign({
+      targetUid: 0, feedUid: 0, useSuperOre: true, autoBacktrack: true, maxLv: 25,
+      hatchRedEgg: true, hatchAllEggs: true,
+      buyDiamondEgg: false, maxDiamondEgg: 0,
+      buyPackEgg: false, packEggBatch: 10, maxPackEggBatches: 0,
+      mergeExpSpirits: true, autoComposeAndShard: true, autoAwake: true, autoSkillRefine: true, stopFourBrilliant25: true
+    }, loadDailyAdvCfg().e2 || {});
+
+    function fourBrilliantGoal() {
+      var byType={};
+      (pm.petList||[]).forEach(function(p){
+        var wc=p&&wcMap[p.id];if(!wc||Number(wc.type)!==1||Number(wc.quality)<9||p.inBag)return;
+        var key=getBaseTypeKey(p),old=byType[key];
+        if(!old||Number(p.enhanceLv||0)>Number(old.enhanceLv||0))byType[key]=p;
+      });
+      var list=Object.keys(byType).map(function(k){return byType[k];});
+      var has4=list.length>=4, enhanceDone=list.filter(function(p){return Number(p.enhanceLv||0)>=25;}).length>=4;
+      var targetMainLv=Number(recruitPowerCaps.petMainLv)||500;
+      var targetAssistLv=Number(recruitPowerCaps.petAssistLv)||300;
+      var mainPet=pm.petSlot&&Number(pm.petSlot.uid)>0?pm.petSlot:null;
+      var mainWc=mainPet&&wcMap[mainPet.id];
+      var mainDone=!!(mainPet&&mainWc&&Number(mainWc.quality)>=9&&Number(mainPet.enhanceLv||0)>=25&&Number(mainPet.lv||0)>=targetMainLv);
+      var assistsDone=monsterAssistsGoalReached(g,targetAssistLv);
+      // ready：四种璀璨齐 + 主魔兽达目标级 + 3只助战均达目标级才停买蛋；done：且全部+25才彻底停止魔兽养成
+      return {ready:has4&&mainDone&&assistsDone, has4:has4, enhanceDone:enhanceDone, mainDone:mainDone, assistsDone:assistsDone, done:enhanceDone&&mainDone&&assistsDone, count:list.length, targetMainLv:targetMainLv, targetAssistLv:targetAssistLv};
+    }
+    function stopForFourBrilliant() {
+      var fg=fourBrilliantGoal();
+      if(cfg.stopFourBrilliant25===false||!fg.done)return false;
+      var text="四种璀璨已+25、主魔兽达"+fg.targetMainLv+"级且3只助战均达"+fg.targetAssistLv+"级，停止强化和购买；本轮开蛋 "+hatchedTotal+"，合成 "+composed+"，喂养 "+totalFed+" 次";
+      addLog("魔兽："+text,"success");setDailyStopReason("pet_auto_enhance",text,"#a8df9b");return true;
+    }
+
+    if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().has4)cfg.maxLv=25;
+
+    function isTrained(p) {
+      if (!p) return false;
+      if (Number(p.lv) > 1 || Number(p.exp) > 0 || Number(p.refineCount) > 0 || Number(p.tier) > 1 ||
+        Number(p.swallowLv) > 1 || Number(p.enhanceLv) > 0 || Number(p.failEnhanceLv) > 0 ||
+        (Array.isArray(p.refiningSkillList) && p.refiningSkillList.length) ||
+        (p.swallowMap && Object.keys(p.swallowMap).length)) return true;
+      return false;
+    }
+
+    function getPetByUid(uid) {
+      var list = Array.isArray(pm.petList) ? pm.petList : [];
+      for (var i = 0; i < list.length; i++) {
+        if (Number(list[i].uid) === Number(uid)) return list[i];
+      }
+      return null;
+    }
+
+    // 自动上阵：找到当前星级最高、强化/等级最高的战斗魔兽自动上阵，默认做满这只魔兽
+    async function ensureBestPetEquipped(reasonTag) {
+      if (typeof pm.sendWarcraftChangeSlotRequest !== "function") return;
+      var battlePets = (pm.petList || []).filter(function (p) {
+        var wc = p && wcMap[p.id];
+        if (!wc || Number(wc.type) !== 1 || p.inBag || Number(p.uid) <= 0) return false;
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+        return true;
+      });
+      if (!battlePets.length) return;
+      function petRankTuple(p) {
+        var wc = wcMap[p.id] || {};
+        return [Number(wc.quality || 0), Number(wc.star || 0), Number(p.enhanceLv || 0), Number(p.lv || 0)];
+      }
+      function cmpPetDesc(a, b) {
+        var ra = petRankTuple(a), rb = petRankTuple(b);
+        for (var i = 0; i < ra.length; i++) if (rb[i] !== ra[i]) return rb[i] - ra[i];
+        return Number(a.uid) - Number(b.uid);
+      }
+      battlePets.sort(cmpPetDesc);
+      var best = battlePets[0];
+      var curUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var curPet = curUid > 0 ? getPetByUid(curUid) : null;
+      if (curPet && Number(curPet.uid) === Number(best.uid)) return;
+      if (curPet && cmpPetDesc(curPet, best) <= 0) return;
+      try {
+        pm.sendWarcraftChangeSlotRequest(best.uid, -1);
+        addLog("魔兽自动上阵[" + reasonTag + "]：【" + getPetDisplayName(g, best) + "】(强化Lv." + Number(best.enhanceLv || 0) +
+          ", 等级Lv." + Number(best.lv || 1) + ", uid=" + best.uid + ")", "success");
+        await sleep(280);
+      } catch (e) {
+        addLog("魔兽自动上阵异常：" + errorText(e), "warn");
+      }
+    }
+
+    if(!fourBrilliantGoal().done)await ensureBestPetEquipped("启动检查");
+
+    // 确定经验精灵喂食目标魔兽（优先未满级的配置目标 → 未满级的出战超凡/璀璨 → 其余未满级品阶最高助战/底子）
+    function getFeedTargetPet() {
+      var notMax = function (p) {
+        if (!p || p.inBag) return false;
+        var lim = getPetLevelLimit(g, p);
+        return Number(p.lv || 0) < lim;
+      };
+      if (Number(cfg.feedUid) > 0) {
+        var fp = getPetByUid(cfg.feedUid);
+        if (notMax(fp)) return fp;
+      }
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var eqPet = eqUid ? getPetByUid(eqUid) : null;
+      if (eqPet && notMax(eqPet) && wcMap[eqPet.id] && Number(wcMap[eqPet.id].quality) >= 8) return eqPet;
+      // 3只助战魔兽按等级从低到高平均喂养，按总控助战目标喂养。
+      var assistPets = (pm.petAssistList || []).map(function (uid) { return getPetByUid(uid); }).filter(function (p) {
+        return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1;
+      });
+      var underTarget = assistPets.filter(function (p) {
+        return Number(p.lv || 0) < Math.min(Number(recruitPowerCaps.petAssistLv)||300, getPetLevelLimit(g, p));
+      }).sort(function (a, b) {
+        return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
+      });
+      if (underTarget.length) return underTarget[0];
+      if (fourBrilliantGoal().ready) return null;
+      var otherAssists = assistPets.filter(notMax).sort(function (a, b) {
+        return (Number(a.lv || 0) - Number(b.lv || 0)) || (Number(a.uid) - Number(b.uid));
+      });
+      if (otherAssists.length) return otherAssists[0];
+      var mythics = (pm.petList || []).filter(function (p) {
+        return p && !p.inBag && wcMap[p.id] && Number(wcMap[p.id].type) === 1 && Number(wcMap[p.id].quality) >= 8;
+      });
+      var unmaxed = mythics.filter(notMax);
+      var pool = unmaxed.length ? unmaxed : mythics;
+      pool.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        var aa = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(a.uid)) ? 1 : 0;
+        var ba = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid)) ? 1 : 0;
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (ba - aa) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0));
+      });
+      return pool[0] || null;
+    }
+
+    // 启动总览日志（便于核对初始资源与格子）
+    var initEmpty = realEmptySlots();
+    var initExpCnt = (pm.petList || []).filter(function (p) { return p && wcMap[p.id] && Number(wcMap[p.id].type) === 2 && !p.inBag; }).length;
+    var initFeedPet = getFeedTargetPet();
+    addLog("魔兽自动化启动：宠物=" + (pm.petList || []).length + "，空格=" + initEmpty +
+      "，橙蛋=" + Number(ob.getItemCountById(301000003) || 0) +
+      "，蓝蛋=" + Number(ob.getItemCountById(301000002) || 0) +
+      "，绿蛋=" + Number(ob.getItemCountById(301000001) || 0) +
+      "，经验精灵=" + initExpCnt +
+      "，超凡碎片=" + Number(ob.getItemCountById(303000001) || 0) +
+      "，魔能矿=" + Number(ob.getItemCountById(304000000) || 0) +
+      "，极品矿=" + Number(ob.getItemCountById(304000002) || 0) +
+      (initFeedPet ? ("，喂食目标=" + getPetDisplayName(g, initFeedPet)) : ""), "info");
+
+    // 经验精灵处理：未达等级上限时喂给指定超凡魔兽；到达等级上限后不再喂养，单独把所有经验精灵合并到一起
+    // 同时支持从魔兽仓库（_inBagPetList）取出经验精灵继续喂养/合并
+    var totalFed = 0;
+    var totalExpMerged = 0;
+    var totalPulledFromBag = 0;
+    const parkedPets = new Set();
+    let parkFailures=0,parkAfter=0,blockedBagSize=0;
+    async function waitForWarehouse(){
+      for(let wait=0;wait<60&&Date.now()<parkAfter&&dailyTaskStillAlive(token);wait++)await sleep(500);
+      parkAfter=0;
+    }
+    var feedTargetMaxLogged = false, lastFeedUid = null;
+
+    // 游戏的计数有时把出战位也算为空格。仓库取出、开蛋只使用已解锁的实际格子。
+    function realEmptySlots() {
+      if (Array.isArray(pm.slotInfoList) && pm.slotInfoList.length)
+        return pm.slotInfoList.filter(s=>s&&!s.isSlotClose&&Number(s.uid)<=0).length;
+      return Number(pm.checkEmptySlotCount?.()||0);
+    }
+    function canPairFromBag(bp,field) {
+      const b=wcMap[bp.id],a=wcMap[field.id];
+      if (!a||!b||+a.type!==1||+b.type!==1||+a.quality!==+b.quality||+a.quality>=8||
+          +a.star>0||+b.star>0||field.lock||field.inBag||+field.slot<0||isTrained(field)||
+          +field.uid===+pm.petSlot?.uid||pm.checkIsAssist?.(field.uid)||+qMap[a.quality]?.canCompose!==1)return false;
+      const key=Math.min(bp.id,field.id)+"_"+Math.max(bp.id,field.id);
+      return !!compMap[key]?.composeId?.length;
+    }
+    function findFirstEmptyPetSlot() {
+      var slots = Array.isArray(pm.slotInfoList) ? pm.slotInfoList : [];
+      for (var i = 0; i < slots.length; i++) {
+        if (slots[i] && Number(slots[i].uid) <= 0 && !slots[i].isSlotClose) return i;
+      }
+      return -1;
+    }
+
+    async function pullFromPetWarehouse(onlyExp) {
+      if (typeof pm.sendWarcraftPutBagRequest !== "function") return 0;
+      const emptyIdx=findFirstEmptyPetSlot();
+      if(emptyIdx<0)return 0;
+      const bag=pm._inBagPetList;
+      if(!Array.isArray(bag)||!bag.length)return 0;
+      const field=onlyExp?[]:(pm.petList||[]).filter(p=>p&&!p.inBag&&Number(p.slot)>=0);
+      const ranks=new Map(),has4=!onlyExp&&fourBrilliantGoal().has4;
+      let best=null,rank=Infinity;
+      for(const bp of bag){
+        const wc=bp&&wcMap[bp.id];
+        if(!wc||bp.lock||!(Number(bp.uid)>0)||parkedPets.has(Number(bp.uid)))continue;
+        if(Number(wc.type)===2){best=bp;break;}
+        if(onlyExp||Number(wc.type)!==1||isTrained(bp))continue;
+        const q=Number(wc.quality);
+        if(!(q<8||(!has4&&q===8&&Number(wc.star)===0)))continue;
+        if(!ranks.has(bp.id))ranks.set(bp.id,q+(field.some(f=>canPairFromBag(bp,f))?0:10));
+        if(ranks.get(bp.id)<rank){rank=ranks.get(bp.id);best=bp;}
+      }
+      if(!best||!dailyTaskStillAlive(token))return 0;
+      const uid=Number(best.uid);
+      pm.sendWarcraftPutBagRequest(uid,false,emptyIdx);
+      await waitPetChange(()=>Number(pm.slotInfoList[emptyIdx]?.uid)===uid,"仓库取出");
+      totalPulledFromBag++;
+      return 1;
+    }
+
+    async function waitPetChange(changed,label){
+      for(let i=0;i<40 && dailyTaskStillAlive(token);i++){
+        await sleep(125);
+        if(changed())return;
+      }
+      if(dailyTaskStillAlive(token))throw Error("魔兽"+label+"未确认，停止重复操作");
+    }
+
+    async function handleExpSpirits(verbose) {
+      if (typeof pm.sendWarcraftCompRequest !== "function") return 0;
+      var acted = 0;
+      for (var guard = 0; guard < 60 && dailyTaskStillAlive(token); guard++) {
+        var exps = (pm.petList || []).filter(function (p) {
+          var wc = p && wcMap[p.id];
+          return wc && Number(wc.type) === 2 && !p.inBag && !p.lock && Number(p.uid) > 0;
+        });
+        if (!exps.length) {
+          var pulledExp = await pullFromPetWarehouse(true);
+          if (pulledExp > 0) continue;
+          break;
+        }
+        // 检查喂食目标是否已达等级上限（超凡300级 / 璀璨500级）
+        var feedTarget = getFeedTargetPet();
+        var ftCfg = feedTarget && wcMap[feedTarget.id];
+        var gradeLimit = getPetLevelLimit(g, feedTarget);
+        var targetReachedMax = !!(feedTarget && ftCfg && Number(feedTarget.lv || 0) >= gradeLimit);
+        if (targetReachedMax && !feedTargetMaxLogged) {
+          feedTargetMaxLogged = true;
+          addLog("魔兽经验精灵：喂食目标【" + getPetDisplayName(g, feedTarget) + "】已达等级上限 Lv." + gradeLimit +
+            "，不再喂养，改为单独把所有经验精灵合并到 1 只释放格子", "info");
+        }
+        var canFeedTarget = !!(feedTarget && ftCfg && !targetReachedMax);
+        if (canFeedTarget) {
+          var fedOne = false;
+          for (var i = 0; i < exps.length; i++) {
+            if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(feedTarget.uid, exps[i].uid) === 7) {
+              try {
+                if(lastFeedUid!==feedTarget.uid){
+                  lastFeedUid=feedTarget.uid;
+                  addLog("魔兽经验精灵：喂养"+((pm.petAssistList||[]).some(uid=>+uid===+lastFeedUid)?"助战":"目标")+"【"+getPetDisplayName(g,feedTarget)+"】Lv."+feedTarget.lv+"/"+gradeLimit);
+                }
+                const material=exps[i].uid;
+                pm.sendWarcraftCompRequest(feedTarget.uid, material, false);
+                fedOne = true;
+              } catch (e) {continue;}
+              const used=exps[i].uid;
+              await waitPetChange(()=>!getPetByUid(used),"喂养");
+              totalFed++;acted++;
+              break;
+            }
+          }
+          if (fedOne) continue;
+        }
+        // 目标已满级或无超凡喂食目标时，单独把所有经验精灵合并成 1 只释放格子
+        if ((!cfg.mergeExpSpirits && !targetReachedMax) || exps.length < 2) break;
+        exps.sort(function (a, b) {
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          return (Number(wb.quality) || 0) - (Number(wa.quality) || 0) ||
+            (Number(b.lv) || 0) - (Number(a.lv) || 0) ||
+            (Number(b.exp) || 0) - (Number(a.exp) || 0) ||
+            (Number(a.slot) || 0) - (Number(b.slot) || 0);
+        });
+        var subExp = null;
+        for (var k = 1; k < exps.length; k++) {
+          if (typeof pm.checkCompOrUpgrade !== "function" || pm.checkCompOrUpgrade(exps[0].uid, exps[k].uid) === 7) {
+            subExp = exps[k];
+            break;
+          }
+        }
+        if (!subExp) break;
+        try {
+          pm.sendWarcraftCompRequest(exps[0].uid, subExp.uid, false);
+          totalExpMerged++;
+          acted++;
+          await sleep(120);
+        } catch (e) { break; }
+      }
+      if (verbose) {
+        addLog("魔兽步骤1[经验精灵处理]：喂养 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
+          "，当前空格=" + (realEmptySlots()),
+          acted > 0 ? "success" : "info");
+      }
+      return acted;
+    }
+
+
+
+    // 3. 保留 4 底子（雷神/德古拉/史矛格/月之祭司）+ 觉醒辅助（提前定义以便合成腾格时直接调用）
+    function getBaseTypeKey(p) {
+      var wc = p && wcMap[p.id];
+      if (!wc) return String(p && p.id || 0);
+      if (Number(wc.quality) >= 8 && Number(p.id) >= 70000) {
+        return "sp_" + Math.floor((Number(p.id) % 10000) / 100);
+      }
+      return String(wc.name || Math.floor(Number(p.id) / 100));
+    }
+
+    function splitBasesAndFodders() {
+      var list = (pm.petList || []).filter(function (p) {
+        var wc = p && wcMap[p.id];
+        return wc && Number(wc.type) === 1 && Number(wc.quality) >= 8 && Number(p.uid) > 0;
+      });
+      var byType = {};
+      list.forEach(function (p) {
+        var tk = getBaseTypeKey(p);
+        byType[tk] = byType[tk] || [];
+        byType[tk].push(p);
+      });
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var wantUid = Number(cfg.targetUid || 0);
+      var protectedUids = {};
+      var bases = [];
+      Object.keys(byType).forEach(function (tk) {
+        var arr = byType[tk];
+        arr.sort(function (a, b) {
+          var aw = (Number(a.uid) === wantUid) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
+          var bw = (Number(b.uid) === wantUid) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
+          if (aw !== bw) return aw - bw;
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          return (Number(wb.quality) - Number(wa.quality)) ||
+            (Number(wb.star) - Number(wa.star)) ||
+            (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+            ((b.lock ? 1 : 0) - (a.lock ? 1 : 0)) ||
+            (Number(a.uid) - Number(b.uid));
+        });
+        protectedUids[arr[0].uid] = true;
+        bases.push(arr[0]);
+      });
+      var fodders = list.filter(function (p) {
+        if (protectedUids[p.uid]) return false;
+        var wc = wcMap[p.id] || {};
+        if (Number(wc.quality) !== 8 || Number(wc.star) !== 0) return false;
+        if (p.lock || Number(p.uid) === eqUid) return false;
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+        if (isTrained(p)) return false;
+        return true;
+      });
+      return { bases: bases, fodders: fodders };
+    }
+
+    var totalAwakened = 0;
+    async function tryAwakeBases(priorityUid, verbose) {
+      if (!cfg.autoAwake || typeof pm.sendAwakening !== "function") {
+        if (verbose) addLog("魔兽步骤3[底子保留与觉醒]：已关闭或觉醒接口未就绪，跳过", "info");
+        return 0;
+      }
+      var initSt = splitBasesAndFodders();
+      if (verbose) {
+        var baseDesc = initSt.bases.map(function (b) {
+          return getPetDisplayName(g, b) + "[Lv." + Number(b.enhanceLv || 0) + ",uid=" + b.uid + "]";
+        }).join(" / ");
+        var fodderDesc = initSt.fodders.map(function (f) {
+          return getPetDisplayName(g, f) + "(uid=" + f.uid + ")";
+        }).join(" / ");
+        addLog("魔兽步骤3[底子保护]：保留 " + initSt.bases.length + " 只底子 → " + (baseDesc || "无"), "info");
+        addLog("魔兽步骤3[觉醒狗粮]：多余可用0星超凡 " + initSt.fodders.length + " 只 → " + (fodderDesc || "无"), "info");
+      }
+      var didCount = 0;
+      for (var guard = 0; guard < 20 && dailyTaskStillAlive(token); guard++) {
+        var st = splitBasesAndFodders();
+        if (!st.fodders.length) break;
+        var bases = st.bases.slice();
+        var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+        var focusUid = Number(cfg.targetUid) || eqUid;
+        var focusPet = getPetByUid(focusUid), focusCfg = focusPet && wcMap[focusPet.id];
+        if(focusCfg && Number(focusCfg.quality)===8){
+          // 出战未升璀璨前不分散消耗狗粮，即使本次为助战触发检查也先保留给出战。
+          priorityUid=focusUid;
+          bases=bases.filter(function(b){return Number(b.uid)===focusUid;});
+          if(!bases.length && focusPet)bases=[focusPet];
+        }
+        bases.sort(function (a, b) {
+          var ap = (priorityUid && Number(a.uid) === Number(priorityUid)) ? 0 : (Number(a.uid) === eqUid ? 1 : 2);
+          var bp = (priorityUid && Number(b.uid) === Number(priorityUid)) ? 0 : (Number(b.uid) === eqUid ? 1 : 2);
+          if (ap !== bp) return ap - bp;
+          var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+          var a0 = (Number(wa.quality) === 8 && Number(wa.star) === 0) ? 0 : 1;
+          var b0 = (Number(wb.quality) === 8 && Number(wb.star) === 0) ? 0 : 1;
+          if (a0 !== b0) return a0 - b0;
+          return (Number(wb.star) || 0) - (Number(wa.star) || 0);
+        });
+        var did = false;
+        for (var i = 0; i < bases.length; i++) {
+          var b = bases[i];
+          var wc = wcMap[b.id];
+          if (!wc || Number(wc.quality) >= 9) continue;
+          var aCfg = awakeMap[wc.quality] && awakeMap[wc.quality][wc.star];
+          var costNeed = (aCfg && Array.isArray(aCfg.awakeCost)) ? aCfg.awakeCost.length : 0;
+          var reqEnh = Number(aCfg && aCfg.enhanceLevel || 0);
+          if (costNeed <= 0 || st.fodders.length < costNeed) continue;
+          if (Number(b.enhanceLv || 0) < reqEnh) continue;
+          var useFodders = st.fodders.slice(0, costNeed);
+          var useUids = useFodders.map(function (f) { return f.uid; });
+          var fodderNames = useFodders.map(function (f) { return getPetDisplayName(g, f) + "(uid=" + f.uid + ")"; }).join("+");
+          var bName = getPetDisplayName(g, b);
+          var wasAssist = typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid);
+          try {
+            if (wasAssist && typeof pm.sendAssist === "function") {
+              pm.sendAssist(b.uid);
+              await sleep(240);
+            }
+            await artifactDailyNative(pm,"sendAwakening",[b.uid,useUids],11419);
+            var afterB = getPetByUid(b.uid), afterCfg = afterB && wcMap[afterB.id];
+            if(!afterCfg || (Number(afterCfg.quality)<=Number(wc.quality) && Number(afterCfg.star)<=Number(wc.star)))throw new Error("觉醒回包后品阶未提升，停止重复消耗");
+            didCount++;
+            totalAwakened++;
+            did = true;
+            await sleep(120);
+            var afterName = afterB ? getPetDisplayName(g, afterB) : bName;
+            addLog("魔兽步骤3[觉醒]：【" + bName + " Lv." + Number(b.enhanceLv || 0) + "】消耗 " + costNeed +
+              " 只狗粮（" + fodderNames + "）→ 变为【" + afterName + "】", "success");
+            if (wasAssist && typeof pm.sendAssist === "function" && Number(b.uid) !== eqUid &&
+              (!pm.checkIsAssist || !pm.checkIsAssist(b.uid))) {
+              try {
+                pm.sendAssist(b.uid);
+                await sleep(240);
+                addLog("魔兽步骤3[助战恢复]：已将进阶后的【" + afterName + "】重新放回助战位", "success");
+              } catch (e) {}
+            }
+            break;
+          } catch (e) {
+            addLog("魔兽步骤3[觉醒] 异常：" + errorText(e), "warn");
+          }
+        }
+        if (!did) break;
+      }
+      if (verbose && didCount === 0 && initSt.fodders.length > 0) {
+        addLog("魔兽步骤3[觉醒]：当前底子均未达觉醒条件（需0星或1~3星强化满20级且狗粮足够），暂不觉醒", "info");
+      }
+      return didCount;
+    }
+
+    // 2. 参考助手逻辑：开红蛋/蓝蛋/绿蛋 + 5超凡碎片 + 超凡箱 + 全自动合成到超凡 + 喂经验精灵 + 可选买蛋
+      var shardCrafted = 0;
+      var hatchedTotal = 0;
+      var hatchedRed = 0;
+      var composed = 0;
+      var diaSpentEgg = 0;
+      var maxDiaEgg = (Number(cfg.maxDiamondEgg) || 0) > 0 ? Number(cfg.maxDiamondEgg) : 999999999;
+      var packPlans = getPetPackPlans(cfg);
+      var packUsedMap = {};
+      var packFailedMap = {};
+      var packBoughtSummary = [];
+      var petPackDisabled = false;
+
+    let inventoryPass=false;
+    var eggPipeStop = "";
+    async function releasePetCapacity(){
+      // 已完成四璀璨时，仅允许按游戏配方用两只未培养的零星超凡腾出一个名额。
+      const goal=fourBrilliantGoal(),cost=awakeMap[8]?.[0];
+      if(!goal.has4||goal.assistsDone||!cfg.autoAwake||typeof pm.sendAwakening!=="function"||
+         Number(cost?.enhanceLevel)!==0||JSON.stringify(cost?.awakeCost)!=="[[8,0]]")return false;
+      const candidates=(pm.petList||[]).filter(p=>{
+        const w=wcMap[p?.id],uid=Number(p?.uid);
+        return uid>0&&+w?.type===1&&+w.quality===8&&+w.star===0&&!p.lock&&!isTrained(p)&&
+          uid!==+pm.petSlot?.uid&&uid!==+cfg.targetUid&&uid!==+cfg.feedUid&&!pm.checkIsAssist?.(uid)&&
+          !(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid);
+      });
+      if(candidates.length<2||!dailyTaskStillAlive(token))return false;
+      const [base,mat]=candidates;
+      await artifactDailyNative(pm,"sendAwakening",[base.uid,[mat.uid]],11419,{timeoutMs:10000});
+      await waitPetChange(()=>!getPetByUid(mat.uid),"容量清理");
+      addLog("魔兽总容量已满，已觉醒一组闲置零星超凡，释放1个名额","success");
+      return true;
+    }
+
+    async function runPetEggPipeline(forceRun, fodderForUid) {
+      eggPipeStop = "";
+      if(fourBrilliantGoal().ready){
+        addLog("魔兽：已拥有四种璀璨，仅消耗库存蛋，继续合成和喂养，不再买蛋","info");
+      }
+      if (!cfg.autoComposeAndShard) return;
+      function pickEggToHatch() {
+        if (cfg.hatchRedEgg !== false && Number(ob.getItemCountById(301000003)) > 0) return 301000003;
+        if (cfg.hatchAllEggs !== false) {
+          if (Number(ob.getItemCountById(301000002)) > 0) return 301000002;
+          if (Number(ob.getItemCountById(301000001)) > 0) return 301000001;
+        }
+        return 0;
+      }
+
+      for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+        const inventoryOnly=fourBrilliantGoal().ready;
+        if(inventoryOnly&&!fodderForUid)inventoryPass=true;
+        // 若是为了给指定满20魔兽凑觉醒狗粮：一旦狗粮数量已足够该魔兽觉醒，立刻停止开蛋回去觉醒+强化
+        if (fodderForUid > 0) {
+          var fpTarget = getPetByUid(fodderForUid);
+          var fpWc = fpTarget && wcMap[fpTarget.id];
+          if (!fpTarget || !fpWc || Number(fpWc.quality) >= 9) break;
+          var fpAwCfg = awakeMap[fpWc.quality] && awakeMap[fpWc.quality][fpWc.star];
+          var fpNeed = (fpAwCfg && Array.isArray(fpAwCfg.awakeCost)) ? fpAwCfg.awakeCost.length : 0;
+          if (fpNeed <= 0 || splitBasesAndFodders().fodders.length >= fpNeed) {
+            addLog("魔兽补狗粮：已凑齐 " + fpNeed + " 只超凡狗粮，立即返回觉醒升阶！", "success");
+            break;
+          }
+        }
+        var priorityUid = Number(cfg.targetUid || (pm.petSlot && pm.petSlot.uid)) || 0;
+        var priorityPet = priorityUid && getPetByUid(priorityUid);
+        var anyBaseNeedEnhance = (priorityPet && isPetEnhanceUnlocked(g, priorityPet) &&
+          Number(priorityPet.enhanceLv || 0) < Number(cfg.maxLv || 25)) ||
+          splitBasesAndFodders().bases.some(function (b) {
+            return b && isPetEnhanceUnlocked(g, b) && Number(b.enhanceLv || 0) < Number(cfg.maxLv || 25);
+          });
+        if (!inventoryOnly && !forceRun && !fourBrilliantGoal().has4 && anyBaseNeedEnhance) {
+          eggPipeStop = "优先强化底子";
+          addLog("魔兽步骤2：存在未满级可强化底子（出战/助战），优先进入强化与买矿", "info");
+          break;
+        }
+        // 2a. 先合并/喂食经验精灵，时刻腾出格子
+        var fedOrMerged = await handleExpSpirits(false);
+        if (fedOrMerged > 0) continue;
+
+        // 2b. 助手逻辑优先合成所有可合成的超凡以下魔兽（quality < 8，低品质优先）
+        var didCompose = false;
+        if (typeof pm.sendWarcraftCompRequest === "function") {
+          var cands = (pm.petList || []).filter(function (p) {
+            var wc = p && wcMap[p.id];
+            if (!wc || Number(wc.type) !== 1 || Number(wc.quality) >= 8 || Number(wc.star) > 0) return false;
+            if (p.inBag || p.lock || Number(p.slot) < 0 || Number(p.uid) <= 0) return false;
+            if (pm.petSlot && Number(pm.petSlot.uid) === Number(p.uid)) return false;
+            if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(p.uid)) return false;
+            if (isTrained(p)) return false;
+            var qc = qMap[wc.quality];
+            return qc && Number(qc.canCompose) === 1;
+          });
+          cands.sort(function (a, b) {
+            return (Number(wcMap[a.id].quality) || 0) - (Number(wcMap[b.id].quality) || 0) || (Number(a.slot) - Number(b.slot));
+          });
+          var paired = null;
+          for (var i = 0; i < cands.length && !paired; i++) {
+            for (var j = i + 1; j < cands.length; j++) {
+              if (Number(wcMap[cands[i].id].quality) !== Number(wcMap[cands[j].id].quality)) continue;
+              var key = Math.min(cands[i].id, cands[j].id) + "_" + Math.max(cands[i].id, cands[j].id);
+              var recipe = compMap[key];
+              if (!recipe || !Array.isArray(recipe.composeId) || !recipe.composeId.length) continue;
+              if (typeof pm.checkCompOrUpgrade === "function" && pm.checkCompOrUpgrade(cands[i].uid, cands[j].uid) !== 6) continue;
+              paired = [cands[i], cands[j]];
+              break;
+            }
+          }
+          if (paired) {
+            try {
+              pm.sendWarcraftCompRequest(paired[0].uid, paired[1].uid, true);
+              composed++;
+              didCompose = true;
+              if (composed % 25 === 0) {
+                updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
+              }
+              await sleep(120);
+            } catch (e) {}
+          }
+        }
+        if (didCompose) {const used=paired[1].uid;await waitPetChange(()=>!getPetByUid(used),"合成");continue;}
+
+        // 2c. 如果有多余 0 星超凡可立刻把底子觉醒到 1 星，顺手觉醒腾格子
+        if (!inventoryOnly && cfg.autoAwake) {
+          var awMid = await tryAwakeBases(Number(cfg.targetUid || 0), false);
+          if (awMid > 0) continue;
+        }
+
+        // 2d. 先寄存闲置高阶魔兽，腾出周转位。寄存不会降低总数量。
+        var emptySlots = realEmptySlots();
+        var bagHasLowOrExp = (Array.isArray(pm._inBagPetList) ? pm._inBagPetList : []).some(function (bp) {
+          var bwc = bp && wcMap[bp.id];
+          return !parkedPets.has(Number(bp?.uid)) && bwc && !bp.lock && Number(bp.uid) > 0 && (Number(bwc.type) === 2 || (Number(bwc.type) === 1 && !isTrained(bp) && Number(bwc.quality) < 8));
+        });
+        if (typeof pm.sendWarcraftPutBagRequest==="function" && Array.isArray(pm._inBagPetList)) {
+          const hasFour=fourBrilliantGoal().has4;
+          const needSlot=emptySlots<=0 && (bagHasLowOrExp || pickEggToHatch());
+          const keepBases=new Set(splitBasesAndFodders().bases.map(p=>Number(p.uid)));
+          const spare=(pm.petList||[]).filter(p=>{
+            const uid=Number(p?.uid), w=wcMap[p?.id];
+            if(!(uid>0)||Number(w?.type)!==1||p.lock||p.inBag||isTrained(p)||parkedPets.has(uid)||
+               Number(pm.slotInfoList?.[p.slot]?.uid)!==uid||Number(pm.petSlot?.uid)===uid||
+               Number(cfg.feedUid)===uid||Number(cfg.targetUid)===uid||Number(fodderForUid)===uid||
+               pm.checkIsAssist?.(uid)||(pm.petAssistList||[]).some(x=>Number(x?.uid||x)===uid))return false;
+            if(Number(w.quality)<8)return needSlot&&bagHasLowOrExp;
+            // 四璀璨前保留培养底子和待觉醒的材料。达标后主动清出闲置高阶魔兽。
+            if(!hasFour)return !keepBases.has(uid)&&(needSlot||Number(w.quality)>8||Number(w.star)>0);
+            return Number(w.quality)<9||!keepBases.has(uid);
+          }).sort((x,y)=>Number(wcMap[y.id].quality)-Number(wcMap[x.id].quality))[0];
+          if(spare){
+            if(parkFailures && (pm._inBagPetList.length<blockedBagSize || Date.now()>=parkAfter))parkAfter=0;
+            if(parkAfter && !(emptySlots>0&&bagHasLowOrExp)){
+              await waitForWarehouse();
+              continue; // 重新选择，避免对等待期间已上阵或锁定的魔兽发请求
+            }
+            if(!parkAfter){
+              const uid=Number(spare.uid),slot=spare.slot;
+              try{
+                await artifactDailyNative(pm,"sendWarcraftPutBagRequest",[uid,true,-2],11416,{timeoutMs:10000});
+              }catch(e){
+                const reason=String(e?.message||e);
+                if(!/warcraft_(?:bag_|warehouse_)?(?:capacity_)?full|(?:仓库|背包|容量).{0,6}(?:满|不足)/i.test(reason))throw e;
+                if(++parkFailures>=3){
+                  eggPipeStop="魔兽仓库仍满，已重试2次，暂停开蛋，保留库存";
+                  addLog(eggPipeStop,"warn");break;
+                }
+                blockedBagSize=pm._inBagPetList.length;
+                parkAfter=Date.now()+30000;
+                addLog("魔兽仓库已满，先处理可用库存，腾出位置或30秒后重试寄存（"+parkFailures+"/2）","info");
+                continue;
+              }
+              await waitPetChange(()=>pm._inBagPetList.some(p=>Number(p.uid)===uid)&&Number(pm.slotInfoList[slot]?.uid)!==uid,"寄存腾位");
+              parkFailures=parkAfter=0;
+              parkedPets.add(uid);
+              addLog("魔兽：已寄存闲置魔兽 #"+uid+"，腾出1格","info");
+              continue;
+            }
+          }else{parkFailures=parkAfter=0;}
+        }
+        if (emptySlots <= 0) {
+          eggPipeStop = "魔兽格子已满(无空位)";
+          addLog("魔兽步骤2[格子已满]：当前已无空格且无可合成/可入背包组合，结束开蛋合成（已开蛋×" + hatchedTotal + "，合成×" + composed + "）", "info");
+          break;
+        }
+        var pulledAny = await pullFromPetWarehouse(false);
+        if (pulledAny > 0) {
+          if (totalPulledFromBag === pulledAny) {
+            addLog("魔兽步骤2[仓库取出]：已从魔兽仓库取出魔兽/经验精灵继续喂养合成", "success");
+          }
+          continue;
+        }
+
+        if(parkAfter){await waitForWarehouse();continue;}
+        if((pm.petList||[]).length>=2000){
+          if(pickEggToHatch()&&await releasePetCapacity())continue;
+          eggPipeStop="魔兽总容量已满（"+pm.petList.length+"只），无可安全处理的组合，暂停开蛋";
+          addLog(eggPipeStop,"warn");break;
+        }
+        // 5 个超凡碎片（303000001）
+        var shardItem = itemsCfg[303000001];
+        var shardNeed = (shardItem && exchMap[shardItem.useArg] && Number(exchMap[shardItem.useArg].need)) || 5;
+        var haveShard = Number(ob.getItemCountById(303000001)) || 0;
+        if (!inventoryOnly && haveShard >= shardNeed) {
+          var craftN = Math.min(Math.floor(haveShard / shardNeed), emptySlots);
+          if (craftN > 0) {
+            try {
+              await gameRpc(ob, 10025, { index: 303000001, count: craftN * shardNeed, selects: null }, 15000);
+              shardCrafted += craftN;
+              addLog("魔兽步骤2[超凡碎片合成]：消耗 " + (craftN * shardNeed) + " 碎片 → 超凡魔兽 ×" + craftN, "success");
+              await sleep(300);
+              continue;
+            } catch (e) {
+              addLog("魔兽步骤2[超凡碎片合成] 异常：" + errorText(e), "warn");
+            }
+          }
+        }
+
+        // 超凡随机箱（302000008）
+        var haveBox = Number(ob.getItemCountById(302000008)) || 0;
+        if (!inventoryOnly && haveBox > 0) {
+          var openN = Math.min(haveBox, emptySlots);
+          try {
+            await gameRpc(ob, 10025, { index: 302000008, count: openN, selects: null }, 15000);
+            shardCrafted += openN;
+            addLog("魔兽步骤2[超凡随机箱]：开启 ×" + openN, "success");
+            await sleep(300);
+            continue;
+          } catch (e) {
+            addLog("魔兽步骤2[超凡随机箱] 异常：" + errorText(e), "warn");
+          }
+        }
+
+        // 开背包里的红蛋 / 蓝蛋 / 绿蛋（必须先确认背包已无超凡以下/经验精灵，且场上仍有空位）
+        emptySlots = realEmptySlots();
+        if (emptySlots <= 0) continue;
+        var eggId = pickEggToHatch();
+        if (eggId && typeof pm.sendWarcraftSummonRequest === "function") {
+          var hatchedOk = false, lastEggErr = "";
+          for (var eAtt = 1; eAtt <= 3 && dailyTaskStillAlive(token); eAtt++) {
+            try {
+              await artifactDailyNative(pm, "sendWarcraftSummonRequest", [eggId], 11400, { timeoutMs: 12000 });
+              hatchedOk = true;
+              break;
+            } catch (e) {
+              lastEggErr = errorText(e);
+              if (/warcraft_capacity_full/i.test(lastEggErr)) {
+                if(eAtt<3&&await releasePetCapacity())continue;
+                lastEggErr="总容量已满，暂无可安全合成或喂养的魔兽";
+                break;
+              }
+              if (/action_rate_limited/i.test(lastEggErr)) {
+                await sleep(1500);
+                continue;
+              }
+              if (eAtt < 3 && /超时|timeout|未确认/i.test(lastEggErr)) {
+                await sleep(800);
+                continue;
+              }
+              break;
+            }
+          }
+          if (hatchedOk) {
+            hatchedTotal++;
+            if (eggId === 301000003) hatchedRed++;
+            if (hatchedTotal === 1 || hatchedTotal % 20 === 0) {
+              updateDailyRowBadge("pet_auto_enhance", "开蛋" + hatchedTotal + " 合成" + composed + " 喂食" + totalFed, "#ffd27a");
+            }
+            await sleep(120);
+            continue;
+          } else {
+            eggPipeStop = "开蛋失败:" + lastEggErr;
+            addLog("魔兽步骤2[开蛋] 失败：" + lastEggErr, "warn");
+            break;
+          }
+        }
+
+        // 2e. 背包蛋开完了：检查是否开启「礼包买蛋」或「钻石买蛋」
+        const goal = fourBrilliantGoal();
+        if (goal.has4 && goal.assistsDone) break;
+        if (goal.has4) {
+          const canFeedAssist = (pm.petAssistList || []).slice(0,3).some(uid => {
+            const pet = getPetByUid(uid);
+            return pet && !pet.inBag && Number(wcMap[pet.id]?.type)===1 &&
+              Number(pet.lv||0)<Math.min(goal.targetAssistLv,getPetLevelLimit(g,pet));
+          });
+          if (!canFeedAssist) { eggPipeStop="暂无可升级助战，请检查助战位和等级上限"; break; }
+          if (cfg.hatchAllEggs===false) { eggPipeStop="未开启全部开蛋，停止补买"; break; }
+        }
+        if (!cfg.buyDiamondEgg && !cfg.buyPackEgg) { eggPipeStop="未开启买蛋"; break; }
+        // 若钻石 > 100万且魔兽尚未达标：先跑循环秘境消耗钻石至 < 100万，再继续买蛋
+        var curDiaBeforeEgg = Number(ob.getItemCountById(10300000)) || 0;
+        if (!goal.has4 && curDiaBeforeEgg > 1000000 && !(dailyBatchState.runningFlags && dailyBatchState.runningFlags["secret_roll"])) {
+          var act36 = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType ? g.OpenBoxActivityModel.GetActivityDataByType(36) : null;
+          if (act36 && typeof act36.getBaseConfig === "function") {
+            addLog("魔兽养成：当前钻石 " + curDiaBeforeEgg + " > 100万，先跑循环秘境把钻石消耗到 100万以下再继续买蛋", "info");
+            updateDailyRowBadge("pet_auto_enhance", "钻石>100万，先跑秘境耗钻", "#9fd8ff");
+            var b36 = act36.getBaseConfig(), cost36 = b36 && b36.cost, shop36 = b36 && b36.shop;
+            var goods36 = g.Config && g.Config.KnightsShopGoodsConfig && g.Config.KnightsShopGoodsConfig[shop36];
+            var unit36 = Number(goods36 && goods36.costCount && goods36.costCount[0]) || 0;
+            for (var dr = 0; dr < 1500 && dailyTaskStillAlive(token); dr++) {
+              var nowDia = Number(ob.getItemCountById(10300000)) || 0;
+              if (nowDia <= 1000000) { addLog("魔兽联动秘境：钻石已降至 " + nowDia + "（≤100万），返回继续买魔兽蛋", "success"); break; }
+              var haveDice = cost36 ? (Number(ob.getItemCountById(cost36.id)) || 0) : 0;
+              if (haveDice < 10) {
+                if (!(unit36 > 0 && shop36 > 0)) break;
+                var buyN = Math.min(200, Math.floor((nowDia - 950000) / unit36));
+                if (buyN < 10) buyN = Math.min(50, Math.floor(nowDia / unit36));
+                if (buyN <= 0) break;
+                try { await gameRpc(ob, 10020, { index: shop36, count: buyN }, 12000); await sleep(150); } catch (e) { break; }
+                haveDice = Number(ob.getItemCountById(cost36.id)) || 0;
+                if (haveDice < 10) break;
+              }
+              try {
+                await sendActivityRewardAsync(g.OpenBoxActivityModel, act36.id, 0, 10, 0);
+                try { g.ViewManager && g.ViewManager.closeEasy && g.ViewManager.closeEasy("OpenBoxCommonGetRewardWin"); } catch (e) {}
+                await sleep(60);
+              } catch (e) {
+                if (/action_rate_limited/i.test(errorText(e))) { await sleep(1200); continue; }
+                break;
+              }
+            }
+          }
+        }
+        if (cfg.buyPackEgg && !petPackDisabled) {
+          var actInfoPet = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+          var actListPet = (actInfoPet && Array.isArray(actInfoPet.activity_limitpackage)) ? actInfoPet.activity_limitpackage : [];
+          var nowSecPet = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+          var activePetIds = {};
+          actListPet.forEach(function (pkg) {
+            if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSecPet) activePetIds[Number(pkg.id)] = true;
+          });
+          var pickedDef = null;
+          var pickedPlan = null;
+          var anyPetPackActive = false;
+          for (var pi = 0; pi < PET_LIMIT_PACK_DEFS.length; pi++) {
+            var pd = PET_LIMIT_PACK_DEFS[pi];
+            if (!activePetIds[pd.id]) continue;
+            anyPetPackActive = true;
+            var pp = packPlans[pd.id];
+            if (!pp || !pp.enabled) continue;
+            if (packFailedMap[pd.id]) continue;
+            if (pp.maxTimes <= 0 || (packUsedMap[pd.id] || 0) >= pp.maxTimes) continue;
+            pickedDef = pd;
+            pickedPlan = pp;
+            break;
+          }
+          if (!pickedDef) {
+            petPackDisabled = true;
+            if (!anyPetPackActive) {
+              addLog("魔兽步骤2[礼包买蛋]：当前无已触发的魔兽限时礼包（未触发或已过期），跳过购包", "info");
+            } else {
+              addLog("魔兽步骤2[礼包买蛋]：当前已触发的魔兽限时礼包均已达设定购买次数或未勾选，停止购包", "info");
+            }
+          } else {
+            var curTime = (packUsedMap[pickedDef.id] || 0) + 1;
+            addLog("魔兽步骤2[礼包买蛋]：背包无蛋，购买【" + pickedDef.name + "】(" + pickedDef.id + ") ×" + pickedPlan.batch +
+              "（¥" + (pickedDef.cash * pickedPlan.batch) + "，第 " + curTime + "/" + pickedPlan.maxTimes + " 次）", "success");
+            var pRes = await voucherPayOnce(pickedDef.id, pickedPlan.batch, pickedDef.name);
+            if (pRes.ok) {
+              packUsedMap[pickedDef.id] = curTime;
+              packBoughtSummary.push(pickedDef.name + "×" + pickedPlan.batch);
+              await sleep(450);
+              continue;
+            } else {
+              packFailedMap[pickedDef.id] = true;
+              addLog("魔兽步骤2[礼包买蛋] 购买【" + pickedDef.name + "】失败（本轮跳过该档）：" + pRes.reason, "warn");
+              continue;
+            }
+          }
+        }
+        if (cfg.buyDiamondEgg && diaSpentEgg < maxDiaEgg) {
+          var eggPrice = 150;
+          var haveDia = Number(ob.getItemCountById(10300000)) || 0;
+          var canAfford = Math.floor(Math.min(haveDia, maxDiaEgg - diaSpentEgg) / eggPrice);
+          var buyCnt = Math.min(canAfford, 200);
+          if (buyCnt > 0) {
+            addLog("魔兽步骤2[钻石买蛋]：购买蓝蛋(301000002) ×" + buyCnt + "（耗钻 " + (buyCnt * eggPrice) + "）", "success");
+            try {
+              await gameRpc(pm, 11407, { itemId: 301000002, count: buyCnt }, 15000);
+              diaSpentEgg += buyCnt * eggPrice;
+              if(specialistState&&specialistState.running)specialistState.diamondSpent=diaSpentEgg;
+              await sleep(420);
+              continue;
+            } catch (e) {
+              addLog("魔兽步骤2[钻石买蛋] 异常：" + errorText(e), "warn");
+            }
+          }
+        }
+        if (goal.has4) eggPipeStop = !cfg.buyDiamondEgg ? "无可购买礼包" :
+          maxDiaEgg-diaSpentEgg < 150 ? "达到钻石买蛋上限" : haveDia < 150 ? "钻石不足" : "买蛋未成功";
+        break;
+      }
+      addLog("魔兽步骤2汇总：开蛋 ×" + hatchedTotal + "（含橙蛋×" + hatchedRed + "），碎片/箱获超凡 ×" + shardCrafted +
+        "，合成 ×" + composed + "，喂食经验精灵 ×" + totalFed + "，合并经验精灵 ×" + totalExpMerged +
+        (packBoughtSummary.length ? ("，礼包买蛋[" + packBoughtSummary.join(" / ") + "]") : "") +
+        (diaSpentEgg ? ("，钻石买蛋耗钻 " + diaSpentEgg) : ""), "success");
+    }
+
+    async function runPetSkillAndSwallow(battleUid, tag) {
+      if (!(battleUid > 0)) return;
+      if(cfg.autoSkillRefine!==false&&dailyTaskStillAlive(token)){
+        updateDailyRowBadge("pet_auto_enhance","出战技能洗练（"+tag+"）","#ffd27a");
+        await runGrowthPetSkillRefine(g,function(){return dailyTaskStillAlive(token);},function(text){addLog("魔兽技能洗练["+tag+"]："+text,"info");},100);
+      }
+      if(!dailyTaskStillAlive(token))return;
+      // 5. 魔晶对出战魔兽技能进阶（Rpc 11413）
+      if (typeof pm.sendWarcraftTierUpgrade === "function") {
+        var tierUpCnt = 0;
+        for (var ti = 0; ti < 30 && dailyTaskStillAlive(token); ti++) {
+          var canTier = typeof pm.checkCanTierUpgrade === "function" ? !!pm.checkCanTierUpgrade(battleUid) : false;
+          if (!canTier) break;
+          try {
+            pm.sendWarcraftTierUpgrade(battleUid);
+            tierUpCnt++;
+            await sleep(280);
+          } catch (e) { break; }
+        }
+        if (tierUpCnt > 0) addLog("魔兽步骤5[魔晶技能进阶-" + tag + "]：出战魔兽技能进阶 ×" + tierUpCnt, "success");
+      }
+      // 5b. 魔晶升级出战魔兽被动技能（Rpc 11408）
+      if (typeof pm.sendWarcraftPassiveSkillUpgradeRequest === "function") {
+        var passiveUpCnt = 0;
+        for (var pi = 0; pi < 200 && dailyTaskStillAlive(token); pi++) {
+          var bp = getPetByUid(battleUid);
+          if (!bp) break;
+          if (Array.isArray(bp.refiningSkillList) && bp.refiningSkillList.length > 0) {
+            addLog("魔兽步骤5b[魔晶被动升级]：检测到存在待确认洗练技能，暂跳过被动升级", "info");
+            break;
+          }
+          var curPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(battleUid) || 0) : 0;
+          var maxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(battleUid) || 0) : 0;
+          if (maxPLv <= 0 || curPLv >= maxPLv) break;
+          var pCosts = typeof pm.getCostByUid === "function" ? (pm.getCostByUid(battleUid) || []) : [];
+          if (!pCosts.length) break;
+          var pEnough = pCosts.every(function (c) {
+            return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+          });
+          if (!pEnough) {addLog("魔兽被动 "+curPLv+"/"+maxPLv+"，魔晶不足","info");break;}
+          try {
+            if(Number(pm.petSlot?.uid)!==Number(battleUid))break;
+            await artifactDailyNative(pm,"sendWarcraftPassiveSkillUpgradeRequest",[battleUid],11408,{timeoutMs:15000});
+            if(!(pm.getPassiveTotalLv(battleUid)>curPLv))throw Error("被动等级未增加");
+            passiveUpCnt++;
+            await sleep(240);
+          } catch (e) { addLog("魔兽被动暂停："+errorText(e),"warn"); break; }
+        }
+        if (passiveUpCnt > 0) {
+          var endPLv = typeof pm.getPassiveTotalLv === "function" ? Number(pm.getPassiveTotalLv(battleUid) || 0) : 0;
+          var endMaxPLv = typeof pm.getTotalMaxLvByUid === "function" ? Number(pm.getTotalMaxLvByUid(battleUid) || 0) : 0;
+          addLog("魔兽步骤5b[魔晶被动升级-" + tag + "]：出战魔兽被动技能升级 ×" + passiveUpCnt + "（总等级 " + endPLv + "/" + endMaxPLv + "）", "success");
+        }
+      }
+      // 6. 魔兽吞噬（仅放入魔兽精华 14500000，不吃魔兽蛋）
+      if (typeof pm.sendWarcraftSwallow === "function") {
+        var swallowCfg = (g.Config && g.Config.KnightsWarcraftSwallowLevelConfig) || {};
+        var swUsed = 0;
+        for (var si = 0; si < 30 && dailyTaskStillAlive(token); si++) {
+          var sp = getPetByUid(battleUid);
+          var swc = sp && wcMap[sp.id];
+          if (!sp || !swc) break;
+          var qTbl = swallowCfg[swc.quality];
+          if (qTbl) {
+            var maxSwLv = Math.max.apply(null, Object.keys(qTbl).map(Number));
+            if (Number(sp.swallowLv || 0) >= maxSwLv &&
+              Number((sp.swallowMap && sp.swallowMap["14500000"]) || 0) >= Number((qTbl[maxSwLv] && qTbl[maxSwLv].growthValue) || 0)) {
+              break;
+            }
+          }
+          var haveEss = Number(ob.getItemCountById(14500000)) || 0;
+          if (haveEss <= 0) break;
+          var feedN = Math.min(haveEss, 999);
+          try {
+            var matMap = {};
+            matMap[14500000] = feedN;
+            pm.sendWarcraftSwallow(battleUid, matMap);
+            swUsed += feedN;
+            await sleep(300);
+          } catch (e) { break; }
+        }
+        if (swUsed > 0) addLog("魔兽步骤6[魔兽吞噬-" + tag + "]：出战魔兽已吞噬魔兽精华(14500000) ×" + swUsed, "success");
+      }
+    }
+
+    try { await handleExpSpirits(true); await runPetEggPipeline(false); }
+    catch(e) { eggPipeStop=errorText(e); inventoryPass=true; addLog("魔兽库存暂停："+eggPipeStop,"warn"); }
+    await ensureBestPetEquipped("达标前检查");
+    // 无论是否已达 4璀璨+25/主500/助战达标，都先完成出战魔兽的技能洗练 + 魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬
+    await runPetSkillAndSwallow(Number(pm.petSlot && pm.petSlot.uid) || 0, "强化前");
+    if(stopForFourBrilliant())return;
+    await tryAwakeBases(Number(cfg.targetUid || 0), true);
+    await ensureBestPetEquipped("觉醒后检查");
+    await handleExpSpirits(false);
+
+    // 4. 筛选目标魔兽（必须是超凡1星及以上 / 璀璨）并执行极品魔能矿强化 + 满20自动觉醒
+    var wantUid = Number(cfg.targetUid || 0);
+    var targetPet = null;
+    var pickReason = "";
+    if (wantUid > 0) {
+      var cand = getPetByUid(wantUid);
+      if (cand && isPetEnhanceUnlocked(g, cand)) { targetPet = cand; pickReason = "用户指定目标"; }
+      else addLog("魔兽步骤4[选目标]：配置的目标 uid=" + wantUid + " 不存在或未达超凡1星，自动回退", "warn");
+    }
+    if (!targetPet) {
+      var eqUid = Number(pm.petSlot && pm.petSlot.uid) || 0;
+      var eqPet = eqUid ? getPetByUid(eqUid) : null;
+      if (eqPet && isPetEnhanceUnlocked(g, eqPet)) { targetPet = eqPet; pickReason = "当前上阵魔兽"; }
+    }
+    if (!targetPet) {
+      var unlockedList = (pm.petList || []).filter(function (p) { return isPetEnhanceUnlocked(g, p); });
+      unlockedList.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        return (Number(wb.quality) - Number(wa.quality)) || (Number(wb.star) - Number(wa.star)) || (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0));
+      });
+      if (unlockedList[0]) { targetPet = unlockedList[0]; pickReason = "最高星已开启强化魔兽"; }
+    }
+    if (!targetPet) {
+      addLog("魔兽步骤4[强化]：当前无超凡1星及以上的魔兽（超凡1星才开启强化），已跳过强化", "info");
+      return;
+    }
+
+    var petUid = Number(targetPet.uid);
+    var petName = getPetDisplayName(g, targetPet);
+    var startLv = Number(targetPet.enhanceLv || 0);
+    var maxLv = Number(cfg.maxLv || 25);
+    addLog("魔兽步骤4[强化开始]：选中【" + petName + "】(uid=" + petUid + "，" + pickReason + ")，当前 Lv." + startLv + "，上限 Lv." + maxLv, "info");
+
+    var orePlans = buildPackPlans(PET_ENHANCE_ORE_PACK_DEFS, cfg.orePackPlans);
+    var oreUsed = {};
+    var oreFailed = {};
+    var orePackExhausted = false;
+    var orePacksBought = 0;
+
+    var attempts = 0;
+    var enhanceStop = "";
+
+    async function enhanceSinglePetToMax(curUid, roleTag) {
+      var p0 = getPetByUid(curUid);
+      if (!p0 || !isPetEnhanceUnlocked(g, p0)) return "not_unlocked";
+      var curName = getPetDisplayName(g, p0);
+      var localStart = Number(p0.enhanceLv || 0);
+      addLog("魔兽强化[" + roleTag + "]：开始强化【" + curName + "】(uid=" + curUid + ")，当前 Lv." + localStart + " → 目标 Lv." + maxLv, "info");
+      orePackExhausted = false;
+      oreFailed = {};
+      for (var step = 0; step < 5000 && dailyTaskStillAlive(token); step++) {
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().has4)maxLv=25;
+        if(cfg.stopFourBrilliant25!==false&&fourBrilliantGoal().enhanceDone)return "maxed";
+        var pet = getPetByUid(curUid);
+        if (!pet || !isPetEnhanceUnlocked(g, pet)) return "missing";
+        var curLv = Number(pet.enhanceLv || 0);
+        if (Number(pet.failEnhanceLv || 0) > 0 && cfg.autoBacktrack) {
+          try {
+            addLog("魔兽步骤4[回溯]：【" + curName + "】检测到 failEnhanceLv=" + pet.failEnhanceLv + "，自动放弃回溯继续强化", "info");
+            pm.sendBacktrack(curUid, true);
+            await sleep(280);
+            pet = getPetByUid(curUid);
+            if (!pet) return "missing";
+            curLv = Number(pet.enhanceLv || 0);
+          } catch (e) {}
+        }
+        // 强化到 20 级时，若有多余超凡自动觉醒（1星→2星→3星→璀璨）；若场上狗粮不够但背包有余蛋/碎片，先补开蛋凑狗粮再觉醒
+        if (curLv >= 20 && cfg.autoAwake && Number((wcMap[pet.id] || {}).quality) < 9) {
+          var aw = await tryAwakeBases(curUid, false);
+          if (aw <= 0) {
+            var remEggOrShard = (Number(ob.getItemCountById(301000003)) || 0) +
+              (Number(ob.getItemCountById(301000002)) || 0) +
+              (Number(ob.getItemCountById(301000001)) || 0) +
+              (Number(ob.getItemCountById(302000008)) || 0) +
+              Math.floor((Number(ob.getItemCountById(303000001)) || 0) / 5);
+            if (remEggOrShard > 0 || cfg.buyPackEgg || cfg.buyDiamondEgg) {
+              addLog("魔兽步骤4[满20补狗粮-" + roleTag + "]：【" + curName + "】已+20但狗粮不足，自动开蛋/合成凑觉醒狗粮（余蛋/箱=" + remEggOrShard + "）", "info");
+              await runPetEggPipeline(true, curUid);
+              aw = await tryAwakeBases(curUid, false);
+            }
+          }
+          if (aw > 0) {
+            pet = getPetByUid(curUid);
+            if (!pet) return "missing";
+            curName = getPetDisplayName(g, pet);
+            curLv = Number(pet.enhanceLv || 0);
+            addLog("魔兽步骤4[满20联动觉醒-" + roleTag + "]：已升阶为【" + curName + "】(Lv." + curLv + ")，继续强化", "success");
+            await handleExpSpirits(false);
+            orePackExhausted = false;
+            continue;
+          }
+        }
+        if (curLv >= maxLv) {
+          enhanceStop = roleTag + "强化已达目标 +" + curLv;
+          addLog("魔兽强化[" + roleTag + "]：【" + curName + "】已达目标等级 Lv." + curLv + "！", "success");
+          return "maxed";
+        }
+        var enhCfg = typeof pm.getKnightsWarcraftEnhanceConfig === "function"
+          ? pm.getKnightsWarcraftEnhanceConfig(pet, curLv) : null;
+        var costs = (enhCfg && Array.isArray(enhCfg.cost)) ? enhCfg.cost : [];
+        if (!enhCfg || !costs.length) {
+          enhanceStop = roleTag + "已达品阶上限 +" + curLv;
+          addLog("魔兽强化[" + roleTag + "]：【" + curName + "】已达当前品阶最高强化（Lv." + curLv + "）", "success");
+          return "cap";
+        }
+        var enoughMain = costs.every(function (c) {
+          return Number(ob.getItemCountById(c.id)) >= Number(c.count || 0);
+        });
+        var addItemId = 0;
+        var mat = enhCfg.material;
+        var needSuper = (mat && !Array.isArray(mat)) ? Number(mat["304000002"] || 0) : 0;
+        var haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+        var needSuperShort = needSuper > 0 && cfg.useSuperOre && haveSuper < needSuper;
+        var needBuyOre = !enoughMain || needSuperShort;
+        if (needBuyOre && cfg.buyEnhanceOrePack !== false && !orePackExhausted) {
+          var buyOrderDefs = needSuperShort
+            ? PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; })
+            : PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return !d.hasSuper; }).concat(PET_ENHANCE_ORE_PACK_DEFS.filter(function (d) { return d.hasSuper; }));
+          var oRes = await buyNextConfiguredPack(g, buyOrderDefs, orePlans, oreUsed, oreFailed, "魔兽强化买矿",
+            needSuperShort ? ("极品魔能矿不足(需" + needSuper + "/有" + haveSuper + ")") : "普通魔能矿不足");
+          if (oRes.ok) {
+            orePacksBought += oRes.qty;
+            continue;
+          } else {
+            orePackExhausted = true;
+          }
+        }
+        if (!enoughMain) {
+          enhanceStop = "魔能矿不足(" + roleTag + " +" + curLv + "/" + maxLv + ")";
+          addLog("魔兽强化[" + roleTag + "]：魔能矿不足，停止强化（当前【" + curName + "】Lv." + curLv + "，共强化 " + attempts + " 次" + (orePacksBought ? ("，购矿包 " + orePacksBought + " 份") : "") + "）", "info");
+          return "no_ore";
+        }
+        if (needSuper > 0 && cfg.useSuperOre) {
+          haveSuper = Number(ob.getItemCountById(304000002)) || 0;
+          if (haveSuper < needSuper) {
+            enhanceStop = "极品魔能矿不足(" + roleTag + " +" + curLv + "/" + maxLv + ")";
+            addLog("魔兽强化[" + roleTag + "]：极品魔能矿不足（需 " + needSuper + "，现有 " + haveSuper + "），停止强化避免裸强掉级（当前 Lv." + curLv + "）", "warn");
+            return "no_super";
+          }
+          addItemId = 304000002;
+        }
+        try {
+          pm.sendUpgrade(curUid, addItemId);
+          attempts++;
+          updateDailyRowBadge("pet_auto_enhance", roleTag + " " + curName + " Lv." + curLv + " (×" + attempts + ")", "#ffd27a");
+        } catch (e) {
+          enhanceStop = "强化异常：" + errorText(e);
+          addLog("魔兽强化异常：" + errorText(e), "warn");
+          return "error";
+        }
+        await sleep(320);
+        var postPet = getPetByUid(curUid);
+        var newLv = postPet ? Number(postPet.enhanceLv || 0) : curLv;
+        var mainCostCnt = costs[0] ? Number(costs[0].count || 0) : 0;
+        var statusStr = newLv > curLv ? ("成功 Lv." + curLv + "→Lv." + newLv)
+          : (newLv < curLv ? ("掉级 Lv." + curLv + "→Lv." + newLv) : ("未升 Lv." + curLv));
+        addLog("魔兽步骤4[" + roleTag + "强化第" + attempts + "次]：【" + curName + "】" + statusStr +
+          "（魔能矿×" + mainCostCnt + (addItemId === 304000002 ? (" + 极品矿×" + needSuper) : "") + "）",
+          newLv > curLv ? "success" : "info");
+      }
+      return "stopped";
+    }
+
+    // 4a. 先强化满出战魔兽
+    var mainRes = await enhanceSinglePetToMax(petUid, "出战");
+    if(!inventoryPass&&fourBrilliantGoal().ready)await runPetEggPipeline(false);
+    if(stopForFourBrilliant())return;
+
+    // 4b. 无论出战魔兽是强满/封顶还是暂时缺高阶矿(如缺极品矿)，都继续尝试对其他 璀璨/助战底子 执行觉醒升阶与强化（优先璀璨，且单只缺矿不中断其余低级璀璨强化）
+    if (mainRes !== "stopped" && dailyTaskStillAlive(token)) {
+      await tryAwakeBases(petUid, false);
+      var stAssist = splitBasesAndFodders();
+      var assistMap = {};
+      var assistBases = [];
+      var pushAssistCand = function (b) {
+        if (!b || Number(b.uid) <= 0 || Number(b.uid) === petUid || b.inBag) return;
+        if (assistMap[b.uid]) return;
+        assistMap[b.uid] = true;
+        assistBases.push(b);
+      };
+      // 先收录当前助战位魔兽（petAssistList 存的是 uid 数字）+ 全部已解锁璀璨魔兽 + 其余底子
+      if (Array.isArray(pm.petAssistList)) {
+        pm.petAssistList.forEach(function (ap) {
+          var aUid = (ap && typeof ap === "object") ? Number(ap.uid || 0) : Number(ap || 0);
+          if (aUid > 0) pushAssistCand(getPetByUid(aUid));
+        });
+      }
+      (pm.petList || []).forEach(function (p) {
+        var wc = p && wcMap[p.id];
+        if (wc && Number(wc.type) === 1 && Number(wc.quality) >= 9) pushAssistCand(p);
+      });
+      stAssist.bases.forEach(pushAssistCand);
+      assistBases.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        var aa = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(a.uid)) ? 1 : 0;
+        var ba = (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(b.uid)) ? 1 : 0;
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (ba - aa) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0));
+      });
+      if (assistBases.length) {
+        addLog("魔兽步骤4b[助战/璀璨强化升阶]：出战结果=" + mainRes + "，开始按璀璨优先依次检查 " + assistBases.length + " 只魔兽觉醒与强化", "success");
+        for (var abi = 0; abi < assistBases.length && dailyTaskStillAlive(token); abi++) {
+          var abPet = getPetByUid(assistBases[abi].uid);
+          if (!abPet) continue;
+          if (!isPetEnhanceUnlocked(g, abPet) && cfg.autoAwake) {
+            await tryAwakeBases(Number(abPet.uid), false);
+            abPet = getPetByUid(assistBases[abi].uid);
+          }
+          if (!abPet || !isPetEnhanceUnlocked(g, abPet)) continue;
+          if (Number(abPet.enhanceLv || 0) >= maxLv) continue;
+          var aRes = await enhanceSinglePetToMax(Number(abPet.uid), "助战#" + (abi + 1));
+          if(!inventoryPass&&fourBrilliantGoal().ready)await runPetEggPipeline(false);
+          if(stopForFourBrilliant())return;
+          if (aRes === "stopped") break;
+        }
+      }
+    }
+
+    var endPet = getPetByUid(petUid);
+    if (endPet) {
+      addLog("魔兽强化汇总：【" + getPetDisplayName(g, endPet) + "】强化 Lv." + startLv + " → Lv." + Number(endPet.enhanceLv || 0) +
+        "（总强化 " + attempts + " 次，觉醒 " + totalAwakened + " 次）", "success");
+    }
+
+    // 5~6. 强化完成后再次收尾：魔晶技能进阶 + 魔晶被动升级 + 魔兽吞噬
+    var eqBattleUid = Number(pm.petSlot && pm.petSlot.uid) || petUid || 0;
+    await runPetSkillAndSwallow(eqBattleUid, "强化后");
+
+    // 7. 除出战魔兽外，自动将最强的 3 只底子挂上助战位（若助战位占着更低阶魔兽则先替换掉，确保 3/3）
+    if (typeof pm.sendAssist === "function") {
+      var assistLimit = Number((g.Config && g.Config.KnightsWarcraftBaseConfig && g.Config.KnightsWarcraftBaseConfig.assistCount) || 3);
+      var stFinal = splitBasesAndFodders();
+      var assistCandidates = stFinal.bases.filter(function (b) {
+        return b && Number(b.uid) > 0 && Number(b.uid) !== eqBattleUid && !b.inBag;
+      });
+      assistCandidates.sort(function (a, b) {
+        var wa = wcMap[a.id] || {}, wb = wcMap[b.id] || {};
+        return (Number(wb.quality || 0) - Number(wa.quality || 0)) ||
+          (Number(wb.star || 0) - Number(wa.star || 0)) ||
+          (Number(b.enhanceLv || 0) - Number(a.enhanceLv || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0));
+      });
+      var wantTop = assistCandidates.slice(0, assistLimit);
+      var wantSet = {};
+      wantTop.forEach(function (b) { wantSet[Number(b.uid)] = true; });
+      // 先卸下不在 top3 里的旧助战，腾出位置给新进阶的高阶魔兽
+      var existingAssists = Array.isArray(pm.petAssistList) ? pm.petAssistList.slice() : [];
+      for (var ei = 0; ei < existingAssists.length && dailyTaskStillAlive(token); ei++) {
+        var oldUid = Number(existingAssists[ei] && (existingAssists[ei].uid || existingAssists[ei]));
+        if (oldUid > 0 && !wantSet[oldUid]) {
+          try { pm.sendAssist(oldUid); await sleep(260); } catch (e) {}
+        }
+      }
+      var assistAdded = 0;
+      for (var ai = 0; ai < wantTop.length && dailyTaskStillAlive(token); ai++) {
+        var curAssists = Array.isArray(pm.petAssistList) ? pm.petAssistList.length : 0;
+        if (curAssists >= assistLimit) break;
+        var ab = wantTop[ai];
+        if (typeof pm.checkIsAssist === "function" && pm.checkIsAssist(ab.uid)) continue;
+        try {
+          pm.sendAssist(ab.uid);
+          assistAdded++;
+          addLog("魔兽步骤7[自动助战]：已将底子【" + getPetDisplayName(g, ab) + "】放入助战位", "success");
+          await sleep(260);
+        } catch (e) {}
+      }
+    }
+    var leftEggNow = (Number(ob.getItemCountById(301000003)) || 0) + (Number(ob.getItemCountById(301000002)) || 0) + (Number(ob.getItemCountById(301000001)) || 0);
+    var leftOreNow = Number(ob.getItemCountById(304000002)) || 0;
+    var finalPet = getPetByUid(petUid);
+    var finalLimit = getPetLevelLimit(g, finalPet);
+    var finalEnhance = Number(finalPet && finalPet.enhanceLv || 0);
+    var finalLevel = Number(finalPet && finalPet.lv || 0);
+    var fgEnd = fourBrilliantGoal();
+    var petGoalDone = finalEnhance >= maxLv && finalLevel >= finalLimit && fgEnd.assistsDone;
+    setDailyStopReason("pet_auto_enhance", "停：等级 " + finalLevel + "/" + finalLimit + "，强化 +" + finalEnhance + "/" + maxLv +
+      (petGoalDone ? "（已达目标）" : (!fgEnd.assistsDone ? ("（助战未达" + fgEnd.targetAssistLv + "级" + (eggPipeStop ? "·" + eggPipeStop : "") + "）") : "；" + (enhanceStop || "本轮结束，目标未完成"))) + "；余蛋" + leftEggNow + "/极品矿" + leftOreNow,
+      petGoalDone ? "#a8df9b" : "#ffd27a");
+  }
+
+  // 辅助：读取卡池奖励品质（完全对齐原生助手 poolRewardQuality：7=红, 6=橙/黄）

@@ -1,0 +1,427 @@
+  async function buyEggsAndComposeWarcraft(g, token) {
+    var model = warcraftModel();
+    var ob = g.OpenBoxModel;
+    if (!model || !ob) return;
+    // 确保格子尽量解锁
+    for (var u = 0; u < 30 && dailyTaskStillAlive(token) && !warcraftUnlockState.done; u++) {
+      if (!warcraftUnlockAllSlots(model, token)) break;
+      await sleep(180);
+    }
+    // 检查当前背包是否还有魔兽蛋
+    var eggId = warcraftEggInBag(model);
+    if (!eggId) {
+      if(monsterPurchaseGoalReached(g,true))return;
+      var buyId = WAR_DIAMOND_EGG_ID;
+      var buyCount = 999;
+      addLog("160级魔兽：背包暂无魔兽蛋，购买 " + buyCount + " 个魔兽蛋（" + buyId + "）", "success");
+      try {
+        await gameRpc(model, 11407, { itemId: buyId, count: buyCount }, 15000);
+        await sleep(500);
+      } catch (e) {
+        addLog("160级魔兽：批量买蛋异常（" + errorText(e) + "）", "warn");
+      }
+      eggId = warcraftEggInBag(model) || buyId;
+    }
+    var api = window.PetAutoCompose;
+    var inventory = function (id) { return Number(ob.getItemCountById(id)) || 0; };
+    addLog("160级魔兽：开始自动开蛋与合成（目标最高品质）", "success");
+    for (var step = 0; step < 600 && dailyTaskStillAlive(token); step++) {
+      if (api && typeof api.nextAction === "function") {
+        var action = null;
+        try {
+          action = api.nextAction(model, g.Config, inventory, {
+            targetQuality: 8, feedUid: 0, refineUid: 0, eggId: warcraftEggInBag(model) || eggId
+          });
+        } catch (e) { break; }
+        if (!action || action.stop || action.wait) break;
+        if (action.kind === "hatch") {
+          try { await gameRpc(model, 11400, { itemId: action.eggId }, 10000); } catch (e) { break; }
+        } else if (action.kind === "compose") {
+          try {
+            await gameRpc(model, 11401, { uid: action.uid, materialUid: action.materialUid }, 10000);
+          } catch (e) { break; }
+        } else {
+          break;
+        }
+        await sleep(90);
+      } else {
+        // 无 PetAutoCompose 时用内置合成/孵化兜底
+        var did = warcraftComposeOnce(model, token) || warcraftHatchOnce(model, token);
+        if (!did) break;
+        await sleep(220);
+      }
+    }
+    addLog("160级魔兽：开蛋与合成本轮处理完成", "success");
+  }
+
+  // 4.4 扫描所有已开启活动，自动领取可领奖励
+  async function claimAllClaimableActivities(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel || !actModel.activityData) return;
+    var totalClaimed = 0;
+    totalClaimed += await claimAddupRechargeRewards(g, token);
+    var acts = Object.values(actModel.activityData || {});
+    for (var i = 0; i < acts.length && dailyTaskStillAlive(token); i++) {
+      var act = acts[i];
+      if (!act || !act.id) continue;
+      if (typeof act.isOpenActivity === "function" && !act.isOpenActivity()) continue;
+      var t = Number(act.type);
+      // 跳过需要花资源/自选/抽奖类的活动（已在专用流程里处理）
+      if ([7, 11, 33, 35, 36, 39, 40, 41, 45, 48, 50, 52, 53, 54, 55, 57, 59, 1040, 2001, 2002, 2003, 2101, 2103, 2104].indexOf(t) >= 0) continue;
+      var hasRed = false;
+      try {
+        if (typeof act.isShowRedPoint === "function") hasRed = !!act.isShowRedPoint();
+        else if (typeof act.showRedPoint === "function") hasRed = !!act.showRedPoint();
+      } catch (e) {}
+      if (!hasRed) continue;
+      var cfg = null;
+      try { cfg = typeof act.GetConfig === "function" ? act.GetConfig() : null; } catch (e) {}
+      if (!cfg || typeof cfg !== "object") continue;
+      var keys = Object.keys(cfg);
+      for (var k = 0; k < keys.length && dailyTaskStillAlive(token); k++) {
+        var row = cfg[keys[k]];
+        if (!row) continue;
+        var idx = Number(row.index != null ? row.index : (row.id != null ? row.id : keys[k]));
+        if (!Number.isFinite(idx)) continue;
+        var already = (Array.isArray(act.recordList) && act.recordList.indexOf(idx) >= 0) ||
+          (act.records && Number(act.records[idx]) > 0);
+        if (already) continue;
+        var need = Number(row.value || row.score || row.day || 0);
+        var curScore = Number(act.score || act.record || 0);
+        if (need > 0 && curScore < need) continue;
+        // 避免误触发带消耗的活动项
+        if (row.cost || row.payitems || row.payId) continue;
+        try {
+          actModel.sendActivityReward(act.id, 0, idx, 0);
+          totalClaimed++;
+          await sleep(160);
+        } catch (e) {}
+      }
+    }
+    if (totalClaimed > 0) {
+      addLog("全局活动领奖：共自动领取 " + totalClaimed + " 项可领活动奖励", "success");
+    }
+  }
+
+  async function buyHonourCustomGifts(g, token) {
+    var ob = g.OpenBoxModel;
+    var hs = ob && ob.honourSalesData;
+    if (!hs || typeof hs.getGiftConfig !== "function") return;
+    var gifts = hs.getGiftConfig() || {};
+    var chooseCfg = (g.Config && g.Config.KnightsActivityHonourSalesChooseConfig) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+
+    function pickChoiceIndex(optionIds, slotIdx) {
+      if (!Array.isArray(optionIds) || !optionIds.length) return 0;
+      var names = optionIds.map(function (cid) {
+        var row = chooseCfg[cid];
+        var itemId = Number(row && row.item && row.item.id) || 0;
+        var it = itemTable[itemId] || {};
+        return { itemId: itemId, name: translatedText(it.name, String(itemId)) };
+      });
+      if (slotIdx === 0) {
+        for (var a = 0; a < names.length; a++) {
+          if (names[a].itemId === 10400000 || /宝箱/.test(names[a].name)) return a;
+        }
+      } else if (slotIdx === 1) {
+        for (var b = 0; b < names.length; b++) {
+          if (/魔兽蛋/.test(names[b].name)) return b;
+        }
+        for (var c = 0; c < names.length; c++) {
+          if (names[c].itemId === 10900000 || /符文/.test(names[c].name)) return c;
+        }
+      }
+      return 0;
+    }
+
+    var giftIds = Object.keys(gifts).map(Number).sort(function (a, b) { return a - b; });
+    for (var i = 0; i < giftIds.length && dailyTaskStillAlive(token); i++) {
+      var gid = giftIds[i];
+      var gift = gifts[gid];
+      if (!gift) continue;
+      var sg = sgTable[gid] || {};
+      var limit = Number(sg.limit) || 1;
+      var bought = 0;
+      try {
+        var rec = ob.getRechargeRecordInfo(gid);
+        bought = rec ? (Number(rec.count) || 0) : 0;
+      } catch (e) {}
+      var remain = Math.max(0, limit - bought);
+      if (remain <= 0) continue;
+
+      // 1. 先按规则选好定制槽位：第1个选宝箱，第2个选魔兽蛋或符文
+      var slots = Array.isArray(gift.chooseItem) ? gift.chooseItem : [];
+      for (var slotIdx = 0; slotIdx < slots.length; slotIdx++) {
+        var pickIdx = pickChoiceIndex(slots[slotIdx], slotIdx);
+        var curIdx = undefined;
+        try { curIdx = hs.getChooseIndex(gid, slotIdx); } catch (e) {}
+        if (curIdx !== pickIdx && typeof ob.requestChooseHonourGift === "function") {
+          ob.requestChooseHonourGift(gid, slotIdx, pickIdx);
+          await sleep(280);
+        }
+      }
+
+      // 2. 买光该档定制礼包限购
+      var payId = Number(sg.payId || 0);
+      var isPaid = payId > 0 && !!payTable[payId] && Number(payTable[payId].cash) > 0;
+      if (isPaid) {
+        addLog("160级定制礼包：批量购买礼包 " + gid + " ×" + remain, "success");
+        var res = await voucherPayOnce(payId, remain, "定制礼包" + gid);
+        if (!res.ok) {
+          addLog("160级定制礼包 " + gid + " 购买失败（" + res.reason + "）", "warn");
+        }
+        await sleep(350);
+      } else {
+        for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
+          addLog("160级定制礼包：领取免费礼包 " + gid, "success");
+          try { ob.sendBuyGoods(gid); } catch (e) {}
+          await sleep(250);
+        }
+      }
+    }
+  }
+
+  async function runLuckyTurntableAll(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(45);
+    if (!act) return;
+    var spun = 0;
+    for (var i = 0; i < 30 && dailyTaskStillAlive(token); i++) {
+      act = actModel.GetActivityDataByType(45) || act;
+      var left = 0;
+      try { left = Number(act.getLastTimes()) || 0; } catch (e) {}
+      if (left <= 0) break;
+      var cfg = null;
+      try { cfg = act.GetConfig()[act.getNowTurn()]; } catch (e) {}
+      if (!cfg || !cfg.cost || !ob.checkItemEnough(cfg.cost.id, cfg.cost.count)) {
+        addLog("160级幸运转盘：钻石不足，停止抽奖（剩余次数 " + left + "）", "warn");
+        break;
+      }
+      addLog("160级幸运转盘：第 " + (spun + 1) + " 次抽奖（剩余 " + left + " 次）", "success");
+      try { actModel.sendActivityReward(act.id, 0, 1, 0); } catch (e) { break; }
+      spun++;
+      await sleep(450);
+    }
+    const remaining=act.getLastTimes?.();
+    if(Number.isInteger(remaining)&&remaining>=0)return {done:remaining===0,note:"剩余 "+remaining+" 次"};
+  }
+
+  // A0: 自动一键领取全部邮件
+  const submittedMailObjects=new WeakSet();
+  async function claimAllMails(g, token) {
+    const sent = new Set();
+    let pending, ready = false;
+    for (let i=0; i<11 && dailyTaskStillAlive(token); i++) {
+      if (i) await sleep(500);
+      if (!dailyTaskStillAlive(token)) return;
+      const mail=g?.OpenBoxMailModel;
+      if (!mail?.getMailByReceive || !mail.sendGetItem) continue;
+      const list=mail.getMailByReceive();
+      if (!Array.isArray(list)) continue;
+      ready=true;
+      pending=new Map(list.filter(m=>m?.handle).map(m=>[String(m.handle),m]));
+      const handles=[];
+      pending.forEach((m,key)=>{if(!sent.has(key)&&!submittedMailObjects.has(m)){sent.add(key);handles.push(m.handle);}});
+      if(handles.length){
+        mail.sendGetItem(handles);
+        handles.forEach(h=>submittedMailObjects.add(pending.get(String(h))));
+        addLog("自动领邮件：已提交 "+handles.length+" 封");
+      }
+    }
+    if(!ready) return addLog("自动领邮件：邮箱未同步","warn");
+    const left=[...sent].filter(k=>pending.has(k)).length;
+    addLog(sent.size?"自动领邮件：已确认 "+(sent.size-left)+" 封，待确认 "+left+" 封":"自动领邮件：暂无可领附件",left?"warn":"info");
+    return {done:pending.size===0,note:pending.size?"待领取 "+pending.size+" 封":"当前无待领取附件"};
+  }
+
+  function campShopRows(g) {
+    const c=g?.Config, base=c?.KnightsCampWarBaseConfig;
+    if(!base?.rewardItem) return [];
+    return (c.KnightsShopConfig?.[8001]?.goods||[]).flatMap(id=>{
+      const v=c.KnightsShopGoodsConfig?.[id];
+      if(!v?.switch || v.payId || v.costId?.length!==1 || +v.costId[0]!==+base.rewardItem || !(v.costCount?.[0]>0) || !(v.limit>0))return [];
+      return [{id:+id,name:translatedText(c.KnightsItemConfig?.[v.showAwardType]?.name,"商品#"+id),price:+v.costCount[0],limit:+v.limit}];
+    });
+  }
+
+  async function exchangeCampMerit(g,alive) {
+    const ob=g.OpenBoxModel, currency=g.Config.KnightsCampWarBaseConfig.rewardItem;
+    if(!g.CampWarModel.checkShopOpen()||!ob.info?.rechargeinfo?.records)return "功勋商店未开放";
+    const rows=campShopRows(g);
+    const chestIds=rows.filter(r=>/宝箱/.test(r.name)).map(r=>r.id);
+    const configured=campSettings(g).meritIds||[];
+    const targetIds=[...new Set([...chestIds,...configured])];
+    const exchanged=[];
+    meritOrder: for(const id of targetIds){
+      if(!alive())break;
+      const row=rows.find(v=>v.id===id);
+      if(!row){addLog("功勋：商品 #"+id+" 不可用，跳过","warn");continue;}
+      let boughtTotal=0;
+      for(let loop=0;loop<500 && alive();loop++){
+        const bought=Number(ob.getBuyItemCount(id)||0), left=row.limit-bought;
+        if(left<=0)break;
+        const balance=Number(ob.getItemCountById(currency)||0);
+        const count=Math.min(left,Math.floor(balance/row.price),99999);
+        if(!(count>0)){if(!boughtTotal)break meritOrder;break;}
+        const result=await gameRpc(ob,10020,{index:id,count},15000);
+        if(!rpcSucceeded(result))throw Error("兑换 "+row.name+" 未确认，停止后续兑换");
+        if(Number(ob.getBuyItemCount(id)||0)===bought)ob.recordGoodsId(id,count);
+        boughtTotal+=count;
+        for(let i=0;i<15 && alive() && ob.getItemCountById(currency)>balance-count*row.price;i++)await sleep(120);
+        await sleep(100);
+      }
+      if(boughtTotal>0){
+        exchanged.push(row.name+"×"+boughtTotal);
+        addLog("功勋兑换："+row.name+" ×"+boughtTotal);
+        if(Number(ob.getBuyItemCount(id)||0)<row.limit)break;
+      }
+    }
+    const leftMerit=Number(ob.getItemCountById(currency)||0);
+    return exchanged.length ? ("功勋兑换："+exchanged.join("、")+"（余 "+leftMerit+"）") : ("功勋余 "+leftMerit+"（已花完/无可兑）");
+  }
+
+  let campRuneBusy=false;
+  async function prepareCampRune(g,alive,equip) {
+    if(campRuneBusy)return;
+    campRuneBusy=true;
+    try{await updateCampRune(g,alive,equip);}finally{campRuneBusy=false;}
+  }
+
+  async function updateCampRune(g,alive,equip) {
+    const model=g.MythicModel, hp=healthRuneEntry(model), c=g.Config;
+    const matches=(model?.mythicJackpotInfos||[]).filter(e=>{
+      const map=c.KnightsMythicsMapConfig?.[e.mapId], item=c.KnightsItemConfig?.[map?.itemID];
+      if(!map?.itemID || e===hp)return false;
+      return [map.name,item?.name].some(v=>translatedText(v,"").trim()==="连击符文");
+    });
+    if(matches.length!==1)return addLog("三军：未唯一识别连击符文，保留当前符文","warn");
+    const e=matches[0], id=+c.KnightsMythicsMapConfig[e.mapId].itemID;
+    for(let i=0;i<60 && alive();i++){
+      const cost=Number(model.getLvUpCost(e)), have=Number(e.fragments||0);
+      if(!model.getAttrs(e,true)||!(cost>0)||have+(e.level?mythicUniversalFragments():0)<cost)break;
+      const old=+e.level||0, r=await gameRpc(model,10802,{id},15000);
+      if(!rpcSucceeded(r)||!(r.level>old))break;
+      e.level=+r.level;
+      e.fragments=Number(r.fragments??Math.max(0,have-cost));
+      addLog("连击符文升级至 "+e.level+" 级（可用百变符文）");
+      await sleep(350);
+    }
+    if(!equip||!alive())return;
+    if(!e.level)return addLog("三军：连击符文未激活，沿用现有符文","warn");
+    if(+model.mythicInfo.equipId!==id){
+      const r=await gameRpc(model,10803,{id},15000);
+      if(!rpcSucceeded(r))throw Error("连击符文切换未确认");
+      model.mythicInfo.equipId=id;
+      model.drawMythicInfo=e;
+    }
+    addLog("三军：已装备连击符文（Lv."+e.level+"）");
+  }
+
+  let campBusy=false, campManual=null;
+  let campSettlement=null;
+  function cancelCampSettlement(){
+    if(campSettlement)clearTimeout(campSettlement.timer);
+    campSettlement=null;
+  }
+  function scheduleCampSettlement(g){
+    const role=campKey(g),now=Date.now(),day=Math.floor((now+28800000)/86400000);
+    const due=day*86400000+13*3600000+60000; // 北京时间 21:01，留出结算同步时间
+    if(!role||now>=due||campSettlement?.role===role&&campSettlement.day===day)return;
+    cancelCampSettlement();
+    const job=campSettlement={role,day};
+    const valid=()=>campSettlement===job&&window.__YD_STARTER_GENERATION__===starterGeneration&&
+      !islandOnlyMode&&campKey(window.GameGlobalYDXZ)===role&&campKey(g)===role&&
+      Math.floor((Date.now()+28800000)/86400000)===day&&loadDailySelection().camp_war;
+    async function check(){
+      try{
+        if(!valid())return;
+        if(campBusy||specialistState?.running||!alreadyInGame()||!g.CampWarModel.checkShopOpen()||!g.OpenBoxModel.info?.rechargeinfo?.records){
+          job.timer=setTimeout(check,60000);return;
+        }
+        const alive=()=>valid()&&!specialistState?.running&&alreadyInGame()&&checkFleetZone()!==false;
+        if(!alive())return;
+        campBusy=true;
+        try{
+          const note=await exchangeCampMerit(g,alive);
+          addLog("三军晚间补兑："+note,"info");
+        }finally{campBusy=false;}
+      }catch(e){addLog("三军晚间补兑异常："+errorText(e),"warn");}
+    }
+    job.timer=setTimeout(check,due-now);
+  }
+  function campKey(g){
+    const id=g?.actorModel?.actorID;
+    return id && String(id)!=="0"?"yd_camp_role_"+id:"";
+  }
+  function campSettings(g){
+    const defaultChests=()=>campShopRows(g).filter(r=>/宝箱/.test(r.name)).map(r=>r.id);
+    try{
+      const key=campKey(g),local=key&&JSON.parse(window.localStorage.getItem(key));
+      if(local)return {...local,meritIds:(local.meritIds&&local.meritIds.length)?local.meritIds:defaultChests()};
+    }catch(_){}
+    const globalIds=recruitPowerCaps.meritIds||[];
+    return {campEnabled:recruitPowerCaps.campEnabled===true,meritIds:globalIds.length?globalIds:defaultChests()};
+  }
+  function bindCampPanel(root){
+    const box=root.querySelector("#ys_camp"),body=box.querySelector("div");
+    box.ontoggle=()=>{
+      if(!box.open)return;
+      const g=window.GameGlobalYDXZ,key=campKey(g);
+      body.replaceChildren();
+      if(!key){body.textContent="进入主城后重新展开，读取当前角色配置";return;}
+      const cfg=campSettings(g),order=cfg.meritIds.slice(),rows=campShopRows(g);
+      const line=()=>body.appendChild(document.createElement("div"));
+      line().textContent="只打可达城池。功勋按顺序即时兑换，在线时21:01补兑，余额不足留到下次。";
+      const select=document.createElement("select"),bar=line();
+      bar.append(select);
+      function button(host,text,fn){
+        const b=document.createElement("button");b.type="button";b.textContent=text;
+        b.style.cssText="margin:4px;padding:6px;color:white;background:#265341;border:1px solid #80bc94;border-radius:5px";
+        b.onclick=fn;host.append(b);return b;
+      }
+      button(bar,"加入",()=>{if(select.value){order.push(+select.value);draw();}});
+      const list=line(),status=line();
+      function draw(){
+        list.replaceChildren();select.replaceChildren();
+        for(const v of rows)if(!order.includes(v.id))select.add(new Option(v.name+" · "+v.price+" 功勋 · 限"+v.limit,v.id));
+        order.forEach((id,i)=>{
+          const row=document.createElement("div"),v=rows.find(x=>x.id===id);
+          row.textContent=(i+1)+". "+(v?v.name+" · "+v.price+" 功勋":"#"+id);
+          for(const [text,d] of [["↑",-1],["↓",1],["删除",0]])button(row,text,()=>{
+            if(!d)order.splice(i,1);
+            else if(order[i+d])[order[i],order[i+d]]=[order[i+d],order[i]];
+            draw();
+          });
+          list.append(row);
+        });
+      }
+      draw();
+      status.textContent=(window.localStorage.getItem(key)?"当前角色独立配置":"默认兑换顺序")+" · 余票 "+g.OpenBoxModel.getItemCountById(g.Config.KnightsCampWarBaseConfig.actionItem);
+      button(body,"保存当前角色",()=>{
+        if(campKey(g)!==key)return;
+        window.localStorage.setItem(key,JSON.stringify({campEnabled:!!root.querySelector("[data-daily-id=camp_war]").checked,meritIds:order}));
+        status.textContent="兑换顺序已保存，下次执行日常时生效";
+      });
+      button(body,"恢复默认兑换顺序",()=>{window.localStorage.removeItem(key);box.ontoggle();});
+      const manual=button(body,"只打剩余票（不买礼包）",async()=>{
+        if(campManual){campManual.stop=true;status.textContent="正在停止";return;}
+        if(campBusy||islandOnlyMode||campKey(g)!==key){status.textContent="三军正在执行、角色已变更或处于纯海岛模式";return;}
+        const flag=campManual={stop:false};
+        manual.textContent="停止攻城";status.textContent="正在读取战场";
+        try{await runCampStartup(g,null,flag);status.textContent="余票 "+g.OpenBoxModel.getItemCountById(g.Config.KnightsCampWarBaseConfig.actionItem)+"，详见起号日志";}
+        catch(e){status.textContent=errorText(e);addLog("三军："+errorText(e),"warn");}
+        finally{campManual=null;manual.textContent="只打剩余票（不买礼包）";}
+      });
+    };
+  }
+
+  function siegeTargets(g) {
+    const m=g.CampWarModel;
+    return Object.values(g.Config.KnightsCampWarMapConfig).filter(v=>v?.id>3 && v.monsterId>0 &&
+      +v.id!==+m.GetSelfCityId() && !m.GetCityIsProhibit(v.id) && (m.IsCanSiegeCity(v.id)||m.GetCityCamp(v.id)===m.GetSelfCamp()))
+      .sort((a,b)=>Number(m.IsCanSiegeCity(b.id))-Number(m.IsCanSiegeCity(a.id))||b.score-a.score||a.id-b.id);
+  }
+

@@ -1,0 +1,278 @@
+  async function openGiftPanel() {
+    if(giftClosed||document.getElementById("yd_gift_panel")||!await giftAccess()||giftClosed||document.getElementById("yd_gift_panel"))return;
+
+    if (!featureAllowed("giftPanel")) return;
+    var g = window.GameGlobalYDXZ;
+    if (!g) { alert("游戏未加载"); return; }
+    var cfg = g.Config || {};
+    var util = window.OpenBoxUtil;
+    var shopNames = {
+      41: "每日礼包",
+      42: "战魂礼包",
+      43: "群雄礼包",
+      44: "魂卡礼包",
+      45: "战宠礼包",
+      46: "魔兽礼包",
+      47: "秘宝礼包",
+      48: "套装礼包",
+      49: "幻铠礼包"
+    };
+    var rows = [];
+    var running = false;
+
+    function T(id) {
+      try { return util.ConvertLanguageToText(id); } catch (e) { return id == null ? "" : String(id); }
+    }
+    function itemName(id) {
+      var item = cfg.KnightsItemConfig && cfg.KnightsItemConfig[id];
+      return item ? T(item.name) : ("道具" + id);
+    }
+    function boughtCount(id, payId) {
+      var model = g.OpenBoxModel;
+      var a = 0, b = 0;
+      try { a = Number(model.getBuyItemCount(id)) || 0; } catch (e) {}
+      try { b = payId ? Number(model.getBuyItemCount(payId)) || 0 : 0; } catch (e) {}
+      return Math.max(a, b);
+    }
+    function collectGifts() {
+      var result = [];
+      const seen=new Set();
+      for (var shopId = 41; shopId <= 50; shopId++) {
+        var shop = cfg.KnightsShopConfig && cfg.KnightsShopConfig[shopId];
+        if(shopId===50)shop={goods:Object.keys(cfg.KnightsPackageConfig||{})};
+        if (!shop || !Array.isArray(shop.goods)) continue;
+        for (var i = 0; i < shop.goods.length; i++) {
+          var id = Number(shop.goods[i]);
+          var goods = cfg.KnightsShopGoodsConfig && cfg.KnightsShopGoodsConfig[id];
+          var pack = cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[id];
+          if (!pack||seen.has(id))continue;
+          seen.add(id);
+          goods=goods||{};
+          const day=Number(pack.OpenDay)||0;
+          var pay = cfg.PayItemsConfig && cfg.PayItemsConfig[goods.payId];
+          var bought = boughtCount(id, goods.payId);
+          var limit = Number(goods.limit);
+          if (!Number.isFinite(limit) || limit < 0) limit = 0;
+          var remaining = Math.max(0, Math.min(99, limit - bought));
+          var costId = goods.costId && goods.costId.length ? goods.costId[0] : 0;
+          var costCount = goods.costCount && goods.costCount.length ? Number(goods.costCount[0]) || 0 : 0;
+          var isPaid = !costCount && Number(goods.payId) > 0;
+          var superDay = 0;
+          try { superDay = Number(g.OpenBoxModel.getMonthCardSuperDay()) || 0; } catch (e) {}
+          var canClaimFree = !isPaid && costCount <= 0 && superDay > 0;
+          var name = pay && pay.nameCN ? String(pay.nameCN) : "";
+          const payName=name;
+          const titles=(pack.itemDesc||[]).map(T).filter(x=>typeof x==="string"&&x.trim()&&!/^\d+$/.test(x));
+          const fullTitle=titles.find(x=>x.length<=36&&/礼包|礼盒|补给|特惠/.test(x)&&!/[<>\n]/.test(x));
+          name=fullTitle||payName||titles[0];
+          if (!name) name = "礼包 " + id;
+          var rewards = [];
+          for (var ri = 0; ri < (pack.item || []).length ; ri++) {
+            rewards.push(itemName(pack.item[ri]) + "×" + (pack.count[ri] || 0));
+          }
+          var priceText = "免费/条件领取";
+          if (isPaid) priceText = pay?.cash ? pay.cash+"券" : "价格未知";
+          else if (costCount > 0) priceText = itemName(costId) + "×" + costCount;
+          const category=shopNames[shopId]||(["秘境寻宝","海岛","千里独行","上古","降魔","家园","幻铠","魂卡","魔兽","战宠","群雄","秘宝","战魂","宝石","限时","成长","回归","自选"].find(k=>name.includes(k))||"其他活动");
+          const cash=Number(pay?.cash)||0;
+          const locked=day>(Number(window.GameServer?.serverOpenDay)||0);
+          const view=shopId===50||locked||!limit||!g.OpenBoxModel?.info?.rechargeinfo||goods.switch===0||(isPaid?!cash:!costCount&&(!canClaimFree||!(g.OpenBoxModel?.getBoxOpenCount?.()>=100)));
+          const state=view?"view":remaining?"ready":"sold";
+          if(!goods.id)priceText="价格未知";
+          result.push({
+            category,cash,state,kind:isPaid?String(cash):costCount?"coin":"free",
+            status:view?(locked?"开服第"+day+"天":"仅展示"):remaining?"剩余 "+remaining:"已售罄",
+            search:[id,category,name,payName,...titles,...rewards,...(pack.item||[]),priceText].join(" ").toLowerCase(),
+            id: id,
+            shopId: shopId,
+            
+            name: name,
+            rewards: rewards.join(" · "),
+            priceText: priceText,
+            isPaid: isPaid,
+            payId: Number(goods.payId) || 0,
+            costId: costId,
+            costCount: costCount,
+            bought: bought,
+            limit: limit,
+            remaining: remaining,
+            canClaimFree: canClaimFree
+          });
+        }
+      }
+      return result;
+    }
+
+    var box = document.createElement("div");
+    box.style.cssText = "position:fixed;top:34px;right:10px;z-index:1000001;background:#151d16;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.4 sans-serif;width:min(520px,calc(100vw - 20px));max-height:92vh;overflow:auto;box-shadow:0 8px 34px #000b";
+    box.id="yd_gift_panel";
+    box.style.width="min(630px,96vw)";
+    box.style.boxSizing="border-box";
+    box.innerHTML=`<style>
+    #yd_gift_panel button,#yd_gift_panel select,#yd_gift_panel input{border:1px solid #485b4c;border-radius:7px;background:#202e25;color:#eee9d9;font:13px sans-serif;padding:7px;cursor:pointer}
+    #yd_gift_panel button:hover,#yd_gift_panel button.on{background:#285946;border-color:#78cfa4;color:white}
+    #yd_gift_panel input[type=checkbox]{width:18px;height:18px;accent-color:#49b78d}
+    #yd_gift_panel .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:7px 0}
+    #yd_gift_panel label:has(:checked){background:#244536}
+    #yd_gift_panel button:disabled{opacity:.5;cursor:default}
+    </style>
+    <div class="bar"><b style="font-size:18px;color:#ffe2a3;flex:1">礼包中心</b><button id="gp_refresh">刷新</button><button id="gp_close">关闭</button></div>
+    <div id="gp_cat" class="bar"></div>
+    <div class="bar"><input type="search" style="flex:1;min-width:135px;cursor:text" id="gp_search" placeholder="搜礼包、道具、编号，空格组合"><select id="gp_kind"><option value="">全部价格</option><option value="free">免费 / 条件</option><option value="coin">游戏货币</option></select><select id="gp_stock"><option value="">全部状态</option><option value="ready">可提交</option><option value="sold">已售罄</option><option value="view">仅展示</option></select></div>
+    <div class="bar"><button id="gp_all">全选筛选结果</button><button id="gp_none">清空选择</button><span id="gp_count" style="color:#9cdebd"></span></div>
+    <div style="color:#b5c3b8">更改筛选会清空选择。活动及特殊礼包仅供查询，开放情况以游戏为准。</div>
+    <div id="gp_list" style="max-height:48vh;overflow:auto;margin:7px 0"></div>
+    <div id="gp_st" style="color:#ffc782"></div>
+    <button id="gp_buy" style="width:100%;background:#256348;padding:10px;font-weight:bold">购买所选</button>`;
+    document.body.appendChild(box);
+    const el=id=>box.querySelector("#gp_"+id);
+    const listBox=el("list"),st=el("st");
+    let category="";
+    function selectedRows(){
+      return Array.from(listBox.querySelectorAll("[data-gift]:checked:not(:disabled)"),input=>{
+        const row=rows.find(x=>x.id===Number(input.dataset.gift));
+        const qty=Number(input.parentNode.querySelector("[data-qty]").value);
+        return {...row,qty};
+      });
+    }
+    function summary(){
+      const picked=selectedRows();
+      el("count").textContent="显示 "+listBox.querySelectorAll("[data-gift]").length+" / "+rows.length+" · 已选 "+picked.length+" 种";
+      el("buy").disabled=running||!picked.length;
+    }
+    function render(){
+      const terms=el("search").value.trim().toLowerCase().split(/\s+/);
+      const view=rows.filter(r=>(!category||category===r.category)&&(!el("kind").value||r.kind===el("kind").value)&&(!el("stock").value||r.state===el("stock").value)&&terms.every(t=>r.search.includes(t)));
+      listBox.innerHTML=view.map(r=>{
+        const disabled=r.state==="ready"?"":"disabled";
+        return `<label style="display:flex;align-items:center;gap:7px;padding:9px 5px;border-bottom:1px solid #364538;cursor:pointer">
+        <input type="checkbox" data-gift="${r.id}" ${disabled}>
+        <span style="flex:1;min-width:0;overflow-wrap:anywhere"><b style="color:#ffe5ae;font-size:14px">${escapeHtml(r.name)}</b> <small>${escapeHtml(r.category)} · #${r.id}</small><br>
+        <span style="color:#b6cbbf">${escapeHtml(r.rewards)}</span></span>
+        <span style="text-align:right;color:#ffc680">${escapeHtml(r.priceText)}<br><span style="color:#9bc2d6">${escapeHtml(r.status)}</span></span>
+        <input type="number" data-qty min="1" max="${r.remaining||1}" value="1" style="width:45px" ${disabled}></label>`;
+      }).join("")||"<p>没有匹配的礼包</p>";
+      listBox.scrollTop=0;summary();
+    }
+    function refresh(){
+      rows=collectGifts();
+      el("cat").replaceChildren();
+      for(const c of ["",...new Set(rows.map(r=>r.category))]){
+        const btn=document.createElement("button");
+        btn.textContent=c||"全部";btn.className=c===category?"on":"";
+        btn.onclick=()=>{if(!running){category=c;refresh();}};
+        el("cat").appendChild(btn);
+      }
+      const prev=el("kind").value;
+      el("kind").options.length=3;
+      for(const n of [...new Set(rows.filter(r=>r.isPaid&&r.cash).map(r=>r.cash))].sort((a,b)=>a-b))el("kind").add(new Option(n+"券",String(n)));
+      el("kind").value=prev;
+      render();
+    }
+    el("search").oninput=el("kind").onchange=el("stock").onchange=render;
+    listBox.onchange=summary;
+    async function requireAccess(){
+      if(!await giftAccess()||giftClosed||STOP.giftPanel||!box.isConnected||window.GameGlobalYDXZ!==g)throw Error("本机校验失效或操作已停止");
+    }
+    async function wait(ms) { return new Promise(function(resolve){ setTimeout(resolve, ms); }); }
+    async function waitBought(row, before, timeoutMs) {
+      var end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        if (STOP.giftPanel||!box.isConnected) return false;
+        await wait(500);
+        if (boughtCount(row.id, row.payId) > before) return true;
+      }
+      return false;
+    }
+    async function buySelected() {
+      if (!featureAllowed("giftPanel")) return;
+      if (running) return;
+      var chosen = selectedRows();
+      if (!chosen.length) { st.textContent = "请先勾选要购买的礼包"; return; }
+
+      if(chosen.some(r=>!Number.isInteger(r.qty)||r.qty<1||r.qty>r.remaining)){st.textContent="请检查购买份数，需为限购范围内的正整数";return;}
+      var coinRows = chosen.filter(function(row){ return !row.isPaid && row.costCount > 0; });
+      var paidRows = chosen.filter(function(row){ return row.isPaid; });
+      var freeRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && row.canClaimFree; });
+      var skippedRows = chosen.filter(function(row){ return !row.isPaid && row.costCount <= 0 && !row.canClaimFree; });
+      var paidTotal = paidRows.reduce(function(sum, row) {
+        return sum + (Number(g.Config.PayItemsConfig[row.payId] && g.Config.PayItemsConfig[row.payId].cash) || 0) * row.qty;
+      }, 0);
+      var message = "将购买 " + chosen.length + " 种礼包：\n" +
+        "游戏货币礼包 " + coinRows.length + " 种\n" +
+        "付费礼包 " + paidRows.length + " 种，合计 " + paidTotal + " 券" + "\n" +
+        "可一键领取礼包 " + freeRows.length + " 种\n" +
+        "需广告/特殊条件礼包 " + skippedRows.length + " 种（跳过）\n\n" +
+        "可能直接扣除代金券。确定开始吗？";
+      if (!window.confirm(message)) return;
+
+      running = true;summary();
+      STOP.giftPanel = false;
+      var purchased = 0;
+      try {
+        await requireAccess();
+        const fresh=collectGifts();
+        if(chosen.some(r=>!fresh.some(x=>x.id===r.id&&x.state==="ready"&&x.remaining>=r.qty&&x.priceText===r.priceText&&x.payId===r.payId)))throw Error("库存或价格已变化，请刷新后重选");
+        var batchRows = coinRows.concat(freeRows);
+        if (batchRows.length) {
+          st.textContent = "正在提交 " + batchRows.length + " 种礼包...";
+          if (g.OpenBoxModel && typeof g.OpenBoxModel.sendBuyItemsRequest === "function") {
+            g.OpenBoxModel.sendBuyItemsRequest(
+              batchRows.map(function(row){ return row.id; }),
+              batchRows.map(function(row){ return row.qty; })
+            );
+          } else {
+            for (var ci = 0; ci < batchRows.length; ci++) {
+              await requireAccess();g.OpenBoxModel.sendBuyItem(batchRows[ci].id, batchRows[ci].qty);
+              await wait(700);
+            }
+          }
+          await wait(1600);
+          purchased += batchRows.length;
+        }
+        for (var pi = 0; pi < paidRows.length; pi++) {
+          await requireAccess();var row = paidRows[pi];
+          var recharge = g.RechargeModel;
+          if (!recharge || typeof recharge.sendRecharge !== "function") {
+            throw Error("付费接口未就绪："+row.name);
+          }
+          var before = boughtCount(row.id, row.payId); if(before+row.qty>row.limit)throw Error(row.name+" 剩余份数变化，请刷新");
+          st.textContent = "付费礼包 " + (pi + 1) + "/" + paidRows.length + "：" + row.name +
+            " ×" + row.qty + "，等待购买记录更新";
+          recharge.sendRecharge(row.payId, row.qty);
+          var ok = await waitBought(row, before, 60000);
+          if (!ok) {
+            refresh();st.textContent = STOP.giftPanel
+              ? "批量购买已停止"
+              : "未检测到支付完成，已暂停：" + row.name + "。剩余付费礼包未发起";
+            return;
+          }
+          purchased++;
+          refresh();
+        }
+        refresh();
+        st.textContent = "已提交，请核对到账： " + purchased + " 种礼包" +
+          (skippedRows.length ? "；跳过 " + skippedRows.length + " 个需广告/特殊条件礼包" : "");
+      } catch (e) {
+        st.textContent = "批量购买出错：" + (e && e.message || e);
+      } finally {
+        running = false;summary();
+      }
+    }
+
+    box.querySelector("#gp_close").onclick = function(){ STOP.giftPanel = true; if (box.parentNode) box.parentNode.removeChild(box); };
+    box.querySelector("#gp_refresh").onclick = function(){ if (!running) refresh(); };
+    box.querySelector("#gp_all").onclick = function() {
+      Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) {
+        if (!input.disabled) input.checked = true;
+      });
+      summary();st.textContent = "已选择 " + selectedRows().length + " 种可购买礼包";
+    };
+    box.querySelector("#gp_none").onclick = function() {
+      Array.prototype.forEach.call(listBox.querySelectorAll("input[data-gift]"), function(input) { input.checked = false; });
+      summary();st.textContent = "已取消全部选择";
+    };
+    box.querySelector("#gp_buy").onclick = function(){ if (__consoleAllowed()) buySelected(); };
+    refresh();
+  }
+

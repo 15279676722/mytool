@@ -1,0 +1,353 @@
+async function restartAllAccounts(reason,selection){
+  if(reconnecting.size||config.islandOnly||restartAllInProgress||restartCheckPending)return;
+  restartCheckPending=true;const token=++restartCheckToken;
+  try{
+    await pollAllSnapshotsNow(true);
+    if(token!==restartCheckToken||config.islandOnly||restartAllInProgress||!config.autoRestartEnabled)return;
+    const ids=restartTargets(selection||{});
+    const result=startFleetOperation('restart',ids,reason||'定时重启',{includeOffline:(selection?.kind||config.autoRestartScope)==='all',activeOnly:((selection&&selection.kind)||config.autoRestartScope||'active')==='active'});
+    if(!ids.length){
+      fleetOperation.message=config.autoRestartScope==='batches'&&!config.autoRestartBatchIds?.length?'未勾选任何定时批次，本轮跳过':'当前范围无符合条件的账号，本轮跳过';
+      rescheduleAutoRestart();
+    }
+    return result;
+  }finally{restartCheckPending=false;}
+}
+
+function cancelFleetAccount(id){if(fleetOperation.running)for(const row of fleetOperation.rows)if(row.id===id)row.cancelled=true;}
+
+function safeProfileName(str) {
+  return String(str || 'acc').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'acc';
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function addInstLog(inst, text) {
+  if((config.fleetLite!==false)){inst.lastMsg=text;return;}
+  const now = new Date();
+  const ts = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+  inst.logs.push('[' + ts + '] ' + text);
+  if (inst.logs.length > 60) inst.logs.shift();
+  inst.lastMsg = text;
+}
+
+const targetOwners = new Map();
+function targetAccount(url) {
+  try {
+    const u = new URL(url);
+    const query = u.searchParams.get('_yd_acc');
+    const m = u.hash.match(/(?:^#|[&?])_yd_acc=([^&]*)/);
+    return query !== null ? query : m ? decodeURIComponent(m[1]) : null;
+  } catch (e) { return null; }
+}
+function claimTarget(account, port, target) {
+  const marker = targetAccount(target.url || '');
+  if (marker !== null && marker !== String(account.account || account.id)) return false;
+  const key = String(port) + ':' + target.id;
+  const owner = targetOwners.get(key);
+  if (owner && owner !== account.id) return false;
+  for (const [id, inst] of instances) {
+    if (id !== account.id && inst.port === port && inst.targetId === target.id && inst.cdp && inst.cdp.connected) return false;
+  }
+  targetOwners.set(key, account.id);
+  return true;
+}
+
+// Read version from the live page, including pages injected by an earlier launcher.
+function pageScriptInfo(){
+  const api=window.YDStarter;
+  if(!api||typeof api.getFleetSnapshot!=='function')return null;
+  const meta=window.__YD_PAGE_SCRIPT__;
+  const known=meta&&meta.api===api;
+  return {version:String(known?meta.version:window.__YD_STARTER_LOADER_VERSION__||''),
+    build:String(known?meta.build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||'').slice(0,100),
+    commit:known?meta.commit:'',source:known?(meta.commit.startsWith('local')?'内置':'在线'):'旧版页签'};
+}
+const readPageScript='('+pageScriptInfo.toString()+')()';
+let scriptUpdate={running:false,message:'点击检查，发现新版后自动更新所有已打开的起号页签。',results:{}};
+function scriptInstaller(bundle){
+  const identity={version:String(bundle.loaderVersion),commit:bundle.commit};
+  return '(function(){const previous=window.YDStarter;'+
+    'if(previous?.getFleetSnapshot?.()?.specialist?.running)throw Error("专项运行中，请停止专项后再更新");'+
+    '["yd_starter_panel","yd_starter_toggle","yd_daily_tasks_panel","yd_parallel_log_panel","yd_daily_sub_modal","yd_fleet_console_panel"].forEach(function(id){document.getElementById(id)?.remove()});'+
+    'window.__YD_STARTER_LOADED__=false;window.__YD_RUNTIME_BUILD__="";window.__YD_STARTER_BUILD__="";'+
+    'window.__YD_FLEET_LITE__='+JSON.stringify(config.fleetLite!==false)+';window.__YD_COLLAPSE_PANELS__=true;'+
+    'window.__YD_STARTER_LOADER_VERSION__='+JSON.stringify(identity.version)+';'+
+    'window.__YD_PROTECTED_RUNTIME__={token:'+JSON.stringify(bundle.runtimeToken)+',issuedAt:Date.now()};'+
+    'try{\n'+bundle.protectedCode+'\n}finally{delete window.__YD_PROTECTED_RUNTIME__;}'+
+    'const api=window.YDStarter;if(!api||api===previous||typeof api.getFleetSnapshot!=="function"||typeof api.executeFleetCommand!=="function"||typeof api.checkFleetZone!=="function")throw Error("新版脚本未初始化");'+
+    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||""});'+
+    'return '+readPageScript+';})()';
+}
+function beginScriptUpdate(){
+  if(scriptUpdate.running||scriptUpdate.checking)return;
+  if(reconnecting.size||restartAllInProgress||restartCheckPending)throw Error('批次操作中，请稍后检查');
+  const job=scriptUpdate={running:true,message:'正在检查线上起号脚本…',results:{}};
+  return runScriptUpdate(job).catch(e=>{job.message='更新未完成 · '+e.message.slice(0,140);}).finally(()=>{job.running=false;});
+}
+async function runScriptUpdate(job){
+  const url=config.loaderUrl;
+  const pack=await loadBundle(url,true,true);
+  if(!pack?.protectedCode||!pack.commit||!pack.loaderVersion||!pack.runtimeToken)throw Error('加载器未提供可验证的起号包');
+  const install=scriptInstaller(pack);
+  new (require('node:vm').Script)(install);
+  const target=String(pack.loaderVersion);
+  job.message='已检查 · 正在核对页签版本…';
+  await reconnectExistingWindows();
+  const todo=config.accounts.filter(a=>accountWindowRunning(a.id));
+  const label=(pack.commit.startsWith('local')?'内置':'在线')+target;
+  const stats={updated:0,same:0,newer:0,failed:0},total=todo.length;
+  let next=0,done=0;
+  async function update(a){
+    const inst=instances.get(a.id),cdp=inst?.cdp;
+    if(!cdp?.connected)throw Error('窗口未连接');
+    const current=await cdp.evalJson(readPageScript);
+    inst.scriptInfo=current;
+    if(current?.version&&Number(current.version)>Number(target))return 'newer';
+    if(current?.version===target&&(!current.commit||current.commit===pack.commit))return 'same';
+    if(!current&&!await cdp.evalJson('!!(document.body&&window.GameGlobalYDXZ)'))throw Error('正在等待游戏页面');
+    await checkZone(inst.acc,cdp);
+    if(cdp!==inst.cdp||!cdp.connected||instances.get(a.id)!==inst)throw Error('账号窗口发生变化');
+    await cdp.evalJson(install,false,30000);
+    const actual=await cdp.evalJson(readPageScript);
+    inst.scriptInfo=actual;
+    if(!actual||actual.version!==target||actual.commit!==pack.commit)throw Error('页签版本回读不一致');
+    inst.recruitCapsSignature='';
+    await syncRecruitCaps(inst);
+    await cdp.evalJson('window.YDStarter.executeFleetCommand("island_mode",'+JSON.stringify({enabled:!!config.islandOnly})+')',true);
+    inst.snapshot=await cdp.evalJson('window.YDStarter.getFleetSnapshot()');
+    if(!inst.snapshot)throw Error('未读取到新版状态');
+    inst.state='online';
+    return 'updated';
+  }
+  async function worker(){
+    while(next<total){
+      const a=todo[next++];
+      job.results[a.id]='核对中';
+      try{
+        const key=await update(a);
+        stats[key]++;
+        job.results[a.id]={same:'版本一致',updated:'已重注',newer:'页签较新，保留'}[key];
+      }catch(e){stats.failed++;job.results[a.id]='未完成 · '+String(e.message).split('\n')[0].slice(0,88);}
+      job.message=label+' · 已检查 '+(++done)+'/'+total+' 个页签';
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(3,total)},worker));
+  job.message=label+' · '+(pack.remoteVersion?'线上 '+pack.remoteVersion+' · ':'')+'已重注 '+stats.updated+'，原本已是该版本 '+stats.same+'，保留更高版本 '+stats.newer+'，未完成 '+stats.failed+(total?'':' · 当前无打开的页签')+(stats.updated?'。已重注的页签需手动重新启动任务。':'');
+}
+
+
+async function fetchActivityConsoleLoader() {
+  const stamp = '?t=' + Date.now();
+  const tasks = DEFAULT_ACTIVITY_CONSOLE_URLS.map(async (u) => {
+    const txt = await fetchText(u + stamp, 9000);
+    if (!txt || txt.indexOf('console.protected.js') < 0) throw new Error('无效的 loader.js');
+    return txt;
+  });
+  return Promise.any(tasks).catch(() => { throw new Error('所有线路均无法拉取活动控制台 loader.js'); });
+}
+
+async function injectActivityConsole(inst) {
+  if (!inst || !inst.cdp || !inst.cdp.connected) throw new Error('窗口未连接');
+  addInstLog(inst, '正在拉取最新「活动控制台」(loader.js)...');
+  const loaderCode = await fetchActivityConsoleLoader();
+  const wrapped =
+    '(function(){' +
+      'try{var old=document.getElementById("yd_console_box");if(old)old.remove();}catch(_){}' +
+      'try{' +
+        'var st=document.getElementById("yd_hide_starter_style");' +
+        'if(!st){st=document.createElement("style");st.id="yd_hide_starter_style";(document.head||document.documentElement).appendChild(st);}' +
+        'st.textContent="#yd_starter_toggle,#yd_starter_panel,#yd_daily_tasks_panel,#yd_daily_sub_modal,#yd_parallel_log_panel,#yd_fleet_console_panel{display:none!important;}";' +
+      '}catch(_){}' +
+      'try{' +
+        'var cvs=document.querySelectorAll("canvas");for(var i=0;i<cvs.length;i++){if(cvs[i].style.display==="none")cvs[i].style.display="";}' +
+        'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){' +
+          'egret.MainContext.instance.stage.visible=true;egret.MainContext.instance.stage.frameRate=60;' +
+        '}' +
+        'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(60);}' +
+      '}catch(_){}' +
+      loaderCode +
+    '})()';
+  await inst.cdp.evalJson(wrapped, false, 20000);
+  addInstLog(inst, '已注入最新「活动控制台」（正常画质、已隐藏起号按钮，重启/刷新后自动续注）');
+}
+
+async function attachAndInject(inst, autoStart) {
+  inst.state = 'connecting';
+  addInstLog(inst, '等待浏览器页面就绪 (CDP端口 ' + inst.port + ')...');
+
+  let target = null;
+  for (let i = 0; i < 40; i++) {
+    if (!inst.sharedMode && (!inst.proc || inst.proc.killed)) return;
+    try {
+      const list = await httpGetJson('http://127.0.0.1:' + inst.port + '/json/list', 2500);
+      const pages = (list || []).filter((t) => t.type === 'page' && t.webSocketDebuggerUrl && !String(t.url || '').startsWith('devtools://'));
+      if (inst.sharedMode) {
+        target = pages.find(t => targetAccount(t.url || '') === String(inst.acc.account || inst.acc.id) && claimTarget(inst.acc, inst.port, t));
+      } else {
+        target = pages.find(t => claimTarget(inst.acc, inst.port, t)) || null;
+      }
+      if (target) break;
+    } catch (e) {}
+    await sleep(500);
+  }
+  if (!target) {
+    inst.state = 'error';
+    addInstLog(inst, '未能连接到浏览器页面，请检查游戏网址或浏览器路径');
+    return;
+  }
+
+  if (inst.cdp) inst.cdp.close();
+  inst.targetId = target.id || '';
+  const cdp = new CdpClient(target.webSocketDebuggerUrl);
+  await cdp.connect();
+  inst.cdp = cdp;
+  if (cdp.ws) {
+    cdp.ws.addEventListener('close', () => {
+      if (inst.cdp === cdp) {
+        inst.socketUntil=Date.now()+60000;
+        inst.cdp = null;
+        if (inst.sharedMode) {
+          inst.state = 'stopped';
+          addInstLog(inst, '浏览器页签已关闭');
+        }
+      }
+    });
+  }
+  addInstLog(inst, '已连接页面：' + target.url);
+
+  // Wait for document ready + initial game boot (avoid injecting before a redirect/reload)
+  for (let i = 0; i < 40; i++) {
+    try {
+      const ready = await cdp.evalJson(
+        'document.readyState === "complete" && !!(document.body && (window.GameGlobalYDXZ || document.querySelector("canvas") || document.querySelector("input")))'
+      );
+      if (ready) break;
+    } catch (e) {}
+    await sleep(400);
+  }
+  await sleep(600);
+
+
+  return injectConnectedAccount(inst,cdp,autoStart);
+}
+async function injectConnectedAccount(inst,cdp,autoStart){
+  const restoreAccount = config.accounts.find(a => a.id === inst.id);
+  if (restoreAccount && restoreAccount.restoreStarterStorage) {
+    await cdp.evalJson('(function(values){Object.keys(values).forEach(function(k){localStorage.setItem(k,values[k]);});})(' + JSON.stringify(portableStorage(restoreAccount.starterStorage)) + ')');
+    restoreAccount.restoreStarterStorage = false;
+    saveConfig(config);
+    addInstLog(inst, '已恢复导入的日常任务配置');
+  }
+
+  async function doInjectOnce() {
+    await checkZone(inst.acc,cdp);
+    if(inst.tabs||config.tabMode)await cdp.evalJson('window.__YD_TAB_ACCOUNT__='+JSON.stringify(inst.acc.account));
+    const busy = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot && window.YDStarter.getFleetSnapshot().specialist && window.YDStarter.getFleetSnapshot().specialist.running');
+    if(busy)throw new Error('该账号专项正在执行，请停止专项后再重注');
+    const latest = await getBundle(config.loaderUrl, false);
+    const bundle = localStarter && !latest.protectedCode?.includes('checkFleetZone') ? localStarter : latest;
+    if (bundle.protectedCode) {
+      addInstLog(inst, '运行包已就绪（' + bundle.commit.slice(0, 7) + '，' + Math.round(bundle.protectedCode.length / 1024) + 'KB），秒级直注页面...');
+      inst.scriptInfo=await cdp.evalJson(scriptInstaller(bundle),false,30000);
+    } else {
+      await cdp.evalJson(bundle.fallbackLoader, true);
+    }
+  }
+
+  inst.state = 'injecting';
+  addInstLog(inst, '正在拉取最新运行包（优先 jsDelivr 并本地缓存）...');
+  await doInjectOnce();
+
+  // Wait for window.YDStarter to load
+  let ok = false;
+  for (let i = 0; i < 30; i++) {
+    try {
+      ok = await cdp.evalJson('!!(window.YDStarter && typeof window.YDStarter.getFleetSnapshot === "function")');
+      if (ok) break;
+    } catch (e) {}
+    await sleep(400);
+  }
+
+  if (!ok) {
+    inst.state = 'injected';
+    addInstLog(inst, '已执行加载器，等待 YDStarter 初始化（如网络较慢可稍后点「重注脚本」）');
+    return;
+  }
+
+  inst.recruitCapsSignature='';
+  await syncRecruitCaps(inst);
+  inst.state = 'online';
+  addInstLog(inst, '脚本注入成功！后台保活已激活');
+
+  // 若当前处于省内存降帧模式，且非「活动控制台」账号，应用 rAF + Egret 双重降帧并静默页面日志（大号活动控制台保持正常画质流畅打活动）
+  if (inst.targetFps > 0 && !(inst.acc && inst.acc.activityConsole)) {
+    const effFps = inst.noRender ? 1 : (inst.targetFps <= 5 ? 3 : inst.targetFps);
+    const fpsScript =
+      '(function(fps,noRender){' +
+        'window.__YD_PERF_FPS__=fps;' +
+        'window.__YD_SILENT_LOG__=true;' +
+        'try{var noop=function(){};console.log=noop;console.info=noop;console.debug=noop;console.warn=noop;}catch(e){}' +
+        'if(!window.__YD_RAF_THROTTLED__){' +
+          'window.__YD_RAF_THROTTLED__=true;' +
+          'var interval=Math.max(33,Math.round(1000/Math.max(1,fps)));' +
+          'window.requestAnimationFrame=function(cb){return setTimeout(function(){try{cb(performance.now());}catch(e){}},interval);};' +
+          'window.cancelAnimationFrame=function(id){clearTimeout(id);};' +
+        '}' +
+        'function applyFps(){try{' +
+          'if(window.egret&&egret.MainContext&&egret.MainContext.instance&&egret.MainContext.instance.stage){' +
+            'egret.MainContext.instance.stage.frameRate=fps;' +
+            'if(noRender){egret.MainContext.instance.stage.visible=false;}' +
+          '}' +
+          'if(window.egret&&egret.ticker&&typeof egret.ticker.setFPS==="function"){egret.ticker.setFPS(fps);}' +
+          'var tk=window.egret&&egret.sys&&egret.sys.$ticker;' +
+          'if(tk&&typeof tk.update==="function"&&!tk.__ydThrottled){' +
+            'tk.__ydThrottled=true;' +
+            'var origU=tk.update.bind(tk),lastT=0,gap=Math.max(33,Math.round(1000/Math.max(1,fps)));' +
+            'tk.update=function(force){var now=performance.now();if(!force&&now-lastT<gap)return;lastT=now;return origU(force);};' +
+          '}' +
+          'if(noRender){' +
+            'if(tk&&typeof tk.render==="function"&&!tk.__ydNoRender){tk.__ydNoRender=true;tk.render=function(){};}' +
+            'var cvs=document.querySelectorAll("canvas");for(var i=0;i<cvs.length;i++){if(cvs[i].style.display!=="none")cvs[i].style.display="none";}' +
+          '}' +
+        '}catch(e){}}' +
+        'applyFps();' +
+        'if(!window.__YD_PERF_FPS_TIMER__){window.__YD_PERF_FPS_TIMER__=setInterval(applyFps,15000);}' +
+      '})(' + Number(effFps) + ',' + (inst.noRender ? 'true' : 'false') + ')';
+    cdp.evalJson(fpsScript).catch(() => {});
+  }
+
+  await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("island_mode",'+JSON.stringify({enabled:!!config.islandOnly})+')',true);
+  if (autoStart && !config.islandOnly) {
+    // 等待游戏登录页脚本或 Egret 画布初始化完成；若期间页面发生跳转导致 YDStarter 丢失则自动补注一次
+    addInstLog(inst, '等待游戏登录界面初始化完成...');
+    await sleep(2000);
+    const stillThere = await cdp.evalJson('!!(window.YDStarter && typeof window.YDStarter.executeFleetCommand === "function")').catch(() => false);
+    if (!stillThere) {
+      addInstLog(inst, '检测到页面完成跳转，自动重新注入脚本...');
+      await doInjectOnce();
+      await sleep(800);
+    }
+    const payload = JSON.stringify({
+      account: inst.acc.account || '',
+      password: inst.acc.password || '',
+      invite: inst.acc.invite || '',
+      server: inst.acc.server || ''
+    });
+    if (inst.acc && inst.acc.activityConsole) {
+      await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("island_login", ' + payload + ')');
+      addInstLog(inst, '活动控制台模式：已自动登录，不启动起号任务');
+      await sleep(1200);
+      await injectActivityConsole(inst).catch((e) => addInstLog(inst, '自动注入活动控制台失败：' + (e && e.message || e)));
+    } else {
+      await cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("fill_and_start", ' + payload + ')');
+      addInstLog(inst, '已自动填号并触发「开始起号」');
+    }
+  } else if (inst.acc && inst.acc.activityConsole) {
+    await injectActivityConsole(inst).catch((e) => addInstLog(inst, '自动注入活动控制台失败：' + (e && e.message || e)));
+  }
+}
+
+let tabStart=Promise.resolve();

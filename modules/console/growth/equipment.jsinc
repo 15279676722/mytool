@@ -1,0 +1,546 @@
+  async function equipBetterEquipment(candidates) {
+    if(chestSupremeAttrCfg.enabled)return wearTargetUpgrades(candidates);
+    if (chestReplaceThreshold <= 0) return 0;
+    var replaced = 0;
+    for (var i = 0; i < candidates.length; i++) {
+      var item = candidates[i];
+      if (!item || !Number(item.uid)) continue;
+      var stillOpen = getValidOpenList().some(function(openItem) {
+        return Number(openItem.uid) === Number(item.uid);
+      });
+      if (!stillOpen) continue;
+      var comparison = compareEquipmentToWorn(item);
+      if (!comparison) continue;
+      var compareText =
+        "P" + comparison.part + " 前" + chestReplaceThreshold + "项 " +
+        comparison.priorityWins + "/" +
+        chestReplaceThreshold + (comparison.current ? "" : "（原装备为空）") +
+        " | " + comparison.fixedText +
+        (comparison.specialText
+          ? " | 特殊↑" + comparison.specialBetter +
+            "↓" + comparison.specialWorse + " " + comparison.specialText
+          : "");
+      if (!comparison.replace) {
+        uiLog("装备保留：" + compareText, "info");
+        continue;
+      }
+      try {
+        var reply = await sendRpc(
+          10001,
+          { uid: Number(item.uid) },
+          "替换装备P" + comparison.part
+        );
+        if (
+          reply &&
+          reply.result !== undefined &&
+          Number(reply.result) !== 0
+        ) {
+          throw new Error(JSON.stringify(reply));
+        }
+        syncChestEquipmentSwap(comparison.part, item, comparison.current);
+        replaced++;
+        addUiMetric(
+          "equipUpgrade",
+          1,
+          "装备替换：" + compareText,
+          "success"
+        );
+      } catch (error) {
+        addUiMetric(
+          "error",
+          1,
+          "装备替换失败 P" + comparison.part + "：" + getErrorMessage(error),
+          "error"
+        );
+      }
+    }
+    return replaced;
+  }
+
+  async function sellAllCurrentEquipment() {
+    while (true) {
+      if(chestSwapPending)throw Error('穿戴结果未确认，未出售');
+      const list = getValidOpenList();
+      if(chestSupremeAttrCfg.enabled&&list.some(item=>item.craftProtected||item.__equipmentCraftProtected||window.EquipmentCraft?.protectedEquip?.(item)))throw Error('存在洗炼或强化保护装备，暂停出售');
+      if (list.length === 0) return;
+
+      const batch = list.slice(0, chestSellBatchSize(CONFIG.sellBatchSize));
+
+      const uids = batch
+        .map(item => Number(item.uid))
+        .filter(uid => Number.isFinite(uid) && uid > 0);
+
+      if (uids.length === 0) {
+        throw new Error("装备UID无效，无法出售");
+      }
+
+      const reply = await sendRpc(
+        10002,
+        {
+          uids,
+          type: CONFIG.sellType,
+          decomposes: []
+        },
+        "出售装备"
+      );
+
+      console.log("出售返回:", reply);
+
+      if (
+        !reply ||
+        !Array.isArray(reply.uids) ||
+        Number(reply.result) !== 0
+      ) {
+        throw new Error(
+          `出售未完整成功: ${JSON.stringify(reply)}`
+        );
+      }
+
+      const confirmed = new Set(
+        reply.uids.map(uid => Number(uid))
+      );
+
+      if (confirmed.size !== uids.length) {
+        throw new Error(
+          `出售数量不一致：提交${uids.length}件，` +
+          `确认${confirmed.size}件`
+        );
+      }
+
+      const currentList = model.getOpenList();
+
+      for (let i = currentList.length - 1; i >= 0; i--) {
+        if (confirmed.has(Number(currentList[i].uid))) {
+          currentList.splice(i, 1);
+        }
+      }
+
+      soldEquipment += confirmed.size;
+
+      console.log(
+        `出售完成：本批${confirmed.size}件，` +
+        `累计${soldEquipment}件`
+      );
+      addUiMetric(
+        "chestSell",
+        confirmed.size,
+        `出售装备 ${confirmed.size} 件，累计 ${soldEquipment} 件`,
+        "success"
+      );
+
+      closeRewardPopups();
+
+      // 每次出售完成后等待
+      await sleep(chestDelay(CONFIG.waitAfterSellMs));
+    }
+  }
+
+  function buildCandidateCounts(
+    requestedCount,
+    chestCapacity
+  ) {
+    const candidates = [];
+
+    const primaryCount = CONFIG.respectChestCapacity
+      ? Math.min(requestedCount, chestCapacity)
+      : requestedCount;
+
+    candidates.push(primaryCount);
+
+    if (CONFIG.fallbackWhenRejected) {
+      [
+        Math.min(requestedCount, chestCapacity),
+        ...CONFIG.fallbackCounts
+      ].forEach(count => {
+        if (
+          Number.isInteger(count) &&
+          count > 0 &&
+          count <= requestedCount &&
+          !candidates.includes(count)
+        ) {
+          candidates.push(count);
+        }
+      });
+    }
+
+    return candidates;
+  }
+
+  async function tryOpenBoxes(
+    requestedCount,
+    chestCapacity
+  ) {
+    const candidates = buildCandidateCounts(
+      requestedCount,
+      chestCapacity
+    );
+
+    for (const count of candidates) {
+      const stockBefore = getBoxStock();
+      const listCountBefore = getValidOpenList().length;
+
+      console.log(
+        `尝试开启${count}个宝箱，` +
+        `当前库存${stockBefore}个`
+      );
+
+      const reply = await sendRpc(
+        10000,
+        {
+          count
+        },
+        `开启${count}个宝箱`
+      );
+
+      console.log("开箱返回:", reply);
+
+      if (
+        reply &&
+        Number(reply.result) === 0 &&
+        Array.isArray(reply.rewards)
+      ) {
+        addUiMetric(
+          "chestOpen",
+          count,
+          `开箱成功 ${count} 个，库存剩余 ${getBoxStock()} 个`,
+          "success"
+        );
+        return {
+          count,
+          reply
+        };
+      }
+
+      const stockChanged =
+        getBoxStock() < stockBefore;
+
+      const listChanged =
+        getValidOpenList().length > listCountBefore;
+
+      // 回包异常，但服务端已实际扣箱或新增装备
+      if (stockChanged || listChanged) {
+        console.warn(
+          "服务端返回异常结果，但库存或装备列表已经变化，" +
+          "按成功处理"
+        );
+
+        return {
+          count,
+          reply
+        };
+      }
+
+      const hasNextCandidate =
+        candidates.indexOf(count) < candidates.length - 1;
+
+      if (
+        reply &&
+        Number(reply.result) === 1 &&
+        hasNextCandidate
+      ) {
+        console.warn(
+          `服务端拒绝开启${count}个宝箱，` +
+          `准备尝试较小数量`
+        );
+
+        // 服务端拒绝后，降低数量前等待
+        await sleep(chestDelay(CONFIG.serverRejectRetryDelayMs));
+        continue;
+      }
+
+      throw new Error(
+        `开箱失败: ${JSON.stringify(reply)}`
+      );
+    }
+
+    throw new Error("所有候选开箱数量均被服务端拒绝");
+  }
+
+  const existingEquipment = getValidOpenList();
+  let startupEquipReplaced = 0;
+
+  if (existingEquipment.length > 0) {
+    if (chestSupremeAttrCfg.enabled || chestReplaceThreshold > 0) {
+      uiLog(
+        "开始前比较 " + existingEquipment.length +
+        " 件已有装备，达标时先替换",
+        "info"
+      );
+      startupEquipReplaced = await equipBetterEquipment(existingEquipment);
+    }
+    if (!CONFIG.sellExistingEquipment) {
+      console.error(
+        `开始前已有${existingEquipment.length}件装备，` +
+        "当前参数禁止自动出售"
+      );
+      return;
+    }
+
+    console.warn(
+      `检测到${existingEquipment.length}件已有装备，` +
+      "先按要求直接出售"
+    );
+
+    try {
+      await sellAllCurrentEquipment();
+    } catch (error) {
+      console.error("出售已有装备失败，停止:", error);
+      return;
+    }
+  }
+
+  const initialStock = getBoxStock();
+  const tier = model.getBoxTier();
+  const chestCapacity =
+    Number(model.getChestCount(tier)) || 1;
+
+  console.log("开始连续开宝箱", {
+    宝箱数量: initialStock,
+    宝箱阶级: tier,
+    当前单次上限: chestCapacity,
+    每批期望数量: CONFIG.boxesPerBatch,
+    开箱档位: `${chestSpeed}x`,
+    实际倍率: `${chestProfile().factor}x`,
+    批次间隔: `${chestDelay(CONFIG.batchGapMs)}ms`,
+    出售间隔: `${chestDelay(CONFIG.waitAfterSellMs)}ms`,
+    出售批量: chestSellBatchSize(CONFIG.sellBatchSize),
+    启动前替换装备: startupEquipReplaced,
+    已有装备已处理: existingEquipment.length
+  });
+
+  if (initialStock <= 0) {
+    console.warn("当前没有宝箱");
+    return;
+  }
+
+  // 没有总批次上限，一直运行到宝箱库存为0
+  while (!STOP.chest) {
+    beginLoggedOperation();
+
+    const stockBefore = getBoxStock();
+
+    if (stockBefore <= 0) {
+      console.log("宝箱已经全部开完");
+      break;
+    }
+
+    try {
+      const requestedCount = Math.min(
+        CONFIG.boxesPerBatch,
+        stockBefore
+      );
+
+      const result = await tryOpenBoxes(
+        requestedCount,
+        chestCapacity
+      );
+
+      const equipment = await waitForOpenEquipment(
+        stockBefore
+      );
+
+      if (
+        getBoxStock() >= stockBefore &&
+        equipment.length === 0
+      ) {
+        throw new Error(
+          "宝箱库存和装备列表均未变化，停止以避免死循环"
+        );
+      }
+
+      openedBoxes += result.count;
+      completedBatches++;
+
+      equippedUpgrades += await equipBetterEquipment(equipment);
+
+      console.log(
+        `开箱完成：本批${result.count}个，` +
+        `累计${openedBoxes}个，` +
+        `本批开出装备${equipment.length}件`
+      );
+
+      closeRewardPopups();
+
+      // 穿戴已确认，再出售换下的旧装备及本批剩余装备
+      await sellAllCurrentEquipment();
+
+      var leftAfterSell = getValidOpenList();
+      if (leftAfterSell.length > 0) {
+        throw new Error("出售后仍有装备残留，停止");
+      }
+
+      recoverBatchGapAfterSuccess();
+
+      // 每批开箱并出售完成后等待
+      await sleep(chestDelay(adaptiveBatchGapMs));
+    } catch (error) {
+      addUiMetric(
+        "error",
+        1,
+        `第${completedBatches + 1}批异常：` + getErrorMessage(error),
+        "error"
+      );
+      console.error(
+        `第${completedBatches + 1}批异常，停止:`,
+        error
+      );
+      break;
+    }
+  }
+
+  try {
+    if (!chestSwapPending && getValidOpenList().length > 0) {
+      console.warn("检测到残留装备，最后再出售一次");
+      await sellAllCurrentEquipment();
+    }
+  } catch (error) {
+    console.error("最后出售装备失败:", error);
+  }
+
+  console.log("开宝箱执行结束", {
+    本次开箱数量: openedBoxes,
+    完成批次: completedBatches,
+    出售装备数量: soldEquipment,
+    装备替换数量: equippedUpgrades,
+    宝箱剩余: getBoxStock(),
+    未处理装备: getValidOpenList().length,
+    累计限频: rateLimitCount,
+    开箱档位: `${chestSpeed}x`,
+    实际倍率: `${chestProfile().factor}x`,
+    最终批次间隔: `${chestDelay(adaptiveBatchGapMs)}ms`,
+    最终出售批量: chestSellBatchSize(CONFIG.sellBatchSize)
+  });
+  chestLastResult = {
+    openedBoxes,
+    completedBatches,
+    equippedUpgrades,
+    rateLimitCount,
+    speed: chestSpeed,
+    factor: chestProfile().factor,
+    elapsedMs: Date.now() - chestRunStartedAt
+  };
+
+  }
+
+  const consoleCore = window.YDConsoleCore;
+  const singleConsole = consoleCore.forGame(window, {
+    allowed: key => {
+      const control = featureControl();
+      return box.isConnected && serverAllowed() && control && control.enabled === true &&
+        control.features && control.features[key] === true;
+    },
+    sellBatch: () => chestSellBatchSize(20),
+    metric: (...args) => addUiMetric(...args),
+    log: (message, level) => {
+      st.textContent = message;
+      uiLog(message,level || "info");
+    }
+  });
+  async function runChestExchange(){
+    if (!featureAllowed("equipRefine")) return;
+    if (window.__ydChestExchange) throw Error("已有一键开箱进行中");
+    const lock = window.__ydChestExchange = {};
+    try {
+      return await singleConsole.run("chestExchange", {
+        active: () => !STOP.chestExchange && __consoleAllowed(),
+        limit: equipRefineMaxSteps
+      });
+    } finally {
+      if (window.__ydChestExchange === lock) delete window.__ydChestExchange;
+    }
+  }
+  async function runEquipRefine() {
+    equipRefineLastResult = null;
+    equipRefineLastResult = await singleConsole.run("equipRefine", {
+      active: () => !STOP.equipRefine && __consoleAllowed(),
+      recycle: equipRefineRecycleMode, limit: equipRefineMaxSteps
+    });
+    renderStopSummary("一键精炼汇总");
+  }
+  async function runRedeemCodes() {
+    redeemLastResult = null;
+    redeemLastResult = await singleConsole.run("redeemCodes", {
+      active: () => !STOP.redeemCodes && __consoleAllowed()
+    });
+  }
+  var ARTIFACT_RETAIN_KEY = "yd_console_artifact_retain_v1";
+  var ARTIFACT_QUALITY_LABELS = {
+    3: "精良的及以上（蓝 · 品质3）",
+    4: "稀有的及以上（紫 · 品质4）",
+    5: "史诗的及以上（金 · 品质5）",
+    6: "传说的及以上（橙 · 品质6）",
+    7: "完美的及以上（红 · 品质7）"
+  // 品质简写（对齐游戏内自动锻造文案）
+  };
+  var ARTIFACT_SKILL_QUALITY_LABELS = {
+    "-1": "不限技能品质",
+    3: "精良的及以上（蓝 · 品质3）",
+    4: "稀有的及以上（紫 · 品质4）",
+    5: "史诗的及以上（金 · 品质5）",
+    6: "传说的及以上（橙 · 品质6）"
+  };
+  function loadArtifactRetainConfig() {
+    var def = { enabled: true, followGame: true, equipQuality: 7, skillQuality: -1, operator: "&&", upgradeArtifact: false };
+    try {
+      var raw = JSON.parse(localStorage.getItem(ARTIFACT_RETAIN_KEY) || "null");
+      if (raw && typeof raw === "object") {
+        def.enabled = raw.enabled !== false;
+        def.followGame = raw.followGame !== false;
+        var eq = Number(raw.equipQuality);
+        if ([3, 4, 5, 6, 7].indexOf(eq) >= 0) def.equipQuality = eq;
+        var sk = Number(raw.skillQuality);
+        if ([-1, 3, 4, 5, 6].indexOf(sk) >= 0) def.skillQuality = sk;
+        if (raw.operator === "||" || raw.operator === "&&") def.operator = raw.operator;
+        def.upgradeArtifact = !!raw.upgradeArtifact;
+      }
+    } catch (_) {}
+    return def;
+  }
+  function saveArtifactRetainConfig(cfg) {
+    try { localStorage.setItem(ARTIFACT_RETAIN_KEY, JSON.stringify(cfg)); } catch (_) {}
+  }
+  function getEffectiveArtifactRetain(G) {
+    var cfg = loadArtifactRetainConfig();
+    var eqQ = cfg.equipQuality, skQ = cfg.skillQuality, op = cfg.operator, fromGame = false;
+    if (cfg.followGame) {
+      try {
+        var ds = window.ArtifactDelegateSetting && typeof window.ArtifactDelegateSetting.ins === "function"
+          ? window.ArtifactDelegateSetting.ins()
+          : null;
+        if (ds && typeof ds.getQuality === "function") {
+          var gEq = Number(ds.getQuality(0));
+          var gSk = Number(ds.getQuality(1));
+          if (Number.isFinite(gEq) && gEq > 0) eqQ = gEq;
+          if (Number.isFinite(gSk)) skQ = gSk;
+          if (ds.operator === "||" || ds.operator === "&&") op = ds.operator;
+          fromGame = true;
+        }
+      } catch (_) {}
+    }
+    return { enabled: cfg.enabled, followGame: cfg.followGame, fromGame: fromGame, equipQuality: eqQ, skillQuality: skQ, operator: op, upgradeArtifact: cfg.upgradeArtifact };
+  }
+  // 完全对齐游戏内 ArtifactMakingPanel.isCanDecomposeEquip 判定逻辑
+  function shouldKeepArtifact(artifact, G) {
+    var eff = getEffectiveArtifactRetain(G);
+    var artCfg = G && G.Config && G.Config.KnightsArtifactConfig && G.Config.KnightsArtifactConfig[artifact && artifact.id];
+    var artQ = artCfg ? Number(artCfg.quality) || 0 : 0;
+    var skMap = (G && G.Config && G.Config.KnightsArtifactSkill) || {};
+    var skills = Array.isArray(artifact && artifact.skills) ? artifact.skills : [];
+    var maxSkQ = 0;
+    for (var i = 0; i < skills.length; i++) {
+      var sc = skMap[skills[i] && skills[i].id];
+      var q = sc ? Number(sc.quality) || 0 : 0;
+      if (q > maxSkQ) maxSkQ = q;
+    }
+    if (!eff.enabled) return { keep: false, artQ: artQ, maxSkQ: maxSkQ, eff: eff };
+    var cond0 = !artCfg || artQ >= eff.equipQuality;
+    var cond1 = eff.skillQuality === -1;
+    if (!cond1) {
+      for (var j = 0; j < skills.length; j++) {
+        var sc2 = skMap[skills[j] && skills[j].id];
+        if (!sc2 || Number(sc2.quality) >= eff.skillQuality) { cond1 = true; break; }
+      }
+    }
+    var keep = eff.operator === "||" ? (cond0 || cond1) : (cond0 && cond1);
+    return { keep: keep, artQ: artQ, maxSkQ: maxSkQ, eff: eff };
+  }

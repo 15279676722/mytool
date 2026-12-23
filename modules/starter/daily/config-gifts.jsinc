@@ -1,0 +1,743 @@
+  function loadDailyAdvCfg() {
+    var def = getDefaultDailyAdvCfg();
+    try {
+      var raw = window.localStorage.getItem(DAILY_ADV_CFG_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          if (parsed.c1) def.c1 = Object.assign(def.c1, parsed.c1);
+          if (parsed.c2) def.c2 = Object.assign(def.c2, parsed.c2);
+          if (parsed.c3) def.c3 = Object.assign(def.c3, parsed.c3);
+          if (parsed.d5) def.d5 = Object.assign(def.d5, parsed.d5);
+          if (parsed.d6) def.d6 = Object.assign(def.d6, parsed.d6);
+          if (parsed.d7) def.d7 = Object.assign(def.d7, parsed.d7);
+          if (parsed.d9) def.d9 = Object.assign(def.d9, parsed.d9);
+          if (parsed.d1) def.d1 = Object.assign(def.d1, parsed.d1);
+          if (parsed.d3) def.d3 = Object.assign(def.d3, parsed.d3);
+          if (parsed.b1) def.b1 = Object.assign(def.b1, parsed.b1);
+          if (parsed.e2) def.e2 = Object.assign(def.e2, parsed.e2);
+          if (parsed.e3) def.e3 = Object.assign(def.e3, parsed.e3);
+          if (parsed.e4) def.e4 = Object.assign(def.e4, parsed.e4);
+          if (parsed.e5) def.e5 = Object.assign(def.e5, parsed.e5);
+          if (parsed.e8) def.e8 = Object.assign(def.e8, parsed.e8);
+          if (parsed.e10) def.e10 = Object.assign(def.e10, parsed.e10);
+          if (parsed.e12) def.e12 = Object.assign(def.e12, parsed.e12);
+          if (parsed.e13) def.e13 = Object.assign(def.e13, parsed.e13);
+        }
+      }
+    } catch (e) {}
+    if(specialistState&&specialistState.running&&specialistState.cfg)return specialistState.cfg;
+    return def;
+  }
+
+  function saveDailyAdvCfg(cfg) {
+    try { window.localStorage.setItem(DAILY_ADV_CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+
+  function getSecret36ShopItems(g) {
+    var shopType = g.Config && g.Config.KnightsShopTypeConfig && g.Config.KnightsShopTypeConfig[8];
+    var shopCfg = (g.Config && g.Config.KnightsShopConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var shopIds = (shopType && shopType.shopList) || [];
+    var adv = loadDailyAdvCfg();
+    var c2 = adv.c2 || { order: [], enabled: {} };
+    var entries = [];
+    for (var i = 0; i < shopIds.length; i++) {
+      var shop = shopCfg[shopIds[i]];
+      var goodsList = (shop && shop.goods) || [];
+      for (var j = 0; j < goodsList.length; j++) {
+        var gid = Number(goodsList[j]);
+        var sg = sgTable[gid];
+        if (!sg || !Array.isArray(sg.costId) || !sg.costId.length) continue;
+        var awardId = Number(sg.showAwardType) || 0;
+        var item = itemTable[awardId] || {};
+        var name = translatedText(item.name, String(awardId));
+        var defPrio = 99;
+        if (awardId === 14600000 || /至尊神石/.test(name)) defPrio = 1;
+        else if (/完美.*魔兽蛋/.test(name)) defPrio = 2;
+        else if (/超凡.*魔兽.*碎片/.test(name)) defPrio = 3;
+        var costId = Number(sg.costId[0]) || 0;
+        var costCount = Number(sg.costCount && sg.costCount[0]) || 0;
+        var costItem = itemTable[costId] || {};
+        var costName = translatedText(costItem.name, String(costId));
+        var enabled = (c2.enabled && typeof c2.enabled[gid] === "boolean") ? c2.enabled[gid] : (defPrio <= 3);
+        var orderIdx = Array.isArray(c2.order) ? c2.order.indexOf(gid) : -1;
+        entries.push({
+          gid: gid,
+          sg: sg,
+          name: name,
+          costId: costId,
+          costCount: costCount,
+          costName: costName,
+          defPrio: defPrio,
+          orderIdx: orderIdx,
+          enabled: enabled
+        });
+      }
+    }
+    entries.sort(function (a, b) {
+      if (a.orderIdx >= 0 && b.orderIdx >= 0) return a.orderIdx - b.orderIdx;
+      if (a.orderIdx >= 0) return -1;
+      if (b.orderIdx >= 0) return 1;
+      return a.defPrio - b.defPrio || a.gid - b.gid;
+    });
+    return entries;
+  }
+
+  function getGoodsBoughtCount(ob, gid) {
+    var c1 = 0, c2 = 0;
+    try { if (typeof ob.getBuyItemCount === "function") c1 = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+    try {
+      var rec = typeof ob.getRechargeRecordInfo === "function" ? ob.getRechargeRecordInfo(gid) : null;
+      c2 = rec ? (Number(rec.count) || 0) : 0;
+    } catch (e) {}
+    return Math.max(c1, c2);
+  }
+
+  function isSecret36ShopCleared(g) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return false;
+    // 只要求有限购（limit > 0）的已勾选商品全部买光，不限购商品（如金币）不阻塞结束
+    var entries = getSecret36ShopItems(g).filter(function (e) { return e.enabled && Number(e.sg.limit) > 0; });
+    if (!entries.length) return true;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      var limit = Number(e.sg.limit) || 0;
+      var bought = getGoodsBoughtCount(ob, e.gid);
+      if (bought < limit) return false;
+    }
+    return true;
+  }
+
+  async function exchangeSecret36Shop(g, token) {
+    var act = g.OpenBoxActivityModel && g.OpenBoxActivityModel.GetActivityDataByType(36);
+    var ob = g.OpenBoxModel;
+    if (!act || !ob || typeof ob.sendBuyGoods !== "function") return 0;
+    var curStep = 0;
+    try { curStep = Number(act.getStep()) || 0; } catch (e) {}
+    var entries = getSecret36ShopItems(g).filter(function (e) { return e.enabled; });
+    var totalBought = 0;
+    // 严格优先级保护：高优先级有限购商品未买光前，禁止把同一种货币拿去买低优先级商品（如金币）
+    var blockedCostIds = {};
+    var blockReason = "";
+    for (var k = 0; k < entries.length && dailyTaskStillAlive(token); k++) {
+      var e = entries[k];
+      if (!e.costId || e.costCount <= 0) continue;
+      if (isMaxedHuankaiShopReward(g, e.sg)) continue;
+      if (blockedCostIds[e.costId]) continue;
+      var limit = Number(e.sg.limit) || 0;
+      var bought = getGoodsBoughtCount(ob, e.gid);
+      var remain = limit > 0 ? Math.max(0, limit - bought) : 999999;
+      if (remain <= 0) continue;
+      // 若高优先级商品受步数限制尚未解锁，保留货币不乱花
+      if (Number(e.sg.needStep) > 0 && curStep < Number(e.sg.needStep)) {
+        if (limit > 0) {
+          blockedCostIds[e.costId] = true;
+          blockReason = e.name + " 需步数 " + e.sg.needStep + "（当前 " + curStep + "）";
+        }
+        continue;
+      }
+      var have = Number(ob.getItemCountById(e.costId)) || 0;
+      var affordable = Math.floor(have / e.costCount);
+      var buyNum = Math.min(affordable, remain);
+      if (buyNum > 0) {
+        addLog("秘境商店兑换：" + e.name + " × " + buyNum + "（已购 " + bought + "/" + (limit || "不限") + "）", "success");
+        try { ob.sendBuyGoods(e.gid, buyNum); totalBought += buyNum; } catch (err) {}
+        await sleep(450);
+      }
+      // 如果这个有限购的高优先级商品还没买光，锁住该货币，不继续往后买低优先级商品
+      if (limit > 0 && (bought + buyNum) < limit) {
+        blockedCostIds[e.costId] = true;
+        if (!blockReason) blockReason = "攒币等待 " + e.name + "（单价 " + e.costCount + "，剩余限购 " + (limit - bought - buyNum) + "）";
+      }
+    }
+    if (totalBought === 0 && blockReason) {
+      var leftCoins = Number(ob.getItemCountById(14800002)) || 0;
+      if (leftCoins >= 500) {
+        addLog("秘境商店暂未兑换（当前秘境币 " + leftCoins + "）：" + blockReason, "info");
+      }
+    }
+    return totalBought;
+  }
+
+  async function runSecret36Configured(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(36);
+    if (!act || !ob) {
+      addLog("秘境寻宝：当前未开启");
+      return;
+    }
+    var cfg = loadDailyAdvCfg().d1;
+    var shopMap = (g.Config && g.Config.KnightsActivityType36ShopConfig &&
+      g.Config.KnightsActivityType36ShopConfig[act.id]) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+    var diamondSpent = 0;
+    var bought648Count = 0;
+
+    function findDiamondDiceGoods() {
+      // 优先检查官方基础配置 base.shop（单颗钻石骰子）
+      var baseCfg = g.Config && g.Config.KnightsActivityType36BaseConfig && g.Config.KnightsActivityType36BaseConfig[act.id];
+      if (baseCfg && baseCfg.shop) {
+        var bsg = sgTable[baseCfg.shop];
+        if (bsg && Array.isArray(bsg.costId) && Number(bsg.costId[0]) === 10300000) {
+          var blim = Number(bsg.limit || 0);
+          var bbought = 0;
+          try {
+            var brec = ob.getRechargeRecordInfo(baseCfg.shop);
+            bbought = brec ? (Number(brec.count) || 0) : 0;
+          } catch (e) {}
+          if (blim <= 0 || bbought < blim) {
+            return { shopId: Number(baseCfg.shop), price: Number(bsg.costCount && bsg.costCount[0]) || 0, remain: blim > 0 ? (blim - bbought) : 999 };
+          }
+        }
+      }
+      var keys = Object.keys(shopMap);
+      for (var i = 0; i < keys.length; i++) {
+        var row = shopMap[keys[i]];
+        if (!row || !row.shopId) continue;
+        var sg = sgTable[row.shopId];
+        if (!sg || !Array.isArray(sg.costId) || Number(sg.costId[0]) !== 10300000) continue;
+        var lim = Number(row.limit || sg.limit || 0);
+        var bought = 0;
+        try { bought = Number(act.getBuyCount(row.shopId)) || 0; } catch (e) {}
+        if (lim > 0 && bought >= lim) continue;
+        return { shopId: Number(row.shopId), price: Number(sg.costCount && sg.costCount[0]) || 0, remain: lim > 0 ? (lim - bought) : 999 };
+      }
+      return null;
+    }
+
+    function find648DiceGift() {
+      var list = Object.keys(shopMap).map(function (k) { return shopMap[k]; }).filter(function (row) {
+        if (!row || !row.shopId) return false;
+        var sg = sgTable[row.shopId] || {};
+        var pid = Number(sg.payId || row.shopId);
+        var p = payTable[pid];
+        return p && Number(p.cash) === 648;
+      });
+      if (!list.length) return null;
+      list.sort(function (a, b) { return Number(b.shopId) - Number(a.shopId); });
+      var target = list[0];
+      var sgRow = sgTable[target.shopId] || {};
+      return { shopId: Number(target.shopId), payId: Number(sgRow.payId || target.shopId) };
+    }
+
+    for (var cycle = 0; cycle < 40 && dailyTaskStillAlive(token); cycle++) {
+      if (cfg.autoClearShop) {
+        await exchangeSecret36Shop(g, token);
+      }
+      if (cfg.stopOnShopCleared && isSecret36ShopCleared(g)) {
+        addLog("秘境寻宝：勾选的商店商品已全部清空，自动停止跑秘境", "success");
+        break;
+      }
+      if (cfg.claimRewards) await claimSecret36Rewards(g, token);
+      var rolled = await rollSecret36Dice(g, token, cfg.claimRewards);
+      if (cfg.autoClearShop) await exchangeSecret36Shop(g, token);
+      if (cfg.stopOnShopCleared && isSecret36ShopCleared(g)) {
+        // 即使商店已清空，先把礼包送出的剩余黄金骰子全部用完（固定 6 点）
+        await rollSecret36GoldDice(g, token, cfg.claimRewards);
+        if (cfg.autoClearShop) await exchangeSecret36Shop(g, token);
+        addLog("秘境寻宝：勾选的商店商品已全部清空且黄金骰子已用完，自动停止跑秘境", "success");
+        break;
+      }
+      var replenished = false;
+      // 严防背包仍有普通/黄金骰子时重复买礼包
+      var base36 = null;
+      try { base36 = act.getBaseConfig(); } catch (e) {}
+      var normId36 = Number(base36 && base36.cost && base36.cost.id) || 14800000;
+      var goldId36 = Number(base36 && ((base36.optionalItem && base36.optionalItem.id) || (base36.goldCost && base36.goldCost.id))) || 14800001;
+      var leftNorm36 = Number(ob.getItemCountById(normId36)) || 0;
+      var leftGold36 = Number(ob.getItemCountById(goldId36)) || 0;
+      if (leftNorm36 > 0 || leftGold36 > 0) {
+        if (rolled > 0) {
+          // 刚刚掷骰/领进度奖又新拿到了骰子，继续下一轮用完，不中断也不买包
+          await sleep(300);
+          continue;
+        }
+        addLog("秘境寻宝：背包仍有普通骰子 " + leftNorm36 + " 颗 / 黄金骰子 " + leftGold36 + " 颗，不重复买礼包（若掷骰中断请查看上方报错）", "warn");
+        break;
+      }
+      // 1. 优先用 648 代金券礼包批量补骰（每次最多 ×99）
+      if ((cfg.mode === "voucher" || cfg.mode === "both") && bought648Count < Number(cfg.max648 || 0)) {
+        var g648 = find648DiceGift();
+        if (g648) {
+          var batch648 = Math.min(99, Math.max(0, Number(cfg.max648 || 0) - bought648Count));
+          if (batch648 > 0) {
+            addLog("秘境寻宝：优先用代金券批量购买 648 秘境礼包 ×" + batch648 + "（累计 " + (bought648Count + batch648) + "/" + cfg.max648 + "）", "success");
+            var pr = await voucherPayOnce(g648.payId, batch648, "秘境648礼包");
+            if (pr.ok) {
+              bought648Count += batch648;
+              replenished = true;
+              await sleep(1000);
+            } else {
+              addLog("秘境寻宝：648 礼包购买失败：" + pr.reason, "warn");
+            }
+          }
+        }
+      }
+      // 2. 达到代金券上限（或选了仅钻石）后，再用钻石一次最多买 9999 颗
+      if (!replenished && (cfg.mode === "diamond" || cfg.mode === "both") && diamondSpent < Number(cfg.maxDiamond || 0)) {
+        var dg = findDiamondDiceGoods();
+        if (dg && dg.price > 0) {
+          var canSpend = Math.max(0, Number(cfg.maxDiamond || 0) - diamondSpent);
+          var haveDia = Number(ob.getItemCountById(10300000)) || 0;
+          var buyQty = Math.min(dg.remain, Math.floor(Math.min(canSpend, haveDia) / dg.price), 9999);
+          if (buyQty > 0) {
+            addLog("秘境寻宝：花钻石批量购买骰子礼包 ×" + buyQty + "（约 " + (buyQty * dg.price) + " 钻）", "success");
+            try { ob.sendBuyGoods(dg.shopId, buyQty); } catch (e) {}
+            diamondSpent += buyQty * dg.price;
+            replenished = true;
+            await sleep(600);
+          }
+        }
+      }
+      if (!replenished && rolled <= 0) break;
+    }
+  }
+
+  async function buyLimitedHuankaiGifts(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!ob) return;
+    var dressTable = (g.Config && g.Config.KnightsDressConfig) || {};
+    var superSkinModel = g.SuperSkinModel;
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+    var t53Table = (g.Config && g.Config.KnightsActivityType53BaseConfig) || {};
+    var candidates = [];
+    var seenPayId = {};
+
+    function addCandidate(payId, group, sourceLabel) {
+      var pid = Number(payId) || 0;
+      if (!pid || seenPayId[pid]) return;
+      if (payTable && Object.keys(payTable).length && !payTable[pid]) return;
+      seenPayId[pid] = true;
+      var dress = (group && dressTable[group]) || {};
+      var dressName = translatedText(dress.name, "") || ("幻铠#" + pid);
+      candidates.push({ payId: pid, group: Number(group) || 0, name: dressName, source: sourceLabel });
+    }
+
+    // 1. 直接扫描配置表 KnightsActivityType53BaseConfig（覆盖所有限定幻铠：江湖侠客/月宫素娥/大话西游/诛仙/风云/功夫/卡卡等）
+    var actKeys = Object.keys(t53Table);
+    for (var ai = 0; ai < actKeys.length; ai++) {
+      var groupMap = t53Table[actKeys[ai]] || {};
+      var rowKeys = Object.keys(groupMap);
+      for (var ri = 0; ri < rowKeys.length; ri++) {
+        var row = groupMap[rowKeys[ri]];
+        if (row && row.payId) {
+          addCandidate(row.payId, row.itemGroup, "cfg53:" + actKeys[ai]);
+        }
+      }
+    }
+
+    // 2. 扫描当前活动字典 OpenBoxActivityModel.activityData 中所有带 getSkinStateDatas 的活动
+    if (actModel) {
+      var pools = [actModel.activityData, actModel._activityData, actModel._activityList];
+      for (var p = 0; p < pools.length; p++) {
+        var pool = pools[p];
+        if (!pool) continue;
+        var values = Array.isArray(pool) ? pool : Object.values(pool);
+        for (var v = 0; v < values.length; v++) {
+          var act = values[v];
+          if (!act || typeof act.getSkinStateDatas !== "function") continue;
+          var skins = [];
+          try { skins = act.getSkinStateDatas() || []; } catch (e) {}
+          for (var si = 0; si < skins.length; si++) {
+            var s = skins[si];
+            if (s && s.config && s.config.payId) {
+              addCandidate(s.config.payId, s.config.itemGroup, "act:" + act.id);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. 兜底：扫描 PayItemsConfig 中 350000~359999 幻铠直购档位
+    var payKeys = Object.keys(payTable);
+    for (var pk = 0; pk < payKeys.length; pk++) {
+      var idNum = Number(payKeys[pk]);
+      if (idNum >= 350000 && idNum < 360000) {
+        addCandidate(idNum, 0, "pay35w");
+      }
+    }
+
+    candidates.sort(function (a, b) { return a.payId - b.payId; });
+    addLog("160级幻铠扫描：共发现 " + candidates.length + " 个可直购幻铠档位");
+
+    for (var i = 0; i < candidates.length && dailyTaskStillAlive(token); i++) {
+      var item = candidates[i];
+      var hasSkin = false;
+      try {
+        if (item.group > 0 && superSkinModel &&
+          typeof superSkinModel.getHasSkinByGroup === "function") {
+          hasSkin = !!superSkinModel.getHasSkinByGroup(item.group);
+        }
+      } catch (e) {}
+      if (hasSkin) continue;
+      var rec = null;
+      try { rec = ob.getRechargeRecordInfo(item.payId); } catch (e) {}
+      if (rec && Number(rec.count) > 0) continue;
+      addLog("160级活动礼包：购买 " + item.name + "（payId=" + item.payId + "，" + item.source + "）", "success");
+      var res = await voucherPayOnce(item.payId, 1, item.name);
+      if (!res.ok) {
+        addLog("160级活动礼包：" + item.name + " 购买未完成（" + res.reason + "）", "warn");
+      }
+      await sleep(350);
+    }
+  }
+
+  // 1. 购买幻铠特惠（Type 42 / 1042 WeekFund）并开启自选幻铠宝箱
+  async function openAllHuankaiSelectionChests(g, token, logPrefix) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) return;
+    var items = (g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var ids = Object.keys(items);
+    for (var k = 0; k < ids.length && dailyTaskStillAlive(token); k++) {
+      var item = items[ids[k]];
+      if (!item || Number(item.useType) !== 5) continue;
+      var count = Number(ob.getItemCountById(item.id)) || 0;
+      if (count <= 0) continue;
+      var name = translatedText(item.name, "");
+      if (!/幻铠|幻凯/.test(name)) continue;
+      // 尽量挑未拥有的幻铠索引，并记录本轮已选索引防止异步未同步时重复开同一件
+      var selRow = selectCfg[item.useArg];
+      var rewards = (selRow && Array.isArray(selRow.rewards)) ? selRow.rewards : [];
+      var pickedIdxSet = Object.create(null);
+      function nextUnownedIdx() {
+        if (!rewards.length) return 0;
+        for (var r = 0; r < rewards.length; r++) {
+          if (pickedIdxSet[r]) continue;
+          var sid = Number(rewards[r] && rewards[r].id) || 0;
+          if (!sid || !isSkinOwnedById(g, sid)) return r;
+        }
+        for (var r2 = 0; r2 < rewards.length; r2++) {
+          if (!pickedIdxSet[r2]) return r2;
+        }
+        return 0;
+      }
+      addLog((logPrefix || "幻铠自选箱") + "：打开 " + name + " ×" + count, "success");
+      try {
+        for (var c = 0; c < count && dailyTaskStillAlive(token); c++) {
+          var pickIdx = nextUnownedIdx();
+          pickedIdxSet[pickIdx] = true;
+          addLog((logPrefix || "幻铠自选箱") + "：" + name + " 第 " + (c + 1) + "/" + count + " 箱选第 " + (pickIdx + 1) + " 项", "info");
+          await gameRpc(ob, 10025, { index: item.id, count: 1, selects: [pickIdx] }, 15000);
+          await sleep(250);
+        }
+      } catch (e) {}
+      await sleep(250);
+    }
+  }
+
+  function isSkinOwnedById(g, skinId) {
+    var sid = Number(skinId) || 0;
+    if (!sid) return false;
+    try {
+      var equipSkinModel = g && g.OpenBoxEquipmentSkinModel;
+      if (equipSkinModel && typeof equipSkinModel.isHasSkin === "function" && equipSkinModel.isHasSkin(sid)) return true;
+      var skinModel = g && (g.SkinModel || g.OpenBoxSkinModel || g.OpenBoxModel);
+      if (skinModel && typeof skinModel.isHaveSkin === "function" && skinModel.isHaveSkin(sid)) return true;
+      if (skinModel && typeof skinModel.checkHasSkin === "function" && skinModel.checkHasSkin(sid)) return true;
+      if (g && g.OpenBoxModel && typeof g.OpenBoxModel.hasSkin === "function" && g.OpenBoxModel.hasSkin(sid)) return true;
+      if (g && g.OpenBoxModel && typeof g.OpenBoxModel.getItemCountById === "function" && Number(g.OpenBoxModel.getItemCountById(sid)) > 0) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function isWeekFundHuankaiAlreadyOwned(g, act) {
+    if (!g || !act) return false;
+    var cfgTable = (g.Config && g.Config.KnightsActivityType42Config && g.Config.KnightsActivityType42Config[act.id]) ||
+      (typeof act.GetConfig === "function" ? act.GetConfig() : null) || {};
+    var itemsCfg = (g.Config && g.Config.KnightsItemConfig) || {};
+    var selectCfg = (g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var skinIds = [];
+    Object.keys(cfgTable).forEach(function (k) {
+      var row = cfgTable[k];
+      var list = (row && Array.isArray(row.item)) ? row.item : [];
+      list.forEach(function (it) {
+        var id = Number(it && it.id) || 0;
+        if (!id) return;
+        if (id >= 30000000 && id < 31000000) {
+          skinIds.push(id);
+        } else {
+          var meta = itemsCfg[id];
+          if (meta && Number(meta.useType) === 5 && /幻铠|幻凯/.test(translatedText(meta.name, ""))) {
+            var sel = selectCfg[meta.useArg];
+            if (sel && Array.isArray(sel.rewards)) {
+              sel.rewards.forEach(function (r) {
+                if (r && r.id) skinIds.push(Number(r.id));
+              });
+            }
+          }
+        }
+      });
+    });
+    if (!skinIds.length) return false;
+    // 如果当期周基金里列出的幻铠全部都已拥有，则跳过购买避免浪费
+    return skinIds.every(function (sid) { return isSkinOwnedById(g, sid); });
+  }
+
+  async function buyWeekFundAndOpenHuankaiChest(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    if (!actModel || !ob) return;
+    var types = [42, 1042];
+    for (var i = 0; i < types.length && dailyTaskStillAlive(token); i++) {
+      var act = null;
+      try { act = actModel.GetActivityDataByType(types[i]); } catch (e) {}
+      if (!act) continue;
+      var bought = false;
+      try { bought = typeof act.isBuyWeekFund === "function" && !!act.isBuyWeekFund(); } catch (e) {}
+      if (!bought && isWeekFundHuankaiAlreadyOwned(g, act)) {
+        addLog("幻铠特惠（活动 " + act.id + "）：当期幻铠均已拥有，跳过购买避免浪费", "info");
+        continue;
+      }
+      if (!bought && typeof act.getWeekFundGoodsId === "function") {
+        var payId = Number(act.getWeekFundGoodsId()) || 0;
+        if (payId > 0) {
+          addLog("160级幻铠特惠：购买活动 " + act.id + "（type=" + types[i] + "，payId=" + payId + "）", "success");
+          var res = await voucherPayOnce(payId, 1, "幻铠特惠" + act.id);
+          if (!res.ok) {
+            addLog("160级幻铠特惠购买失败：" + res.reason, "warn");
+          } else {
+            addLog("160级幻铠特惠购买成功，等待奖励发放", "success");
+            await sleep(800);
+          }
+        }
+      }
+    }
+    await openAllHuankaiSelectionChests(g, token, "160级幻铠特惠");
+  }
+
+  // 2. 定制礼包 1-9（Type 41 OptionalGiftPack + HonourSales 兜底）
+  async function buyOptionalGiftPack41(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var ob = g.OpenBoxModel;
+    var act = actModel && actModel.GetActivityDataByType(41);
+    if (!act || !ob) {
+      addLog("160级定制礼包：当前未检测到 Type 41 定制礼包活动", "warn");
+      return;
+    }
+    var cfgMap = (g.Config && g.Config.KnightsActivityType41Config &&
+      g.Config.KnightsActivityType41Config[act.id]) || (act.GetConfig && act.GetConfig()) || {};
+    var poolRoot = (g.Config && g.Config.KnightsActivityType41PoolConfig) || {};
+    var poolCfg = poolRoot[act.id] || poolRoot;
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var sgTable = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    var payTable = (g.Config && g.Config.PayItemsConfig) || {};
+
+    var b1Cfg = (loadDailyAdvCfg().b1) || { order: [], enabled: {} };
+    var b1Order = Array.isArray(b1Cfg.order) ? b1Cfg.order.map(function (x) { return Number(x); }) : [];
+    var b1Enabled = b1Cfg.enabled || {};
+
+    function pickPoolId(poolIds, slotIdx) {
+      if (!Array.isArray(poolIds) || !poolIds.length) return 0;
+      var list = poolIds.map(function (pid) {
+        var row = poolCfg[pid] || {};
+        var itemObj = row.reward || row.item || {};
+        var itemId = Number(itemObj.id || row.itemId) || 0;
+        var it = itemTable[itemId] || {};
+        return { pid: Number(pid), itemId: itemId, name: translatedText(it.name, String(itemId)) };
+      });
+      if (b1Order.length) {
+        var best = null;
+        var bestRank = 999999;
+        for (var p = 0; p < list.length; p++) {
+          var keyStr = String(list[p].itemId);
+          if (b1Enabled[keyStr] === false) continue;
+          var rIdx = b1Order.indexOf(list[p].itemId);
+          if (rIdx >= 0 && rIdx < bestRank) {
+            bestRank = rIdx;
+            best = list[p];
+          }
+        }
+        if (best) return best.pid;
+      }
+      if (slotIdx === 0) {
+        for (var a = 0; a < list.length; a++) {
+          if (list[a].itemId === 10400000 || /宝箱/.test(list[a].name)) return list[a].pid;
+        }
+      } else if (slotIdx === 1) {
+        for (var b = 0; b < list.length; b++) {
+          if (list[b].itemId === 301000002 || list[b].itemId === 301000003 ||
+            /魔兽蛋/.test(list[b].name)) return list[b].pid;
+        }
+        for (var c = 0; c < list.length; c++) {
+          if (list[c].itemId === 10900000 || /符文/.test(list[c].name)) return list[c].pid;
+        }
+      }
+      return list[0].pid;
+    }
+
+    var rows = Object.keys(cfgMap).map(function (k) { return cfgMap[k]; })
+      .filter(function (r) { return r && r.shopId; })
+      .sort(function (a, b) { return Number(a.shopId) - Number(b.shopId); });
+
+    addLog("160级定制礼包：扫描到 " + rows.length + " 档定制礼包（活动 " + act.id + "）");
+    for (var i = 0; i < rows.length && dailyTaskStillAlive(token); i++) {
+      act = actModel.GetActivityDataByType(41) || act;
+      var row = rows[i];
+      var shopId = Number(row.shopId);
+      var limit = Number(row.limit) || 1;
+      var bought = Number((act.buyRecords && act.buyRecords[shopId]) || 0);
+      var remain = Math.max(0, limit - bought);
+      if (remain <= 0) continue;
+
+      // 逐个槽位发送选奖并等待服务端回包确认，确保不会出现“请先选择完奖励”
+      var slots = Array.isArray(row.chooseItem) ? row.chooseItem : [];
+      for (var slotIdx = 0; slotIdx < slots.length && dailyTaskStillAlive(token); slotIdx++) {
+        act = actModel.GetActivityDataByType(41) || act;
+        var chosen = act.chooseMap && act.chooseMap[shopId] && act.chooseMap[shopId][slotIdx];
+        var wantPid = pickPoolId(slots[slotIdx], slotIdx);
+        var choiceIdx = Array.isArray(slots[slotIdx]) ? slots[slotIdx].indexOf(wantPid) : 0;
+        if (choiceIdx < 0) choiceIdx = 0;
+        if (wantPid > 0 && Number(chosen) !== wantPid) {
+          var key = 10 * shopId + slotIdx;
+          try {
+            // OptionalGiftPackSelectWin 第4参数必须传数组下标 choiceIdx（0,1,2...），不是 poolId
+            await sendActivityRewardAsync(actModel, act.id, 0, key, choiceIdx);
+          } catch (e) {}
+          // 等待本地 chooseMap 同步（最多 1.5s）
+          var syncEnd = Date.now() + 1500;
+          while (Date.now() < syncEnd && dailyTaskStillAlive(token)) {
+            act = actModel.GetActivityDataByType(41) || act;
+            if (act.chooseMap && act.chooseMap[shopId] &&
+              Number(act.chooseMap[shopId][slotIdx]) === wantPid) break;
+            await sleep(100);
+          }
+        }
+      }
+      // 购买前最后确认是否全部槽位都已选完
+      act = actModel.GetActivityDataByType(41) || act;
+      if (typeof act.isExsitNoSelect === "function" && act.isExsitNoSelect(shopId)) {
+        addLog("160级定制礼包：档位 " + (i + 1) + "（" + shopId + "）仍有未保存的自选槽，已跳过避免退款", "warn");
+        continue;
+      }
+
+      var sg = sgTable[shopId] || {};
+      var payId = Number(sg.payId || shopId);
+      var isPaid = !!payTable[payId] && Number(payTable[payId].cash) > 0;
+      if (isPaid) {
+        addLog("160级定制礼包：批量购买档位 " + (i + 1) + "（payId=" + payId + "）×" + remain, "success");
+        var res = await voucherPayOnce(payId, remain, "定制礼包" + (i + 1));
+        if (!res.ok) {
+          if (remain > 1 && /批量|数量|上限|超限|count/i.test(res.reason || "")) {
+            for (var t = 0; t < remain && dailyTaskStillAlive(token); t++) {
+              addLog("160级定制礼包：逐份购买档位 " + (i + 1) + "（payId=" + payId + "，" + (t + 1) + "/" + remain + "）", "success");
+              var rOne = await voucherPayOnce(payId, 1, "定制礼包" + (i + 1));
+              if (!rOne.ok) { addLog("160级定制礼包 " + (i + 1) + " 购买失败：" + rOne.reason, "warn"); break; }
+              await sleep(300);
+            }
+          } else {
+            addLog("160级定制礼包 " + (i + 1) + " 购买失败：" + res.reason, "warn");
+          }
+        }
+        await sleep(320);
+      } else {
+        for (var f = 0; f < remain && dailyTaskStillAlive(token); f++) {
+          addLog("160级定制礼包：领取免费档位 " + (i + 1) + "（" + shopId + "）", "success");
+          try { ob.sendBuyGoods(shopId); } catch (e) {}
+          await sleep(250);
+        }
+      }
+    }
+  }
+
+  // 4.1 累充回馈（Type 7）一键领取全部可领档位
+  async function claimAddupRechargeRewards(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var act = actModel && actModel.GetActivityDataByType(7);
+    if (!act) return 0;
+    var cfg = (typeof act.GetConfig === "function" && act.GetConfig()) || {};
+    var score = Number(act.score) || 0;
+    var claimed = 0;
+    var keys = Object.keys(cfg).sort(function (a, b) { return Number(a) - Number(b); });
+    for (var i = 0; i < keys.length && dailyTaskStillAlive(token); i++) {
+      var row = cfg[keys[i]];
+      if (!row) continue;
+      var idx = Number(row.index != null ? row.index : keys[i]);
+      var need = Number(row.value) || 0;
+      if (need > 0 && score < need) continue;
+      var done = (Array.isArray(act.recordList) && act.recordList.indexOf(idx) >= 0) ||
+        (act.records && Number(act.records[idx]) > 0);
+      if (done) continue;
+      try {
+        actModel.sendActivityReward(act.id, 0, idx, 0);
+        claimed++;
+        await sleep(180);
+      } catch (e) {}
+    }
+    if (claimed > 0) addLog("累充回馈：已自动领取 " + claimed + " 档奖励", "success");
+    return claimed;
+  }
+
+  // 4.2 赏金任务（Type 35）：优先换购宝箱，再按顺序换购其余项
+  function getBounty35Items(g, act) {
+    var cfg = (g.Config && g.Config.KnightsActivityType35Config &&
+      g.Config.KnightsActivityType35Config[act.id]) || {};
+    var itemTable = (g.Config && g.Config.KnightsItemConfig) || {};
+    var adv = loadDailyAdvCfg();
+    var c1 = adv.c1 || { order: [], enabled: {} };
+    var rows = Object.keys(cfg).map(function (k) { return cfg[k]; }).filter(Boolean);
+    var list = rows.map(function (row) {
+      var idx = Number(row.index);
+      var rid = Number(row.rewarditem && row.rewarditem.id) || 0;
+      var rcnt = Number(row.rewarditem && row.rewarditem.count) || 1;
+      var rname = translatedText((itemTable[rid] || {}).name, String(rid));
+      var isBox = (rid === 10400000 || /宝箱/.test(rname));
+      var enabled = (c1.enabled && typeof c1.enabled[idx] === "boolean") ? c1.enabled[idx] : true;
+      var orderIdx = Array.isArray(c1.order) ? c1.order.indexOf(idx) : -1;
+      return {
+        idx: idx,
+        row: row,
+        name: rname + "×" + rcnt,
+        costLabel: "积分×" + (Number(row.value) || 0),
+        isBox: isBox,
+        enabled: enabled,
+        orderIdx: orderIdx
+      };
+    });
+    list.sort(function (a, b) {
+      if (a.orderIdx >= 0 && b.orderIdx >= 0) return a.orderIdx - b.orderIdx;
+      if (a.orderIdx >= 0) return -1;
+      if (b.orderIdx >= 0) return 1;
+      if (a.isBox !== b.isBox) return a.isBox ? -1 : 1;
+      return a.idx - b.idx;
+    });
+    return list;
+  }
+
+  async function exchangeBountyWelfare(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    var act = actModel && actModel.GetActivityDataByType(35);
+    if (!act) return;
+    var entries = getBounty35Items(g, act).filter(function (e) { return e.enabled; });
+    for (var i = 0; i < entries.length && dailyTaskStillAlive(token); i++) {
+      act = actModel.GetActivityDataByType(35) || act;
+      var entry = entries[i];
+      var row = entry.row;
+      if (isMaxedHuankaiShopReward(g, row)) continue;
+      var unitCost = Number(row.value) || 0;
+      if (unitCost <= 0) continue;
+      var score = Number(act.score) || 0;
+      var affordable = Math.floor(score / unitCost);
+      if (affordable <= 0) continue;
+      var bought = 0;
+      try {
+        bought = typeof act.getBuyCountByIndex === "function"
+          ? (Number(act.getBuyCountByIndex(row.index)) || 0)
+          : (Number(act.records && act.records[row.index]) || 0);
+      } catch (e) {}
+      var limit = Number(row.count);
+      var remain = limit > 0 ? Math.max(0, limit - bought) : affordable;
+      var qty = Math.min(affordable, remain);
+      if (qty <= 0) continue;
+      addLog("赏金任务换购：" + entry.name + " × " + qty, "success");
+      try { actModel.sendActivityReward(act.id, 0, row.index, qty); } catch (e) {}
+      await sleep(320);
+    }
+  }
+
+  // 4.3 魔兽蛋不足时购买 999 个，并执行自动开蛋与魔兽合成

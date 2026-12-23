@@ -1,0 +1,365 @@
+async function launchAccount(accId, autoStartOverride) {
+  if(!config.tabMode)return launchAccountImpl(accId,autoStartOverride);
+  const result=tabStart.then(async()=>{
+    const out=await launchAccountImpl(accId,autoStartOverride);
+    for(let i=0;i<60&&!await isCdpPortAlive(config.sharedCdpPort);i++)await sleep(150);
+    return out;
+  });
+  tabStart=result.catch(()=>{});return result;
+}
+async function createFleetTab(port,url){
+  const info=await httpGetJson('http://127.0.0.1:'+port+'/json/version',3000);
+  const client=new CdpClient(info.webSocketDebuggerUrl);
+  await client.connect();
+  try{return (await client.send('Target.createTarget',{url,background:true,newWindow:false})).targetId;}
+  finally{client.close()}
+}
+async function launchAccountImpl(accId, autoStartOverride) {
+  const acc = config.accounts.find((a) => a.id === accId);
+  if (!acc) throw new Error('账号不存在');
+  await checkZone(acc);
+  if (!config.gameUrl) throw new Error('请先在顶部填写游戏网址并保存');
+  if (!config.browserPath || !fs.existsSync(config.browserPath)) {
+    throw new Error('未找到 Edge 或 Chrome 浏览器，请在顶部填写浏览器路径');
+  }
+
+  const existing = instances.get(accId);
+  if (existing && ((!existing.sharedMode && existing.proc && !existing.proc.killed && existing.proc.exitCode === null) || (existing.cdp && existing.cdp.connected))) {
+    throw new Error('该账号窗口已在运行中');
+  }
+
+  const mode = getActivePerfMode();
+  const profileName = safeProfileName(acc.account || acc.id);
+  let port = 0;
+  let args = [];
+  let accMarker = '';
+  let launchUrl = config.gameUrl;
+
+  const commonFlags = [
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,SpareRendererForSitePerProcess,Translate,BackForwardCache',
+    '--mute-audio',
+    '--disable-extensions',
+    '--disable-sync',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-default-apps',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-popup-blocking',
+    '--window-size=' + mode.windowSize
+  ];
+  if (mode.scaleFactor) commonFlags.push('--force-device-scale-factor=' + mode.scaleFactor);
+
+  if (mode.sharedBrowser) {
+    if (!fs.existsSync(SHARED_PROFILES_DIR)) fs.mkdirSync(SHARED_PROFILES_DIR, { recursive: true });
+    if (config.sharedCdpPort && (await isCdpPortAlive(config.sharedCdpPort))) {
+      port = config.sharedCdpPort;
+    } else {
+      port = await findFreePort(config.sharedCdpPort && config.sharedCdpPort >= 19200 && config.sharedCdpPort < 29000 ? config.sharedCdpPort : 19200);
+      config.sharedCdpPort = port;
+    }
+    acc.lastPort = port;
+    saveConfig(config);
+    accMarker = '_yd_acc=' + encodeURIComponent(acc.account || acc.id);
+    launchUrl = config.gameUrl.includes('#') ? (config.gameUrl + '&' + accMarker) : (config.gameUrl + '#' + accMarker);
+    args = [
+      '--remote-debugging-port=' + port,
+      '--user-data-dir=' + SHARED_PROFILES_DIR,
+      '--profile-directory=' + (mode.tabs?'Default':profileName),
+      ...(mode.tabs?[]:['--new-window']),
+      ...commonFlags,
+      launchUrl
+    ];
+  } else {
+    if (!fs.existsSync(PROFILES_DIR)) fs.mkdirSync(PROFILES_DIR, { recursive: true });
+    const profileDir = path.join(PROFILES_DIR, profileName);
+    port = await findFreePort(acc.lastPort && acc.lastPort >= 19222 && acc.lastPort < 29000 ? acc.lastPort : (19222 + Math.floor(Math.random() * 500)));
+    acc.lastPort = port;
+    saveConfig(config);
+    args = [
+      '--remote-debugging-port=' + port,
+      '--user-data-dir=' + profileDir,
+      ...commonFlags,
+      launchUrl
+    ];
+  }
+
+  const inst = {
+    id: accId,
+    acc,
+    port,
+    tabs:!!mode.tabs, sharedMode: !!mode.sharedBrowser,
+    accMarker,
+    targetId: '',
+    targetFps: mode.targetFps || 0,
+    noRender: !!mode.noRender,
+    proc: null,
+    cdp: null,
+    state: 'starting',
+    lastMsg: mode.sharedBrowser ? '正在拉起共享内核隔离窗口...' : '正在拉起独立隔离窗口...',
+    snapshot: null,
+    logs: []
+  };
+  instances.set(accId, inst);
+  addInstLog(inst, mode.tabs?'同窗口多标签 · 按账号绑定页签':'启动模式：' + mode.id + '（隔离档案：' + profileName + '）');
+
+  let proc;
+  if(mode.tabs&&await isCdpPortAlive(port)){
+    try{inst.targetId=await createFleetTab(port,launchUrl);}
+    catch(e){instances.delete(accId);throw e;}
+  }else{
+    proc=spawn(config.browserPath,args,{detached:true,stdio:'ignore'});
+  }
+  proc?.unref();
+  inst.proc = proc;
+  if (!mode.sharedBrowser) {
+    proc.on('exit', () => {
+      inst.state = 'stopped';
+      if (inst.cdp) inst.cdp.close();
+      inst.cdp = null;
+      addInstLog(inst, '浏览器窗口已关闭');
+    });
+  }
+
+  const shouldAutoStart = autoStartOverride !== undefined ? !!autoStartOverride : !!config.autoStartOnLaunch;
+  attachAndInject(inst, shouldAutoStart).catch((err) => {
+    inst.state = 'error';
+    addInstLog(inst, '注入失败：' + (err && err.message ? err.message : String(err)));
+  });
+
+  return { ok: true, port };
+}
+
+async function isCdpPortAlive(port) {
+  if (!port) return false;
+  try {
+    await httpGetJson('http://127.0.0.1:' + port + '/json/version', 500);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function closeBrowserByCdpPort(port) {
+  if (!port) return false;
+  let wsUrl = '';
+  try {
+    const ver = await httpGetJson('http://127.0.0.1:' + port + '/json/version', 1200);
+    if (ver && ver.webSocketDebuggerUrl) wsUrl = ver.webSocketDebuggerUrl;
+  } catch (e) {}
+  if (!wsUrl) {
+    try {
+      const list = await httpGetJson('http://127.0.0.1:' + port + '/json/list', 1200);
+      const t = (list || []).find((x) => x.webSocketDebuggerUrl);
+      if (t) wsUrl = t.webSocketDebuggerUrl;
+    } catch (e) {}
+  }
+  if (!wsUrl) return false;
+  const tmp = new CdpClient(wsUrl);
+  try {
+    await tmp.connect();
+    await tmp.send('Browser.close', {}, 2500);
+    await sleep(250);
+    return true;
+  } catch (e) {
+    return false;
+  } finally {
+    tmp.close();
+  }
+}
+
+async function stopAccountWindow(accId, options = {}) {
+  const net=instances.get(accId)?.netJob;if(net)net.cancelled=true;
+  if(instances.has(accId))instances.get(accId).manualClose=true;
+  const fast = !!(options && options.fast);
+  const acc = config.accounts.find((a) => a.id === accId);
+  const inst = instances.get(accId);
+  // Browser exit can detach the socket before Browser.close resolves.
+  roleHistory.flush();
+  const original=inst?.cdp;
+  function releaseOriginal(){
+    if(inst?.cdp!==original||!original)return;
+    inst.cdp=null;
+    original.close();
+  }
+  const port = (inst && inst.port) || (acc && acc.lastPort) || 0;
+
+  // 共享内核模式下，单独关窗只关闭该账号自己的页签/窗口，不影响同一内核下的其它账号
+  if (inst && inst.sharedMode) {
+    if (inst.targetId && port) {
+      await httpGetText('http://127.0.0.1:' + port + '/json/close/' + inst.targetId, fast ? 1200 : 2000).catch(() => {});
+      if (!fast) await sleep(100);
+    }
+    releaseOriginal();
+    inst.proc = null;
+    inst.state = 'stopped';
+    addInstLog(inst, '已关闭该账号隔离窗口（共享内核保留）');
+    return { ok: true };
+  }
+
+  // 独立进程模式下，优雅关闭整个浏览器窗口（所有页签一起关，绝不残留）
+  let sentClose = false;
+  if (original?.connected) {
+    try {
+      await original.send('Browser.close', {}, fast ? 1000 : 2500);
+      sentClose = true;
+      if (!fast) await sleep(200);
+    } catch (e) {}
+  }
+  releaseOriginal();
+  if (!sentClose && port && (!config.sharedCdpPort || port !== config.sharedCdpPort)) {
+    await closeBrowserByCdpPort(port);
+  }
+
+  // 2. 等待 CDP 端口彻底释放（确认旧窗口进程已完全退出）
+  if (port && (!config.sharedCdpPort || port !== config.sharedCdpPort)) {
+    const tries = fast ? 4 : 10;
+    const stepMs = fast ? 150 : 250;
+    for (let i = 0; i < tries; i++) {
+      if (!(await isCdpPortAlive(port))) break;
+      await sleep(stepMs);
+    }
+  }
+
+  // 3. 若进程仍未退出，兜底用 taskkill /T /F 结束整个进程树
+  if (inst && inst.proc) {
+    const pid = inst.proc.pid;
+    if (pid && (!port || (await isCdpPortAlive(port)))) {
+      await new Promise((resolve) => {
+        exec('taskkill /PID ' + pid + ' /T /F', () => resolve());
+      });
+      if (!fast) await sleep(250);
+    }
+    try { if (!inst.proc.killed) inst.proc.kill(); } catch (e) {}
+    inst.proc = null;
+  }
+
+  if (inst) {
+    inst.state = 'stopped';
+    addInstLog(inst, '已关闭原有浏览器窗口');
+  }
+  return { ok: true };
+}
+
+function focusWindowByTitleWin32(tag) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32' || !tag) return resolve(false);
+    const safeTag = String(tag).replace(/'/g, "''");
+    const ps = [
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Text;",
+      "using System.Runtime.InteropServices;",
+      "public class YdWinFocus {",
+      "  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);",
+      "  [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);",
+      "  [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);",
+      "  [DllImport(\"user32.dll\")] public static extern int GetWindowTextLength(IntPtr hWnd);",
+      "  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd);",
+      "  [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd);",
+      "  [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);",
+      "  [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
+      "  [DllImport(\"user32.dll\")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);",
+      "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);",
+      "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();",
+      "  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);",
+      "  [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);",
+      "  [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId();",
+      "  public static bool FocusBySubstring(string needle) {",
+      "    IntPtr found = IntPtr.Zero;",
+      "    EnumWindows((hWnd, lParam) => {",
+      "      if (!IsWindowVisible(hWnd)) return true;",
+      "      int len = GetWindowTextLength(hWnd);",
+      "      if (len <= 0) return true;",
+      "      var sb = new StringBuilder(len + 1);",
+      "      GetWindowText(hWnd, sb, sb.Capacity);",
+      "      if (sb.ToString().Contains(needle)) { found = hWnd; return false; }",
+      "      return true;",
+      "    }, IntPtr.Zero);",
+      "    if (found == IntPtr.Zero) return false;",
+      "    if (IsIconic(found)) ShowWindow(found, 9);",
+      "    else ShowWindow(found, 5);",
+      "    uint dummy = 0;",
+      "    IntPtr fg = GetForegroundWindow();",
+      "    uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;",
+      "    uint targetThread = GetWindowThreadProcessId(found, out dummy);",
+      "    uint curThread = GetCurrentThreadId();",
+      "    if (fgThread != 0 && fgThread != curThread) AttachThreadInput(curThread, fgThread, true);",
+      "    if (targetThread != 0 && targetThread != curThread) AttachThreadInput(curThread, targetThread, true);",
+      "    SetWindowPos(found, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);",
+      "    SetWindowPos(found, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);",
+      "    SwitchToThisWindow(found, true);",
+      "    SetForegroundWindow(found);",
+      "    if (targetThread != 0 && targetThread != curThread) AttachThreadInput(curThread, targetThread, false);",
+      "    if (fgThread != 0 && fgThread != curThread) AttachThreadInput(curThread, fgThread, false);",
+      "    return true;",
+      "  }",
+      "}",
+      "'@",
+      "if ([YdWinFocus]::FocusBySubstring('" + safeTag + "')) { Write-Output 'OK' } else { Write-Output 'MISS' }"
+    ].join('\n');
+
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    let out = '';
+    child.stdout.on('data', (c) => (out += c.toString()));
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch (e) {}
+      resolve(false);
+    }, 5000);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      resolve(out.indexOf('OK') >= 0);
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+}
+
+async function focusAccountWindow(accId) {
+  let inst = instances.get(accId);
+  if (!inst || !inst.cdp || !inst.cdp.connected) {
+    const acc = config.accounts.find((a) => a.id === accId);
+    if (acc) await tryReconnectAccount(acc);
+    inst = instances.get(accId);
+  }
+  if (!inst || !inst.cdp || !inst.cdp.connected) {
+    throw new Error('该账号窗口未启动或未连接');
+  }
+  // 1. 先切到目标页签（确保该 Chrome 窗口标题栏同步为当前页签标题）
+  if (inst.sharedMode && inst.targetId && inst.port) {
+    await httpGetText('http://127.0.0.1:' + inst.port + '/json/activate/' + inst.targetId, 1500).catch(() => {});
+  }
+  await inst.cdp.send('Page.bringToFront', {}, 3000).catch(() => {});
+
+  // 2. 临时给页面标题加唯一标记，再用 Win32 API 精准找到该窗口并强制恢复+置顶（绕过 Windows 后台切窗限制）
+  const tag = '[YD_FOCUS_' + Math.random().toString(36).slice(2, 8) + ']';
+  let origTitle = null;
+  let winOk = false;
+  try {
+    origTitle = await inst.cdp.evalJson(
+      '(function(){var t=document.title||"";document.title=' + JSON.stringify(tag) + '+" "+t;return t;})()'
+    ).catch(() => null);
+    await sleep(90);
+    winOk = await focusWindowByTitleWin32(tag);
+  } finally {
+    if (origTitle !== null) {
+      await inst.cdp.evalJson('document.title=' + JSON.stringify(origTitle)).catch(() => {});
+    }
+  }
+
+  // 3. 兜底再发一次 Page.bringToFront
+  if (!winOk) {
+    await inst.cdp.send('Page.bringToFront', {}, 3000).catch(() => {});
+  }
+  addInstLog(inst, winOk ? '已切换置顶该账号浏览器窗口' : '已激活目标页签（若未置顶请检查系统权限）');
+  return { ok: true, focused: winOk };
+}
+

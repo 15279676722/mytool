@@ -1,0 +1,820 @@
+  function isArenaTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 8) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /角斗/.test(description);
+  }
+
+  function isManorCollectTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 26) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /领地.*采集|采集.*领地|在自己的领地/.test(description);
+  }
+
+  var manorCollectState = {
+    nextPullAt: 0,
+    nextRefreshAt: 0,
+    nextGuideAt: 0,
+    pullingKey: "",
+    pullingAt: 0
+  };
+
+  function manorBoxLevel(box) {
+    try {
+      var homeConfig =
+        window.GameGlobalYDXZ.Config.KnightsHomeResourceConfig[box.id];
+      return Number(homeConfig && homeConfig.level) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function manorFreePetNum(model) {
+    try {
+      return Number(model.manorData.freePetNum) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function pickManorBox(boxInfo) {
+    var best = null;
+    var bestLevel = -1;
+    (boxInfo || []).forEach(function (box) {
+      if (!box) return;
+      if ((Number(box.id) || 0) <= 0) return;
+      if (Number(box.count) > 0) return;
+      if (box.robber) return;
+      var level = manorBoxLevel(box);
+      if (level > bestLevel) {
+        bestLevel = level;
+        best = box;
+      }
+    });
+    return best;
+  }
+
+  function manorUsableCount(boxInfo) {
+    var usable = 0;
+    (boxInfo || []).forEach(function (box) {
+      if (!box) return;
+      if ((Number(box.id) || 0) <= 0) return;
+      if (Number(box.count) > 0) return;
+      if (box.robber) return;
+      usable += 1;
+    });
+    return usable;
+  }
+
+  function manorBusyCount(boxInfo) {
+    var busy = 0;
+    (boxInfo || []).forEach(function (box) {
+      if (box && Number(box.count) > 0) busy += 1;
+    });
+    return busy;
+  }
+
+  function startManorCollectTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model ||
+      (typeof model.requestPullSelfBox !== "function" &&
+        typeof model.Rpc !== "function")) {
+      addLog("未找到领地采集接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    if (!model.manorData) {
+      if (now >= manorCollectState.nextRefreshAt) {
+        manorCollectState.nextRefreshAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+        addLog("正在读取领地数据，准备采集资源");
+        setStatus("正在读取领地数据，准备采集资源...");
+      }
+      if (!manorCollectState.nextGuideAt) {
+        manorCollectState.nextGuideAt = now + 10000;
+      } else if (now >= manorCollectState.nextGuideAt) {
+        manorCollectState.nextGuideAt = now + 12000;
+        try { g.OpenBoxModel.guideTask(task.id); } catch (e) {}
+        addLog("尝试打开领地界面", "warn");
+      }
+      return false;
+    }
+    var boxInfo = [];
+    try { boxInfo = model.manorData.boxInfo || []; } catch (e) {}
+    if (!manorCollectState.reported) {
+      manorCollectState.reported = true;
+      addLog("领地数据已就绪：资源点 " + (boxInfo || []).length +
+        " 个，可采集 " + manorUsableCount(boxInfo) + " 个", "success");
+    }
+    var target = pickManorBox(boxInfo);
+    if (!target) {
+      if (now >= manorCollectState.nextRefreshAt) {
+        manorCollectState.nextRefreshAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+      }
+      if (manorBusyCount(boxInfo) > 0) {
+        setStatus("领地采集进行中，等待资源产出...");
+      } else {
+        setStatus("领地暂无可采集资源点，正在刷新...", "warn");
+        if (now >= (manorCollectState.nextEmptyLogAt || 0)) {
+          manorCollectState.nextEmptyLogAt = now + 20000;
+          addLog("领地内没有可采集的资源点，继续等待刷新", "warn");
+        }
+      }
+      return false;
+    }
+    if (manorFreePetNum(model) <= 0) {
+      setStatus("领地没有空闲宠物，等待本次采集结束...", "warn");
+      return false;
+    }
+    if (manorCollectState.pullingKey &&
+      now - manorCollectState.pullingAt < 8000) {
+      return true;
+    }
+    if (now < manorCollectState.nextPullAt) return true;
+    manorCollectState.pullingKey = target.index + ":" + target.id;
+    manorCollectState.pullingAt = now;
+    manorCollectState.nextPullAt = now + 2500;
+    addLog("开始领地采集：第 " + target.index + " 号资源点（等级 " +
+      manorBoxLevel(target) + "）", "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onPullDone = function () {
+      manorCollectState.pullingKey = "";
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    };
+    try {
+      if (typeof model.requestPullSelfBox === "function") {
+        model.requestPullSelfBox(
+          Number(target.index),
+          1,
+          onPullDone,
+          Number(target.id),
+          false,
+          false
+        );
+      } else {
+        model.Rpc(10702, {
+          index: Number(target.index),
+          count: 1,
+          boxId: Number(target.id),
+          isPatent: false,
+          robSelf: true
+        }, onPullDone, model);
+      }
+    } catch (error) {
+      manorCollectState.pullingKey = "";
+      addLog("领地采集请求异常：" + errorText(error), "error");
+    }
+    return true;
+  }
+
+  function isNeighborRefreshTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 28) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /刷新(邻近|附近|相邻)领地|(邻近|附近|相邻)领地刷新/.test(description);
+  }
+
+  function isManorUpgradeTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 29) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /领地.*(升级|提升)|升级领地|提升领地等级/.test(description);
+  }
+
+  var neighborRefreshState = {
+    nextAt: 0,
+    runningAt: 0,
+    attempts: 0,
+    nextLogAt: 0
+  };
+
+  function startNeighborRefreshTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model || typeof model.Rpc !== "function") {
+      addLog("未找到领地刷新接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    if (!model.manorData) {
+      if (now >= neighborRefreshState.nextAt) {
+        neighborRefreshState.nextAt = now + 3000;
+        try { model.requestRefresh(); } catch (e) {}
+        addLog("正在读取领地数据，准备刷新邻近领地");
+        setStatus("正在读取领地数据，准备刷新邻近领地...");
+      }
+      return false;
+    }
+    if (neighborRefreshState.runningAt &&
+      now - neighborRefreshState.runningAt < 6000) {
+      return true;
+    }
+    if (now < neighborRefreshState.nextAt) return true;
+    neighborRefreshState.nextAt = now + 4000;
+    neighborRefreshState.runningAt = now;
+    if (!neighborRefreshState.attempts &&
+      now >= (neighborRefreshState.nextLogAt || 0)) {
+      neighborRefreshState.nextLogAt = now + 60000;
+      addLog("开始刷新邻近领地", "success");
+    }
+    neighborRefreshState.attempts += 1;
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onDone = function (res) {
+      neighborRefreshState.runningAt = 0;
+      try {
+        if (res && Array.isArray(res.neighbors)) {
+          model.manorData.neighbors = res;
+        }
+      } catch (e) {}
+      try {
+        g.OpenBoxModel.refreshTask();
+      } catch (e) {}
+    };
+    try {
+      model.Rpc(10706, {}, onDone, model);
+    } catch (error) {
+      neighborRefreshState.runningAt = 0;
+      addLog("刷新邻近领地请求异常：" + errorText(error), "error");
+    }
+    if (neighborRefreshState.attempts >= 5 &&
+      !neighborRefreshState.warned &&
+      now >= (neighborRefreshState.nextLogAt || 0)) {
+      neighborRefreshState.warned = true;
+      neighborRefreshState.nextLogAt = now + 60000;
+      addLog("邻近领地刷新尝试多次仍未推进，继续重试", "warn");
+    }
+    return true;
+  }
+
+  var manorUpgradeState = {
+    nextAt: 0,
+    runningAt: 0,
+    nextLogAt: 0,
+    needLogged: ""
+  };
+
+  function startManorUpgradeTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxManorModel;
+    if (!model || typeof model.Rpc !== "function" ||
+      typeof model.getLevel !== "function") {
+      addLog("未找到领地升级接口 OpenBoxManorModel", "error");
+      return false;
+    }
+    var level = 1;
+    try { level = Number(model.getLevel()) || 1; } catch (e) {}
+    var maxLevel = 0;
+    try {
+      maxLevel = Number(g.Config.KnightsSettingConfig.HomeMaxLevel) || 0;
+    } catch (e) {}
+    if (maxLevel > 0 && level >= maxLevel) {
+      setStatus("领地等级已满级，等待任务数据刷新...", "warn");
+      return false;
+    }
+    var needId = 0;
+    var needCount = 0;
+    try {
+      var levelConfig = g.Config.KnightsHomeLevelConfig[level];
+      if (levelConfig && levelConfig.typeLevelUp &&
+        levelConfig.typeLevelUp.length) {
+        needId = Number(levelConfig.typeLevelUp[0]) || 0;
+        needCount = Number(levelConfig.CountLevelUp &&
+          levelConfig.CountLevelUp[0]) || 0;
+      }
+    } catch (e) {}
+    var have = 0;
+    if (needId > 0) {
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(needId)) || 0;
+      } catch (e) {}
+    }
+    if (needCount > 0 && have < needCount) {
+      setStatus("领地升级材料不足：" + have + "/" + needCount +
+        "，继续采集资源...", "warn");
+      var needKey = level + ":" + needId + ":" + have;
+      if (needKey !== manorUpgradeState.needLogged &&
+        now >= (manorUpgradeState.nextLogAt || 0)) {
+        manorUpgradeState.needLogged = needKey;
+        manorUpgradeState.nextLogAt = now + 20000;
+        addLog("领地升级材料不足：需要 " + needCount + " 个（当前 " +
+          have + "），先继续采集资源", "warn");
+      }
+      try { startManorCollectTask(task, config, token); } catch (e) {}
+      return false;
+    }
+    if (manorUpgradeState.runningAt &&
+      now - manorUpgradeState.runningAt < 12000) {
+      return true;
+    }
+    if (now < manorUpgradeState.nextAt) return true;
+    manorUpgradeState.nextAt = now + 6000;
+    manorUpgradeState.runningAt = now;
+    addLog("开始升级领地：等级 " + level + " → " + (level + 1), "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    var onUpgradeDone = function () {
+      manorUpgradeState.runningAt = 0;
+      try {
+        g.OpenBoxModel.refreshTask();
+      } catch (e) {}
+    };
+    try {
+      model.Rpc(10701, { level: level + 1 }, onUpgradeDone, model);
+    } catch (error) {
+      manorUpgradeState.runningAt = 0;
+      addLog("升级领地请求异常：" + errorText(error), "error");
+    }
+    return true;
+  }
+
+  function isHorseExploreTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 69) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /坐骑.*探索|探索.*坐骑/.test(description);
+  }
+
+  function isHorseUpgradeTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 70) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /坐骑.*升级|坐骑.*提升|升级.*坐骑/.test(description);
+  }
+
+  var horseTaskState = { nextAt: 0, nextLogAt: 0, nextNeedLogAt: 0 };
+
+  function horseExploringUids(model) {
+    var list = [];
+    try {
+      list = (model.horseSearchInfo && model.horseSearchInfo.list) || [];
+    } catch (e) {}
+    return Array.isArray(list) ? list : [];
+  }
+
+  function pickIdleHorse(model, exploring) {
+    var horses = [];
+    try { horses = model.horseInfos || []; } catch (e) {}
+    for (var index = 0; index < horses.length; index++) {
+      var horse = horses[index];
+      if (!horse) continue;
+      var uid = Number(horse.uid) || 0;
+      if (uid <= 0) continue;
+      if (horse.isLock) continue;
+      if (exploring.indexOf(uid) >= 0) continue;
+      return horse;
+    }
+    return null;
+  }
+
+  function startHorseExploreTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.HorseModel;
+    if (!model || typeof model.sendKnightHorseSearchSwitchByUid !== "function") {
+      addLog("未找到坐骑探索接口 HorseModel", "error");
+      return false;
+    }
+    var exploring = horseExploringUids(model);
+    var cap = 3;
+    try {
+      if (Number(g.OpenBoxModel.getMonthCardDay()) > 0) cap = 4;
+    } catch (e) {}
+    if (exploring.length >= cap) {
+      setStatus("坐骑探索队伍已满，等待探索结束...", "warn");
+      return false;
+    }
+    var horse = pickIdleHorse(model, exploring);
+    if (!horse) {
+      setStatus("没有可派遣探索的坐骑，等待坐骑刷新...", "warn");
+      if (now >= horseTaskState.nextNeedLogAt) {
+        horseTaskState.nextNeedLogAt = now + 20000;
+        addLog("没有空闲坐骑可派遣探索", "warn");
+      }
+      return false;
+    }
+    if (now < horseTaskState.nextAt) return true;
+    horseTaskState.nextAt = now + 3000;
+    addLog("派遣坐骑探索：UID " + horse.uid, "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.sendKnightHorseSearchSwitchByUid(Number(horse.uid));
+    } catch (error) {
+      addLog("派遣坐骑探索异常：" + errorText(error), "error");
+      return false;
+    }
+    setTimeout(function () {
+      if (!running) return;
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, 1500);
+    return true;
+  }
+
+  function pickUpgradeHorse(model) {
+    var horse = null;
+    try { horse = model.drawHorseInfo; } catch (e) {}
+    if (horse && Number(horse.uid) > 0) return horse;
+    var horses = [];
+    try { horses = model.horseInfos || []; } catch (e) {}
+    for (var index = 0; index < horses.length; index++) {
+      if (horses[index] && Number(horses[index].uid) > 0) return horses[index];
+    }
+    return null;
+  }
+
+  function startHorseUpgradeTask(task, config, token) {
+    var now = Date.now();
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.HorseModel;
+    if (!model || typeof model.sendKnightUpgradeHorse !== "function") {
+      addLog("未找到坐骑升级接口 HorseModel", "error");
+      return false;
+    }
+    var horse = pickUpgradeHorse(model);
+    if (!horse) {
+      setStatus("没有可升级的坐骑，等待坐骑刷新...", "warn");
+      return false;
+    }
+    var costType = 0;
+    var costValue = 0;
+    try {
+      var mountConfig = g.Config.KnightsMountsConfig[horse.id] || {};
+      var rank = 1;
+      if (typeof model.getHorseRankByLv === "function") {
+        rank = Number(model.getHorseRankByLv(horse.id, horse.lv)) || 1;
+      }
+      costType = Number(mountConfig.levelUpCostType) || 0;
+      var values = mountConfig.levelUpCostValue || [];
+      costValue = Number(values[rank - 1]) || 0;
+    } catch (e) {}
+    var have = 0;
+    if (costType !== 0) {
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(costType)) || 0;
+      } catch (e) {}
+    }
+    if (costValue > 0 && have < costValue) {
+      setStatus("坐骑升级材料不足：" + have + "/" + costValue +
+        "，等待资源补充...", "warn");
+      if (now >= horseTaskState.nextLogAt) {
+        horseTaskState.nextLogAt = now + 20000;
+        addLog("坐骑升级材料不足：需要 " + costValue + "（当前 " +
+          have + "），稍后重试", "warn");
+      }
+      return false;
+    }
+    if (now < horseTaskState.nextAt) return true;
+    horseTaskState.nextAt = now + 3000;
+    addLog("升级坐骑：UID " + horse.uid + "（等级 " + horse.lv +
+      " → " + (Number(horse.lv) + 1) + "）", "success");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    try {
+      model.sendKnightUpgradeHorse(Number(horse.uid));
+    } catch (error) {
+      addLog("升级坐骑异常：" + errorText(error), "error");
+      return false;
+    }
+    setTimeout(function () {
+      if (!running) return;
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, 1500);
+    return true;
+  }
+
+  function isWildBossTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 5) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    if (/传奇角斗士/.test(description)) return true;
+    return /参与.*挑战|挑战.*Boss|野外.*Boss/i.test(description);
+  }
+
+  // 宝箱升阶任务“在挑战中击败传奇角斗士”= 野外 BOSS 面板里的“传奇角斗士N”，
+  // 不是秘境副本。官方入口 OpenBoxFieldBossCell.startFight 的做法：
+  //   vE.createMonsterData(monsterId) -> sendFight(102, monsterId, model)
+  // 胜利后服务端把 raidinfo.wildbossinfo.id 加 1（sendFight 内 case 102）。
+  var wildBossTaskState = {
+    nextWarnAt: 0,
+    lastTaskId: 0,
+    failCount: 0
+  };
+
+  function wildBossInfo(g) {
+    var info = g && g.OpenBoxModel && g.OpenBoxModel.info;
+    var raid = info && info.raidinfo;
+    return (raid && raid.wildbossinfo) || null;
+  }
+
+  function wildBossConfigOf(g, bossId) {
+    var config = null;
+    try { config = g.Config.KnightsWildBossConfig[bossId]; } catch (e) {}
+    return config || null;
+  }
+
+  function wildBossMaxId(g) {
+    var max = 0;
+    try {
+      var table = g.Config.KnightsWildBossConfig || {};
+      for (var key in table) {
+        var id = Number(key) || 0;
+        if (id > max) max = id;
+      }
+    } catch (e) {}
+    return max;
+  }
+
+  function createWildBossEnemyModel(g, monsterId) {
+    var enemyModel = null;
+    try {
+      var engine = resolveGameBinding("vE") || window.CkFightLogic || window.egret?.getDefinitionByName?.("CkFightLogic");
+      if (engine && typeof engine.createMonsterData === "function") {
+        var data = engine.createMonsterData(monsterId);
+        enemyModel = data && data.model ? data.model : (data || null);
+      }
+    } catch (e) {}
+    return enemyModel;
+  }
+
+  function warnWildBoss(message, cooldownMs) {
+    var now = Date.now();
+    if (now < wildBossTaskState.nextWarnAt) return;
+    wildBossTaskState.nextWarnAt = now + (cooldownMs || 60000);
+    addLog(message, "warn");
+  }
+
+  function startLegendGladiatorTask(task, config) {
+    if (wildBossRequestRunning) return true;
+    if (battleLayerActive()) return true;
+    if (wildBossTaskState.cooldownUntil && Date.now() < wildBossTaskState.cooldownUntil) {
+      return false;
+    }
+    var g = window.GameGlobalYDXZ;
+    var fightModel = g && g.CkFightingModel;
+    if (!fightModel || typeof fightModel.sendFight !== "function") {
+      addLog("未找到战斗接口 CkFightingModel", "error");
+      return true;
+    }
+    if (wildBossTaskState.lastTaskId !== Number(task && task.id)) {
+      wildBossTaskState.lastTaskId = Number(task && task.id) || 0;
+      wildBossTaskState.failCount = 0;
+      wildBossTaskState.cooldownUntil = 0;
+    }
+    var info = wildBossInfo(g);
+    if (!info) {
+      warnWildBoss("野外BOSS数据尚未加载，等待服务端推送", 30000);
+      try {
+        if (g.OpenBoxModel &&
+          typeof g.OpenBoxModel.refreshTask === "function") {
+          g.OpenBoxModel.refreshTask();
+        }
+      } catch (e) {}
+      return true;
+    }
+    var bossId = Number(info.id) || 0;
+    if (wildBossTaskState.lastBossId !== bossId) {
+      wildBossTaskState.lastBossId = bossId;
+      wildBossTaskState.failCount = 0;
+      wildBossTaskState.cooldownUntil = 0;
+    }
+    var maxBossId = wildBossMaxId(g);
+    if (bossId <= 0) {
+      warnWildBoss("野外BOSS进度异常（id=" + bossId + "），稍后重试", 30000);
+      return true;
+    }
+    if (maxBossId > 0 && bossId > maxBossId) {
+      warnWildBoss(
+        "今日野外BOSS传奇角斗士已全部通关（进度 " + bossId + "/" +
+        (maxBossId + 1) + "），等待重置后继续", 120000
+      );
+      return true;
+    }
+    var bossConfig = wildBossConfigOf(g, bossId);
+    if (!bossConfig) {
+      warnWildBoss("未找到野外BOSS配置：传奇角斗士" + bossId, 120000);
+      return true;
+    }
+    var monsterId = Number(bossConfig.monsterId) || 0;
+    if (monsterId <= 0) {
+      warnWildBoss("野外BOSS怪物配置缺失：传奇角斗士" + bossId, 120000);
+      return true;
+    }
+    var playerLv = 0;
+    try { playerLv = Number(g.OpenBoxModel.getPlayerLv()) || 0; } catch (e) {}
+    var unlockLv = Number(bossConfig.unlockLevel) || 0;
+    if (unlockLv > 0 && playerLv > 0 && playerLv < unlockLv) {
+      warnWildBoss(
+        "野外BOSS传奇角斗士" + bossId + " 需要 " + unlockLv +
+        " 级解锁，当前 " + playerLv + " 级", 120000
+      );
+      return true;
+    }
+    var enemyModel = createWildBossEnemyModel(g, monsterId);
+    wildBossRequestRunning = true;
+    addLog(
+      "自动参与野外挑战：传奇角斗士" + bossId + "（怪物 " + monsterId + "）"
+    );
+    var timeout = setTimeout(function () {
+      if (!wildBossRequestRunning) return;
+      wildBossRequestRunning = false;
+      addLog("野外BOSS挑战等待超时，稍后重试", "warn");
+    }, 60000);
+    try {
+      // sendFight(type, enemyId, enemyModel, index, gm, success, failure)
+      // 102 = 野外BOSS；胜利后服务端将 wildbossinfo.id 推进 1。
+      fightModel.sendFight(
+        102,
+        String(monsterId),
+        enemyModel,
+        0,
+        false,
+        function (reply) {
+          clearTimeout(timeout);
+          wildBossRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "野外BOSS挑战失败：" + responseMessage(reply, "未知原因"),
+              "warn"
+            );
+            return;
+          }
+          if (reply && reply.win) {
+            wildBossTaskState.failCount = 0;
+            wildBossTaskState.cooldownUntil = 0;
+            addLog("野外BOSS传奇角斗士" + bossId + " 已击败", "success");
+          } else {
+            wildBossTaskState.failCount += 1;
+            if (wildBossTaskState.failCount >= 2) {
+              wildBossTaskState.failCount = 0;
+              wildBossTaskState.cooldownUntil = Date.now() + 180000;
+              addLog(
+                "野外BOSS传奇角斗士" + bossId + " 连续 2 次未通过，3 分钟后再检测", "warn"
+              );
+            } else {
+              addLog(
+                "野外BOSS传奇角斗士" + bossId + " 未通过（第 " +
+                wildBossTaskState.failCount + " 次），稍后重试", "warn"
+              );
+            }
+          }
+          try {
+            if (g.OpenBoxModel &&
+              typeof g.OpenBoxModel.refreshTask === "function") {
+              g.OpenBoxModel.refreshTask();
+            }
+          } catch (e) {}
+        },
+        function (error) {
+          clearTimeout(timeout);
+          wildBossRequestRunning = false;
+          addLog(
+            "野外BOSS请求异常：" + responseMessage(error, errorText(error)),
+            "error"
+          );
+        }
+      );
+      return true;
+    } catch (error) {
+      clearTimeout(timeout);
+      wildBossRequestRunning = false;
+      addLog("启动野外BOSS挑战失败：" + errorText(error), "error");
+      return true;
+    }
+  }
+
+  // 兼容旧调用名：主线“参与挑战”与宝箱升阶“击败传奇角斗士”走同一入口。
+  function startWildBossTask(task, config) {
+    return startLegendGladiatorTask(task, config);
+  }
+
+  function startArenaTask(task, config) {
+    if (arenaRequestRunning) return true;
+    if (battleLayerActive()) return true;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxSportsModel;
+    var fightModel = g && g.CkFightingModel;
+    if (!model || typeof model.GetArenaInfo !== "function" ||
+      !fightModel || typeof fightModel.sendFight !== "function") {
+      addLog("未找到角斗场接口 OpenBoxSportsModel", "error");
+      return true;
+    }
+    var info = null;
+    try { info = model.GetArenaInfo(); } catch (e) {}
+    if (!info) {
+      addLog("角斗场数据尚未加载，正在请求刷新", "warn");
+      try {
+        if (typeof model.UpdateSeverArenaInfo === "function") {
+          model.UpdateSeverArenaInfo();
+        }
+      } catch (e) {}
+      return true;
+    }
+    var tickets = 0;
+    try {
+      tickets = typeof model.GetArenaTicket === "function"
+        ? Number(model.GetArenaTicket()) || 0
+        : Number(g.OpenBoxModel.getItemCountById(ARENA_TICKET_ITEM_ID)) || 0;
+    } catch (e) {}
+    if (tickets <= 0) {
+      addLog("角斗任务暂停：挑战券不足", "warn");
+      return true;
+    }
+    var serverNow = Date.now();
+    try {
+      var server = resolveGameBinding("Tet");
+      serverNow = Number(server && server.serverTimeMilli) || serverNow;
+    } catch (e) {}
+    var candidates = info.challengelist || [];
+    var candidate = candidates.find(function (item) {
+      var playerId = item && (item.dbid || item.playerId);
+      if (!playerId) return false;
+      var protectedUntil = 0;
+      try {
+        protectedUntil = Number(
+          model.GetArenaChallengeTime(playerId)
+        ) || Number(item.nextChallengeTime) || 0;
+      } catch (e) {
+        protectedUntil = Number(item.nextChallengeTime) || 0;
+      }
+      return protectedUntil <= serverNow;
+    });
+    if (!candidate) {
+      addLog("角斗场暂无可挑战目标，等待刷新", "warn");
+      return true;
+    }
+    var playerId = String(candidate.dbid || candidate.playerId);
+    arenaRequestRunning = true;
+    addLog(
+      "自动开始角斗任务，挑战目标 " + playerId +
+      "（等级 " + (Number(candidate.level) || "-") + "）"
+    );
+    var timeout = setTimeout(function () {
+      if (!arenaRequestRunning) return;
+      arenaRequestRunning = false;
+      var current = currentMainTask();
+      if (current && Number(current.id) === Number(task.id)) {
+        addLog("角斗战斗等待超时，将重新尝试", "warn");
+      }
+    }, 30000);
+    try {
+      // sendFight(type, enemyId, index, extra, gm, success, failure)
+      // 第 6 个参数是成功回调（战斗层打开时触发），第 7 个才是失败回调。
+      fightModel.sendFight(
+        103,
+        playerId,
+        null,
+        0,
+        false,
+        function (reply) {
+          clearTimeout(timeout);
+          arenaRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "角斗挑战失败：" +
+              responseMessage(reply, "未知原因"),
+              "error"
+            );
+          } else {
+            addLog("角斗战斗已开始，等待结算", "success");
+          }
+        },
+        function (error) {
+          clearTimeout(timeout);
+          arenaRequestRunning = false;
+          addLog(
+            "角斗挑战请求异常：" + responseMessage(error, errorText(error)),
+            "error"
+          );
+        }
+      );
+      return true;
+    } catch (error) {
+      clearTimeout(timeout);
+      arenaRequestRunning = false;
+      addLog("启动角斗挑战失败：" + errorText(error), "error");
+      return true;
+    }
+  }
+

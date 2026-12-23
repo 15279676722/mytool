@@ -5,6 +5,7 @@ const root=path.resolve(__dirname,'..'),dist=path.resolve(root,'..','mytool-dist
 const ob=require(path.join(root,'build/node_modules/javascript-obfuscator'));
 const git=args=>cp.execFileSync('git',args,{cwd:dist,encoding:'utf8'}).trim();
 const label=process.argv.find(x=>x.startsWith('--label='))?.slice(8)||'console-pet-growth';
+require('./assemble.cjs').assemble(['console']);
 const files=['pet-growth.js','pet-growth-panel.js','chess-runner.js','activity-draw.js','home-runner.js','console.js'];
 const {shared,hash}=require('./console-source.cjs');
 new vm.Script(shared);

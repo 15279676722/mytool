@@ -1,0 +1,375 @@
+  // 主线与并行养成共用一个执行器。每步只下发一个动作，再按最新状态决策。
+  const huntTaskState = { running:false, nextLogAt:0, loop:null, purchases:new Map() };
+  const huntTargets = ["雪鹿王","恐鸭","疣猪","灵魂鹿"];
+  function huntFarm(g) {
+    const m=g.FishingModel, ground=Number(m.info.unlockedScene), scenes=g.Config.KnightsFishSceneConfig;
+    if (!(ground>=1) || !scenes?.[ground]) throw Error("农场数据未同步");
+    const group=scenes[ground+1]?.unlockTaskGroup;
+    const ids=ground<3 && (g.Config.KnightsFishTaskGroupConfig?.[group]?.tasks || scenes[ground+1]?.tasks);
+    if(ground<3 && !ids?.length) throw Error("等待下一农场条件同步");
+    const missing=(ids||[]).filter(id=>Number(m.getTaskData(id)?.status||1)===1)
+      .map(id=>({id, ...g.Config.KnightsFishTaskConfig?.[id], progress:m.getTaskData(id)?.progress||0}));
+    // 39 类任务指定猎物类别。按可用诱饵和基础权重选择已开放农场。
+    let scene=ground, best=0, requiredBait=0;
+    const types=missing.filter(t=>+t.type===39).map(t=>+t.targetValue2);
+    if(types.length) {
+      const baits=Object.values(g.Config.KnightsFishBaitConfig).filter(b=>+b.id!==30400001 &&
+        g.OpenBoxModel.getItemCountById(b.id)>0).map(b=>+b.id);
+      baits.push(30400001);
+      for(let index=ground;index>=1;index--) for(const bait of baits) {
+        const cfg=scenes[index];
+        let total=0,hit=0;
+        (cfg?.fishes||[]).forEach((id,i)=>{
+          const f=g.Config.KnightsFishConfig[id];
+          if(!f || (f.needBaits?.length && !f.needBaits.includes(bait)))return;
+          const weight=Number(cfg.fishWeight?.[i]??1);
+          total+=weight;
+          if(types.includes(+f.type))hit+=weight;
+        });
+        if(total>0 && hit/total>best) {scene=index;best=hit/total;requiredBait=bait;}
+      }
+    }
+    return {ground,scene,requiredBait,missing,unlock:!!ids?.length && !missing.length};
+  }
+
+  function huntSkill(g) {
+    const info=g.FishingModel.info, name=info.level>=10?"饲养员":"活力";
+    const types=Object.entries(g.Config.KnightsAttributeConfig||{})
+      .filter(([,v])=>translatedText(v.name).trim()===name).map(([k,v])=>Number(v.id||k));
+    if (!types.length) throw Error("未识别技能 "+name+"，暂停洗练");
+    const has=attrs=>attrs?.some(a=>types.includes(+a.type));
+    const tools=info.tools.filter(t=>t.id>=1 && t.id<=4);
+    if (new Set(tools.map(t=>+t.id)).size!==4) throw Error("等待四件捕猎工具");
+    const missing=tools.filter(t=>!has(t.attrs));
+    const replace=missing.find(t=>has(t.replaceAttrs));
+    return {name,count:4-missing.length,tool:replace||missing[0],replace:!!replace};
+  }
+
+  function huntFishName(c,id) {
+    return translatedText(c.KnightsItemConfig?.[id]?.name||c.KnightsFishConfig[id]?.name);
+  }
+
+  function huntDeal(g,fish) {
+    const c=g.Config,m=g.FishingModel, type=+c.KnightsFishConfig[fish.id]?.type;
+    if (!type || fish.uid==null) throw Error("猎物数据不完整");
+    // 客户端中类别5为出售类，节日限定猎物使用类别6。
+    const limited=type===6 || Object.values(c.KnightsActivityType47BaseConfig||{}).some(a=>a.fishes?.includes(fish.id));
+    if(type===5 && !limited && !c.KnightsFishConfig[fish.id].effectType?.length)return [0,[fish.uid]];
+    const rank=f=>{
+      const name=huntFishName(c,f.id);
+      if (!name || /^\d+$/.test(name)) throw Error("无法识别猎物 "+f.id+"，暂时保留");
+      const attrs=m.getFishAttribute(f);
+      if (!attrs?.length) throw Error("等待猎物属性 "+name);
+      let attack=0;
+      for (const a of attrs) {
+        const label=translatedText(c.KnightsAttributeConfig[a.type]?.name);
+        if (limited && (!label || /^\d+$/.test(label))) throw Error("限定猎物属性未知，暂时保留");
+        if (/^(?:基础)?攻击力?(?:加成|提升|百分比)?$/.test(label)) attack+=Number(a.value);
+      }
+      return [limited?attack:Number(huntTargets.includes(name)),Number(c.KnightsItemConfig[f.id]?.quality||0),Number(f.len||0)];
+    };
+    const compare=(a,b)=>{const x=rank(a),y=rank(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];};
+    rank(fish);
+    if(m.isCanPutFishIntoFishBox(fish)) return [1,null,fish.uid];
+    const old=m.getFishTypeInfo(type).slice().sort(compare)[0];
+    if (old && compare(fish,old)>0) return [2,null,null,fish.uid,old.uid];
+    if (!old && (limited || huntTargets.includes(huntFishName(c,fish.id)))) throw Error("目标猎物暂无可用栏位");
+    return [0,[fish.uid]];
+  }
+
+  function huntActivities(g) {
+    return [6047,7047,8047,9047].map(id=>g.OpenBoxActivityModel?.GetActivityDataById?.(id))
+      .filter(a=>a?.isOpenActivity?.() && (!a.isActivityTime || a.isActivityTime()) &&
+        g.OpenBoxModel.getPlayerLv()>=(g.Config.KnightsActivityConfig?.[a.id]?.openLV||0));
+  }
+
+  function huntBait(g,farm,activities) {
+    if(farm.requiredBait)return farm.requiredBait;
+    const c=g.Config, scene=c.KnightsFishSceneConfig[farm.scene], preferred=new Set();
+    const targets=new Set(farm.missing.filter(t=>+t.type===39).map(t=>+t.targetValue2));
+    for(const id of scene.fishes||[]) {
+      const f=c.KnightsFishConfig[id];
+      if (targets.has(+f?.type) || (!targets.size && huntTargets.includes(huntFishName(c,id))))
+        for(const bait of f?.needBaits||[]) preferred.add(+bait);
+    }
+    const event=new Set();
+    for(const a of activities) {
+      const base=c.KnightsActivityType47BaseConfig[a.id];
+      if(base?.scene?.includes(farm.scene)) for(const id of base.fishes||[])
+        for(const b of c.KnightsFishConfig[id]?.needBaits||[])event.add(+b);
+    }
+    const score=b=>(preferred.has(+b.id)?100:0)+(event.has(+b.id)?50:0)+Number(b.quality||0);
+    return Number(Object.values(c.KnightsFishBaitConfig).filter(b=>b.id!=30400001 && g.OpenBoxModel.getItemCountById(b.id)>0)
+      .sort((a,b)=>score(b)-score(a))[0]?.id||30400001);
+  }
+
+  async function huntBuy(g,ctx,activities) {
+    const c=g.Config, ob=g.OpenBoxModel, m=g.FishingModel;
+    if(!(m.info.level>0 && m.info.level<10) || !ctx.owner || !ob.info?.rechargeinfo?.records || !ob.getBuyItemCount) return false;
+    for(const a of activities) for(const pid of c.KnightsActivityType47BaseConfig[a.id]?.shopId||[]) {
+      const gid=c.KnightsPackageConfig[pid]?.ShopGoodsId, row=c.KnightsShopGoodsConfig[gid];
+      if (!row?.switch || !(row.limit>0)) continue;
+      const free=!row.payId && row.costCount?.every(n=>+n===0);
+      if(!free && !(row.payId>0)) continue;
+      const count=Number(ob.getBuyItemCount(gid)),key=ctx.owner+"/"+gid;
+      const guard=()=>ctx.alive() && !m.isAtuoFishing && !m._fishNeedsSync && !m._fishSyncPending &&
+        m.info.level>0 && m.info.level<10 && !m.info.upgradetime && m.info===ctx.info &&
+        count>=0 && count<row.limit && +ob.getBuyItemCount(gid)===count &&
+        huntActivities(g).some(x=>x.id===a.id);
+      if(!guard()) continue;
+      if(huntTaskState.purchases.get(key)>=count) return false;
+      huntTaskState.purchases.set(key,count);
+      if(free) ob.sendBuyGoods(gid,1);
+      else {
+        const result=await voucherPayOnce(row.payId,1,"捕猎活动礼包#"+pid,guard);
+        if(!result.ok) throw Error("礼包"+pid+"未确认，暂停该档："+result.reason);
+      }
+      addLog("捕猎礼包 "+pid+" ×1，等待限购和资源同步");
+      return true;
+    }
+    return false;
+  }
+
+  function huntMulti(g,bait) {
+    const level=+g.FishingModel.info.level, c=g.Config;
+    const energy=+g.OpenBoxModel.getItemCountById(12300000);
+    const cost=+c.KnightsSettingConfig.FishCostEnergy;
+    const unlocked=level>=Number(c.KnightsFishBaseConfig?.multiLevel);
+    const available=Math.min(Math.floor(energy/cost),bait===30400001?Infinity:+g.OpenBoxModel.getItemCountById(bait));
+    return available>=15 && unlocked?15:available>=5 && unlocked?5:available>=1?1:0;
+  }
+
+  function huntSummary(g) {
+    const ob=g?.OpenBoxModel,info=g?.FishingModel?.info,c=g?.Config;
+    if(!info || !ob || !c)return "等待捕猎数据";
+    if(!ob.isSystemOpen(21,false))return "捕猎尚未解锁";
+    const label=a=>translatedText(c.KnightsAttributeConfig?.[a.type]?.name)||("#"+a.type);
+    const tools=(info.tools||[]).map(t=>"工具"+t.id+" "+((t.attrs||[]).map(label).join("/")||"未洗练"));
+    const goal=info.level>=10?"饲养员":"活力";
+    const n=(info.tools||[]).filter(t=>t.attrs?.some(a=>label(a).trim()===goal)).length;
+    const food=Number(info.food||30400001);
+    const baitTotal=Object.values(c.KnightsFishBaitConfig||{}).reduce((sum,b)=>sum+(+b.id===30400001?0:Number(ob.getItemCountById(b.id)||0)),0);
+    const multi=huntMulti(g,food);
+    const state=huntTaskState.last?.info===info?huntTaskState.last:null;
+    const animals=(info.slots||[]).map(f=>huntFishName(c,f.id)||f.id);
+    const next=+info.unlockedScene+1, group=c.KnightsFishSceneConfig?.[next]?.unlockTaskGroup;
+    const tasks=next<=3?(c.KnightsFishTaskGroupConfig?.[group]?.tasks||[]):[];
+    const left=tasks.filter(id=>Number(g.FishingModel.getTaskData(id)?.status||1)===1);
+    return [
+      "等级 Lv."+info.level+" · 农场 "+info.scene+"（已开 "+info.unlockedScene+"/3） · 体力 "+ob.getItemCountById(12300000)+" · 库存诱饵 "+baitTotal,
+      (food===30400001?"普通诱饵":(translatedText(c.KnightsItemConfig?.[food]?.name)||"诱饵 #"+food)+" ×"+ob.getItemCountById(food))+
+        " · "+(multi?"可用 "+multi+"倍":"资源不足")+(state?.multi?" · 上次 "+state.multi+"倍":"")+
+        (info.level>=10?" · 已停购礼包":" · 10级停购"),
+      "目标 "+goal+" "+n+"/4 · "+tools.join("，"),
+      "在场 "+(animals.join("、")||"暂无"),
+      tasks.length?"农场"+next+"解锁进度 "+(tasks.length-left.length)+"/"+tasks.length:"",
+      state?.reason||""
+    ].filter(Boolean).join("\n");
+  }
+
+  function paintHuntSummary(panel) {
+    const el=panel?.querySelector?.("#ys_hunt_summary");
+    if(!el)return;
+    try {el.textContent=huntSummary(window.GameGlobalYDXZ);}
+    catch(e){el.textContent="等待捕猎配置同步";}
+  }
+
+  async function runHuntDaily(g,token) {
+    const owner=fleetVoucherOwner();
+    const loop={token,owner,alive:()=>dailyTaskStillAlive(token) &&
+      window.GameGlobalYDXZ===g && fleetVoucherOwner()===owner};
+    function finish(text) {
+      dailyBatchState.stopReasons.hunt_auto_growth={text,color:"#ffd27a"};
+      updateDailyRowBadge("hunt_auto_growth",text,"#ffd27a");
+    }
+    let waits=0;
+    while(loop.alive()) {
+      if(huntTaskState.loop?.alive())return finish("起号并行中");
+      if(!g.OpenBoxModel.isSystemOpen(21,false))return finish("尚未解锁");
+      if(g.FishingModel?.isAtuoFishing)return finish("游戏自动捕猎中");
+      if(huntTaskState.running){await sleep(300);continue;}
+      huntTaskState.running=true;
+      let delay;
+      try {
+        delay=await huntStep(g,loop);
+      } finally {huntTaskState.running=false;}
+      if(!loop.alive())return;
+      if(loop.pause)return finish(loop.pause);
+      waits=delay>=2000?waits+1:0;
+      if(waits>=6)return finish("等待同步");
+      updateDailyRowBadge("hunt_auto_growth","捕猎养成中","#ffd27a");
+      await sleep(delay);
+    }
+  }
+
+  async function huntStep(g,loop) {
+    loop.pause="";
+    const m=g.FishingModel,ob=g.OpenBoxModel,c=g.Config,info=m?.info;
+    if(!m || !ob?.isSystemOpen?.(21,false) || m.isAtuoFishing || m._fishSyncPending || m._fishDealPending) return 2000;
+    if(!info || m._fishNeedsSync) {m.recoverFishState();return 4000;}
+    const ctx={...loop,info};
+    if(huntTaskState.last?.info!==info)huntTaskState.last={info};
+    const last=huntTaskState.last;
+    last.reason="";
+    const count=id=>Number(ob.getItemCountById(id));
+    const rpc=async(tag,payload={})=>{
+      if(!loop.alive() || m.info!==info) throw Error("账号或捕猎状态已改变");
+      let r;
+      try {r=await gameRpc(m,tag,payload,15000);}
+      catch(e){if(loop.alive()) m.recoverFishState();throw e;}
+      if(!loop.alive() || m.info!==info) throw Error("等待当前角色同步");
+      if(!rpcSucceeded(r)){m.recoverFishState();throw Error(responseMessage(r,"请求失败 "+tag));}
+      return r;
+    };
+    const farm=huntFarm(g);
+    const note=text=>{
+      last.reason=text;
+      if(Date.now()<huntTaskState.nextLogAt)return;
+      huntTaskState.nextLogAt=Date.now()+15000;
+      const tasks=farm.missing.map(t=>{
+        const kind=c.KnightsFishTypeConfig?.[t.targetValue2];
+        const desc=translatedText(t.desc,"任务"+t.id).replace("{0}",t.targetValue1)
+          .replace("{1}",kind?translatedText(kind.name):t.targetValue2);
+        return desc+" "+t.progress+"/"+(t.targetValue1??"?");
+      });
+      addLog("捕猎 Lv."+info.level+" · 农场"+farm.scene+" · "+text+(tasks.length?" · 解锁还需 "+tasks.join("，"):""));
+    };
+    const pending=m.currentFishInfoList?.[0];
+    if(pending) {
+      const args=huntDeal(g,pending);
+      m.handleFishDeal(...args);
+      return 120;
+    }
+    if(farm.unlock) {
+      await rpc(10820,{id:farm.ground+1});
+      info.unlockedScene=farm.ground+1;
+      addLog("捕猎已解锁农场"+info.unlockedScene,"success");
+      return 400;
+    }
+    if(+info.scene!==farm.scene) {
+      await rpc(10823,{id:farm.scene});
+      info.scene=farm.scene;
+      addLog("捕猎已切换农场"+info.scene+(farm.requiredBait?"，优先推进解锁任务":""));
+      return 500;
+    }
+    const activities=huntActivities(g);
+    const daily=m.dailyOrders?.findIndex(o=>!o.received && o.progress>=c.KnightsFishOrderTaskConfig?.[o.id]?.targetValue1);
+    if(daily>=0 && !m._fishOrderPending?.[daily]) {m.ReceivedOrders(daily);return 1800;}
+    for(const a of activities) {
+      const order=m.activityOrders?.find(o=>a.checkStateByOrderId?.(o)===10);
+      if(order && Date.now()>(loop.claimAt||0)) {
+        loop.claimAt=Date.now()+8000;
+        g.OpenBoxActivityModel.sendActivityReward(a.id,0,order.id);
+        return 1500;
+      }
+    }
+    if(!(info.level>0)) throw Error("等级未同步");
+    if(info.upgradetime>0 && Date.now()>(loop.syncAt||0)) {
+      loop.syncAt=Date.now()+5000;
+      const r=await rpc(10815);
+      if(r.level>0) Object.assign(info,{level:r.level,exp:r.exp,upgradetime:r.upgradetime});
+      return 500;
+    }
+    if(info.level<10 && !info.upgradetime) {
+      const costs=c.KnightsFishBoxConfig[info.level].orderSilverCost;
+      if(info.exp===costs.length) {
+        const r=await rpc(10813);
+        info.upgradetime=r.upgradetime;
+        m.recoverFishState();
+        return 2000;
+      }
+      if(costs[info.exp]>0 && count(12000000)>=costs[info.exp]) {
+        const r=await rpc(10812);
+        if(!(r.exp>info.exp)){m.recoverFishState();throw Error("升级进度未确认");}
+        info.exp=r.exp;
+        return 500;
+      }
+    }
+    const skill=huntSkill(g),t=skill.tool;
+    const status=skill.name+" "+skill.count+"/4";
+    if(t && skill.replace) {
+      await rpc(10819,{id:t.id});
+      t.attrs=t.replaceAttrs;t.replaceAttrs=[];
+      ob.allAttrUpdate?.();
+      addLog("捕猎已装备"+skill.name+" "+(skill.count+1)+"/4","success");
+      return 450;
+    }
+    if(t) {
+      const cfg=c.KnightsFishEquipConfig[t.id];
+      const cost=k=>Number(cfg[k+"CoeA"])+cfg[k+"CoeB"]*cfg[k+"Qy"][t.quality-1];
+      const material=cost("recoinCost"), diamond=cost("recoinDiamondCost");
+      if(!(material>=0 && diamond>0)) throw Error("洗练消耗未确认");
+      if(!Number.isFinite(count(12100000))) throw Error("洗练材料未同步");
+      const useDiamond=count(12100000)<material;
+      if(!useDiamond || count(10300000)>=diamond) {
+        note(status+" · 使用"+(useDiamond?"钻石":"材料")+"洗练");
+        const r=await rpc(10818,{id:t.id,useDiamond});
+        if(!r.attrs?.length){m.recoverFishState();throw Error("未收到洗练候选");}
+        t.replaceAttrs=r.attrs;
+        return 700;
+      }
+    }
+    // 解锁阶段有足够资源时先推进任务，避免排队购买拖延开场。
+    const lackEnergy=!(count(12300000)>=c.KnightsSettingConfig.FishCostEnergy);
+    if(info.level<10 && !info.upgradetime && (t || lackEnergy || farm.ground>=3) &&
+      await huntBuy(g,ctx,activities)) return 2500;
+    if(t && info.level<10) {loop.pause="等待钻石";note(status+" · 钻石不足，等待补充");return 6000;}
+    // 解锁任务需要强化工具时，优先强化当前最低的可升级工具。
+    if(farm.missing.some(x=>/工具|捕猎装备|猎具|突破/.test(translatedText(x.desc)))) {
+      const tool=info.tools.slice().sort((a,b)=>a.quality-b.quality||a.level-b.level)
+        .find(x=>m.CheckFishToolCanUpgradeOrBreach(x.id));
+      if(tool) {
+        await rpc(10821,{id:tool.id});
+        m.recoverFishState();
+        return 1800;
+      }
+    }
+    if(lackEnergy) {
+      loop.pause="等待体力";note(status+" · 等待体力");return 6000;
+    }
+    const bait=huntBait(g,farm,activities);
+    if(+info.food!==bait) {
+      await rpc(10822,{id:bait});info.food=bait;return 500;
+    }
+    note(status+" · "+(bait===30400001?"普通捕猎":"使用诱饵")+" · 体力"+count(12300000));
+    const multi=huntMulti(g,bait);
+    if(!multi){loop.pause="等待资源";return 3000;}
+    const r=await rpc(10811,{count:multi});
+    if(!r.data?.fishList){m.recoverFishState();throw Error("捕猎结果未确认");}
+    last.multi=multi;
+    if(r.slots) info.slots=r.slots;
+    info.fish=r.data;
+    m.consumeNowBait();
+    for(const f of r.data.fishList) m.updateHandbookByFishInfo?.(f);
+    ob.refreshTask?.();
+    return 900;
+  }
+
+  function startHuntTask(task,config,token) {
+    if(huntTaskState.loop?.token===token && huntTaskState.loop.alive()) return true;
+    if(task && !loadDailySelection().hunt_auto_growth){setStatus('主线需要捕猎，请勾选日常 E18 自动捕猎');return false;}
+    const g=window.GameGlobalYDXZ,owner=fleetVoucherOwner();
+    const loop={token,owner,alive:()=>huntTaskState.loop===loop && running && token===runToken &&
+      !islandOnlyMode && window.__YD_STARTER_GENERATION__===starterGeneration &&
+      window.GameGlobalYDXZ===g && fleetVoucherOwner()===owner};
+    huntTaskState.loop=loop;
+    const tick=async()=>{
+      if(!loop.alive())return;
+      let delay=1000;
+      if(!huntTaskState.running) {
+        huntTaskState.running=true;
+        try {
+          ensureRunning(token);
+          delay=await huntStep(g,loop);
+        } catch(e) {
+          delay=8000;
+          if(loop.alive())addLog("捕猎等待："+errorText(e),"warn");
+        } finally {huntTaskState.running=false;}
+      }
+      if(loop.alive())setTimeout(tick,delay);
+    };
+    setTimeout(tick,500);
+    return true;
+  }
+
+

@@ -1,0 +1,595 @@
+  async function runBackpackAutoOpen(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var pm = g && g.PetModel;
+    var sm = g && g.SoulCardModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var sc = (g && g.Config && g.Config.KnightsUseItemSelectConfig) || {};
+    var ex = (g && g.Config && g.Config.KnightsUseItemExchangeConfig) || {};
+    var lootCfg = (g && g.Config && g.Config.KnightsUseItemLootConfig) || {};
+    var gemCfg = (g && g.Config && g.Config.KnightsGemConfig) || {};
+    var tokCfg = (g && g.Config && g.Config.WarlordTokenRefreshConfig) || {};
+    if (!ob) {
+      addLog("背包开箱：OpenBoxModel 未就绪", "warn");
+      return;
+    }
+    var cfg = Object.assign({
+      openRandomBags: true, craftShards: true, openPetRandomBags: true, openSoulRandomBags: true,
+      openCosmeticSelect: true, cosmeticFallback: "egg", openArtifactSelect: true,
+      openSoulSelect: false, dualChoicePref: "warlord", petSelectPref: "pet"
+    }, loadDailyAdvCfg().e8 || {});
+    var playerLv = typeof ob.getPlayerLv === "function" ? Number(ob.getPlayerLv() || 0) : 999;
+
+    function isGemBox(it, rewards) {
+      var nm = translatedText(it && it.name, "");
+      if (/宝石/.test(nm)) return true;
+      if (Array.isArray(rewards) && rewards.length && rewards.every(function (r) { return !!gemCfg[r.id]; })) return true;
+      return false;
+    }
+
+    function isWarlordTokenBox(rewards) {
+      if (!Array.isArray(rewards) || !rewards.length) return false;
+      return rewards.some(function (r) { return !!tokCfg[r.id]; });
+    }
+
+    function isPetRelatedItem(it) {
+      if (!it) return false;
+      var id = Number(it.id);
+      if (id >= 302000000 && id <= 303999999) return true;
+      return false;
+    }
+
+    function isSoulCardBag(it) {
+      if (!it) return false;
+      var id = Number(it.id);
+      if (id >= 102000000 && id <= 103999999) return true;
+      return /ui_hk_/i.test(String(it.icon || ""));
+    }
+
+    function getSoulCardFreeSlots() {
+      try {
+        var info = sm && typeof sm.getBaseInfo === "function" ? sm.getBaseInfo() : null;
+        var limit = Number(g.Config && g.Config.SoulCardBaseConfig && g.Config.SoulCardBaseConfig.cardCountLimit) || 300;
+        var cur = (info && Array.isArray(info.realSoulCards)) ? info.realSoulCards.length : 0;
+        return Math.max(0, limit - cur);
+      } catch (e) { return 50; }
+    }
+
+    var pickedInRun = Object.create(null);
+
+    function isOwnedCosmeticOrArtifact(itemId) {
+      var id = Number(itemId);
+      if (pickedInRun[id]) return true;
+      if (Number(ob.getItemCountById(id)) > 0) return true;
+      try {
+        var skinM = g.OpenBoxEquipmentSkinModel;
+        if (skinM && typeof skinM.isHasSkin === "function" && skinM.isHasSkin(id)) return true;
+      } catch (e) {}
+      try {
+        var hm = g.HorseModel;
+        if (hm) {
+          if (hm.drawHorseInfo && Number(hm.drawHorseInfo.id) === id) return true;
+          if (Array.isArray(hm.horseInfos) && hm.horseInfos.some(function (h) { return h && !h.isLock && Number(h.id) === id; })) return true;
+          if (Array.isArray(hm.horseList) && hm.horseList.some(function (h) { return h && !h.isLock && Number(h.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var em = g.ElfinModel;
+        if (em) {
+          if (em.elfinInfo && Number(em.elfinInfo.id) === id) return true;
+          if (Array.isArray(em.elfinSelectInfos) && em.elfinSelectInfos.some(function (e) { return e && !e.isLock && Number(e.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var wm = g.WingModel;
+        if (wm) {
+          if (wm.drawWingInfo && Number(wm.drawWingInfo.id) === id) return true;
+          if (typeof wm.isHasWing === "function" && wm.isHasWing(id)) return true;
+          if (typeof wm.getHasWing === "function" && wm.getHasWing(id)) return true;
+          if (Array.isArray(wm.wingInfos) && wm.wingInfos.some(function (w) { return w && !w.isLock && Number(w.id) === id; })) return true;
+          if (Array.isArray(wm.wingList) && wm.wingList.some(function (w) { return w && !w.isLock && Number(w.id) === id; })) return true;
+        }
+      } catch (e) {}
+      try {
+        var am = g.ArtifactModel;
+        if (am) {
+          if (typeof am.isHasArtifact === "function" && am.isHasArtifact(id)) return true;
+          if (typeof am.getHasArtifact === "function" && am.getHasArtifact(id)) return true;
+          if (Array.isArray(am.artifactInfos) && am.artifactInfos.some(function (a) { return a && !a.isLock && Number(a.id) === id; })) return true;
+          if (Array.isArray(am.artifactList) && am.artifactList.some(function (a) { return a && !a.isLock && Number(a.id) === id; })) return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    var stat = { rand: 0, shard: 0, petRand: 0, soulRand: 0, sel: 0, skipped: 0 };
+
+    // 多轮扫描（因为开出来的箱子可能套娃出新箱子，如 15310002 -> 103000007）
+    for (var pass = 0; pass < 1000 && dailyTaskStillAlive(token); pass++) {
+      var passActed = 0;
+      var allIds = Object.keys(ic);
+
+      // 1. useType === 1 随机包（资源随机包 / 魔兽随机箱 / 魂卡随机包）
+      for (var i = 0; i < allIds.length && dailyTaskStillAlive(token); i++) {
+        var it = ic[allIds[i]];
+        if (!it || Number(it.useType) !== 1) continue;
+        var cnt = Number(ob.getItemCountById(it.id)) || 0;
+        if (cnt <= 0) continue;
+        if (isGemBox(it, null)) continue;
+        var lRow = lootCfg[it.useArg];
+        if (lRow && Number(lRow.openLevel || 0) > playerLv) continue;
+
+        var nm = translatedText(it.name, String(it.id));
+        if (isPetRelatedItem(it)) {
+          if (!cfg.openPetRandomBags || !pm) continue;
+          var emptyPet = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+          if (emptyPet <= 0) continue;
+          var openP = Math.min(cnt, emptyPet);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: openP, selects: null }, 15000);
+            stat.petRand += openP;
+            passActed++;
+            addLog("背包开箱[魔兽随机箱]：【" + nm + "】(" + it.id + ") ×" + openP, "success");
+            await sleep(260);
+          } catch (e) {}
+          continue;
+        }
+        if (isSoulCardBag(it)) {
+          if (!cfg.openSoulRandomBags) continue;
+          var freeSoul = getSoulCardFreeSlots();
+          if (freeSoul <= 0) {
+            if (pass === 0) addLog("背包开箱[魂卡随机包]：魂卡背包已满，跳过【" + nm + "】", "warn");
+            continue;
+          }
+          var openS = Math.min(cnt, freeSoul, 50);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: openS, selects: null }, 15000);
+            stat.soulRand += openS;
+            passActed++;
+            addLog("背包开箱[魂卡随机包]：【" + nm + "】(" + it.id + ") ×" + openS, "success");
+            await sleep(260);
+          } catch (e) {}
+          continue;
+        }
+        if (!cfg.openRandomBags) continue;
+        for (var rTry = 0; rTry < 20 && dailyTaskStillAlive(token); rTry++) {
+          var curCnt = Number(ob.getItemCountById(it.id)) || 0;
+          if (curCnt <= 0) break;
+          var batch = Math.min(curCnt, 999);
+          try {
+            await gameRpc(ob, 10025, { index: it.id, count: batch, selects: null }, 15000);
+            stat.rand += batch;
+            passActed++;
+            if (rTry === 0) addLog("背包开箱[随机包]：【" + nm + "】(" + it.id + ") ×" + curCnt, "success");
+            await sleep(220);
+          } catch (e) { break; }
+        }
+      }
+
+      // 2. useType === 10 碎片合成（动态读取 KnightsUseItemExchangeConfig.need）
+      if (cfg.craftShards) {
+        for (var j = 0; j < allIds.length && dailyTaskStillAlive(token); j++) {
+          var sit = ic[allIds[j]];
+          if (!sit || Number(sit.useType) !== 10) continue;
+          var scnt = Number(ob.getItemCountById(sit.id)) || 0;
+          var eRow = ex[sit.useArg];
+          var need = Number(eRow && eRow.need) || 0;
+          if (need <= 0 || scnt < need) continue;
+          var times = Math.floor(scnt / need);
+          if (isPetRelatedItem(sit)) {
+            if (!pm) continue;
+            var ePet = typeof pm.checkEmptySlotCount === "function" ? Number(pm.checkEmptySlotCount() || 0) : 0;
+            times = Math.min(times, ePet);
+            if (times <= 0) continue;
+          }
+          var snm = translatedText(sit.name, String(sit.id));
+          try {
+            await gameRpc(ob, 10025, { index: sit.id, count: times * need, selects: null }, 15000);
+            stat.shard += times;
+            passActed++;
+            addLog("背包开箱[碎片合成]：【" + snm + "】(" + sit.id + ") 消耗 " + (times * need) + " → 合成 ×" + times, "success");
+            await sleep(260);
+          } catch (e) {}
+        }
+      }
+
+      // 3. useType === 5 自选箱（按选项特征动态分类，兼容未来新ID）
+      for (var k = 0; k < allIds.length && dailyTaskStillAlive(token); k++) {
+        var bit = ic[allIds[k]];
+        if (!bit || Number(bit.useType) !== 5) continue;
+        var bcnt = Number(ob.getItemCountById(bit.id)) || 0;
+        if (bcnt <= 0) continue;
+        var sRow = sc[bit.useArg];
+        var rewards = (sRow && Array.isArray(sRow.rewards)) ? sRow.rewards : [];
+        if (!rewards.length) continue;
+        // 宝石选择包交给 E1，群雄刷新令箱交给 E3
+        if (isGemBox(bit, rewards) || isWarlordTokenBox(rewards)) continue;
+
+        var bnm = translatedText(bit.name, String(bit.id));
+        var pickIdx = -1;
+        var category = "";
+
+        // 稀有/史诗/传说战魂逐个补图鉴；完美选择包仍交给 D5 合成/魂核策略。
+        if (rewards.every(function (reward) {
+          var hero = g.Config.EinherjarConfig && g.Config.EinherjarConfig[reward.id];
+          return hero && Number(hero.quality) >= 4 && Number(hero.quality) <= 6;
+        })) {
+          category = "战魂自选包";
+          var einherjarInfo = g.EinherjarModel && g.EinherjarModel.einherjarInfo;
+          if (!einherjarInfo || !Array.isArray(einherjarInfo.activatedCardIds)) continue;
+          var unlockedSouls = einherjarInfo.activatedCardIds.map(Number);
+          pickIdx = rewards.findIndex(function (reward) {
+            return unlockedSouls.indexOf(Number(reward.id)) < 0;
+          });
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        // 3a. 战宠自选包
+        else if (rewards.every(function (reward) {
+          return !!(g.Config.PartnerConfig && g.Config.PartnerConfig[reward.id]);
+        })) {
+          category = "战宠自选包";
+          var partnerModel = g.PartnerModel;
+          if (!partnerModel || !Array.isArray(partnerModel.atlas)) continue;
+          var atlas = partnerModel.atlas.map(Number);
+          var owned = Object.values(partnerModel._partners || {});
+          var bestOwned = Infinity;
+          for (var partnerIndex = 0; partnerIndex < rewards.length; partnerIndex++) {
+            var partnerId = Number(rewards[partnerIndex].id);
+            if (atlas.indexOf(partnerId) < 0) {
+              pickIdx = partnerIndex;
+              break;
+            }
+            var ownedCount = owned.filter(function (partner) {
+              return Number(partner.id) === partnerId;
+            }).length + Number(ob.getItemCountById(partnerId) || 0);
+            if (ownedCount < bestOwned) {
+              bestOwned = ownedCount;
+              pickIdx = partnerIndex;
+            }
+          }
+        } else if (/亲和石/.test(bnm) && rewards.every(function (reward) {
+          return /亲和石/.test(translatedText((ic[reward.id] || {}).name, ""));
+        })) {
+          category = "亲和石自选箱";
+          var leastStock = Infinity;
+          rewards.forEach(function (reward, index) {
+            var stock = Number(ob.getItemCountById(reward.id)) || 0;
+            if (stock < leastStock) {
+              leastStock = stock;
+              pickIdx = index;
+            }
+          });
+        } else if (isPetRelatedItem(bit)) {
+          category = "魔兽自选箱";
+          if (cfg.petSelectPref === "soulcore") {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) === 14200000; });
+          } else {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) >= 302000000 && Number(r.id) <= 302999999; });
+          }
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        // 3b. 魂卡/群雄二选一箱（如 15310002：103000007 魂卡自选 vs 3000019 群雄红将箱）
+        else if (rewards.length === 2 &&
+          rewards.some(function (r) { return Number(r.id) === 103000007 || (ic[r.id] && /ui_hk_/i.test(String(ic[r.id].icon || ""))); }) &&
+          rewards.some(function (r) { return Number(r.id) >= 3000000 && Number(r.id) <= 3009999; })) {
+          category = "魂卡/群雄二选一";
+          if (cfg.dualChoicePref === "skip") continue;
+          pickIdx = rewards.findIndex(function (r) {
+            return cfg.dualChoicePref === "soul"
+              ? (Number(r.id) === 103000007 || (ic[r.id] && /ui_hk_/i.test(String(ic[r.id].icon || ""))))
+              : (Number(r.id) >= 3000000 && Number(r.id) <= 3009999);
+          });
+        }
+        // 3c. 魂卡自选箱（选项为魂卡 10100xxxx）
+        else if (isSoulCardBag(bit)) {
+          category = "魂卡自选箱";
+          if (!cfg.openSoulSelect) continue;
+          if (getSoulCardFreeSlots() <= 0) continue;
+          pickIdx = 0;
+        }
+        // 3d. 神器自选箱（选项含 90000001~90000099）
+        else if (rewards.some(function (r) { return Number(r.id) >= 90000001 && Number(r.id) <= 90000099; })) {
+          category = "神器自选箱";
+          if (!cfg.openArtifactSelect) continue;
+          for (var a = 0; a < rewards.length; a++) {
+            var aid = Number(rewards[a].id);
+            if (aid >= 90000001 && aid <= 90000099 && !isOwnedCosmeticOrArtifact(aid)) {
+              pickIdx = a;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            var scIdx = rewards.findIndex(function (r) { return Number(r.id) === 14200000; });
+            pickIdx = scIdx >= 0 ? scIdx : 0;
+          }
+        }
+        // 3e. 外观/坐骑/套装自选箱（末尾含 301000003 橙蛋 / 99000023 神谕剑石 / 14200000 魂核）
+        else if (rewards.some(function (r) { return Number(r.id) === 301000003 || Number(r.id) === 99000023 || Number(r.id) === 14200000; })) {
+          category = "外观/坐骑自选箱";
+          if (!cfg.openCosmeticSelect) continue;
+          var matIds = { 301000003: true, 99000023: true, 14200000: true };
+          for (var c = 0; c < rewards.length; c++) {
+            var cid = Number(rewards[c].id);
+            if (!matIds[cid] && !isOwnedCosmeticOrArtifact(cid)) {
+              pickIdx = c;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            var prefOrder = cfg.cosmeticFallback === "sword"
+              ? [99000023, 301000003, 14200000]
+              : (cfg.cosmeticFallback === "soulcore" ? [14200000, 301000003, 99000023] : [301000003, 99000023, 14200000]);
+            for (var po = 0; po < prefOrder.length && pickIdx < 0; po++) {
+              pickIdx = rewards.findIndex(function (r) { return Number(r.id) === prefOrder[po]; });
+            }
+            if (pickIdx < 0) pickIdx = rewards.length - 1;
+          }
+        }
+        // 3f. 群雄四阵营随机包自选箱（如 3000019：魏/蜀/吴/群，按 1.5:1.5:1.5:1 择低）
+        else if (rewards.length === 4 &&
+          rewards.every(function (r) {
+            var rnm = translatedText((ic[r.id] && ic[r.id].name) || "", "");
+            return /魏|蜀|吴|群/.test(rnm);
+          })) {
+          category = "群雄阵营随机包自选";
+          var wm = g.WarlordModel;
+          var weights = { 1: 1.5, 2: 1.5, 3: 1.5, 4: 1.0 };
+          var bestCamp = 1;
+          var bestRatio = Infinity;
+          for (var cp = 1; cp <= 4; cp++) {
+            var scVal = (wm && typeof wm.getWarlordlistFilterScore === "function") ? Number(wm.getWarlordlistFilterScore(cp) || 0) : 0;
+            var rVal = scVal / weights[cp];
+            if (rVal < bestRatio) { bestRatio = rVal; bestCamp = cp; }
+          }
+          var campKey = { 1: "魏", 2: "蜀", 3: "吴", 4: "群" }[bestCamp];
+          pickIdx = rewards.findIndex(function (r) {
+            return translatedText((ic[r.id] && ic[r.id].name) || "", "").indexOf(campKey) >= 0;
+          });
+          if (pickIdx < 0) pickIdx = 0;
+        }
+        else if (Number(bit.id)===15308553) {
+          category="称号/头像框自选箱";
+          if(!cfg.openCosmeticSelect)continue;
+          pickIdx=bestCollectionReward(g,rewards);
+          if(pickIdx<0){if(!pass)addLog("典藏称号自选包：属性或拥有状态未同步，跳过","warn");continue;}
+        }
+        // 3g. 活动称号 / 头像框自选箱（末尾含红包 15300044：优先补未拥有称号/头像框，全拥有选红包）
+        else if (rewards.some(function (r) { return Number(r.id) === 15300044; })) {
+          category = "称号/头像框自选箱";
+          if (!cfg.openCosmeticSelect) continue;
+          for (var h = 0; h < rewards.length; h++) {
+            var hid = Number(rewards[h].id);
+            if (hid !== 15300044 && !isOwnedCosmeticOrArtifact(hid)) {
+              pickIdx = h;
+              break;
+            }
+          }
+          if (pickIdx < 0) {
+            pickIdx = rewards.findIndex(function (r) { return Number(r.id) === 15300044; });
+          }
+        } else {
+          // 未知新自选箱：安全跳过并打 error 日志（直接进入报错框，方便一键复制反馈）
+          if (pass === 0) {
+            stat.skipped++;
+            var optPreview = rewards.slice(0, 6).map(function (r, idx) {
+              var rit = ic[r.id] || {};
+              return idx + ":" + translatedText(rit.name, String(r.id)) + "(" + r.id + ")×" + (r.count || 1);
+            }).join(", ");
+            addLog("背包开箱[未识别自选箱-已跳过]：【" + bnm + "】(id=" + bit.id + ", useArg=" + bit.useArg + ") ×" + bcnt +
+              " | 选项(" + rewards.length + "): " + optPreview, "warn");
+          }
+          continue;
+        }
+
+        if (pickIdx < 0 || !rewards[pickIdx]) continue;
+        var chosenR = rewards[pickIdx];
+        var chosenName = translatedText((ic[chosenR.id] && ic[chosenR.id].name) || "", String(chosenR.id));
+        try {
+          // 外观/神器/称号/群雄阵营自选箱逐个开（开完一个后更新拥有状态或阵营积分）
+          var singleOpen = category === "战魂自选包" || category === "战宠自选包" || category === "亲和石自选箱" ||
+            category === "外观/坐骑自选箱" || category === "神器自选箱" ||
+            category === "群雄阵营随机包自选" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044);
+          var openCnt = singleOpen ? 1 : Math.min(bcnt, 999);
+          const opened=await gameRpc(ob, 10025, { index: bit.id, count: openCnt, selects: [pickIdx] }, 15000);
+          if(!rpcSucceeded(opened))throw Error(responseMessage(opened,"开箱未确认"));
+          if (category === "外观/坐骑自选箱" || category === "神器自选箱" || (category === "称号/头像框自选箱" && Number(chosenR.id) !== 15300044)) {
+            pickedInRun[Number(chosenR.id)] = true;
+          }
+          stat.sel += openCnt;
+          passActed++;
+          addLog("背包开箱[" + category + "]：【" + bnm + "】(" + bit.id + ") ×" + openCnt +
+            " → 选【" + chosenName + "】×" + (chosenR.count || 1), "success");
+          await sleep(260);
+        } catch (e) {
+          addLog("背包开箱[" + category + "] 异常：" + errorText(e), "warn");
+        }
+      }
+      if (!passActed) break;
+    }
+
+    addLog("背包全自动开箱完成：随机包×" + stat.rand + "，碎片合成×" + stat.shard +
+      "，魔兽随机箱×" + stat.petRand + "，魂卡随机包×" + stat.soulRand +
+      "，自选箱×" + stat.sel + (stat.skipped ? ("，未识别跳过×" + stat.skipped) : ""), "success");
+    setDailyStopReason("backpack_auto_open", "停：可开箱已清空" + (stat.skipped ? ("(未识别×" + stat.skipped + ")") : ""), "#a8df9b");
+  }
+
+  // 辅助：判断战鹰是否已满级满阶（用于 M4a 决定是否继续购买辉晶宝珠每日礼包）
+  function isElfinMaxed(g) {
+    try {
+      var em = g && g.ElfinModel;
+      var rankCfg = g && g.Config && g.Config.KnightsElfRankConfig;
+      if (!em || !em.elfinInfo || !rankCfg) return false;
+      var curRank = Number(em.elfinInfo.rank || 0);
+      var hasNextRank = !!rankCfg[curRank + 1];
+      var state = typeof em.getSelfUpgradeState === "function" ? Number(em.getSelfUpgradeState()) : 1;
+      return !hasNextRank && state !== 1 && state !== 2;
+    } catch (e) { return false; }
+  }
+
+  // E9: 试炼主线自动爬塔（底部中间「试炼」按钮 = case 101 chapterinfo，爬塔前换装李寻欢/关重特效，自动领章节通关奖励）
+  async function runTrialTowerAutoClimb(g, token) {
+    var fm = g && g.CkFightingModel;
+    var ob = g && g.OpenBoxModel;
+    var advM = g && g.AdventureModel;
+    var skinM = g && g.OpenBoxEquipmentSkinModel;
+    var chCfgMap = (g && g.Config && g.Config.KnightsChapterConfig) || {};
+    if (!fm || typeof fm.sendFight !== "function" || !ob || !advM) {
+      addLog("挑战试炼：战斗或试炼模块未就绪", "warn");
+      return;
+    }
+    var ch0 = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+    if (!ch0) {
+      addLog("挑战试炼：试炼进度数据未就绪，请先进入主城", "warn");
+      return;
+    }
+
+    // 爬塔前把重特效幻铠换成「李寻欢」（若未拥有李寻欢则切回默认普通外观，大幅缩短战斗动画）
+    if (skinM) {
+      try {
+        var dressCfg = (g.Config && g.Config.KnightsDressConfig) || {};
+        var ic = (g.Config && g.Config.KnightsItemConfig) || {};
+        var liCfg = null;
+        Object.keys(dressCfg).forEach(function (k) {
+          if (liCfg) return;
+          var row = dressCfg[k];
+          if (!row || !Array.isArray(row.show) || !row.show.length) return;
+          var nm = translatedText(row.name || (ic[row.id] && ic[row.id].name) || "", "");
+          if (/李寻欢/.test(nm)) {
+            var unlocked = Number(ob.getItemCountById(row.id)) > 0 ||
+              row.show.every(function (sid) { return !!(ob.unLockSkinMap && ob.unLockSkinMap[sid]); });
+            if (unlocked) liCfg = row;
+          }
+        });
+        if (liCfg && typeof skinM.sendWearSkin === "function") {
+          for (var si = 0; si < liCfg.show.length; si++) {
+            var sid = Number(liCfg.show[si]);
+            skinM.sendWearSkin(Math.floor(sid / 10000), sid);
+          }
+          if (typeof skinM.sendKnightSelectEquipSkin === "function") skinM.sendKnightSelectEquipSkin(1);
+          addLog("挑战试炼：已自动换装【李寻欢】减少战斗特效耗时", "success");
+          await sleep(300);
+        } else if (typeof skinM.sendKnightSelectEquipSkin === "function") {
+          skinM.sendKnightSelectEquipSkin(0);
+          addLog("挑战试炼：已关闭幻铠特效（切回普通外观）减少战斗耗时", "info");
+          await sleep(260);
+        }
+      } catch (e) {}
+    }
+
+    function curKey() {
+      var c = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+      return c ? (Number(c.chapter) * 1000 + Number(c.level)) : 0;
+    }
+    var startStr = ch0.chapter + "-" + ch0.level;
+    var climbed = 0;
+    var fails = 0;
+    var rateLimitHits = 0;
+    var lastFightAt = 0;
+    addLog("挑战试炼自动爬塔开始：当前 " + startStr, "info");
+
+    for (var step = 0; step < 50000 && dailyTaskStillAlive(token); step++) {
+      // 1. 有可领章节通关奖励时先领取
+      try {
+        var rew = typeof advM.getChapterRewardsData === "function" ? advM.getChapterRewardsData() : null;
+        if (rew && rew.show && typeof advM.SendChapterGetReward === "function") {
+          advM.SendChapterGetReward(rew.chapter);
+          addLog("挑战试炼：领取第 " + rew.chapter + " 章通关奖励", "success");
+          await sleep(650);
+        }
+      } catch (e) {}
+
+      var ch = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+      if (!ch || !chCfgMap[ch.chapter]) {
+        addLog("挑战试炼：已通关当前全部试炼章节（" + (ch ? (ch.chapter + "-" + ch.level) : "满") + "）！", "success");
+        break;
+      }
+      var advData = typeof advM.getNowAdventureData === "function" ? advM.getNowAdventureData(ch.chapter, ch.level) : null;
+      var stageId = chCfgMap[ch.chapter].contain && chCfgMap[ch.chapter].contain[Number(ch.level) - 1];
+      var monsterId = (advData && (advData.monsterId || advData.enemyId || advData.monster)) || stageId || 0;
+      if (!monsterId) {
+        addLog("挑战试炼：未读取到 " + ch.chapter + "-" + ch.level + " 怪物配置，停止爬塔", "warn");
+        break;
+      }
+      // 控制连续出战最小间隔，避免服务端触发 action_rate_limited
+      var sinceLast = Date.now() - lastFightAt;
+      if (lastFightAt > 0 && sinceLast < 1800) {
+        await sleep(1800 - sinceLast);
+      }
+      if (!dailyTaskStillAlive(token)) break;
+
+      var enemyModel = createWildBossEnemyModel(g, monsterId);
+      var beforeKey = curKey();
+      lastFightAt = Date.now();
+      var fightResult = await new Promise(function (resolve) {
+        var settled = false;
+        function finish(val) {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          resolve(val);
+        }
+        function isRateLimitedPayload(obj) {
+          if (!obj) return false;
+          var txt = typeof obj === "string" ? obj : (String(obj.result || "") + " " + String(obj.msg || obj.message || obj.error || ""));
+          return /action_rate_limited|rate_limit|频繁|太快/i.test(txt);
+        }
+        var timer = setTimeout(function () { finish("timeout"); }, 35000);
+        var poll = setInterval(function () {
+          if (!dailyTaskStillAlive(token)) { finish("stop"); return; }
+          if (curKey() > beforeKey) finish("win");
+        }, 400);
+        try {
+          fm.sendFight(101, String(monsterId), enemyModel, 0, false,
+            function (reply) {
+              if (isRateLimitedPayload(reply)) { finish("rate_limited"); return; }
+              setTimeout(function () {
+                if (curKey() > beforeKey || (reply && reply.win)) finish("win");
+                else if (isRateLimitedPayload(reply)) finish("rate_limited");
+                else finish(reply && reply.result ? ("err:" + reply.result) : "defeat");
+              }, 700);
+            },
+            function (err) {
+              if (isRateLimitedPayload(err)) finish("rate_limited");
+              else finish("fail");
+            });
+        } catch (e) {
+          finish(isRateLimitedPayload(e && e.message) ? "rate_limited" : "error");
+        }
+      });
+      await sleep(1100);
+      var afterKey = curKey();
+      if (afterKey > beforeKey) {
+        climbed++;
+        fails = 0;
+        rateLimitHits = 0;
+        var nc = ob.info.raidinfo.chapterinfo;
+        updateDailyRowBadge("trial_tower_climb", nc.chapter + "-" + nc.level + " (+" + climbed + ")", "#ffd27a");
+        if (climbed === 1 || climbed % 5 === 0) {
+          addLog("挑战试炼：已推进至 " + nc.chapter + "-" + nc.level + "（本轮 +" + climbed + " 关）", "success");
+        }
+      } else if (fightResult === "rate_limited") {
+        rateLimitHits++;
+        var waitMs = Math.min(8000, 3200 + rateLimitHits * 1500);
+        addLog("挑战试炼：触发频率限制(action_rate_limited)，退避等待 " + (waitMs / 1000).toFixed(1) + " 秒后重试 " + ch.chapter + "-" + ch.level, "warn");
+        await sleep(waitMs);
+        lastFightAt = Date.now();
+        continue;
+      } else {
+        fails++;
+        rateLimitHits = 0;
+        if (fails >= 2 || fightResult === "stop") {
+          addLog("挑战试炼：" + ch.chapter + "-" + ch.level + " 未通过（" + fightResult + "，连败 " + fails + " 次），停止爬塔（共推进 " + climbed + " 关）", "info");
+          setDailyStopReason("trial_tower_climb", "停：卡关" + ch.chapter + "-" + ch.level + "(" + fightResult + "，+" + climbed + "关)", "#ffd27a");
+          break;
+        }
+        await sleep(1200);
+      }
+    }
+    var endCh = ob.info && ob.info.raidinfo && ob.info.raidinfo.chapterinfo;
+    addLog("挑战试炼自动爬塔完成：" + startStr + " → " + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "（共推进 " + climbed + " 关）", "success");
+    if (!dailyBatchState.stopReasons || !dailyBatchState.stopReasons["trial_tower_climb"]) {
+      setDailyStopReason("trial_tower_climb", "停：已至" + (endCh ? (endCh.chapter + "-" + endCh.level) : startStr) + "(+" + climbed + "关)", "#a8df9b");
+    }
+  }
+
+  // E12: 每类只选最高品阶的一只，猪 3-9，兔/狗/猫 3-3。

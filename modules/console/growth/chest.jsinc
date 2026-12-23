@@ -1,0 +1,552 @@
+  function chestPriorityAttr(type) {
+    for (var i = 0; i < CHEST_PRIORITY_ATTRS.length; i++) {
+      if (CHEST_PRIORITY_ATTRS[i].type === Number(type)) {
+        return CHEST_PRIORITY_ATTRS[i];
+      }
+    }
+    return { type: Number(type), label: "属性" + type };
+  }
+
+  function chestPriorityText(slot) {
+    return "优先" + (slot + 1) + "：" +
+      chestPriorityAttr(CHEST_BASE_PRIORITY[slot]).label;
+  }
+
+  function chestPrioritySummaryText() {
+    return "属性优先级：" + CHEST_BASE_PRIORITY.map(function(type) {
+      return chestPriorityAttr(type).label;
+    }).join(" > ");
+  }
+
+  function moveChestPriority(slot, delta) {
+    var target = slot + delta;
+    if (target < 0 || target >= CHEST_BASE_PRIORITY.length) return false;
+    var value = CHEST_BASE_PRIORITY[slot];
+    CHEST_BASE_PRIORITY[slot] = CHEST_BASE_PRIORITY[target];
+    CHEST_BASE_PRIORITY[target] = value;
+    saveChestUpgradeSettings();
+    return true;
+  }
+
+  async function runChest() {
+  chestLastResult = null;
+  const chestRunStartedAt = Date.now();
+
+  // ============================================================
+  //                     可调参数
+  //        以下时间单位全部为毫秒，1000 = 1秒
+  // ============================================================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 100,
+
+    // 每批优先尝试开启的宝箱数量
+    boxesPerBatch: 50,
+
+    // 每次出售请求最多提交多少件装备（倍速会放大，最高50件）
+    sellBatchSize: 20,
+
+    // 每批“开箱并出售”全部完成后，再等待多久开始下一批
+    batchGapMs: 50,
+
+    // 每次出售请求完成后等待多久，再提交下一批出售
+    waitAfterSellMs: 50,
+
+    // 服务端拒绝当前开箱数量后，降低数量重试前等待多久
+    serverRejectRetryDelayMs: 250,
+
+    // 开箱后等待装备列表同步的最长时间
+    openListSyncTimeoutMs: 6000,
+
+    // 等待装备列表同步时的轮询间隔
+    openListPollMs: 80,
+
+    // 服务器拒绝开箱数量时，依次尝试的较小数量
+    fallbackCounts: [20, 15, 10, 5, 1],
+
+    // 如果连续成功，批次间隔每次恢复多少毫秒
+    adaptiveGapRecoveryMs: 5,
+
+    // 触发一次限频后，批次间隔增加多少毫秒
+    adaptiveGapIncreaseMs: 50,
+
+    // 限频后批次间隔最大可以增加到多少毫秒
+    maxAdaptiveBatchGapMs: 500,
+
+    // 单次请求超过多久视为超时
+    requestTimeoutMs: 15000,
+
+    // 同一次操作遇到限频时最多重试几次
+    maxRateLimitRetries: 6,
+
+    // 首次限频等待时间，后续按2倍递增
+    rateLimitBaseCooldownMs: 2000,
+
+    // 单次限频最长等待时间
+    rateLimitMaxCooldownMs: 60000,
+
+    // 限频等待附加的随机抖动上限，避免同时撞频率限制
+    rateLimitJitterMs: 300,
+
+    // 是否遵守游戏当前宝箱阶级的单次开箱上限
+    respectChestCapacity: true,
+
+    // 数量被拒绝时，是否自动尝试 fallbackCounts
+    fallbackWhenRejected: true,
+
+    // 是否直接出售脚本开始前已有的未处理装备
+    sellExistingEquipment: true,
+
+    // 是否自动关闭开箱奖励弹窗
+    closeRewardPopups: true,
+
+    // 出售类型：0=出售，1=分解
+    sellType: 0
+  };
+  // ============================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const model = G.OpenBoxModel;
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
+
+  const BOX_ITEM_ID = 10400000;
+
+  let adaptiveBatchGapMs = CONFIG.batchGapMs;
+  let rateLimitCount = 0;
+  let openedBoxes = 0;
+  let equippedUpgrades = 0;
+  let soldEquipment = 0;
+  let completedBatches = 0;
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+    const jitterMs = Math.floor(
+      Math.random() * CONFIG.rateLimitJitterMs
+    );
+
+    // 游戏 RPC 已缓存服务端冷却时间；按剩余时间等待，避免固定多等1秒。
+    if (serverWaitMs > 0) {
+      return Math.min(
+        CONFIG.rateLimitMaxCooldownMs,
+        serverWaitMs + 100 + jitterMs
+      );
+    }
+
+    const fallbackWaitMs =
+      CONFIG.rateLimitBaseCooldownMs *
+      Math.pow(2, attempt - 1);
+
+    const limitedWaitMs = Math.min(
+      CONFIG.rateLimitMaxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return limitedWaitMs + jitterMs;
+  }
+
+  function increaseBatchGapAfterLimit() {
+    adaptiveBatchGapMs = Math.min(
+      CONFIG.maxAdaptiveBatchGapMs,
+      adaptiveBatchGapMs + CONFIG.adaptiveGapIncreaseMs
+    );
+
+    console.warn(
+      `检测到限频，后续批次间隔调整为${adaptiveBatchGapMs}ms`
+    );
+  }
+
+  function recoverBatchGapAfterSuccess() {
+    adaptiveBatchGapMs = Math.max(
+      CONFIG.batchGapMs,
+      adaptiveBatchGapMs - CONFIG.adaptiveGapRecoveryMs
+    );
+  }
+
+  function closeRewardPopups() {
+    if (!CONFIG.closeRewardPopups) return;
+
+    try {
+      G.ViewManager.closeEasy("OpenBoxCommonGetRewardWin");
+    } catch (error) {
+      console.warn("关闭奖励弹窗失败:", error);
+    }
+  }
+
+  function getBoxStock() {
+    return Number(
+      model.getItemCountById(BOX_ITEM_ID)
+    ) || 0;
+  }
+
+  function getValidOpenList() {
+    return (model.getOpenList() || []).filter(
+      item => item && Number.isFinite(Number(item.uid))
+    );
+  }
+
+  async function sendRpc(tag, payload, label) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            model.Rpc(tag, payload, resolve, reject);
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          addUiMetric(
+            "rateLimit",
+            1,
+            `${label}触发限频，等待${waitMs}ms后重试`,
+            "warn"
+          );
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          increaseBatchGapAfterLimit();
+          await sleep(waitMs);
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (isRateLimited(error)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(error, attempt);
+
+          addUiMetric(
+            "rateLimit",
+            1,
+            `${label}触发限频，等待${waitMs}ms后重试`,
+            "warn"
+          );
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`,
+            error
+          );
+
+          increaseBatchGapAfterLimit();
+          await sleep(waitMs);
+          continue;
+        }
+
+        // 开箱或出售超时后不自动重发，避免重复操作
+        throw error;
+      }
+    }
+
+    throw new Error(
+      `${label}连续触发限频，达到最大重试次数`
+    );
+  }
+
+  async function waitForOpenEquipment(stockBefore) {
+    const startedAt = Date.now();
+
+    while (
+      Date.now() - startedAt <
+      CONFIG.openListSyncTimeoutMs
+    ) {
+      const list = getValidOpenList();
+      if (list.length > 0) return list;
+
+      if (getBoxStock() < stockBefore) {
+        await sleep(chestDelay(CONFIG.openListPollMs));
+        continue;
+      }
+
+      await sleep(chestDelay(CONFIG.openListPollMs));
+    }
+
+    return getValidOpenList();
+  }
+
+  function equipmentAttrName(type) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    try {
+      return window.OpenBoxUtil.ConvertLanguageToText(attr && attr.name) ||
+        ("属性" + type);
+    } catch (_) {
+      return "属性" + type;
+    }
+  }
+
+  function equipmentAttrValue(type, value) {
+    var attr = G.Config.KnightsAttributeConfig &&
+      G.Config.KnightsAttributeConfig[type];
+    if (attr && Number(attr.type) === 2) {
+      return (Number(value || 0) / 100).toFixed(2) + "%";
+    }
+    return String(Number(value || 0));
+  }
+
+  function equipmentAttrs(attrs) {
+    var result = {};
+    (attrs || []).forEach(function(attr) {
+      var type = Number(attr && attr.type);
+      if (type) result[type] = Number(attr.value) || 0;
+    });
+    return result;
+  }
+
+  function compareEquipmentToWorn(item) {
+    var itemCfg = G.Config.KnightsItemConfig &&
+      G.Config.KnightsItemConfig[item.id] || {};
+    var part = Number(itemCfg.subtype) || Number(item.type) || 0;
+    if (!part || !Array.isArray(item.attrs)) return null;
+    var current = typeof model.getEquipByPart === "function"
+      ? model.getEquipByPart(part)
+      : null;
+    var nextValues = equipmentAttrs(item.attrs);
+    var currentValues = equipmentAttrs(current && current.attrs);
+    var fixed = CHEST_BASE_PRIORITY.map(function(type) {
+      var nextValue = Number(nextValues[type]) || 0;
+      var currentValue = Number(currentValues[type]) || 0;
+      return {
+        type: type,
+        current: currentValue,
+        next: nextValue,
+        better: nextValue > currentValue
+      };
+    });
+    var fixedWins = fixed.filter(function(row) {
+      return row.better;
+    }).length;
+    var requiredRows = fixed.slice(0, chestReplaceThreshold);
+    var priorityWins = requiredRows.filter(function(row) {
+      return row.better;
+    }).length;
+    var baseTypes = { 1: true, 2: true, 3: true, 4: true };
+    var specialTypes = {};
+    Object.keys(nextValues).concat(Object.keys(currentValues)).forEach(
+      function(type) {
+        var numberType = Number(type);
+        if (numberType && !baseTypes[numberType]) {
+          specialTypes[numberType] = true;
+        }
+      }
+    );
+    var special = Object.keys(specialTypes).map(function(type) {
+      var numberType = Number(type);
+      return {
+        type: numberType,
+        current: Number(currentValues[numberType]) || 0,
+        next: Number(nextValues[numberType]) || 0
+      };
+    });
+    var specialBetter = special.filter(function(row) {
+      return row.next > row.current;
+    }).length;
+    var specialWorse = special.filter(function(row) {
+      return row.next < row.current;
+    }).length;
+    var fixedText = fixed.map(function(row) {
+      var arrow = row.next > row.current ? "↑" :
+        row.next < row.current ? "↓" : "=";
+      return equipmentAttrName(row.type) + " " +
+        equipmentAttrValue(row.type, row.current) + "→" +
+        equipmentAttrValue(row.type, row.next) + arrow;
+    }).join(" ");
+    var specialText = special
+      .filter(function(row) {
+        return row.next !== row.current;
+      })
+      .slice(0, 6)
+      .map(function(row) {
+        var arrow = row.next > row.current ? "↑" : "↓";
+        return equipmentAttrName(row.type) + " " +
+          equipmentAttrValue(row.type, row.current) + "→" +
+          equipmentAttrValue(row.type, row.next) + arrow;
+      }).join(" ");
+    return {
+      part: part,
+      current: current,
+      fixedWins: fixedWins,
+      priorityWins: priorityWins,
+      fixedText: fixedText,
+      specialBetter: specialBetter,
+      specialWorse: specialWorse,
+      specialText: specialText,
+      replace: !current || (
+        chestReplaceThreshold > 0 &&
+        priorityWins === chestReplaceThreshold
+      )
+    };
+  }
+
+  function syncChestEquipmentSwap(part, item, previous) {
+    if (typeof model.updateEquipByPart === "function") model.updateEquipByPart(part, item);
+    var list = model.getOpenList();
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (Number(list[i].uid) === Number(item.uid)) list.splice(i, 1);
+    }
+    if (previous && Number(previous.uid) > 0 && Number(previous.uid) !== Number(item.uid) &&
+        !list.some(function(e) { return Number(e.uid) === Number(previous.uid); })) {
+      list.push(typeof previous.getProtoData === "function" ? previous.getProtoData() : previous);
+    }
+    try { G.MessageCenter.ins().dispatch(16); } catch (e) {}
+  }
+
+  let chestSwapPending=false;
+  async function wearTargetUpgrades(candidates){
+    chestSwapPending=true;
+    const best=new Map(),info=model.info,requirePower=chestSupremeAttrCfg.requirePower!==false;
+    if(!chestSupremeAttrCfg.attrIds.length)throw Error('请先选择至尊目标属性');
+    function rank(item){try{return diff(item);}catch(e){if(requirePower)throw e;return null;}}
+    function diff(item){
+      if(!window.AttrPowerUtil?.getNewEquipAttrDiffPower||!window.OpenBoxConst?.EquipInfo)throw Error('战力计算未就绪，暂停出售');
+      const change=window.AttrPowerUtil.getNewEquipAttrDiffPower(new window.OpenBoxConst.EquipInfo(item),true);
+      if(!Number.isFinite(change))throw Error('战力差未确认，暂停出售');
+      return change;
+    }
+    for(const item of candidates){
+      if(!matchesChestSupremeAttr(item))continue;
+      const part=Number(G.Config.KnightsItemConfig[item.id]?.subtype||item.type);
+      const gain=rank(item);
+      if(!part)throw Error('目标装备部位或战力差未读取，暂停出售');
+      if((!requirePower||gain>0)&&(!best.has(part)||(gain??-Infinity)>(best.get(part).gain??-Infinity)))best.set(part,{item,gain});
+    }
+    let replaced=0;
+    for(const [part,{item}] of best){
+      const gain=rank(item);
+      if(requirePower&&gain<=0)continue;
+      const uid=Number(item.uid);
+      if(model.info!==info||!uid||!getValidOpenList().some(e=>Number(e.uid)===uid))throw Error('目标装备已变化，暂停出售');
+      const current=model.getEquipByPart(part);
+      const previous=current?.getProtoData?.()||current;
+      const payload={uid,assistantAck:1,requestId:'console-wear-'+Date.now()+'-'+uid};
+      const slot=model.__equipmentCraftInheritanceSlots?.[part];
+      if(!model.__equipmentCraftInheritanceDirty?.[part]&&slot&&Number.isFinite(Number(slot.slotVersion)))payload.craftSlotVersion=Number(slot.slotVersion);
+      const reply=await sendRpc(10001,payload,'穿戴目标至尊装备P'+part);
+      if(model.info!==info||!reply||Number(reply.result??0)!==0||(!reply.equip&&(window.EquipmentCraft||reply.result==null)))throw Error('P'+part+' 换装未确认，暂停出售');
+      const worn=reply.equip||item,old=reply.previous||previous,inherit=reply.craftInheritance;
+      if(Number(worn.uid)!==uid||(worn.type!=null&&Number(worn.type)!==part)||(old&&Number(old.uid)===uid)||
+        (previous&&Number(old.uid)!==Number(previous.uid))||(inherit&&(Number(inherit.slot)!==part||Number(inherit.slotVersion)<Number(slot?.slotVersion))))throw Error('换装回执不匹配，暂停出售');
+      syncChestEquipmentSwap(part,worn,old);
+      if(Number(model.getEquipByPart(part)?.uid)!==uid)throw Error('穿戴状态未同步，暂停出售');
+      if(inherit){
+        (model.__equipmentCraftInheritanceSlots ||= {})[part]={...inherit,_equippedUid:uid};
+        if(model.__equipmentCraftInheritanceDirty)delete model.__equipmentCraftInheritanceDirty[part];
+      }
+      replaced++;
+      addUiMetric('equipUpgrade',1,'至尊属性命中 P'+part+(gain===null?'':' · 战力 '+(gain>0?'+':'')+gain)+' · 已穿戴','success');
+    }
+    chestSwapPending=false;
+    return replaced;
+  }
+

@@ -1,0 +1,395 @@
+
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const { spawn, exec } = require('child_process');
+
+// Portable base directory: next to the .exe (when packaged with SEA) or next to launcher.js
+const IS_SEA = (() => {
+  try { return require('node:sea').isSea(); } catch (e) { return false; }
+})();
+
+const BASE_DIR = IS_SEA ? path.dirname(process.execPath) : __dirname;
+const CONFIG_PATH = path.join(BASE_DIR, 'fleet_config.json');
+const PROFILES_DIR = path.join(BASE_DIR, 'profiles');
+const SHARED_PROFILES_DIR = path.join(BASE_DIR, 'profiles_shared');
+
+const PERF_MODES = {
+  standard: {
+    id: 'standard',
+    label: '标准模式（独立进程 · 原画质 · 约1.3~1.5GB/号）',
+    sharedBrowser: false,
+    windowSize: '1180,820',
+    scaleFactor: '',
+    targetFps: 0
+  },
+  balanced: {
+    id: 'balanced',
+    label: '均衡省内存（共享内核隔离窗口 · 12帧 · 约650~850MB/号）',
+    sharedBrowser: true,
+    windowSize: '820,600',
+    scaleFactor: '',
+    targetFps: 12
+  },
+  extreme: {
+    id: 'extreme',
+    label: '极致多开（共享内核小窗 · 5帧低缩放 · 约500~650MB/号）',
+    sharedBrowser: true,
+    windowSize: '560,420',
+    scaleFactor: '0.75',
+    targetFps: 5
+  },
+  norender: {
+    id: 'norender',
+    label: '纯挂机无渲染（共享内核 · 1帧关画面 · 极限省CPU）',
+    sharedBrowser: true,
+    windowSize: '420,320',
+    scaleFactor: '0.5',
+    targetFps: 1,
+    noRender: true
+  }
+};
+
+function getActivePerfMode() {
+  const mode=PERF_MODES[config && config.perfMode] || PERF_MODES.standard; return config?.tabMode===true?{...mode,sharedBrowser:true,tabs:true}:mode;
+}
+
+const DEFAULT_LOADER_URLS = [
+  'https://raw.githubusercontent.com/15279676722/mytool-dist/master/starter_loader.js',
+  'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/starter_loader.js',
+  'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/starter_loader.js'
+];
+const DEFAULT_ACTIVITY_CONSOLE_URLS = [
+  'https://raw.githubusercontent.com/15279676722/mytool-dist/master/loader.js',
+  'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/loader.js',
+  'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/loader.js'
+];
+
+function loadConfig() {
+  const def = {
+    gameUrl: 'http://yx.21-d.com:81/index.html',
+    loaderUrl: DEFAULT_LOADER_URLS[0],
+    browserPath: detectBrowserPath(),
+    autoStartOnLaunch: true,
+    recoverStalled: true,
+    remoteLoginMinutes: 30,
+    fleetLite: true,
+    islandOnly: false,
+    launchIntervalMs: 2500,
+    autoRestartEnabled: true,
+    autoRestartMinutes: 60,
+    autoRestartScope: "active",
+    autoRestartBatchIds: [],
+    restartBatches: [],
+    islandLoginConcurrency: 3,
+    tabMode:false, perfMode: 'standard',
+    sharedCdpPort: 0,
+    recruitCaps: {warlordWan:0,rarityWan:0},
+    accounts: []
+  };
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(def, parsed);
+        if (!def.browserPath || !fs.existsSync(def.browserPath)) {
+          def.browserPath = detectBrowserPath();
+        }
+        if (!Array.isArray(def.accounts)) def.accounts = [];
+      }
+    }
+  } catch (e) {}
+  try{def.restartBatches=normalizeRestartBatches(def.restartBatches,def.accounts);}catch(e){def.restartBatches=[];}
+  def.autoRestartScope=['active','running','batches','all'].includes(def.autoRestartScope)?def.autoRestartScope:'active';
+  def.autoRestartBatchIds=(Array.isArray(def.autoRestartBatchIds)?def.autoRestartBatchIds:[]).filter(id=>def.restartBatches.some(b=>b.id===id));
+  def.islandLoginConcurrency=Math.max(1,Math.min(5,Math.floor(Number(def.islandLoginConcurrency)||3)));
+  return def;
+}
+
+function saveConfig(cfg) {
+  try {
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[Config] 保存失败:', e.message);
+  }
+}
+
+const PORTABLE_STORAGE_KEYS = ['yd_starter_chest_speed', 'yd_starter_daily_adv_cfg_v2', 'yd_starter_daily_tasks_v5', 'yd_daily_duration_v1'];
+function portableStorage(value) {
+  const result = {};
+  for (const key of PORTABLE_STORAGE_KEYS) if (value && typeof value[key] === 'string' && value[key].length < 1000000) result[key] = value[key];
+  return result;
+}
+function normalizeRestartBatches(value,accounts,idMap=null){
+  if(value==null)return [];
+  if(!Array.isArray(value)||value.length>200)throw new Error('批次配置无效，最多200个批次');
+  const valid=new Set(accounts.map(a=>a.id)),seen=new Set();
+  return value.map((b,i)=>{const id=String(b&&b.id||'batch_import_'+i),name=String(b&&b.name||'').trim().slice(0,40);
+    if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||seen.has(id)||!name)throw new Error('批次名称或标识无效');seen.add(id);
+    return {id,name,accountIds:[...new Set((Array.isArray(b.accountIds)?b.accountIds:[]).map(x=>idMap?idMap.get(x):x).filter(x=>valid.has(x)))]};});
+}
+// Transfer only account fields and batch membership. Keep existing credentials and schedules.
+function mergeFleetFile(base, data) {
+  if(data?.format!=='yd-fleet-accounts'||data.version!==1||!Array.isArray(data.accounts)||data.accounts.length>1000||
+     !Array.isArray(data.restartBatches)||data.restartBatches.length>200)throw Error('账号批次文件格式无效');
+  const accounts=base.accounts.slice(),refs=new Map(),added=[];
+  const batches=(base.restartBatches||[]).map(b=>({...b,accountIds:b.accountIds.slice()}));
+  const key=a=>JSON.stringify([String(a.account).trim(),String(a.server||'').trim().replace(/^(\d+)[区服].*$/,'$1')]);
+  const existing=new Map();
+  for(const a of accounts)existing.set(key(a),existing.has(key(a))?null:a);
+  for(const row of data.accounts){
+    if(!row||typeof row.account!=='string'||!row.account.trim()||typeof row.id!=='string'||!row.id||refs.has(row.id))throw Error('账号或文件内标识无效');
+    const k=key(row);
+    let acc=existing.get(k);
+    if(acc===null){
+      acc=base.accounts.find(a=>a.id===row.id&&key(a)===k);
+      if(!acc)throw Error('本地存在相同账号和区服，无法确定批次成员：'+row.account);
+    }
+    if(!acc){
+      if(data.onlyBatches)throw Error('本地缺少账号或区服不一致：'+row.account+'，请先导入账号');
+      acc={id:'acc_'+lockCrypto.randomUUID(),account:row.account.trim(),password:String(row.password||''),server:String(row.server||'').trim(),invite:String(row.invite||''),label:String(row.label||'').slice(0,40)};
+      accounts.push(acc);added.push(acc);existing.set(k,acc);
+    }
+    refs.set(row.id,acc.id);
+  }
+  if(accounts.length>1000)throw Error('账号总数超过1000');
+  const occurrences=new Map();
+  let merged=0,links=0;
+  for(const b of data.restartBatches){
+    if(!b||!Array.isArray(b.accountIds)||b.accountIds.some(id=>!refs.has(id))||!b.name?.trim()||b.name.length>40)throw Error('批次名称或成员无效');
+    const name=b.name.trim();
+    const ordinal=occurrences.get(name)||0;
+    occurrences.set(name,ordinal+1);
+    let batch=batches.filter(x=>x.name===name)[ordinal];
+    if(batch)merged++;
+    else {batch={id:'batch_'+lockCrypto.randomUUID(),name,accountIds:[]};batches.push(batch)}
+    const ids=new Set(batch.accountIds);
+    for(const id of b.accountIds)ids.add(refs.get(id));
+    links+=ids.size-batch.accountIds.length;
+    batch.accountIds=[...ids];
+  }
+  return {accounts,restartBatches:normalizeRestartBatches(batches,accounts),added,merged,links};
+}
+
+function readRenameQuote(account){
+  const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel;
+  if(!g?.actorModel?.actorID||!ob?.info||String(window.UserInfo?.openId||'')!==account)throw Error('角色离线或账号不符');
+  const times=Number(ob.getItemCountById(-101));
+  if(!Number.isFinite(times))throw Error('无法确认改名次数');
+  const cost=g.Config?.KnightsSettingConfig?.changeNameCost;
+  if(times>0&&!(Number(cost?.id)>0&&Number(cost.count)>0))throw Error('无法确认改名费用');
+  const item=times>0?Number(cost.id):0,amount=times>0?Number(cost.count):0;
+  if(amount&&!(Number(ob.getItemCountById(item))>=amount))throw Error('改名资源不足');
+  return {actor:String(g.actorModel.actorID),old:String(ob.info.name||''),item,amount};
+}
+
+function normalizePortableConfig(data) {
+  const raw = data && data.format === 'yd-fleet-config' ? data.config : data;
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.accounts)) throw new Error('不是有效的总控台配置文件');
+  if (data.format === 'yd-fleet-config' && data.version !== 1) throw new Error('配置文件版本不支持');
+  if (raw.accounts.length > 1000) throw new Error('账号数量超过1000');
+  function url(value, fallback) { const v = String(value || fallback); if (!/^https?:\/\//i.test(v)) throw new Error('游戏或脚本网址格式错误'); return v; }
+  const accounts = raw.accounts.map((a, i) => {
+    if (!a || typeof a.account !== 'string' || !a.account.trim()) throw new Error('第' + (i + 1) + '个账号无效');
+    return {id:'acc_import_' + Date.now().toString(36) + '_' + i,account:a.account.trim(),password:String(a.password || ''),server:String(a.server || ''),invite:String(a.invite || ''),label:String(a.label||'').slice(0,40),islandGroup:String(a.islandGroup||'').slice(0,40),starterStorage:portableStorage(a.starterStorage),specialistPlans:a.specialistPlans&&typeof a.specialistPlans==='object'?a.specialistPlans:{},restoreStarterStorage:true};
+  });
+  const restartBatches=normalizeRestartBatches(raw.restartBatches,accounts,new Map(raw.accounts.map((a,i)=>[a.id,accounts[i].id])));
+  return {restartBatches,autoRestartScope:['active','running','batches','all'].includes(raw.autoRestartScope)?raw.autoRestartScope:'active',autoRestartBatchIds:(Array.isArray(raw.autoRestartBatchIds)?raw.autoRestartBatchIds:[]).filter(id=>restartBatches.some(b=>b.id===id)),islandLoginConcurrency:Math.max(1,Math.min(5,Math.floor(Number(raw.islandLoginConcurrency)||3))),islandOnly:raw.islandOnly===true,gameUrl:url(raw.gameUrl,'http://yx.21-d.com:81/index.html'),loaderUrl:url(raw.loaderUrl,DEFAULT_LOADER_URLS[0]),browserPath:detectBrowserPath(),autoStartOnLaunch:raw.autoStartOnLaunch!==false,launchIntervalMs:Math.max(1000,Math.min(60000,Number(raw.launchIntervalMs)||2500)),autoRestartEnabled:raw.autoRestartEnabled!==false,autoRestartMinutes:Math.max(1,Math.min(1440,Number(raw.autoRestartMinutes)||60)),tabMode:raw.tabMode===true,perfMode:PERF_MODES[raw.perfMode]?raw.perfMode:'standard',sharedCdpPort:0,recruitCaps:normalizeRecruitCaps(raw.recruitCaps),accounts};
+}
+async function exportPortableConfig() {
+  const missing = [];
+  for (const account of config.accounts) {
+    const inst = instances.get(account.id);
+    if (inst && inst.cdp && inst.cdp.connected) {
+      try {
+        account.starterStorage = portableStorage(await inst.cdp.evalJson('(function(keys){var out={};keys.forEach(function(k){var v=localStorage.getItem(k);if(v!==null)out[k]=v;});return out;})(' + JSON.stringify(PORTABLE_STORAGE_KEYS) + ')'));
+      } catch (e) { missing.push(account.account); }
+    } else missing.push(account.account);
+  }
+  saveConfig(config);
+  const copy = JSON.parse(JSON.stringify(config));
+  copy.sharedCdpPort = 0;
+  copy.accounts.forEach(a => { delete a.restoreStarterStorage; });
+  return {format:'yd-fleet-config',version:1,exportedAt:new Date().toISOString(),config:copy,settingsNotRead:missing};
+}
+
+function detectBrowserPath() {
+  const candidates = [
+    path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+function findFreePort(startPort = 19222) {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', () => resolve(findFreePort(startPort + 1)));
+    srv.listen(startPort, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function httpGetText(url, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('error',reject);
+      res.on('data', (c) => (data += c));
+      res.on('end', () => resolve(data));
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+  });
+}
+
+function httpGetJson(url, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      let data = '';
+      res.on('data', (c) => (data += c));
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+  });
+}
+
+
+let zonePolicy,zoneLoading,zoneRetry=0;
+function parsePolicy(text){
+  const version=Number(text.match(/^\s*controlVersion:\s*(\d+),/m)?.[1]);
+  const enabled=text.match(/^\s*enabled:\s*(true|false),/m)?.[1];
+  const ids=text.match(/^\s*allowedServerIds:\s*(\[[\d,\s]*\]),/m)?.[1];
+  if(!version||!enabled||!ids)throw Error('区服配置格式错误');
+  const allowed=JSON.parse(ids.replace(/,\s*\]/,']'));
+  if(!allowed.every(n=>Number.isSafeInteger(n)&&n>0))throw Error('区服编号错误');
+  return {version,allowed:enabled==='true'?allowed:[],expires:Date.now()+300000};
+}
+async function loadZones(){
+  if(Date.now()>=zoneRetry&&!zoneLoading){
+    zoneRetry=Date.now()+15000;
+    const t=Date.now();
+    const urls=[
+      'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@master/feature_control.js?t='+t,
+      'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t,
+      'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t,
+      'https://raw.githubusercontent.com/15279676722/mytool-dist/master/feature_control.js?t='+t
+    ];
+    zoneLoading=Promise.any(urls.map(u=>fetchText(u,8000).then(txt=>{
+      const p=parsePolicy(txt);
+      if(zonePolicy&&p.version<zonePolicy.version)throw Error('区服版本过旧');
+      return p;
+    }))).then(p=>{zonePolicy=p;zoneRetry=Date.now()+60000})
+      .catch(e=>console.warn('读取网页版区服配置失败',(e&&e.errors&&e.errors[0]?.message)||e.message)).finally(()=>zoneLoading=null);
+  }
+  if(!zonePolicy||zonePolicy.expires<=Date.now())await zoneLoading;
+  if(!zonePolicy||zonePolicy.expires<=Date.now())throw Error('无法验证线上区服，请检查网络后重试');
+  return zonePolicy;
+}
+function accountZone(server,p){
+  const s=String(server??'').trim(),m=s.match(/^(\d+)(?:\s*[区服].*)?$/);
+  let zone=m?Number(m[1]):!s&&p.allowed.length===1?p.allowed[0]:0;
+  if(zone>=1000&&!/[区服]/.test(s))zone/=1000;
+  if(!zone||!p.allowed.includes(zone))throw Error('当前区服未授权，请检查账号选区。');
+  return zone;
+}
+async function checkZone(acc,cdp,requireRole=false){
+  const p=await loadZones(),zone=accountZone(acc.server,p);
+  if(cdp){
+    const result=await cdp.evalJson('(()=>{window.__YD_FLEET_ZONE_POLICY__='+JSON.stringify({zone,expires:p.expires})+';return window.GameGlobalYDXZ?.actorModel?.actorID ? Number(window.UserInfo?.ServerID||0)/1000 : -1})()');
+    if(result!==zone&&(requireRole||result!==-1))throw Error('当前区服未授权，请检查账号选区。');
+  }
+  return zone;
+}
+async function refreshZones(){
+  let p;try{p=await loadZones()}catch{return}
+  for(const i of instances.values())if(i.cdp?.connected){
+    let zone=0;try{zone=accountZone(i.acc.server,p)}catch{}
+    i.cdp.evalJson('void(window.__YD_FLEET_ZONE_POLICY__='+JSON.stringify({zone,expires:p.expires})+')').catch(()=>{});
+  }
+}
+
+const lockCrypto=require('node:crypto');
+const localPanelKey=lockCrypto.randomBytes(32).toString('hex');
+function fleetGuard(req,res,sendJson){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Frame-Options','DENY');
+  if(req.method==='GET' && (req.url==='/'||req.url==='/island')){
+    res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});
+    res.end(req.url==='/island'?getIslandDashboardHtml(localPanelKey):getDashboardHtml(localPanelKey));
+    return true;
+  }
+  if(req.headers['x-fleet-key']!==localPanelKey){sendJson({error:'请刷新总控台'},401);return true;}
+  return false;
+}
+
+function fetchText(url, timeoutMs = 12000) {
+  return new Promise((resolve, reject) => {
+    const lib = url.startsWith('https:') ? https : http;
+    const req = lib.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'YD-Fleet-Launcher/1.0' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        return resolve(fetchText(res.headers.location, timeoutMs));
+      }
+      if (res.statusCode !== 200) {
+        return reject(new Error('HTTP ' + res.statusCode));
+      }
+      let data = '';
+      res.on('data', (c) => (data += c));
+      res.on('end', () => resolve(data));
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+  });
+}
+
+const MIN_STARTER_BUNDLE={"runtimeToken":"yd-starter-20261204-b63f2d1e9a7c4f68-03a5e17c","loaderVersion":"202612112105","commit":"94f30e961b91b49dfb50954c35470c79c0aacd9a"};
+let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt }
+
+const bundleLoads=new Map();
+let localStarter=null;
+try{
+  const sea=require('node:sea');
+  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local106',loaderVersion:'202612201602',protectedCode:sea.getAsset('starter37','utf8')};
+}catch(e){}
+
+function checkStartupScript(){
+  const url=config.loaderUrl||DEFAULT_LOADER_URLS[0];
+  if(!/mytool-dist(?:@master|\/master\/)/i.test(url))return;
+  const job=scriptUpdate;
+  job.checking=true;
+  job.message='启动检查中，正在比较线上与内置脚本…';
+  const work=loadBundle(url,true,true,true).then(pack=>{
+    const online=pack.remoteVersion||pack.loaderVersion;
+    job.message='启动检查 · 线上 '+online+' · 内置 '+(localStarter?.loaderVersion||'无')+' · 新上线使用'+(pack.commit===localStarter?.commit?'内置':'线上')+' '+pack.loaderVersion;
+    return pack;
+  }).catch(()=>{
+    const fallback=cachedBundle?.protectedCode?cachedBundle:localStarter;
+    job.message='启动检查未成功 · '+(fallback?'新上线使用已有脚本 '+fallback.loaderVersion:'上线时重试');
+    if(fallback)cachedBundle={...fallback,fetchedAt:Date.now()};
+    return fallback;
+  }).finally(()=>{job.checking=false;bundleLoads.delete(url)});
+  bundleLoads.set(url,work);
+  return work;
+}
+function getBundle(url,force=false){
+  url=url||DEFAULT_LOADER_URLS[0];
+  if(!force&&cachedBundle?.protectedCode&&Date.now()-cachedBundle.fetchedAt<300000)return Promise.resolve(cachedBundle);
+  if(!bundleLoads.has(url))bundleLoads.set(url,loadBundle(url,force).finally(()=>bundleLoads.delete(url)));
+  return bundleLoads.get(url);
+}

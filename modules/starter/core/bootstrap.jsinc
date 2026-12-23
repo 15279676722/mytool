@@ -1,0 +1,302 @@
+(function (window) {
+  "use strict";
+
+  if (window.__YD_STARTER_LOADED__) return;
+  if(window.YDStarter){
+    try{
+      if(typeof window.YDStarter.dispose==="function")window.YDStarter.dispose();
+      else if(typeof window.YDStarter.executeFleetCommand==="function"){
+        window.YDStarter.executeFleetCommand("stop_starter");
+        window.YDStarter.executeFleetCommand("stop_daily");
+        window.YDStarter.executeFleetCommand("specialist_stop");
+        var oldClose=window.document&&window.document.querySelector("#ys_close");if(oldClose)oldClose.click();
+      }
+    }catch(e){window.console.warn("旧起号实例停止失败",e);}
+  }
+  var starterGeneration=(Number(window.__YD_STARTER_GENERATION__)||0)+1;
+  window.__YD_STARTER_GENERATION__=starterGeneration;
+  window.__YD_STARTER_LOADED__ = true;
+
+  var running = false;
+  var runToken = 0;
+  var runSettling = false;
+  var runStartedAt = 0;
+  var stopReason = "";
+  var lastTextTapAt = 0;
+  var panel = null;
+  var statusEl = null;
+  var startButton = null;
+  var fleetLite = window.__YD_FLEET_LITE__===true;
+  var lastLiteError="";
+  var fleetPulse={at:0,timeouts:0};
+  function recordFleetEvent(text,level){
+    if(/超时|timed? ?out/i.test(String(text)))fleetPulse.timeouts++;
+    else if(level==="success")fleetPulse.at=Date.now();
+  }
+  var logEl = null;
+  var progressEl = null;
+  var secretPassword = "";
+  var redeemStopped = false;
+  var redeemPopup = null;
+  var redeemPopupStatus = null;
+  var redeemPopupLog = null;
+  var redeemRunToken = 0;
+  var redeemIndependentRunning = false;
+  var parallelLogPanel = null;
+  var parallelLogEls = {};
+  var parallelStatsEls = {};
+  var parallelLogs = { chest: [], warlord: [], rune: [], redeem: [] };
+  var parallelStats = {
+    chest: { operations: 0, items: 0, refines: 0, rateLimits: 0 },
+    warlord: { activates: 0, upgrades: 0 },
+    rune: { operations: 0, draws: 0 },
+    redeem: { operations: 0, success: 0, failed: 0 }
+  };
+  var lastClickedButton = "";
+  var lastClickedAt = 0;
+  var clickStrikes = {};
+  var logLines = [];
+  // 热重载时停止旧实例，避免两个后台循环重复刷新购买。
+  if (window.__YD_DISCOUNT_SHOP_STATE__) {
+    window.__YD_DISCOUNT_SHOP_STATE__.enabled = false;
+    clearTimeout(window.__YD_DISCOUNT_SHOP_STATE__.timer);
+  }
+  var discountShop = window.__YD_DISCOUNT_SHOP_STATE__ = {
+    enabled: false, busy: false, timer: null, gem: true, rune: true,
+    refreshes: 0, gemCount: 0, runeCount: 0, buys: 0, buyCost: 0, refreshCost: 0, errors: 0
+  };
+  var OPEN_BOX_ITEM_ID = 10400000;
+  var chestRequestRunning = false;
+  var sellRequestRunning = false;
+  var stageRequestRunning = false;
+  var arenaRequestRunning = false;
+  var wildBossRequestRunning = false;
+  var lairRequestRunning = false;
+  var boxGrowthRunning = false;
+  var chestLevelMaxed = false;
+  var chestTierMaxed = false;
+  var chestLevelMaxNoticeLogged = false;
+  var chestTierMaxNoticeLogged = false;
+  var lastChestFailure = "";
+  var GOLD_ITEM_ID = 10100000;
+  var SPEED_TICKET_ITEM_ID = 10700000;
+  var EQUIP_REFINE_STONE_ID = 14600000;
+  var EQUIP_SUPREME_QUALITY = 10;
+  var EQUIP_REFINE_BASE_GAP_MS = 120;
+  var ARENA_TICKET_ITEM_ID = 10500000;
+  var GOLD_MARKET_ITEM_ID = 10100001;
+  var DIAMOND_ITEM_ID = 10300000;
+  var GOLD_PURCHASE_DIAMOND_BUDGET = 100000;
+  var SPEED_PURCHASE_DIAMOND_BUDGET = 150000;
+  var keptEquipmentUids = {};
+  var keepEquipRunning = false;
+  var lockedEquipParts = {};
+  var lastChestPendingLogAt = 0;
+  var lastChestGrowthLogAt = 0;
+  var lastChestLairLogAt = 0;
+  var chestNeedsAutoSell = false;
+  var lastChestOpenLogAt = 0;
+  var parallelChest = {
+    token: 0,
+    timer: null,
+    opened: 0,
+    lastReportAt: 0,
+    waitingSince: 0,
+    retryWear: false,
+    independent: false,
+    runToken: 0
+  };
+  var equipRefineState = {
+    running: false,
+    gapMs: EQUIP_REFINE_BASE_GAP_MS,
+    lastNoMaterialLogAt: 0,
+    total: 0
+  };
+
+  var REDEEM_CODES = [
+    { code: "JQYD111", label: "幻凯" },
+    { code: "JQYD222", label: "幻凯" },
+    { code: "JQYD333", label: "经验+钻石" },
+    { code: "JQYD444", label: "宝箱+加速劵+符文碎片" },
+    { code: "JQYD555", label: "钻石+战役挑战卡+驯兽鞭+4级宝石选择+史诗级魔兽蛋" },
+    { code: "JQYD666", label: "幻凯" },
+    { code: "JQYD777", label: "完美群雄随机包+传说炼魂果+高级寻宝令+完美魂卡随机包" },
+    { code: "JQYD888", label: "魔能矿+极品魔能矿+回溯石+保级花" },
+    { code: "JQYD999", label: "金币" },
+    { code: "JQYD123", label: "称号+幻凯+头像框" },
+    { code: "JQYD124", label: "经验+宝箱+魂核+传说炼魂果+完美卡牌选择箱+高级寻宝令" },
+    { code: "JQYD125", label: "传说炼魂果+高级寻宝令+保级花" },
+    { code: "JQYD126", label: "经验+宝箱+魂核+传说炼魂果+高级寻宝令" },
+    { code: "JQYD127", label: "钻石" },
+    { code: "JQYDBCMM", label: "代金劵300万" },
+    { code: "JQYDBCM1", label: "至尊神石" },
+    { code: "JXLBM121", label: "代金卷" },
+    { code: "JQYD129", label: "跃动主宰永久动态称号" },
+    { code: "JQYD131", label: "多倍挑战" },
+    { code: "JQYDDZFLM", label: "冬至兑换码" }    
+  ];
+
+  function errorText(error) {
+    if (typeof error === "string") return error;
+    try {
+      return error && (
+        error.message || error.error || error.reason || JSON.stringify(error)
+      ) || String(error);
+    } catch (e) {
+      return String(error);
+    }
+  }
+
+  // 静默屏蔽游戏引擎的「找不到语言包id」刷屏警告（避免控制台数十万条警告拖慢页面）
+  (function muteMissingLangWarnings() {
+    if (window.__YD_LANG_WARN_MUTED__) return;
+    window.__YD_LANG_WARN_MUTED__ = true;
+    ["warn", "error", "log"].forEach(function (m) {
+      var orig = window.console && window.console[m];
+      if (typeof orig !== "function") return;
+      window.console[m] = function () {
+        if (arguments.length && typeof arguments[0] === "string" && arguments[0].indexOf("找不到语言包id") >= 0) {
+          return;
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+  })();
+
+  // ===== 后台标签页保活防节流（Web Worker 驱动 sleep + 后台 Egret 补帧） =====
+  var bgKeepAlive = {
+    enabled: true,
+    worker: null,
+    nextId: 1,
+    callbacks: {},
+    pumpTimer: null,
+    workerOk: false
+  };
+
+  function initBgKeepAliveWorker() {
+    if (bgKeepAlive.worker || typeof window.Worker !== "function" || typeof window.Blob !== "function") return;
+    try {
+      var code =
+        "var timers={};" +
+        "self.onmessage=function(e){" +
+          "var d=e.data||{};" +
+          "if(d.cmd==='set'){" +
+            "timers[d.id]=setTimeout(function(){delete timers[d.id];self.postMessage({id:d.id});},Math.max(0,Number(d.ms)||0));" +
+          "}else if(d.cmd==='clear'){" +
+            "if(timers[d.id]){clearTimeout(timers[d.id]);delete timers[d.id];}" +
+          "}" +
+        "};";
+      var blob = new Blob([code], { type: "application/javascript" });
+      var url = URL.createObjectURL(blob);
+      var w = new Worker(url);
+      w.onmessage = function (e) {
+        var id = e.data && e.data.id;
+        var cb = bgKeepAlive.callbacks[id];
+        if (cb) {
+          delete bgKeepAlive.callbacks[id];
+          try { cb(); } catch (err) {}
+        }
+      };
+      w.onerror = function () {
+        bgKeepAlive.workerOk = false;
+        bgKeepAlive.worker = null;
+      };
+      bgKeepAlive.worker = w;
+      bgKeepAlive.workerOk = true;
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 5000);
+    } catch (e) {
+      bgKeepAlive.workerOk = false;
+    }
+  }
+
+  function workerSetTimeout(fn, ms) {
+    if (bgKeepAlive.enabled && bgKeepAlive.worker && bgKeepAlive.workerOk) {
+      var id = bgKeepAlive.nextId++;
+      bgKeepAlive.callbacks[id] = fn;
+      try {
+        bgKeepAlive.worker.postMessage({ cmd: "set", id: id, ms: Math.max(0, Number(ms) || 0) });
+        return { isWorker: true, id: id };
+      } catch (e) {
+        delete bgKeepAlive.callbacks[id];
+      }
+    }
+    return { isWorker: false, id: setTimeout(fn, ms) };
+  }
+
+  function workerClearTimeout(handle) {
+    if (!handle) return;
+    if (handle.isWorker) {
+      delete bgKeepAlive.callbacks[handle.id];
+      try { if (bgKeepAlive.worker) bgKeepAlive.worker.postMessage({ cmd: "clear", id: handle.id }); } catch (e) {}
+    } else {
+      clearTimeout(handle.id);
+    }
+  }
+
+  function startBgEgretPump() {
+    if (bgKeepAlive.pumpTimer) return;
+    function tick() {
+      bgKeepAlive.pumpTimer = workerSetTimeout(function () {
+        if (bgKeepAlive.enabled && document.hidden) {
+          try {
+            if (window.egret && window.egret.ticker && typeof window.egret.ticker.update === "function") {
+              window.egret.ticker.update();
+            }
+          } catch (e) {}
+        }
+        tick();
+      }, 160);
+    }
+    tick();
+  }
+
+  initBgKeepAliveWorker();
+  startBgEgretPump();
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { workerSetTimeout(resolve, ms); });
+  }
+
+  var pendingStatus=null;
+  function setStatus(text, level) {
+    pendingStatus=[String(text),level];
+    if(!drawable(panel))return;
+    if (!statusEl) return;
+    statusEl.textContent = String(text);
+    statusEl.style.color = level === "error" ? "#ff9c8d" :
+      (level === "success" ? "#a8df9b" :
+        (level === "warn" ? "#ffd27a" : "#9fd8ff"));
+  }
+
+  function starterVersionText() {
+    var build = window.__YD_RUNTIME_BUILD__ ||
+      window.__YD_STARTER_BUILD__ || "未知";
+    var loaderVersion = window.__YD_STARTER_LOADER_VERSION__ || "未知";
+    return "起号包：" + build + " · 加载器：" + loaderVersion;
+  }
+
+  function starterOption(id) {
+    if (!panel) return false;
+    var input = panel.querySelector("#" + id);
+    return !!(input && input.checked);
+  }
+
+  function fastOpenEnabled() {
+    if (!panel) return false;
+    return starterOption("ys_fast_open");
+  }
+
+  function parallelChestEnabled() {
+    if (!panel) return false;
+    return starterOption("ys_parallel_open");
+  }
+
+  function stopParallelChestLoop() {
+    parallelChest.token += 1;
+    parallelChest.independent = false;
+    if (parallelChest.timer) {
+      clearTimeout(parallelChest.timer);
+      parallelChest.timer = null;
+    }
+  }
+

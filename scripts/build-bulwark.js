@@ -7,9 +7,10 @@ new vm.Script(output);fs.writeFileSync(path.join(dist,'bulwark.protected.js'),ou
 cp.execFileSync(process.execPath,[path.join(root,'scripts/build-bulwark-preview.js')],{cwd:root});
 fs.copyFileSync(path.join(root,'降魔技能优先级配置.html'),path.join(dist,'bulwark-config.html'));
 if(process.argv.includes('--push')){
+ const {assemble}=require('./assemble.cjs');assemble(['console']);
  const git=args=>cp.execFileSync('git',args,{cwd:dist,encoding:'utf8'}).trim();
  git(['add','--','bulwark.protected.js','bulwark-config.html']);git(['commit','-m','feat: opening skill reroll with real defeat and restart']);
- const sha=git(['rev-parse','HEAD']),file=path.join(root,'console.js'),s=fs.readFileSync(file,'utf8');
+ const sha=git(['rev-parse','HEAD']),file=path.join(root,'modules/console/activities/bulwark.jsinc'),s=fs.readFileSync(file,'utf8');
  const next=s.replace(/15279676722\/mytool-dist\/[0-9a-f]{40}\/bulwark\.protected\.js/,'15279676722/mytool-dist/'+sha+'/bulwark.protected.js');
- if(next===s)throw Error('Console bulwark pin not found');fs.writeFileSync(file,next,'utf8');git(['push','origin','master']);console.log('Published bulwark runtime',sha);
+ if(next===s)throw Error('Console bulwark pin not found');fs.writeFileSync(file,next,'utf8');assemble(['console']);git(['push','origin','master']);console.log('Published bulwark runtime',sha);
 }

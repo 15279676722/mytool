@@ -1,0 +1,730 @@
+  async function runStarterWithThemeRetry(token) {
+    for (var attempt = 1; attempt <= 21; attempt++) {
+      ensureRunning(token);
+      try { return await runStarter(token); }
+      catch (error) {
+        if ((error && error.code === "STARTER_STOPPED") || !/loginTheme/i.test(errorText(error))) throw error;
+        if (attempt >= 21) {
+          addLog("登录主题首次尝试及20次重试均未就绪，停止自动重试，请检查游戏加载状态", "error");
+          throw error;
+        }
+        addLog("登录主题尚未就绪：" + errorText(error) + "；10秒后自动重试（" + attempt + "/20）", "warn");
+        for (var remaining = 10; remaining > 0; remaining--) {
+          ensureRunning(token);
+          setStatus("登录界面加载中，" + remaining + "秒后重试（" + attempt + "/20，可点击停止）", "warn");
+          await sleep(1000);
+        }
+        ensureRunning(token);
+      }
+    }
+  }
+
+  async function runStarter(token) {
+    var accountInput = panel.querySelector("#ys_account");
+    var passwordInput = panel.querySelector("#ys_password");
+    var inviteInput = panel.querySelector("#ys_invite");
+    var serverInput = panel.querySelector("#ys_server");
+    var account = accountInput.value.trim();
+    secretPassword = passwordInput.value;
+    var inviteCode = inviteInput.value.trim();
+    var targetServerZone = checkFleetZone(alreadyInGame()?null:serverInput&&serverInput.value);
+    if (alreadyInGame()) {if(window.__YD_TAB_ACCOUNT__&&String(window.UserInfo?.openId||"")!==String(window.__YD_TAB_ACCOUNT__))throw Error("标签页账号不符，暂停执行，请切回独立窗口");
+      setStatus("检测到当前账号已经登录，跳过注册和登录流程", "success");
+      addLog("检测到当前账号已经登录，直接使用当前角色", "success");
+      closeStartupPopups();
+      await waitMainScene(token, targetServerZone);
+    } else {
+      if (account.length < 6) throw new Error("账号至少需要 6 位");
+      if (secretPassword.length < 6) throw new Error("密码至少需要 6 位");
+      setStatus("开始起号：" + maskAccount(account) +
+        (targetServerZone > 0 ? "（" + targetServerZone + "区）" : "") +
+        (inviteCode ? "，已填写邀请码" : ""));
+      addLog("开始注册/登录账号 " + maskAccount(account) +
+        (targetServerZone > 0 ? "，目标区服：" + targetServerZone + "区" : ""));
+      var loginErr = null;
+      for (var loginTry = 1; loginTry <= 8; loginTry++) {
+        ensureRunning(token);
+        try {
+          await registerAndLogin(
+            account,
+            secretPassword,
+            inviteCode,
+            true,
+            token
+          );
+          loginErr = null;
+          break;
+        } catch (err) {
+          if (err && err.code === "STARTER_STOPPED") throw err;
+          loginErr = err;
+          var em = errorText(err);
+          // loginTheme 由起号入口统一等待10秒重试，覆盖登录流程外抛出的同类异常。
+          if (/loginTheme/i.test(em)) throw err;
+          if (/Cannot read properties of undefined|not defined|未就绪/i.test(em) && loginTry < 8) {
+            addLog("游戏登录界面尚未初始化完成（" + em + "），2 秒后自动重试（" + loginTry + "/8）", "warn");
+            setStatus("等待游戏登录界面加载（重试 " + loginTry + "/8）...", "warn");
+            await sleep(2000);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (loginErr) throw loginErr;
+      addLog("登录成功，等待选区并进入游戏主城", "success");
+      await waitMainScene(token, targetServerZone);
+    }
+    closeStartupPopups();
+    addLog("已进入游戏主城", "success");
+    if(loadDailySelection().daily_chest_exchange){
+      try{await trackedDaily("daily_chest_exchange",window.GameGlobalYDXZ,token,runDailyChestConversion)}
+      catch(e){addLog("一键开箱："+errorText(e),"warn")}
+      ensureRunning(token);
+    }
+    var redeemActorId = "";
+    try {
+      redeemActorId = String(
+        (window.GameGlobalYDXZ && window.GameGlobalYDXZ.actorModel &&
+          window.GameGlobalYDXZ.actorModel.actorID) || ""
+      );
+    } catch (e) {}
+    var redeemSig = REDEEM_CODES.map(function (x) { return x.code; }).join(",");
+    var redeemKey = redeemActorId ? "yd_starter_redeemed_v1_" + redeemActorId : "";
+    var alreadyRedeemed = false;
+    if (redeemKey && !lastAuthWasNewRegister) {
+      try {
+        alreadyRedeemed = window.localStorage.getItem(redeemKey) === redeemSig;
+      } catch (e) {}
+    }
+    var redeemResult = alreadyRedeemed
+      ? { skipped: true, reason: "already", success: 0, failed: 0 }
+      : await redeemCodes(token);
+    lastAuthWasNewRegister = false;
+    if (redeemResult.skipped) {
+      addParallelLog(
+        "redeem",
+        redeemResult.reason === "already"
+          ? "本角色已领取过当前全部兑换码，已跳过"
+          : "兑换码接口尚未加载，本次已跳过",
+        "info"
+      );
+    } else {
+      if (redeemKey && !redeemStopped) {
+        try { window.localStorage.setItem(redeemKey, redeemSig); } catch (e) {}
+      }
+      addParallelLog(
+        "redeem",
+        "兑换码处理完成：成功 " + redeemResult.success +
+          "，失败/已领取 " + redeemResult.failed,
+        redeemResult.success > 0 ? "success" : "warn"
+      );
+    }
+    for(const [label,task] of [["邮件",claimAllMails]]){
+      ensureRunning(token);
+      try{await trackedDaily("claim_mails",window.GameGlobalYDXZ,token,task);}catch(e){addLog(label+"："+errorText(e),"warn");}
+    }
+    ensureRunning(token);
+    saveResume({main:true,handled:dailyBatchState.running});
+    triggerChestGrowthAsync(token, "兑换码领取后");
+    autoStartMythicParallelIfPossible("启动探测");
+    startParallelChestLoop(token);
+    startParallelWarlordLoop(token);
+    setStatus("账号已进入游戏，正在自动推进主线任务...");
+    var taskResult = await runMainTaskAutomation(token);
+    if (taskResult.complete && parallelChestEnabled() && running &&
+      token === runToken) {
+      addLog("主线任务链已完成，开箱并行继续运行（点“停止起号”结束）",
+        "success");
+      setStatus("起号完成：主线已完成，并行开箱继续中...", "success");
+      while (running && token === runToken && parallelChestEnabled()) {
+        await sleep(1000);
+      }
+      if (running && token === runToken) {
+        addLog("开箱并行开关已关闭，本轮自动结束", "warn");
+      }
+    }
+    var taskText = mainTaskText();
+    if (taskResult.complete) {
+      setStatus("起号完成：主线任务链已全部完成。", "success");
+      addLog("起号结束：" + taskText, "success");
+    } else {
+      setStatus("已停止" + (stopReason ? "：" + stopReason : "") +
+        "。" + taskText, "warn");
+      addLog("起号已停止" + (stopReason ? "（" + stopReason + "）" : "") +
+        "：" + taskText, "warn");
+    }
+  }
+
+  function resetStartButton() {
+    if (!startButton) return;
+    startButton.textContent = "开始起号";
+    startButton.style.background = "#28653e";
+    startButton.style.borderColor = "#8ecf9b";
+  }
+
+  function openPanel() {
+    try{checkFleetZone()}catch(e){window.alert(zoneDeniedText);return}
+    if(islandOnlyMode)return;
+    if (panel) {
+      panel.style.display = "block";
+      repaintPanels(panel);
+      return;
+    }
+    panel = document.createElement("div");
+    panel.id = "yd_starter_panel";
+    panel.style.cssText =
+      "position:fixed;top:62px;right:14px;z-index:2147483600;" +
+      "width:min(620px,calc(100vw - 18px));max-height:90vh;overflow:auto;" +
+      "box-sizing:border-box;padding:13px;border:2px solid #d7b46a;" +
+      "border-radius:12px;background:rgba(17,26,21,.995);color:#e8e1d0;" +
+      "font:13px/1.45 sans-serif;box-shadow:0 10px 36px #000c";
+    panel.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+        "<div><b style='font-size:18px;color:#ffe6a8'>自动起号控制台</b>" +
+          "<div id='ys_version' style='font-size:10px;color:#9b9f91;" +
+          "margin-top:2px'>版本读取中...</div></div>" +
+        "<div style='display:flex;gap:6px;align-items:center'>" +
+          "<button id='ys_min' type='button' style='padding:5px 9px'>最小化</button>" +
+          "<button id='ys_close' type='button' style='padding:5px 9px'>关闭</button>" +
+        "</div>" +
+      "</div>" +
+      "<div style='font-size:11px;color:#aeb9aa;margin:7px 0 10px'>" +
+        "填写账号、密码和邀请码后只点一次“开始起号”。之后自动完成注册/登录、" +
+        "兑换码、主线引导、任务奖励、阶段战斗和弹窗处理。" +
+        "账号信息只保存在当前页面内存；密码不入日志、不写 localStorage。" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:74px 1fr;gap:8px;" +
+      "padding:9px;border:1px solid #40584a;border-radius:8px;background:#18261c'>" +
+        "<span>账号</span><input id='ys_account' autocomplete='off' value='2043037861' " +
+        "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
+        "<span>密码</span><input id='ys_password' type='password' value='123456' " +
+        "autocomplete='new-password' style='padding:7px;background:#101710;color:#fff;" +
+        "border:1px solid #587064;border-radius:6px'>" +
+        "<span>邀请码</span><input id='ys_invite' autocomplete='off' value='w888' " +
+        "style='padding:7px;background:#101710;color:#fff;border:1px solid #587064;border-radius:6px'>" +
+        "<span>选区</span><div style='display:flex;gap:6px;align-items:center'>" +
+        "<select id='ys_server' style='flex:1;padding:7px;background:#101710;color:#fff;" +
+        "border:1px solid #587064;border-radius:6px'></select>" +
+        "<span id='ys_server_count' style='font-size:11px;color:#9fb3a7;white-space:nowrap'>共 17 区</span>" +
+        "<button id='ys_server_refresh' type='button' style='padding:6px 8px;border:1px solid #587064;" +
+        "border-radius:6px;background:#24382c;color:#dff7ef;font-size:11px;cursor:pointer'>刷新</button>" +
+        "</div>" +
+      "</div>" +
+      "<input id='ys_fast_open' type='checkbox' " + (recruitPowerCaps.fastChest ? "checked" : "") + " style='display:none'>" +
+      "<input id='ys_parallel_open' type='checkbox' checked style='display:none'>" +
+      "<div id='ys_starter_cfg_card' style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c'>" +
+        "<div style='margin-bottom:8px;color:#ffe6a8;font-weight:bold'>" +
+        "起号配置</div>" +
+        "<div style='display:flex;flex-wrap:wrap;gap:14px;color:#cfd8ca;" +
+        "font-size:11px'>" +
+          "<label><input id='ys_buy_gold' type='checkbox' checked> 金币不足自动购买（每轮10万钻石）</label>" +
+          "<label><input id='ys_buy_speed' type='checkbox' checked> 加速券不足自动购买（每轮15万钻石）</label>" +
+        "</div>" +
+      "</div>" +
+      "<div style='margin:9px 0;padding:9px;border:1px solid #40584a;" +
+      "border-radius:8px;background:#18261c'>" +
+        "<div style='margin-bottom:8px;color:#ffe6a8;font-weight:bold'>" +
+        "并行功能</div>" +
+        "<div style='display:flex;flex-wrap:wrap;gap:9px'>" +
+          "<button id='ys_redeem_action' type='button' style='padding:7px 11px;" +
+          "border:1px solid #718277;border-radius:6px;background:#303a32;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>自动领取兑换码</button>" +
+          "<button id='ys_fast_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>极速开箱：关闭</button>" +
+          "<button id='ys_parallel_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #63c6d8;border-radius:6px;background:#245d67;" +
+          "color:#dff7ef;font:bold 12px sans-serif'>自动开箱：开启</button>" +
+          "<button id='ys_speed_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #d7b46a;border-radius:6px;background:#493d20;" +
+          "color:#ffe6a8;font:bold 12px sans-serif'>开箱倍速：5x</button>" +
+          "<button id='ys_discount_toggle' type='button' style='padding:7px 11px;border:1px solid #718277;border-radius:6px;background:#303a32;color:#dff7ef;font:bold 12px sans-serif'>折扣商店：关闭</button>" +
+          "<button id='ys_lv160_run' type='button' style='padding:7px 11px;" +
+          "border:1px solid #d7b46a;border-radius:6px;background:#59391e;" +
+          "color:#ffe6a8;font:bold 12px sans-serif'>日常任务清单与批量执行</button>" +
+          "<button id='ys_bg_keepalive_toggle' type='button' style='padding:7px 11px;" +
+          "border:1px solid #6bd89b;border-radius:6px;background:#1f5234;" +
+          "color:#dff7ea;font:bold 12px sans-serif'>后台保活：开启</button>" +
+          "<button id='ys_fleet_console_btn' type='button' style='padding:7px 11px;" +
+          "border:1px solid #7ab6ff;border-radius:6px;background:#1d3b66;" +
+          "color:#e3f0ff;font:bold 12px sans-serif'>多号总控台 (1在线)</button>" +
+        "</div>" +
+        "<div style='margin-top:8px;color:#cfd8ca;font-size:11px'>折扣商店购买：<label><input id='ys_discount_gem' type='checkbox' checked> 宝石券</label> <label><input id='ys_discount_rune' type='checkbox' checked> 符文石</label>（刷新耗钻，钻石不足自动停）</div>" +
+        "<div id='ys_discount_stats' style='margin-top:6px;color:#9fd8ff;font-size:11px'></div>" +
+        "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
+        "这里的按钮可单独启动或关闭并行任务；" +
+        "兑换码点击后会打开独立领取窗口并输出明细日志。" +
+        "</div>" +
+      "</div>" +
+      "<div id='ys_progress' style='display:flex;flex-wrap:wrap;gap:8px 18px;" +
+      "margin:9px 0;padding:8px 10px;border:1px solid #40584a;border-radius:8px;" +
+      "background:#152219;color:#9fb3a7;font-size:12px'>等待开始</div>" +
+      "<div id='ys_log' style='height:190px;overflow:auto;margin:9px 0;padding:8px;" +
+      "box-sizing:border-box;border:1px solid #354231;border-radius:7px;" +
+      "background:#0d140f;color:#a9c6d9;font:11px/1.45 monospace'>" +
+        "起号日志将在这里显示</div>" +
+      "<div id='ys_status' style='margin:9px 0;padding:8px;border:1px solid #354231;" +
+      "border-radius:7px;background:#1b281d;color:#9fd8ff;min-height:54px'>" +
+      "等待填写账号信息</div>" +
+      "<button id='ys_start' type='button' style='display:block;width:100%;padding:11px;" +
+      "border:1px solid #8ecf9b;border-radius:8px;background:#28653e;" +
+      "color:#eaffed;font:bold 15px sans-serif'>开始起号</button>" +
+      "<div style='margin-top:8px;color:#8f9b8d;font-size:11px'>" +
+      "起号过程中再次点击按钮即可停止；日常功能与起号控制台互不影响。</div>";
+    document.body.appendChild(panel);
+    statusEl = panel.querySelector("#ys_status");
+    startButton = panel.querySelector("#ys_start");
+    logEl = panel.querySelector("#ys_log");
+    progressEl = panel.querySelector("#ys_progress");
+    var versionEl = panel.querySelector("#ys_version");
+    versionEl.textContent = starterVersionText();
+    logLines = [];
+    logEl.innerHTML = "";
+    if(fleetLite){logEl.style.display="none";lastLiteError="";}
+    addLog("加载成功｜" + starterVersionText(), "success");
+    updateFeatureButtons();
+    syncChestMaxOptionVisibility();
+    var passwordInput = panel.querySelector("#ys_password");
+    var inviteInput = panel.querySelector("#ys_invite");
+    populateServerSelect([], DEFAULT_SERVER_ZONE);
+    refreshServerSelectOptions(true);
+    var serverRefreshBtn = panel.querySelector("#ys_server_refresh");
+    if (serverRefreshBtn) {
+      serverRefreshBtn.onclick = function () {
+        refreshServerSelectOptions(false);
+      };
+    }
+    panel.querySelector("#ys_redeem_action").onclick =
+      runRedeemIndependent;
+    panel.querySelector("#ys_fast_toggle").onclick =
+      toggleFastOpenButton;
+    panel.querySelector("#ys_parallel_toggle").onclick =
+      toggleParallelOpenButton;
+    panel.querySelector("#ys_speed_toggle").onclick =
+      cycleChestSpeedButton;
+    panel.querySelector("#ys_discount_toggle").onclick = toggleDiscountShop;
+    panel.querySelector("#ys_discount_gem").checked = discountShop.gem;
+    panel.querySelector("#ys_discount_rune").checked = discountShop.rune;
+    panel.querySelector("#ys_discount_gem").onchange = function () { discountShop.gem = this.checked; };
+    panel.querySelector("#ys_discount_rune").onchange = function () { discountShop.rune = this.checked; };
+    updateDiscountShopButton();
+    var lv160Btn = panel.querySelector("#ys_lv160_run");
+    if (lv160Btn) {
+      lv160Btn.onclick = function(){
+        openDailyTasksPanel();
+        var daily=dailyBatchState.panel;
+        if(!daily||islandOnlyMode)return;
+        if(daily.classList.contains("yd-compact-panel"))daily.querySelector("#ys_daily_min").click();
+        daily.scrollTop=0;
+      };
+    }
+    attachPanelMinimize(panel, panel.querySelector("#ys_min"), {
+      minWidth: "260px",
+      headerMarginBottom: "0px"
+    });
+    var bgKeepBtn = panel.querySelector("#ys_bg_keepalive_toggle");
+    function refreshBgKeepBtn() {
+      if (!bgKeepBtn) return;
+      if (bgKeepAlive.enabled) {
+        bgKeepBtn.textContent = bgKeepAlive.workerOk ? "后台保活：开启(Worker)" : "后台保活：开启";
+        bgKeepBtn.style.background = "#1f5234";
+        bgKeepBtn.style.borderColor = "#6bd89b";
+      } else {
+        bgKeepBtn.textContent = "后台保活：关闭";
+        bgKeepBtn.style.background = "#303a32";
+        bgKeepBtn.style.borderColor = "#718277";
+      }
+    }
+    if (bgKeepBtn) {
+      refreshBgKeepBtn();
+      bgKeepBtn.onclick = function () {
+        bgKeepAlive.enabled = !bgKeepAlive.enabled;
+        if (bgKeepAlive.enabled) {
+          initBgKeepAliveWorker();
+          startBgEgretPump();
+        }
+        refreshBgKeepBtn();
+        addLog("后台标签页保活防节流已" + (bgKeepAlive.enabled ? "开启" : "关闭"), bgKeepAlive.enabled ? "success" : "warn");
+      };
+    }
+    var fleetBtn = panel.querySelector("#ys_fleet_console_btn");
+    if (fleetBtn) {
+      fleetBtn.onclick = openFleetConsole;
+      updateFleetOnlineBadge();
+    }
+    startButton.onclick = async function () {
+      if(islandOnlyMode){setStatus("纯海岛模式中，请先在总控台关闭纯海岛模式","warn");return;}
+      if(specialistState&&specialistState.running){addLog("请先停止专项强化，再启动主线","warn");return;}
+      if (running) {
+        if (Date.now() - runStartedAt < 1500) {
+          addLog("刚点击开始，本次点击已忽略（防止误触停止）", "warn");
+          return;
+        }
+        stopReason = "用户点击停止";
+        cancelCampSettlement();
+        saveResume({main:false});
+        runToken++;
+        running = false;
+        setStatus("正在停止，请稍候...", "warn");
+        startButton.textContent = "正在停止...";
+        startButton.style.background = "#4a3a2a";
+        startButton.style.borderColor = "#c9b08a";
+        addLog("用户停止起号", "warn");
+        return;
+      }
+      if (runSettling) {
+        addLog("上一轮还在收尾，请稍后再点", "warn");
+        return;
+      }
+      var accountInput = panel.querySelector("#ys_account");
+      if (!alreadyInGame() &&
+        (!accountInput.value.trim() || !passwordInput.value)) {
+        setStatus("请先填写账号和密码", "error");
+        return;
+      }
+      running = true;
+      runSettling = true;
+      runStartedAt = Date.now();
+      stopReason = "";
+      var token = ++runToken;
+      startButton.textContent = "停止起号";
+      startButton.style.background = "#752f29";
+      startButton.style.borderColor = "#e07368";
+      var hadError = false;
+      try {
+        if(resumeMain){
+          const prior=readResume();
+          resumedToken=prior?.handled||prior?.daily?token:-1;
+          startParallelChestLoop(token);
+          startParallelWarlordLoop(token);
+          const result=await runMainTaskAutomation(token);
+          if(result.complete)setStatus("主线已完成，重连后继续并行任务","success");
+          while(result.complete&&running&&token===runToken&&parallelChestEnabled())await sleep(1000);
+        }else await runStarterWithThemeRetry(token);
+      } catch (error) {
+        hadError = true;
+        if (error && error.code === "STARTER_STOPPED") {
+          setStatus("已停止" + (stopReason ? "：" + stopReason : ""), "warn");
+          addLog("起号任务已停止" +
+            (stopReason ? "（" + stopReason + "）" : ""), "warn");
+        } else {
+          setStatus("起号停止：" + errorText(error), "error");
+          addLog("起号出错：" + errorText(error), "error");
+          if(!fleetLite)window.console.error("[YDStarter]", error);
+        }
+      } finally {
+        if(token===runToken)saveResume({main:false});
+        if (token === runToken) runToken++;
+        running = false;
+        runSettling = false;
+        secretPassword = "";
+        if (!hadError) {
+          passwordInput.value = "";
+          inviteInput.value = "";
+        }
+        resetStartButton();
+      }
+    };
+
+    panel.querySelector("#ys_close").onclick = function () {
+      stopReason = "面板已关闭";
+      cancelCampSettlement();
+        saveResume({main:false});
+      runToken++;
+      running = false;
+      stopParallelChestLoop();
+      stopMythicParallelLoop();
+      if (discountShop.enabled) stopDiscountShop("面板已关闭");
+      redeemRunToken += 1;
+      redeemIndependentRunning = false;
+      redeemStopped = true;
+      secretPassword = "";
+      passwordInput.value = "";
+      inviteInput.value = "";
+      panel.remove();
+      panel = null;
+      statusEl = null;
+      startButton = null;
+      logEl = null;
+      progressEl = null;
+    };
+  }
+
+  // ===== 多标签页「起号总控台」（BroadcastChannel 同源实时互联 + 远程控制 + 日志查看） =====
+  var FLEET_CHANNEL_NAME = "yd_starter_fleet_v1";
+  var FLEET_TAB_ID = "tab_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  var fleetState = {
+    channel: null,
+    peers: {},
+    selectedLogTabId: FLEET_TAB_ID,
+    hbTimer: null,
+    uiTimer: null
+  };
+
+  function calcAttrMapPower(g, attrMap) {
+    if (!attrMap || typeof attrMap !== "object") return 0;
+    try {
+      if (window.AttrPowerUtil && typeof window.AttrPowerUtil.calPowerByAttrMap === "function") {
+        var p0 = Number(window.AttrPowerUtil.calPowerByAttrMap(attrMap));
+        if (Number.isFinite(p0) && p0 > 0) return Math.floor(p0);
+      }
+      var jt = resolveGameBinding("Jt");
+      if (jt && typeof jt.calPowerByAttrMap === "function") {
+        var p = Number(jt.calPowerByAttrMap(attrMap));
+        if (Number.isFinite(p) && p > 0) return Math.floor(p);
+      }
+    } catch (e) {}
+    var attrCfg = (g && g.Config && g.Config.KnightsAttributeConfig) || {};
+    var sum = 0;
+    Object.keys(attrMap).forEach(function (k) {
+      var v = Number(attrMap[k] || 0);
+      if (!v) return;
+      var row = attrCfg[k];
+      var w = Number(row && (row.power || row.fightPower || row.weight) || 0);
+      if (w > 0) sum += v * w;
+    });
+    return Math.floor(sum);
+  }
+
+  function calcAttrListPower(g, arr) {
+    if (!Array.isArray(arr) || !arr.length) return 0;
+    var map = {};
+    arr.forEach(function (a) {
+      if (!a) return;
+      var t = Number(a.type || a.id || a.attrType || 0);
+      var v = Number(a.value || a.val || a.num || 0);
+      if (t > 0 && v) map[t] = (map[t] || 0) + v;
+    });
+    return calcAttrMapPower(g, map);
+  }
+
+  function collectAccountDetailedMetrics(g) {
+    var out = {
+      power: 0,
+      warlordPower: 0,
+      warlordCount: "",
+      rarityPower: 0,
+      rarityCount: "",
+      petMain: "",
+      petAssists: "",
+      partnerMain: "",
+      partnerAssists: "",
+      einherjarText: "",
+      diamonds: 0,
+      voucher: 0,
+      chests: 0,
+      yufu: 0,
+      superOre: 0,
+      hpRuneLv: 0,
+      supremeCnt: 0,
+      minRefineStar: 0,
+      trialStage: "",
+      dailyErrorCount: 0,
+      lastErrorText: ""
+    };
+    if (!g) return out;
+    var ob = g.OpenBoxModel;
+    // 1. 总战力
+    try {
+      if (ob) {
+        out.power = Number(ob._serverPower) || Number(ob.SelfPowerCache) || Number(ob.attrCachePower) ||
+          Number(ob.info && ob.info.power) || 0;
+      }
+      if (!out.power) {
+        var jt = resolveGameBinding("Jt");
+        if (jt && typeof jt.getSelfPower === "function") out.power = Number(jt.getSelfPower()) || 0;
+      }
+    } catch (e) {}
+
+    // 2. 群雄战力
+    try {
+      var wm = g.WarlordModel;
+      if (wm) {
+        if (typeof wm.getAllWarlordAttrMap === "function") {
+          out.warlordPower = calcAttrMapPower(g, wm.getAllWarlordAttrMap());
+        } else if (typeof wm.getAllWarlordAttrsArray === "function") {
+          out.warlordPower = calcAttrListPower(g, wm.getAllWarlordAttrsArray());
+        }
+        if (typeof wm.getWarlordList === "function") {
+          var wList = wm.getWarlordList() || [];
+          var wAct = wList.filter(function (w) { return w && Number(w.uid) > 0; }).length;
+          out.warlordCount = wAct + "/" + wList.length;
+        }
+      }
+    } catch (e) {}
+
+    // 3. 秘宝战力（优先用 window.RarityUtil.getMyRarityTotalAttrMap / getMyTotalAttrs + window.AttrPowerUtil）
+    try {
+      var ru = window.RarityUtil || resolveGameBinding("RarityUtil");
+      if (ru) {
+        if (typeof ru.getMyRarityTotalAttrMap === "function") {
+          var rMap0 = ru.getMyRarityTotalAttrMap();
+          if (rMap0 && typeof rMap0 === "object") out.rarityPower = calcAttrMapPower(g, rMap0);
+        }
+        if (!out.rarityPower && typeof ru.getMyTotalAttrs === "function") {
+          var rArr0 = ru.getMyTotalAttrs();
+          if (Array.isArray(rArr0) && rArr0.length) {
+            if (window.AttrPowerUtil && typeof window.AttrPowerUtil.calPowerByAttr === "function") {
+              out.rarityPower = Math.floor(Number(window.AttrPowerUtil.calPowerByAttr(rArr0)) || 0);
+            } else {
+              out.rarityPower = calcAttrListPower(g, rArr0);
+            }
+          }
+        }
+      }
+      var rm = g.RarityModel;
+      if (rm && rm.rarityDataMap) {
+        var rVals = Object.keys(rm.rarityDataMap).map(function (k) { return rm.rarityDataMap[k]; }).filter(Boolean);
+        var rActList = rVals.filter(function (r) { return r && (r.isActive || Number(r.lv || r.level || 0) > 0 || Number(r.uid || 0) > 0); });
+        out.rarityCount = rActList.length + "/" + rVals.length;
+      }
+    } catch (e) {}
+
+    // 4. 魔兽（出战 + 助战 属性/强化/等级；注意 petAssistList 存的是 uid 数字数组）
+    try {
+      var petM = g.PetModel;
+      if (petM) {
+        var petAll = Array.isArray(petM.petList) ? petM.petList : [];
+        var findPetByUid = function (u) {
+          var nu = Number(u || 0);
+          if (!nu) return null;
+          for (var pi = 0; pi < petAll.length; pi++) {
+            if (petAll[pi] && Number(petAll[pi].uid) === nu) return petAll[pi];
+          }
+          return null;
+        };
+        var fmtPet = function (p) {
+          if (!p) return "";
+          var nm = getPetDisplayName(g, p);
+          var enh = Number(p.enhanceLv || 0);
+          var lv = Number(p.lv || p.level || 1);
+          var pwr = 0;
+          try {
+            if (typeof petM.getPetAttr === "function") pwr = calcAttrMapPower(g, petM.getPetAttr(p));
+          } catch (e) {}
+          return nm + "+" + enh + " Lv." + lv + (pwr > 0 ? ("(" + (pwr >= 10000 ? (pwr / 10000).toFixed(1) + "万" : pwr) + ")") : "");
+        };
+        var mainPet = petM.petSlot && Number(petM.petSlot.uid) > 0 ? (findPetByUid(petM.petSlot.uid) || petM.petSlot) : null;
+        out.petMain = mainPet ? fmtPet(mainPet) : "无";
+        var assArr = [];
+        if (Array.isArray(petM.petAssistList)) {
+          petM.petAssistList.forEach(function (x) {
+            var pObj = (x && typeof x === "object" && Number(x.uid) > 0) ? (findPetByUid(x.uid) || x) : findPetByUid(x);
+            if (pObj) assArr.push(pObj);
+          });
+        }
+        out.petAssists = assArr.length ? assArr.map(fmtPet).join(" / ") : "无";
+      }
+    } catch (e) {}
+
+    // 5. 战宠（出战 + 助战 品阶 + 等级）
+    try {
+      var partM = g.PartnerModel;
+      var pCfg = (g.Config && g.Config.PartnerConfig) || {};
+      if (partM && typeof partM.getOutboundDatas === "function") {
+        var obMap = partM.getOutboundDatas() || {};
+        var typeNames = { 1: "猪", 2: "兔", 3: "狗", 4: "猫" };
+        var qNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "神赐", 9: "璀璨" };
+        var fmtPartner = function (p) {
+          if (!p) return "";
+          var c = pCfg[p.id] || {};
+          var sp = typeNames[Number(c.type)] || ("宠" + (c.type || 0));
+          var qt = qNames[Number(c.quality || 0)] || ("Q" + (c.quality || 0));
+          var st = Number(c.star || 0) + "星";
+          var ly = Number(p.elementLayer || 0) > 0 ? ("-" + p.elementLayer + "层") : "";
+          return sp + "·" + qt + st + ly + " Lv." + Number(p.lv || 1);
+        };
+        out.partnerMain = obMap[0] ? fmtPartner(obMap[0]) : "无";
+        var pAss = [];
+        for (var pos = 1; pos <= 3; pos++) {
+          if (obMap[pos]) pAss.push(fmtPartner(obMap[pos]));
+        }
+        out.partnerAssists = pAss.length ? pAss.join(" / ") : "无";
+      }
+    } catch (e) {}
+
+    // 6. 战魂（品阶 + 红星/彩星个数）
+    try {
+      var em = g.EinherjarModel;
+      var heroMap = em && em.einherjarInfo && em.einherjarInfo.heroList;
+      if (heroMap) {
+        var heroes = Object.values(heroMap).filter(Boolean);
+        var eQNames = { 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "超凡", 9: "璀璨" };
+        if (heroes.length) {
+          heroes.sort(function (a, b) {
+            var ea = (a.isEquip || a.isBattle || Number(a.uid) === Number(em.einherjarInfo.equipUid)) ? 1 : 0;
+            var eb = (b.isEquip || b.isBattle || Number(b.uid) === Number(em.einherjarInfo.equipUid)) ? 1 : 0;
+            if (ea !== eb) return eb - ea;
+            var qa = Number(a.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[a.id] && g.Config.EinherjarConfig[a.id].quality) || 0);
+            var qb = Number(b.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[b.id] && g.Config.EinherjarConfig[b.id].quality) || 0);
+            return qb - qa;
+          });
+          var topH = heroes[0];
+          var hq = Number(topH.quality || (g.Config.EinherjarConfig && g.Config.EinherjarConfig[topH.id] && g.Config.EinherjarConfig[topH.id].quality) || 0);
+          var attrs = Array.isArray(topH.attrLocal) ? topH.attrLocal : [];
+          var redCnt = 0, colorCnt = 0;
+          attrs.forEach(function (a) {
+            var sl = Number(a && a.starLv || 0);
+            if (sl >= 8) colorCnt++;
+            else if (sl === 7) redCnt++;
+          });
+          out.einherjarText = (eQNames[hq] || ("Q" + hq)) + " · 彩" + colorCnt + " 红" + redCnt + " (" + attrs.length + "条)";
+        } else {
+          out.einherjarText = "未解锁";
+        }
+      }
+    } catch (e) {}
+
+    // 7. 扩展详细信息：核心资源（钻/代金/宝箱/玉符/极品矿/血符）、装备毕业度（至尊件数/精炼最低星）、试炼关卡、日常异常数
+    try {
+      if (ob) {
+        out.diamonds = Number(ob.getItemCountById(10300000)) || 0;
+        out.chests = Number(ob.getItemCountById(10400000)) || 0;
+        out.yufu = Number(ob.getItemCountById(15500002)) || 0;
+        out.superOre = Number(ob.getItemCountById(304000002)) || 0;
+        // 代金券优先读 UserInfo / OpenBoxModel 常见字段或道具 10300001
+        out.voucher = Number(ob.getItemCountById(10300001)) ||
+          Number(window.UserInfo && (window.UserInfo.voucher || window.UserInfo.Voucher || window.UserInfo.coupon)) || 0;
+        var supN = 0;
+        var minRef = 9999;
+        var hasRef = false;
+        var icMap = (g.Config && g.Config.KnightsItemConfig) || {};
+        for (var pt = 1; pt <= 12; pt++) {
+          var eq = typeof ob.getEquipByPart === "function" ? ob.getEquipByPart(pt) : null;
+          if (!eq) continue;
+          var q = Number((icMap[eq.id] && icMap[eq.id].quality) || eq.quality || 0);
+          if (q >= 10) supN++;
+          const stars=g.EquipModel?.getLvBySlot?.(pt);
+          if(Number.isSafeInteger(stars)&&stars>=0){hasRef=true;minRef=Math.min(minRef,stars)}
+        }
+        out.supremeCnt = supN;
+        out.minRefineStar = hasRef ? minRef : 0;
+      }
+    } catch (e) {}
+    try {
+      if (typeof getHpRuneLevel === "function") out.hpRuneLv = Number(getHpRuneLevel(g)) || 0;
+    } catch (e) {}
+    try {
+      var tm = g.TowerModel || g.TrialTowerModel || (g.OpenBoxModel && g.OpenBoxModel.info && g.OpenBoxModel.info.tower);
+      if (tm) {
+        var stage = Number(tm.curStage || tm.stage || tm.maxStage || tm.towerLv || 0);
+        if (stage > 0) {
+          var ch = Math.floor((stage - 1) / 15) + 1;
+          var st = ((stage - 1) % 15) + 1;
+          out.trialStage = ch + "-" + st;
+        }
+      }
+    } catch (e) {}
+    try {
+      var errs = (dailyBatchState && Array.isArray(dailyBatchState.errorLogs)) ? dailyBatchState.errorLogs : [];
+      out.dailyErrorCount = errs.length;
+      if (errs.length) {
+        var lastE = errs[errs.length - 1];
+        out.lastErrorText = (lastE && lastE.text) ? String(lastE.text) : "";
+      }
+    } catch (e) {}
+
+    return out;
+  }
+
+  var fleetVoucherCache = {owner:"",balance:null,updatedAt:0,nextAt:0,pending:false,version:0};

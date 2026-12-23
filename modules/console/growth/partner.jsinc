@@ -1,0 +1,631 @@
+  function openPartnerTrainPanel() {
+    var existing = document.getElementById("yd_partner_panel");
+    if (existing) { existing.remove(); return; }
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.PartnerModel || !g.OpenBoxModel) {
+      st.textContent = "战宠模块未就绪，请先进入游戏主城";
+      return;
+    }
+
+    function pText(id) {
+      try {
+        if (window.OpenBoxUtil && typeof window.OpenBoxUtil.ConvertLanguageToText === "function") {
+          return String(window.OpenBoxUtil.ConvertLanguageToText(id) || id);
+        }
+      } catch (e) {}
+      return String(id || "");
+    }
+    function pRpc(cmd, payload, timeoutMs) {
+      return new Promise(function (resolve, reject) {
+        var sock = window.GameSocket && window.GameSocket.ins ? window.GameSocket.ins() : null;
+        if (!sock || typeof sock.Rpc !== "function") { reject(new Error("GameSocket未就绪")); return; }
+        var done = false;
+        var t = setTimeout(function () {
+          if (done) return;
+          done = true;
+          reject(new Error("RPC " + cmd + " 超时"));
+        }, timeoutMs || 12000);
+        try {
+          sock.Rpc(cmd, payload, function (res) {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            resolve(res);
+          }, null, function (err) {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            reject(err || new Error("RPC " + cmd + " 失败"));
+          });
+        } catch (e) {
+          if (!done) { done = true; clearTimeout(t); reject(e); }
+        }
+      });
+    }
+    function pSleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function escHtml(s) {
+      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    var TYPE_NAMES = { 1: "猪", 2: "兔", 3: "狗", 4: "猫" };
+    var Q_NAMES = { 2: "绿", 3: "蓝", 4: "紫", 5: "黄", 6: "橙", 7: "红", 8: "神赐" };
+    var MUT_Q_NAMES = { 2: "优秀", 3: "精良", 4: "稀有", 5: "史诗", 6: "传说", 7: "神话", 8: "绝世" };
+    var MUT_Q_COLORS = { 2: "#7be382", 3: "#75bfff", 4: "#d59bff", 5: "#ffd26a", 6: "#ff9e5e", 7: "#ff6b6b", 8: "#ff88d1" };
+
+    function getPCfg(id) { return (g.Config && g.Config.PartnerConfig && g.Config.PartnerConfig[id]) || {}; }
+    function getBaseCfg() { return (g.Config && g.Config.PartnerBaseConfig) || {}; }
+    function getFeedCfg() { return (g.Config && g.Config.PartnerFeedConfig) || {}; }
+    function getMutCfg() { return (g.Config && g.Config.PartnerMutationConfig) || {}; }
+    function getLvCfg() { return (g.Config && g.Config.PartnerLevelConfig) || {}; }
+    function getItemCnt(id) { try { return Number(g.OpenBoxModel.getItemCountById(Number(id))) || 0; } catch (e) { return 0; } }
+
+    function partnerListSorted() {
+      var pm = g.PartnerModel;
+      var map = (pm && pm.partners) || {};
+      var arr = Object.keys(map).map(function (k) { return map[k]; }).filter(Boolean);
+      arr.sort(function (a, b) {
+        var ca = getPCfg(a.id), cb = getPCfg(b.id);
+        return (Number(cb.quality || 0) - Number(ca.quality || 0)) ||
+          (Number(cb.star || 0) - Number(ca.star || 0)) ||
+          (Number(b.elementLayer || 0) - Number(a.elementLayer || 0)) ||
+          (Number(b.lv || 0) - Number(a.lv || 0)) ||
+          (Number(a.uid || 0) - Number(b.uid || 0));
+      });
+      return arr;
+    }
+
+    function partnerTag(uid) {
+      var pm = g.PartnerModel;
+      if (!pm || !pm.outbounds) return "";
+      var mainP = typeof pm.getMainPosPartner === "function" ? pm.getMainPosPartner() : null;
+      if (mainP && Number(mainP.uid) === Number(uid)) return "[出战]";
+      if (typeof pm.isInOutbound === "function" && pm.isInOutbound(uid)) return "[助战]";
+      return "";
+    }
+
+    function partnerLabel(p) {
+      if (!p) return "未知战宠";
+      var c = getPCfg(p.id);
+      var sp = TYPE_NAMES[Number(c.type)] || ("类" + (c.type || 0));
+      var qn = Q_NAMES[Number(c.quality)] || ("Q" + (c.quality || 0));
+      var stStr = Number(c.star || 0) + "星" + (Number(p.elementLayer || 0) > 0 ? ("-" + p.elementLayer + "层") : "");
+      return sp + "·" + qn + stStr + " Lv." + Number(p.lv || 1) + " 成长" + Number(p.growth || 0) + "/" + Number(c.growthValue || 0) + " " + partnerTag(p.uid) + " (#" + p.uid + ")";
+    }
+
+    function mutName(type, quality) {
+      var mc = getMutCfg();
+      var byT = mc[type] || mc[String(type)];
+      if (!byT) return "技能#" + type;
+      var row = byT[quality] || byT[String(quality)] || byT[Object.keys(byT)[0]];
+      var nm = row && row.name ? pText(row.name) : ("技能#" + type);
+      return nm;
+    }
+
+    function updateLocalPartner(uid, respPartner) {
+      var pm = g.PartnerModel;
+      if (!pm || !pm._partners || !respPartner) return;
+      try {
+        var oldP = pm._partners[uid];
+        if (oldP && typeof oldP.constructor === "function" && oldP.constructor !== Object) {
+          pm._partners[uid] = new oldP.constructor(respPartner);
+        } else {
+          pm._partners[uid] = Object.assign(oldP || {}, respPartner);
+        }
+      } catch (e) {}
+    }
+
+    var box = document.createElement("div");
+    box.id = "yd_partner_panel";
+    box.style.cssText =
+      "position:fixed;top:64px;right:270px;z-index:2147483647;width:430px;max-height:84vh;overflow:auto;" +
+      "background:#152019;border:2px solid #59b385;border-radius:12px;padding:12px;color:#edf5ef;" +
+      "font:12px/1.45 sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.65)";
+    box.innerHTML =
+      "<div id='yd_pt_drag' style='display:flex;align-items:center;justify-content:space-between;cursor:move;user-select:none;margin:-2px 0 8px;padding-bottom:6px;border-bottom:1px solid #2e4838'>" +
+        "<div style='font-size:15px;font-weight:bold;color:#7ce6b8'>战宠喂养控制台（指定技能 / 进阶 / 反吞）</div>" +
+        "<button id='yd_pt_close' type='button' style='padding:2px 8px;border:1px solid #6b8876;border-radius:6px;background:#24352a;color:#dfeee4;cursor:pointer'>关闭</button>" +
+      "</div>" +
+      "<div style='display:flex;gap:6px;align-items:center;margin-bottom:6px'>" +
+        "<span style='white-space:nowrap;color:#a8d5ba'>目标战宠:</span>" +
+        "<select id='yd_pt_target' style='flex:1;padding:4px;background:#101a14;color:#ffe6a8;border:1px solid #486b56;border-radius:5px'></select>" +
+        "<button id='yd_pt_refresh' type='button' style='padding:4px 8px;border:1px solid #5c8a6e;border-radius:5px;background:#203628;color:#d6f5e2;cursor:pointer'>刷新</button>" +
+      "</div>" +
+      "<div id='yd_pt_info' style='padding:6px 8px;background:#101913;border:1px solid #2c4435;border-radius:6px;margin-bottom:8px;font-size:11px;color:#cde8d7'></div>" +
+      "<div style='margin-bottom:8px'>" +
+        "<div style='display:flex;align-items:center;justify-content:space-between;margin-bottom:4px'>" +
+          "<span style='color:#a8d5ba;font-weight:bold'>当前技能（点击可锁定/解锁）</span>" +
+          "<label style='font-size:11px;color:#d9c896'>心愿品质: " +
+            "<select id='yd_pt_wish' style='padding:2px 4px;background:#101a14;color:#ffe6a8;border:1px solid #486b56;border-radius:4px'>" +
+              "<option value='2'>优秀+</option><option value='3'>精良+</option><option value='4'>稀有+</option><option value='5'>史诗+</option>" +
+            "</select>" +
+          "</label>" +
+        "</div>" +
+        "<div id='yd_pt_skills' style='display:flex;flex-wrap:wrap;gap:5px;padding:6px;background:#101913;border:1px solid #2c4435;border-radius:6px;min-height:28px'></div>" +
+      "</div>" +
+      "<div style='padding:8px;background:#101913;border:1px solid #2c4435;border-radius:8px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px'>" +
+        "<div style='font-weight:bold;color:#8ef2c1'>① 自动喂养 · 指定技能 · 自动进阶</div>" +
+        "<label style='display:flex;align-items:center;gap:6px'>喂养果子: <select id='yd_pt_fruit' style='flex:1;padding:4px;background:#16241b;color:#fff;border:1px solid #486b56;border-radius:4px'></select></label>" +
+        "<label style='display:flex;align-items:center;gap:6px'>技能策略: " +
+          "<select id='yd_pt_mode' style='flex:1;padding:4px;background:#16241b;color:#ffe6a8;border:1px solid #486b56;border-radius:4px'>" +
+            "<option value='target'>指定技能（刷到目标技能替换未锁最低槽）</option>" +
+            "<option value='upgrade'>品质提升（遇到更高品质且不重复自动替换）</option>" +
+            "<option value='keep'>保留现有（空槽填入，槽满一律放弃，纯冲成长）</option>" +
+          "</select>" +
+        "</label>" +
+        "<div id='yd_pt_target_skill_row' style='display:flex;flex-direction:column;gap:5px'>" +
+          "<div style='display:flex;gap:6px;align-items:center'>" +
+            "<span>指定技能:</span>" +
+            "<select id='yd_pt_skill' style='flex:1;padding:4px;background:#16241b;color:#ffd27a;border:1px solid #486b56;border-radius:4px'></select>" +
+            "<select id='yd_pt_minq' style='width:78px;padding:4px;background:#16241b;color:#fff;border:1px solid #486b56;border-radius:4px'>" +
+              "<option value='2'>优秀+</option><option value='3'>精良+</option><option value='4'>稀有+</option><option value='5' selected>史诗+</option><option value='6'>传说+</option><option value='7'>神话+</option>" +
+            "</select>" +
+          "</div>" +
+          "<div style='display:flex;gap:12px;font-size:11px;color:#cde8d7'>" +
+            "<label><input id='yd_pt_autolock' type='checkbox' checked> 刷出后自动锁定</label>" +
+            "<label><input id='yd_pt_autostop' type='checkbox' checked> 刷出后自动停止</label>" +
+          "</div>" +
+        "</div>" +
+        "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>" +
+          "<label><input id='yd_pt_evolve' type='checkbox' checked> 成长满自动进阶</label>" +
+          "<select id='yd_pt_goal' style='flex:1;padding:3px 4px;background:#16241b;color:#ffe6a8;border:1px solid #486b56;border-radius:4px'>" +
+            "<option value='3-9'>目标：神赐 3-9（3星9层满阶）</option>" +
+            "<option value='803'>目标：神赐 3星</option>" +
+            "<option value='800'>目标：神赐 0星</option>" +
+            "<option value='none'>仅喂养不进阶</option>" +
+          "</select>" +
+        "</div>" +
+        "<div style='display:flex;gap:8px;margin-top:2px'>" +
+          "<button id='yd_pt_start' type='button' style='flex:1;padding:7px;border:1px solid #7ce6b8;border-radius:7px;background:#1f6845;color:#edfff6;font-weight:bold;cursor:pointer'>开始自动喂养 / 进阶</button>" +
+          "<button id='yd_pt_stop' type='button' style='width:84px;padding:7px;border:1px solid #e07368;border-radius:7px;background:#6b2a25;color:#ffe6e3;font-weight:bold;cursor:pointer'>停止</button>" +
+        "</div>" +
+      "</div>" +
+      "<div style='padding:8px;background:#101913;border:1px solid #2c4435;border-radius:8px;margin-bottom:8px;display:flex;flex-direction:column;gap:6px'>" +
+        "<div style='font-weight:bold;color:#ffb879'>② 战宠反吞（主战宠吸收同品种低品战宠成长值）</div>" +
+        "<label style='display:flex;align-items:center;gap:6px'>被吞战宠: <select id='yd_pt_sub' style='flex:1;padding:4px;background:#16241b;color:#ffd8b0;border:1px solid #6b5438;border-radius:4px'></select></label>" +
+        "<div style='display:flex;gap:8px'>" +
+          "<button id='yd_pt_swallow_one' type='button' style='flex:1;padding:6px;border:1px solid #e0a35c;border-radius:6px;background:#593b1a;color:#ffebd4;font-weight:bold;cursor:pointer'>单次反吞所选</button>" +
+          "<button id='yd_pt_swallow_all' type='button' style='flex:1;padding:6px;border:1px solid #e07368;border-radius:6px;background:#5e2924;color:#ffe2de;font-weight:bold;cursor:pointer'>批量反吞同种非出战</button>" +
+        "</div>" +
+        "<div style='font-size:10px;color:#9eb5a6'>安全保护：自动排除出战/助战中及神赐(品质8)战宠；反吞前需确认。</div>" +
+      "</div>" +
+      "<div id='yd_pt_log' style='padding:6px 8px;background:#0d1410;border:1px solid #263b2d;border-radius:6px;max-height:110px;overflow:auto;font-size:11px;color:#b8d9c4'>就绪</div>";
+
+    document.body.appendChild(box);
+
+    // 拖动支持
+    (function () {
+      var drag = box.querySelector("#yd_pt_drag");
+      var sx = 0, sy = 0, sl = 0, stTop = 0, dragging = false;
+      drag.onmousedown = function (ev) {
+        if (ev.target && ev.target.tagName === "BUTTON") return;
+        dragging = true;
+        var rect = box.getBoundingClientRect();
+        box.style.right = "auto";
+        box.style.left = rect.left + "px";
+        box.style.top = rect.top + "px";
+        sx = ev.clientX; sy = ev.clientY; sl = rect.left; stTop = rect.top;
+        ev.preventDefault();
+      };
+      document.addEventListener("mousemove", function (ev) {
+        if (!dragging) return;
+        box.style.left = (sl + ev.clientX - sx) + "px";
+        box.style.top = Math.max(8, stTop + ev.clientY - sy) + "px";
+      });
+      document.addEventListener("mouseup", function () { dragging = false; });
+    })();
+
+    var running = false;
+    var elTarget = box.querySelector("#yd_pt_target");
+    var elInfo = box.querySelector("#yd_pt_info");
+    var elSkills = box.querySelector("#yd_pt_skills");
+    var elWish = box.querySelector("#yd_pt_wish");
+    var elFruit = box.querySelector("#yd_pt_fruit");
+    var elMode = box.querySelector("#yd_pt_mode");
+    var elSkillRow = box.querySelector("#yd_pt_target_skill_row");
+    var elSkill = box.querySelector("#yd_pt_skill");
+    var elMinQ = box.querySelector("#yd_pt_minq");
+    var elAutoLock = box.querySelector("#yd_pt_autolock");
+    var elAutoStop = box.querySelector("#yd_pt_autostop");
+    var elEvolve = box.querySelector("#yd_pt_evolve");
+    var elGoal = box.querySelector("#yd_pt_goal");
+    var elSub = box.querySelector("#yd_pt_sub");
+    var elLog = box.querySelector("#yd_pt_log");
+
+    function pLog(msg, color) {
+      var line = document.createElement("div");
+      line.style.color = color || "#b8d9c4";
+      line.textContent = "[" + new Date().toTimeString().slice(0, 8) + "] " + msg;
+      elLog.insertBefore(line, elLog.firstChild);
+      while (elLog.children.length > 40) elLog.removeChild(elLog.lastChild);
+    }
+
+    function fillSkillOptions() {
+      var mc = getMutCfg();
+      var prev = elSkill.value;
+      var keys = Object.keys(mc).map(Number).filter(Boolean).sort(function (a, b) { return a - b; });
+      elSkill.innerHTML = keys.map(function (t) {
+        return "<option value='" + t + "'>" + escHtml(mutName(t, 5) + " (" + t + ")") + "</option>";
+      }).join("");
+      if (prev && elSkill.querySelector("option[value='" + prev + "']")) elSkill.value = prev;
+    }
+
+    function fillFruitOptions() {
+      var fc = getFeedCfg();
+      var prev = elFruit.value || "all";
+      var ic = (g.Config && g.Config.KnightsItemConfig) || {};
+      var ids = Object.keys(fc).map(Number).filter(function (id) {
+        return id > 0 && Number(fc[id] && fc[id].growth || 0) > 0 && getItemCnt(id) > 0;
+      }).sort(function (a, b) {
+        return (Number(fc[b].growth || 0) - Number(fc[a].growth || 0)) || (a - b);
+      });
+      var opts = "<option value='all'>自动使用全部果子（高成长优先，共 " + ids.reduce(function (s, id) { return s + getItemCnt(id); }, 0) + " 个）</option>";
+      ids.forEach(function (id) {
+        var nm = (ic[id] && ic[id].name) ? pText(ic[id].name) : ("果子#" + id);
+        opts += "<option value='" + id + "'>" + escHtml(nm + " (+" + fc[id].growth + "成长) ×" + getItemCnt(id)) + "</option>";
+      });
+      elFruit.innerHTML = opts;
+      if (elFruit.querySelector("option[value='" + prev + "']")) elFruit.value = prev;
+    }
+
+    function renderSelectedPartner() {
+      var uid = Number(elTarget.value || 0);
+      var pm = g.PartnerModel;
+      var p = uid && pm && pm.partners ? pm.partners[uid] : null;
+      if (!p) {
+        elInfo.textContent = "未选择战宠";
+        elSkills.innerHTML = "";
+        elSub.innerHTML = "<option value='0'>无可用被吞战宠</option>";
+        return;
+      }
+      var c = getPCfg(p.id);
+      var base = getBaseCfg();
+      var unlockArr = Array.isArray(base.mutationUnlock) ? base.mutationUnlock : [3, 4, 5, 6, 7, 7, 8, 8];
+      var maxSlots = unlockArr.filter(function (q) { return Number(c.quality || 0) >= Number(q); }).length;
+      elInfo.innerHTML =
+        "<div><b>" + escHtml(partnerLabel(p)) + "</b></div>" +
+        "<div>进阶门槛: 最低 <b>" + Number(c.growthLimit || 0) + "</b> / 满值 <b>" + Number(c.growthValue || 0) + "</b> | 技能槽位: " +
+        ((p.mutationList && p.mutationList.length) || 0) + "/" + maxSlots +
+        (p.temp ? (" | <span style='color:#ff9e5e'>待确认技能: " + escHtml(mutName(p.temp.type, p.temp.quality)) + "</span>") : "") + "</div>";
+
+      elWish.value = String(pm.mutationWishQuality || 2);
+
+      // 技能列表 + 点击锁定/解锁
+      var list = Array.isArray(p.mutationList) ? p.mutationList : [];
+      if (!list.length) {
+        elSkills.innerHTML = "<span style='color:#7d9486;font-size:11px'>暂无技能</span>";
+      } else {
+        elSkills.innerHTML = list.map(function (m, idx) {
+          var q = Number(m && m.quality || 2);
+          var col = MUT_Q_COLORS[q] || "#fff";
+          var locked = !!(m && m.isLock);
+          return "<button type='button' class='yd_pt_sk_btn' data-idx='" + idx + "' data-lock='" + (locked ? "1" : "0") + "' " +
+            "style='padding:3px 7px;border:1px solid " + (locked ? "#ffd26a" : "#3a5645") + ";border-radius:5px;background:" +
+            (locked ? "#3b321b" : "#18271e") + ";color:" + col + ";font-size:11px;cursor:pointer'>" +
+            (locked ? "🔒" : "🔓") + escHtml((MUT_Q_NAMES[q] || ("Q" + q)) + "·" + mutName(m.type, q)) + "</button>";
+        }).join("");
+        Array.prototype.slice.call(elSkills.querySelectorAll(".yd_pt_sk_btn")).forEach(function (btn) {
+          btn.onclick = async function () {
+            var idx = Number(btn.getAttribute("data-idx"));
+            var nextLock = btn.getAttribute("data-lock") !== "1";
+            try {
+              var res = await pRpc(13208, { uid: uid, index: idx, isLock: nextLock }, 8000);
+              if (res && res.partner) updateLocalPartner(uid, res.partner);
+              pLog((nextLock ? "已锁定" : "已解锁") + " 第 " + (idx + 1) + " 个技能", "#ffe6a8");
+              renderSelectedPartner();
+            } catch (e) {
+              pLog("切换技能锁定失败：" + (e && e.message || e), "#ff8a80");
+            }
+          };
+        });
+      }
+
+      // 填充可反吞战宠列表（同品种、非当前主战宠、品质 < 8、非出战/助战）
+      var subs = partnerListSorted().filter(function (sp) {
+        if (!sp || Number(sp.uid) === uid) return false;
+        var sc = getPCfg(sp.id);
+        if (Number(sc.type) !== Number(c.type)) return false;
+        if (Number(sc.quality || 0) >= 8) return false;
+        if (typeof pm.isInOutbound === "function" && pm.isInOutbound(sp.uid)) return false;
+        return true;
+      });
+      if (!subs.length) {
+        elSub.innerHTML = "<option value='0'>无同品种可反吞战宠（需非出战且低于神赐）</option>";
+      } else {
+        elSub.innerHTML = subs.map(function (sp) {
+          var sc = getPCfg(sp.id);
+          var gain = Number(sp.growth || 0) + Number(sc.feedGrowthValue || 0);
+          return "<option value='" + sp.uid + "'>" + escHtml(partnerLabel(sp) + " → +" + gain + "成长") + "</option>";
+        }).join("");
+      }
+    }
+
+    function refreshAll() {
+      var prev = Number(elTarget.value || 0);
+      var arr = partnerListSorted();
+      elTarget.innerHTML = arr.map(function (p) {
+        return "<option value='" + p.uid + "'>" + escHtml(partnerLabel(p)) + "</option>";
+      }).join("");
+      if (prev && elTarget.querySelector("option[value='" + prev + "']")) {
+        elTarget.value = String(prev);
+      } else if (arr.length) {
+        // 默认优先选猪
+        var pig = arr.find(function (p) { return Number(getPCfg(p.id).type) === 1; });
+        elTarget.value = String(pig ? pig.uid : arr[0].uid);
+      }
+      fillFruitOptions();
+      fillSkillOptions();
+      renderSelectedPartner();
+    }
+
+    elTarget.onchange = function () { renderSelectedPartner(); };
+    elMode.onchange = function () {
+      elSkillRow.style.display = elMode.value === "target" ? "flex" : "none";
+    };
+    elWish.onchange = async function () {
+      var q = Number(elWish.value || 2);
+      try {
+        var res = await pRpc(13209, { quality: q }, 8000);
+        if (res && res.result === 0) {
+          g.PartnerModel.mutationWishQuality = q;
+          pLog("心愿品质已设为：" + (MUT_Q_NAMES[q] || q) + "及以上", "#8ef2c1");
+        } else {
+          pLog("心愿品质设置失败", "#ff8a80");
+        }
+      } catch (e) {
+        pLog("心愿品质设置异常：" + (e && e.message || e), "#ff8a80");
+      }
+    };
+    box.querySelector("#yd_pt_refresh").onclick = function () { refreshAll(); pLog("已刷新战宠与果子数据"); };
+    box.querySelector("#yd_pt_close").onclick = function () { running = false; box.remove(); };
+    box.querySelector("#yd_pt_stop").onclick = function () { running = false; pLog("已请求停止战宠自动化", "#ffd27a"); };
+
+    // 单次反吞
+    box.querySelector("#yd_pt_swallow_one").onclick = async function () {
+      if (running) { pLog("请先停止自动喂养再执行反吞", "#ffd27a"); return; }
+      var mainUid = Number(elTarget.value || 0);
+      var subUid = Number(elSub.value || 0);
+      if (!mainUid || !subUid) { pLog("请选择有效的主战宠与被吞战宠", "#ffd27a"); return; }
+      var mainP = g.PartnerModel.partners[mainUid];
+      var subP = g.PartnerModel.partners[subUid];
+      if (!mainP || !subP) { refreshAll(); return; }
+      if (!window.confirm("确认执行战宠反吞？\n\n主战宠（保留）：" + partnerLabel(mainP) + "\n被吞战宠（消耗消失）：" + partnerLabel(subP))) return;
+      try {
+        var res = await pRpc(13205, { main: mainUid, sub: subUid }, 12000);
+        if (res && res.partner) {
+          updateLocalPartner(mainUid, res.partner);
+          if (g.PartnerModel._partners) delete g.PartnerModel._partners[subUid];
+          pLog("反吞成功！主战宠成长值已提升 → " + Number(res.partner.growth || 0), "#8ef2c1");
+          refreshAll();
+        } else {
+          pLog("反吞失败：" + JSON.stringify(res || {}), "#ff8a80");
+        }
+      } catch (e) {
+        pLog("反吞异常：" + (e && e.message || e), "#ff8a80");
+      }
+    };
+
+    // 批量反吞同种非出战
+    box.querySelector("#yd_pt_swallow_all").onclick = async function () {
+      if (running) { pLog("请先停止自动喂养再执行批量反吞", "#ffd27a"); return; }
+      var mainUid = Number(elTarget.value || 0);
+      var mainP = g.PartnerModel.partners[mainUid];
+      if (!mainP) return;
+      var mc = getPCfg(mainP.id);
+      var subs = partnerListSorted().filter(function (sp) {
+        if (!sp || Number(sp.uid) === mainUid) return false;
+        var sc = getPCfg(sp.id);
+        if (Number(sc.type) !== Number(mc.type)) return false;
+        if (Number(sc.quality || 0) >= 8) return false;
+        if (typeof g.PartnerModel.isInOutbound === "function" && g.PartnerModel.isInOutbound(sp.uid)) return false;
+        return true;
+      });
+      if (!subs.length) { pLog("没有可批量反吞的同品种非出战战宠", "#ffd27a"); return; }
+      if (!window.confirm("确认批量反吞 " + subs.length + " 只同品种低品质非出战战宠到：\n" + partnerLabel(mainP) + "\n\n（已自动排除出战/助战及神赐战宠）")) return;
+      var okCnt = 0;
+      for (var i = 0; i < subs.length; i++) {
+        try {
+          var res = await pRpc(13205, { main: mainUid, sub: subs[i].uid }, 12000);
+          if (res && res.partner) {
+            updateLocalPartner(mainUid, res.partner);
+            if (g.PartnerModel._partners) delete g.PartnerModel._partners[subs[i].uid];
+            okCnt++;
+          }
+          await pSleep(260);
+        } catch (e) {
+          pLog("批量反吞中断：" + (e && e.message || e), "#ff8a80");
+          break;
+        }
+      }
+      pLog("批量反吞完成：共反吞 " + okCnt + "/" + subs.length + " 只", "#8ef2c1");
+      refreshAll();
+    };
+
+    // 自动喂养 / 指定技能 / 自动进阶主循环
+    box.querySelector("#yd_pt_start").onclick = async function () {
+      if (running) return;
+      var uid = Number(elTarget.value || 0);
+      if (!uid || !g.PartnerModel.partners[uid]) { pLog("请先选择目标战宠", "#ffd27a"); return; }
+      running = true;
+      var mode = elMode.value;
+      var targetSkill = Number(elSkill.value || 0);
+      var minSkillQ = Number(elMinQ.value || 2);
+      var autoLock = !!elAutoLock.checked;
+      var autoStop = !!elAutoStop.checked;
+      var doEvolve = !!elEvolve.checked && elGoal.value !== "none";
+      var goalMode = elGoal.value;
+      var chosenFruit = elFruit.value;
+
+      function reachedGoal(p) {
+        var c = getPCfg(p.id);
+        if (goalMode === "3-9") return Number(c.quality || 0) >= 8 && Number(c.star || 0) >= 3 && Number(p.elementLayer || 0) >= 9;
+        if (goalMode === "803") return Number(c.quality || 0) * 100 + Number(c.star || 0) >= 803;
+        if (goalMode === "800") return Number(c.quality || 0) * 100 + Number(c.star || 0) >= 800;
+        return true;
+      }
+
+      var fed = 0, evolved = 0, rl = 0;
+      pLog("开始自动培养：模式=" + mode + (mode === "target" ? ("(" + mutName(targetSkill, minSkillQ) + " " + (MUT_Q_NAMES[minSkillQ] || minSkillQ) + "+)") : "") + (doEvolve ? (" + 自动进阶(" + goalMode + ")") : ""), "#8ef2c1");
+
+      try {
+        for (var step = 0; step < 20000 && running; step++) {
+          var p = g.PartnerModel.partners[uid];
+          var c = p && getPCfg(p.id);
+          if (!p || !c) { pLog("目标战宠不存在，已停止", "#ff8a80"); break; }
+
+          // 1. 处理待确认变异技能 p.temp
+          if (p.temp && Number(p.temp.type) > 0) {
+            var cand = p.temp;
+            var base = getBaseCfg();
+            var unlockArr = Array.isArray(base.mutationUnlock) ? base.mutationUnlock : [3, 4, 5, 6, 7, 7, 8, 8];
+            var maxSlots = unlockArr.filter(function (q) { return Number(c.quality || 0) >= Number(q); }).length;
+            var mList = Array.isArray(p.mutationList) ? p.mutationList : [];
+            var hasDup = mList.some(function (m) { return m && Number(m.type) === Number(cand.type); });
+            var chooseIdx = -1;
+            var hitTarget = false;
+
+            if (mode === "target") {
+              if (Number(cand.type) === targetSkill && Number(cand.quality || 0) >= minSkillQ && !hasDup) {
+                if (mList.length < maxSlots) {
+                  chooseIdx = mList.length;
+                } else {
+                  for (var si = 0; si < mList.length; si++) {
+                    var sk = mList[si];
+                    if (!sk.isLock && (chooseIdx === -1 || Number(sk.quality || 0) < Number(mList[chooseIdx].quality || 0))) {
+                      chooseIdx = si;
+                    }
+                  }
+                }
+                if (chooseIdx >= 0) hitTarget = true;
+              }
+            } else if (mode === "upgrade") {
+              if (!hasDup) {
+                if (mList.length < maxSlots) {
+                  chooseIdx = mList.length;
+                } else {
+                  for (var ui = 0; ui < mList.length; ui++) {
+                    var usk = mList[ui];
+                    if (!usk.isLock && Number(usk.quality || 0) < Number(cand.quality || 0) &&
+                      (chooseIdx === -1 || Number(usk.quality || 0) < Number(mList[chooseIdx].quality || 0))) {
+                      chooseIdx = ui;
+                    }
+                  }
+                }
+              }
+            } else {
+              // keep: 空槽填入，槽满放弃
+              if (!hasDup && mList.length < maxSlots) chooseIdx = mList.length;
+            }
+
+            var mRes = await pRpc(13203, { uid: uid, index: chooseIdx, candidateType: Number(cand.type) }, 10000);
+            if (mRes && mRes.partner) updateLocalPartner(uid, mRes.partner);
+            if (chooseIdx >= 0) {
+              pLog("保留技能：" + (MUT_Q_NAMES[cand.quality] || ("Q" + cand.quality)) + "·" + mutName(cand.type, cand.quality) + " → 槽位 " + (chooseIdx + 1), "#ffe6a8");
+              if (hitTarget && autoLock) {
+                try {
+                  var lkRes = await pRpc(13208, { uid: uid, index: chooseIdx, isLock: true }, 8000);
+                  if (lkRes && lkRes.partner) updateLocalPartner(uid, lkRes.partner);
+                  pLog("已自动锁定目标技能槽位 " + (chooseIdx + 1), "#8ef2c1");
+                } catch (e) {}
+              }
+              if (hitTarget && autoStop) {
+                pLog("已刷出指定技能，自动停止！", "#8ef2c1");
+                renderSelectedPartner();
+                break;
+              }
+            }
+            await pSleep(160);
+            continue;
+          }
+
+          // 2. 自动进阶检查
+          var fc = getFeedCfg();
+          var pickFruit = 0;
+          if (chosenFruit !== "all") {
+            if (getItemCnt(Number(chosenFruit)) > 0) pickFruit = Number(chosenFruit);
+          } else {
+            var allF = Object.keys(fc).map(Number).filter(function (id) {
+              return id > 0 && Number(fc[id] && fc[id].growth || 0) > 0 && getItemCnt(id) > 0;
+            }).sort(function (a, b) {
+              return (Number(fc[b].growth || 0) - Number(fc[a].growth || 0)) || (a - b);
+            });
+            if (allF.length) pickFruit = allF[0];
+          }
+
+          if (doEvolve && !reachedGoal(p)) {
+            var fullG = Number(c.growthValue || 0) > 0 && Number(p.growth || 0) >= Number(c.growthValue);
+            var minG = Number(c.growthLimit || 0) > 0 && Number(p.growth || 0) >= Number(c.growthLimit);
+            if (fullG || (!pickFruit && minG)) {
+              var th = Array.isArray(getBaseCfg().elementEvolve) && getBaseCfg().elementEvolve.length >= 2 ? getBaseCfg().elementEvolve : [7, 2];
+              var isEl = Number(c.quality || 0) > th[0] || (Number(c.quality || 0) === th[0] && Number(c.star || 0) >= th[1]);
+              var eRes = await pRpc(isEl ? 13206 : 13201, isEl ? { uid: uid, items: [] } : { uid: uid }, 12000);
+              if (eRes && !eRes.result && eRes.partner) {
+                updateLocalPartner(uid, eRes.partner);
+                evolved++;
+                rl = 0;
+                pLog("进阶成功 → " + partnerLabel(g.PartnerModel.partners[uid]), "#8ef2c1");
+                renderSelectedPartner();
+                await pSleep(300);
+                continue;
+              } else if (eRes && /action_rate_limited/i.test(String(eRes.result || ""))) {
+                rl++;
+                await pSleep(Math.min(6000, 2200 + rl * 1000));
+                continue;
+              } else {
+                pLog("进阶未成功：" + JSON.stringify(eRes || {}), "#ffd27a");
+                break;
+              }
+            }
+          }
+
+          // 若目标仅进阶且已达成且非刷技能模式，结束
+          if (doEvolve && mode === "keep" && reachedGoal(p)) {
+            pLog("已达到设定进阶目标（" + goalMode + "），自动停止！", "#8ef2c1");
+            break;
+          }
+
+          // 3. 喂果子
+          if (!pickFruit) {
+            pLog("果子已耗尽，停止培养（累计喂果 ×" + fed + "，进阶 ×" + evolved + "）", "#ffd27a");
+            break;
+          }
+          var lvc = getLvCfg();
+          if (Object.keys(lvc).length > 0 && !lvc[p.lv]) {
+            pLog("战宠已达等级上限 Lv." + p.lv + "，停止喂果", "#ffd27a");
+            break;
+          }
+          var fRes = await pRpc(13200, { uid: uid, itemId: pickFruit }, 10000);
+          if (fRes && fRes.partner) {
+            updateLocalPartner(uid, fRes.partner);
+            fed++;
+            rl = 0;
+            if (fed === 1 || fed % 15 === 0) {
+              renderSelectedPartner();
+              fillFruitOptions();
+            }
+            await pSleep(160);
+          } else if (fRes && /action_rate_limited/i.test(String(fRes.result || ""))) {
+            rl++;
+            pLog("触发频率限制，退避等待...", "#ffd27a");
+            await pSleep(Math.min(6000, 2200 + rl * 1000));
+          } else {
+            pLog("喂果返回异常：" + JSON.stringify(fRes || {}), "#ff8a80");
+            break;
+          }
+        }
+      } catch (e) {
+        if (/action_rate_limited/i.test(String(e && e.message || e))) {
+          pLog("触发频率限制，已暂停，可重新点击开始", "#ffd27a");
+        } else {
+          pLog("自动培养异常：" + (e && e.message || e), "#ff8a80");
+        }
+      } finally {
+        running = false;
+        refreshAll();
+        pLog("本次结束：共喂果 ×" + fed + "，进阶 ×" + evolved);
+      }
+    };
+
+    refreshAll();
+  }
+
+  var PET_REFINE_TARGETS = {30103:"高级攻击百分比",20103:"中级攻击百分比",30102:"高级血量百分比",20102:"中级血量百分比"};

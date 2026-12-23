@@ -1,0 +1,308 @@
+  async function runDailyChestAutoOpen(g, token) {
+    if(dailyConversion)await dailyConversion;
+    if(window.__ydChestExchange)return;
+    var ob = g && g.OpenBoxModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!ob) {
+      setDailyStopReason("chest_auto_open", "停：OpenBoxModel未就绪", "#ffd27a");
+      return;
+    }
+    var cfg = Object.assign({
+      speed: 15, minQuality: 8, requireHigherPower: true,
+      attrFilterEnabled: false, attrIds: [], attrMatchMode: "any",
+      matchAction: "wear", recycleMode: 0, maxOpenCount: 0, stopPlayerLv: 0
+    }, loadDailyAdvCfg().e13 || {});
+    var speedDelayMap = { 1: 280, 2: 180, 3: 120, 5: 70, 8: 40, 10: 26, 15: 16 };
+    const chestDelay=()=>fastOpenEnabled()?(speedDelayMap[Number(cfg.speed)] || 40):2000;
+    var wantAttrs = Array.isArray(cfg.attrIds) ? cfg.attrIds.map(Number).filter(Boolean) : [];
+    var opened = 0, worn = 0, sold = 0, rlHits = 0;
+    var stopMsg = "";
+
+    function extractEquipAttrTypes(eq) {
+      var set = {};
+      var arr = (eq && (eq.attr || eq.attrs || eq.attrList || eq.extraAttr)) || [];
+      if (Array.isArray(arr)) {
+        arr.forEach(function (a) {
+          var t = Number(a && (a.type || a.id || a.attrType));
+          if (t > 0) set[t] = true;
+        });
+      }
+      return set;
+    }
+
+    function matchesTarget(eq) {
+      if (!eq || Number(eq.uid) <= 0) return false;
+      if (cfg.matchAction === "sell") return false;
+      var meta = ic[eq.id] || {};
+      var q = Number(meta.quality || eq.quality || 0);
+      if (Number(cfg.minQuality || 0) > 0 && q < Number(cfg.minQuality)) return false;
+      if (cfg.requireHigherPower && !(Number(eq.comparePower || 0) > 0)) return false;
+      if (cfg.attrFilterEnabled && wantAttrs.length) {
+        var haveMap = extractEquipAttrTypes(eq);
+        if (cfg.attrMatchMode === "all") {
+          if (!wantAttrs.every(function (id) { return !!haveMap[id]; })) return false;
+        } else {
+          if (!wantAttrs.some(function (id) { return !!haveMap[id]; })) return false;
+        }
+      }
+      return true;
+    }
+
+    addLog("宝箱自动开启（E13）开始：倍速 " + cfg.speed + "x，最低品质 Q" + cfg.minQuality +
+      "，策略=" + cfg.matchAction + (cfg.maxOpenCount > 0 ? ("，上限=" + cfg.maxOpenCount) : ""), "info");
+
+    for (var round = 0; round < 20000 && dailyTaskStillAlive(token); round++) {
+      if(parallelChestEnabled()&&(parallelChest.independent||running&&parallelChest.runToken===runToken)){
+        setDailyStopReason("chest_auto_open","并行开箱已接管","#a8df9b");return;
+      }
+      var curLv = typeof ob.getPlayerLv === "function" ? Number(ob.getPlayerLv() || 0) : 0;
+      if (Number(cfg.stopPlayerLv || 0) > 0 && curLv >= Number(cfg.stopPlayerLv)) {
+        stopMsg = "已达目标等级Lv." + curLv;
+        break;
+      }
+      if (Number(cfg.maxOpenCount || 0) > 0 && opened >= Number(cfg.maxOpenCount)) {
+        stopMsg = "已达开启上限×" + opened;
+        break;
+      }
+
+      // 1. 先处理待处理列表里的装备
+      var list = typeof ob.getOpenList === "function" ? (ob.getOpenList() || []) : [];
+      if (list.length) {
+        try { refreshComparePower(ob); } catch (e) {}
+        list = typeof ob.getOpenList === "function" ? (ob.getOpenList() || []) : [];
+        var hitEquip = null;
+        var toWearByPart = {};
+        var toSell = [];
+        for (var i = 0; i < list.length; i++) {
+          var eq = list[i];
+          if (!eq || Number(eq.uid) <= 0) continue;
+          const slot=Number(ic[eq.id]?.subtype);
+          const wear=cfg.matchAction==="wear"&&slot>=1&&slot<=12;
+          const oldSupreme=wear&&Number(ic[ob.getEquipByPart(slot)?.id]?.quality)>=EQUIP_SUPREME_QUALITY;
+          const supreme=Number(ic[eq.id]?.quality)>=EQUIP_SUPREME_QUALITY;
+          const fills=wear&&supreme&&!oldSupreme;
+          if (fills || (!(oldSupreme&&!supreme)&&matchesTarget(eq))) {
+            if (cfg.matchAction === "stop") {
+              hitEquip = eq;
+              break;
+            }
+            if (cfg.matchAction === "wear") {
+              var part = Number((ic[eq.id] && ic[eq.id].subtype) || 0);
+              var sc = Number(eq.comparePower || 0);
+              if (!toWearByPart[part] || (fills&&!toWearByPart[part].fills) || (fills===toWearByPart[part].fills&&sc>toWearByPart[part].score)) {
+                if (toWearByPart[part]) toSell.push(toWearByPart[part].eq);
+                toWearByPart[part] = { eq: eq, score: sc, fills };
+              } else {
+                toSell.push(eq);
+              }
+              continue;
+            }
+          }
+          toSell.push(eq);
+        }
+        if (hitEquip) {
+          var hName = translatedText((ic[hitEquip.id] && ic[hitEquip.id].name) || "", String(hitEquip.id));
+          stopMsg = "开出目标装备【" + hName + "】已停止";
+          addLog("宝箱自动开启（E13）：" + stopMsg, "success");
+          break;
+        }
+        var wearKeys = Object.keys(toWearByPart);
+        for (var wi = 0; wi < wearKeys.length && dailyTaskStillAlive(token); wi++) {
+          var weq = toWearByPart[wearKeys[wi]].eq;
+          try {
+            var wearPart=Number(wearKeys[wi]);
+            if(await equipKeptItem(ob,weq,wearPart,ob.getEquipByPart(wearPart)))worn++;
+            await sleep(80);
+          } catch (e) {}
+        }
+        if (toSell.length && typeof ob.sendSellEquip === "function") {
+          var chunk = toSell.slice(0, 80);
+          try {
+            sold += await recycleOpenEquipmentConfirmed(ob,chunk,Number(cfg.recycleMode) === 1 ? 1 : 0,token);
+            await sleep(chestDelay() + 40);
+          } catch (e) {}
+          continue;
+        }
+      }
+
+      // 2. 开启下一批宝箱
+      var stock = Number(ob.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+      if (stock <= 0) {
+        stopMsg = "宝箱已开光";
+        break;
+      }
+      var cap = 1;
+      try {
+        var tier = Number(ob.getBoxTier()) || 1;
+        cap = Math.max(1, Number(ob.getChestCount(tier)) || 1);
+      } catch (e) {}
+      var batch = Math.min(stock, fastOpenEnabled()?Math.max(cap,50):cap);
+      if (Number(cfg.maxOpenCount || 0) > 0) batch = Math.min(batch, Number(cfg.maxOpenCount) - opened);
+      if (batch <= 0) { stopMsg = "已达开启上限"; break; }
+      try {
+        await gameRpc(ob, 10000, { count: batch }, 12000);
+        opened += batch;
+        rlHits = 0;
+        if (opened === batch || opened % 200 === 0) {
+          updateDailyRowBadge("chest_auto_open", "已开×" + opened + " 穿×" + worn + " 剩" + Math.max(0, stock - batch), "#ffd27a");
+        }
+        await sleep(chestDelay());
+      } catch (e) {
+        var emsg = errorText(e);
+        if (/action_rate_limited/i.test(emsg) && rlHits < 6) {
+          rlHits++;
+          await sleep(Math.min(5000, rlHits * 1000));
+          continue;
+        }
+        stopMsg = emsg.slice(0, 20);
+        break;
+      }
+    }
+    var remBox = Number(ob.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+    addLog("宝箱自动开启（E13）完成：共开 ×" + opened + "，穿戴 ×" + worn + "，出售/分解 ×" + sold + "，剩余宝箱 " + remBox + "；" + (stopMsg || "结束"), "success");
+    setDailyStopReason("chest_auto_open", "停：" + (stopMsg || "完成") + "(开×" + opened + " 穿×" + worn + ")", "#a8df9b");
+  }
+
+  // ===== 通用：仅从当前已触发且未过期的 activity_limitpackage 中查找含目标道具的限时礼包 =====
+  function findLimitPackPayIdForItem(g, targetItemId, preferPayIds) {
+    var ob = g && g.OpenBoxModel;
+    var actInfo = ob && typeof ob.getActivityInfo === "function" ? ob.getActivityInfo() : null;
+    var activeList = (actInfo && Array.isArray(actInfo.activity_limitpackage)) ? actInfo.activity_limitpackage : [];
+    var nowSec = (window.GameServer && Number(window.GameServer.serverTime)) || Math.floor(Date.now() / 1000);
+    var pkgCfg = (g && g.Config && g.Config.KnightsPackageConfig) || {};
+    var payTbl = (g && g.Config && g.Config.PayItemsConfig) || {};
+    var activeIds = {};
+    activeList.forEach(function (pkg) {
+      if (pkg && Number(pkg.id) > 0 && Number(pkg.expiretime || 0) > nowSec) {
+        activeIds[Number(pkg.id)] = true;
+      }
+    });
+    if (Array.isArray(preferPayIds)) {
+      for (var i = 0; i < preferPayIds.length; i++) {
+        var pid = Number(preferPayIds[i]);
+        if (activeIds[pid] && (pkgCfg[pid] || payTbl[pid])) return pid;
+      }
+    }
+    var bestId = 0;
+    var bestCnt = -1;
+    var bestCash = -1;
+    Object.keys(activeIds).forEach(function (k) {
+      var pid = Number(k);
+      var row = pkgCfg[pid];
+      if (!row || !Array.isArray(row.item)) return;
+      var idx = row.item.indexOf(Number(targetItemId));
+      if (idx < 0) return;
+      var pay = payTbl[pid];
+      if (!pay || Number(pay.cash || 0) <= 0) return;
+      var cnt = Array.isArray(row.count) ? Number(row.count[idx] || 0) : 0;
+      var cash = Number(pay.cash || 0);
+      if (cnt > bestCnt || (cnt === bestCnt && cash > bestCash)) {
+        bestCnt = cnt;
+        bestCash = cash;
+        bestId = pid;
+      }
+    });
+    return bestId;
+  }
+
+  // 辅助：判断魔兽是否已开启强化（超凡1星及以上，或璀璨）
+  function isPetEnhanceUnlocked(g, pet) {
+    if (!pet) return false;
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var wc = wcMap[pet.id];
+    if (!wc || Number(wc.type) === 2) return false;
+    return Number(wc.quality) >= 9 || (Number(wc.quality) === 8 && Number(wc.star) >= 1);
+  }
+
+  function getPetLevelLimit(g, pet) {
+    var wc = pet && g.Config.KnightsWarcraftConfig[pet.id];
+    var quality = wc && g.Config.KnightsWarcraftQualityConfig[wc.quality];
+    return Number(quality && quality.gradeLimit) || (wc && Number(wc.quality) >= 9 ? 500 : 300);
+  }
+
+  function getPetDisplayName(g, pet) {
+    if (!pet) return "";
+    var wcMap = (g && g.Config && g.Config.KnightsWarcraftConfig) || {};
+    var itemsCfg = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    var wc = wcMap[pet.id] || {};
+    var nm = translatedText(wc.name || (itemsCfg[pet.id] && itemsCfg[pet.id].name) || "", "魔兽#" + pet.id);
+    if (Number(wc.quality) >= 9) return nm + "(璀璨)";
+    if (Number(wc.quality) === 8) return nm + "(超凡" + Number(wc.star || 0) + "星)";
+    return nm;
+  }
+
+  // E2: 魔兽全自动（经验精灵合并 + 5碎片/合成超凡 + 保留4底子觉醒 + 超凡1星起极品魔能矿强化）
+  var GROWTH_PET_REFINE_TARGETS = {30103:"高级攻击百分比",20103:"中级攻击百分比",30102:"高级血量百分比",20102:"中级血量百分比"};
+  function growthPetRefineHits(skills) {
+    return new Set((skills || []).filter(function(s) { return !!GROWTH_PET_REFINE_TARGETS[Number(s.id)]; }).map(function(s) { return Number(s.id); })).size;
+  }
+  async function runGrowthPetSkillRefine(g, alive, log, maxAttempts) {
+    var pm = g.PetModel, uid = Number(pm && pm.petSlot && pm.petSlot.uid);
+    if (!uid) throw new Error("没有出战魔兽");
+    var pet = pm.getPetByUid(uid);
+    if (!pet || !Array.isArray(pet.passiveSkillList)) throw new Error("出战魔兽技能数据未就绪");
+    var page = Number(pet.passiveIndex || 0), attempts = 0, limit = Math.max(1, Number(maxAttempts) || 100);
+    var signature = function(list) { return JSON.stringify(list || []); };
+    var current = signature(pet.passiveSkillList);
+    function checkedPet() {
+      var p = pm.getPetByUid(uid);
+      if (Number(pm.petSlot && pm.petSlot.uid) !== uid || !p || Number(p.passiveIndex || 0) !== page || signature(p.passiveSkillList) !== current) throw new Error("出战魔兽或技能方案已变化，已停止");
+      return p;
+    }
+    async function rpc(tag, payload) {
+      return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() { finish(new Error("魔兽洗练请求超时，不自动重发")); },15000);
+        function finish(err,r) { if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(r); }
+        try { pm.Rpc(tag,payload,function(r) {
+          if(!r || r.error || (r.result != null && Number(r.result)!==0)) { finish(new Error("魔兽洗练失败："+JSON.stringify(r)));return; }
+          var w=r.warcraft;
+          if(!w || Number(w.uid)!==uid || Number(w.passiveIndex||0)!==page || !Array.isArray(w.passiveSkillList)) { finish(new Error("魔兽洗练响应不完整，请刷新游戏核对"));return; }
+          pm.replacePet(uid,w);
+          try { g.MessageCenter.dispatch(tag===11409?237:238,!!payload.giveup); if(tag===11410)g.OpenBoxModel.allAttrUpdate(); } catch(e) {}
+          finish(null,w);
+        },function(e){finish(e || new Error("魔兽洗练连接异常"));}); }catch(e){finish(e);}
+      });
+    }
+    async function keepCurrent() {
+      const p=checkedPet();
+      if(!alive()||!p.refiningSkillList?.length)return;
+      const kept=await rpc(11410,{uid:uid,giveup:true});
+      if(kept.refiningSkillList?.length || signature(kept.passiveSkillList)!==current)throw Error("保留原技能未确认");
+      log("已保留原技能，清除待处理洗练结果");
+    }
+    if(growthPetRefineHits(pet.passiveSkillList)===4) { await keepCurrent(); log("当前技能已命中4/4，无需洗练");return; }
+    log("开始洗练出战魔兽；金币模式，命中任意3种替换并继续，4种齐全即停");
+    while(alive()) {
+      pet=checkedPet();
+      var preview=pet.refiningSkillList||[];
+      if(growthPetRefineHits(preview)>=3) {
+        var expected=preview.map(function(s){return Number(s.id);});
+        var applied=await rpc(11410,{uid:uid,giveup:false});
+        if(!Array.isArray(applied.passiveSkillList) || growthPetRefineHits(applied.passiveSkillList)<3 || expected.join(',')!==applied.passiveSkillList.map(function(s){return Number(s.id);}).join(',')) throw new Error("替换结果与预期不符，请核对");
+        current=signature(applied.passiveSkillList);
+        var hits=growthPetRefineHits(applied.passiveSkillList);
+        log("已替换 "+hits+"/4 · "+(hits===4?"目标齐全，停止洗练":"继续洗练")+" · 本次 "+attempts+" 次");
+        if(hits===4||!alive())return;
+        pet=checkedPet();
+      }
+      if(attempts>=limit){await keepCurrent();break;}
+      var row=g.Config.KnightsWarcraftConfig[pet.id],quality=row&&g.Config.KnightsWarcraftQualityConfig[row.quality];
+      if(row && Number(row.quality)<6 && pet.passiveSkillList.length<4){await keepCurrent();log("当前品质不足四个技能位，停止金币洗练");return;}
+      var costs=quality&&quality.trainingCost;
+      if(!Array.isArray(costs)||!costs.length)throw new Error("未找到魔兽金币洗练消耗配置");
+      if(!costs.every(function(c){return Number(g.OpenBoxModel.getItemCountById(c.id))>=Number(c.count);})) { await keepCurrent();log("金币洗练材料不足，已停止；本次"+attempts+"次");return; }
+      var before=Number(pet.refineCount)||0;
+      var w=await rpc(11409,{uid:uid,useDiamond:false,refineCount:before});
+      if(Number(w.refineCount)!==before+1 || !Array.isArray(w.refiningSkillList)||!w.refiningSkillList.length)throw new Error("洗练进度未确认，已停止");
+      attempts++;
+      var curHits = growthPetRefineHits(w.refiningSkillList);
+      if (attempts === 1 || attempts % 5 === 0) {
+        updateDailyRowBadge("pet_auto_enhance", "出战技能洗练 " + attempts + "/" + limit + " · 命中" + curHits + "/4", "#ffd27a");
+      }
+      log("洗练第"+attempts+"/"+limit+"次 · 目标命中"+curHits+"/4");
+      await sleep(350);
+    }
+    if (attempts >= limit) log("本轮金币洗练已达上限 " + limit + " 次，暂止不阻塞后续养成");
+    else log("已停止；未替换未达标的技能");
+  }

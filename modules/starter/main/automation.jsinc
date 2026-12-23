@@ -1,0 +1,499 @@
+  async function runMainTaskAutomation(token) {
+    if(loadDailySelection().hunt_auto_growth) startHuntTask(null,null,token);
+    warlordPrep.optimized=false;warlordPrep.confirmAt=0;warlordPrep.askedAt=0;matchWatch=null;
+    var lastTaskId = 0;
+    var lastStatus = 0;
+    var lastProgress = -1;
+    var progressChangedAt = Date.now();
+    var nextPopupCloseAt = 0;
+    var nextGuideStartAt = 0;
+    var nextFallbackClickAt = 0;
+    var nextChestAt = 0;
+    var nextChestWarnAt = 0;
+    var nextEquipAt = 0;
+    var nextSellAt = 0;
+    var nextAutoSellAt = 0;
+    var nextStageAt = 0;
+    var nextArenaAt = 0;
+    var nextWildBossAt = 0;
+    var nextTowerAt = 0;
+    var nextMythicAt = 0;
+    var nextHuntAt = 0;
+    var nextArtifactAt = 0;
+    var nextArtifactMineAt = 0;
+    var nextArtifactForgeAt = 0;
+    var nextSoulCardAt = 0;
+    var nextTwinTowerAt = 0;
+    var nextLairBossAt = 0;
+    var nextWarcraftAt = 0;
+    var nextChestGrowthAt = Date.now() + 3000;
+    var openListBlockedSince = 0;
+    var openListRetryWear = false;
+    var stallWarns = 0;
+    addLog("开始自动推进主线任务", "success");
+    while (running) {
+      ensureRunning(token);
+      var g = window.GameGlobalYDXZ;
+      if (!g || !g.OpenBoxModel || !g.OpenBoxModel.info ||
+        !g.OpenBoxModel.info.taskinfo) {
+        await sleep(600);
+        continue;
+      }
+      var now = Date.now();
+      if (now >= nextPopupCloseAt) {
+        closeStartupPopups();
+        closeCardWarSettlementIfShown();
+        nextPopupCloseAt = now + 2500;
+      }
+      triggerLv160MilestoneFlow(token, false);
+      if (needsAutoChessPractice(g)) {
+        startAutoChessPracticeTask(token);
+        await sleep(400);
+        continue;
+      }
+      var manualTask = currentMainTask();
+      var manualCfg = null;
+      try {
+        manualCfg = manualTask && g.Config && g.Config.KnightsMainTaskConfig
+          ? g.Config.KnightsMainTaskConfig[manualTask.id] : null;
+      } catch (e) {}
+      if (exitLoopSecretIfLeftover(manualTask, manualCfg, now)) {
+        await sleep(300);
+        continue;
+      }
+      if (Number(manualTask && manualTask.id) === 2701 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        advanceMinionTutorial(token, now);
+        await sleep(400);
+        continue;
+      }
+      if ([2802, 2807].indexOf(Number(manualTask && manualTask.id)) >= 0 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        if (Number(manualTask.id) === 2802 && !warlordPrep.optimized) {
+          prepareWarlordConquest(now);
+          await sleep(400);
+          continue;
+        }
+        advanceConquestBattle(now);
+        await sleep(400);
+        continue;
+      }
+      if (Number(manualTask && manualTask.id) === 2803 && Number(manualTask.status) !== 10) {
+        updateStarterProgress(manualTask);
+        setStatus("正在执行主线：#2803 参与群雄逐鹿天梯并投降");
+        advanceCardWarLadder(manualTask, now);
+        await sleep(400);
+        continue;
+      }
+      if (handleBattleLayers()) {
+        await sleep(350);
+        continue;
+      }
+      advanceLoopSecretTutorial(token);
+      var task = currentMainTask();
+      var guide = isTwinTowerTask(task, null) && guideSnapshot();
+      var guideDriven = (!guide || Number(guide.id) !== 1057) && driveCurrentGuide(token);
+      updateStarterProgress(task);
+      if (!task) {
+        if (now >= nextGuideStartAt) {
+          try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+          nextGuideStartAt = now + 2000;
+        }
+        await sleep(500);
+        continue;
+      }
+      var taskId = Number(task.id) || 0;
+      var status = Number(task.status) || 0;
+      var progress = Number(task.progress) || 0;
+      if (taskId !== lastTaskId) {
+        var hadPreviousTask = lastTaskId > 0;
+        lastTaskId = taskId;
+        lastStatus = status;
+        lastProgress = progress;
+        progressChangedAt = now;
+        guideAttempts = {};
+        addLog("当前主线：" + mainTaskSummary(task));
+        setStatus("正在执行主线：" + mainTaskSummary(task));
+        clickStrikes = {};
+        if (hadPreviousTask) {
+          triggerChestGrowthAsync(token, "任务完成");
+          nextChestGrowthAt = Date.now() + 3000;
+          // 切换主线任务时稍作缓冲并清理上一个玩法的残留浮层，防止页面未关完就跳转导致界面多重折叠
+          if (Number(task.id) !== 2807 && Number(task.id) !== 2808) {
+            closeStaleCardWarOverlayIfShown();
+          }
+          await sleep(750);
+          ensureRunning(token);
+        }
+      }
+      if (progress !== lastProgress || status !== lastStatus) {
+        lastProgress = progress;
+        lastStatus = status;
+        progressChangedAt = now;
+        stallWarns = 0;
+        clickStrikes = {};
+        setStatus("正在执行主线：" + mainTaskSummary(task));
+      }
+      if (status === 10) {
+        if (isTwinTowerTask(task, null)) {
+          var towerResult = twinTowerPanel("DefenceTowerBattleEndPanel");
+          if (towerResult && towerResult.certainBtn && towerResult.certainBtn.visible !== false) {
+            dispatchGameTap(towerResult.certainBtn);
+          }
+        }
+        claimMainTask(task);
+        await sleep(200);
+        continue;
+      }
+      if (mainTaskChainComplete(task, g.OpenBoxModel.info.taskinfo.tasks)) {
+        addLog("当前主线任务链已全部完成，自动唤起日常任务清单执行", "success");
+        setStatus("起号完成：主线任务链已全部完成，正在执行日常任务", "success");
+        updateStarterProgress(task);
+        triggerLv160MilestoneFlow(token, true, task, null);
+        return { complete: true };
+      }
+      var config = null;
+      try {
+        config = g.Config.KnightsMainTaskConfig[task.id] || null;
+      } catch (e) {}
+      if (mythicTaskState.drain) {
+        if (now >= nextMythicAt) {
+          startMythicTask(task, config, token);
+          nextMythicAt = now + 3000;
+        }
+        if (mythicTaskState.drain) {
+          await sleep(400);
+          continue;
+        }
+      }
+      if (now >= nextChestGrowthAt && !boxGrowthRunning) {
+        triggerChestGrowthAsync(token, "定时检查");
+        nextChestGrowthAt = Date.now() + 3000;
+      }
+      var battleTask = isStageTask(task, config) ||
+        isArenaTask(task, config) || isWildBossTask(task, config);
+      var fastMode = fastOpenEnabled();
+      var parallelOpen = parallelChestEnabled();
+      var openListNow = [];
+      try {
+        if (typeof g.OpenBoxModel.getOpenList === "function") {
+          openListNow = g.OpenBoxModel.getOpenList() || [];
+        }
+      } catch (e) {}
+      if (fastMode && openListNow.length > 0 && !battleTask &&
+        !isEquipTask(task, config) &&
+        !sellRequestRunning && !chestRequestRunning) {
+        var quickSold = await autoSellOpenList(token, true, true);
+        if (quickSold) {
+          nextChestAt = 0;
+          continue;
+        }
+      }
+      if (openListNow.length > 0 && !battleTask && !isEquipTask(task, config)) {
+        if (!openListBlockedSince) openListBlockedSince = now;
+        if (now - openListBlockedSince > 6000 && !sellRequestRunning &&
+          !keepEquipRunning && !chestRequestRunning) {
+          openListBlockedSince = now;
+          if (!openListRetryWear && !fastMode) {
+            openListRetryWear = true;
+            lockedEquipParts = {};
+            try {
+              await keepHighPowerEquipment(token);
+            } catch (e) {}
+            try {
+              openListNow = g.OpenBoxModel.getOpenList() || [];
+            } catch (e) {}
+          }
+          if (openListNow.length > 0) {
+            var forcedSold = await autoSellOpenList(token, true);
+            if (forcedSold) {
+              nextChestAt = 0;
+              await sleep(250);
+              continue;
+            }
+          } else {
+            openListRetryWear = false;
+          }
+        }
+      } else {
+        openListBlockedSince = 0;
+        openListRetryWear = false;
+      }
+      if (chestNeedsAutoSell && !sellRequestRunning) {
+        chestNeedsAutoSell = false;
+        nextAutoSellAt = 0;
+      }
+      if (isLevelUpTask(task, config)) {
+        triggerLv160MilestoneFlow(token, false, task, config);
+        ensureFastChestForLevelTask(task, config, token);
+        await sleep(500);
+        continue;
+      }
+      if (isOpenBoxTask(task, config)) {
+        if (now >= nextChestAt && !sellRequestRunning && !keepEquipRunning) {
+          var obOpen = [];
+          try { obOpen = (g.OpenBoxModel && typeof g.OpenBoxModel.getOpenList === "function" && g.OpenBoxModel.getOpenList()) || []; } catch (e) {}
+          if (obOpen.length > 0) {
+            try { await keepHighPowerEquipment(token); } catch (e) {}
+            try { await autoSellOpenList(token, true); } catch (e) {}
+          }
+          if (!parallelOpen || (now - progressChangedAt > 5000)) {
+            var mainChestStarted = openTaskChest(task, config, true, false);
+            nextChestAt = now + (mainChestStarted ? 600 : 1500);
+          } else {
+            nextChestAt = now + 800;
+          }
+        }
+        await sleep(300);
+        continue;
+      }
+      if (isEquipTask(task, config) && now >= nextEquipAt) {
+        var equippedSomething = await equipTaskItems(
+          task, config, token
+        );
+        nextEquipAt = now + (equippedSomething ? 150 : 300);
+        if (equippedSomething) {
+          await sleep(80);
+          continue;
+        }
+      }
+      if (isSellEquipTask(task, config) &&
+        !sellRequestRunning &&
+        now >= nextSellAt) {
+        var soldSomething = await sellTaskEquipment(
+          task, config, token
+        );
+        nextSellAt = now + (soldSomething ? 200 : 350);
+        if (soldSomething) {
+          await sleep(80);
+          continue;
+        }
+      }
+      if (!isSellEquipTask(task, config) &&
+        !isEquipTask(task, config) &&
+        !fastMode &&
+        now >= nextAutoSellAt) {
+        var autoSold = await autoSellOpenList(token);
+        nextAutoSellAt = now + (autoSold ? 250 : 600);
+      }
+      if (Number(config && config.type) === 114 || Number(task.id) === 2508) {
+        startElementTrial(task);
+        await sleep(400);
+        continue;
+      }
+      if (Number(task.id) === 2805 || Number(config && config.type) === 161) {
+        advanceWarlordUpgrade(now);
+        await sleep(400);
+        continue;
+      }
+      if (Number(task.id) === 2804 || Number(config && config.type) === 160) {
+        advanceWarlordRecruit(now);
+        await sleep(400);
+        continue;
+      }
+      if (isLoopSecretTask(task, config)) {
+        startLoopSecretTask(task, token);
+        await sleep(400);
+        continue;
+      }
+      if (isStageTask(task, config)) {
+        if (!stageRequestRunning && now >= nextStageAt) {
+          var stageStarted = startStageTask(task, config);
+          nextStageAt = now + (stageStarted ? 4000 : 2500);
+        }
+        await sleep(350);
+        continue;
+      }
+      if (isArenaTask(task, config)) {
+        if (now >= nextArenaAt) {
+          startArenaTask(task, config);
+          nextArenaAt = now + 5000;
+        }
+        await sleep(350);
+        continue;
+      }
+      if (isWildBossTask(task, config)) {
+        if (now >= nextWildBossAt) {
+          startWildBossTask(task, config);
+          nextWildBossAt = now + 6000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isTowerTask(task, config)) {
+        if (now >= nextTowerAt) {
+          startTowerTask(task, config, token);
+          nextTowerAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isMythicTask(task, config)) {
+        if (!mythicParallel.enabled) {
+          autoStartMythicParallelIfPossible("符文任务");
+        }
+        if (!mythicParallel.enabled && now >= nextMythicAt) {
+          startMythicTask(task, config, token);
+          nextMythicAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isHuntTask(task, config)) {
+        if (now >= nextHuntAt) {
+          startHuntTask(task, config, token);
+          nextHuntAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isArtifactTurntableTask(task, config)) {
+        if (now >= nextArtifactAt) {
+          startArtifactTurntableTask(task, config, token);
+          nextArtifactAt = now + 150;
+        }
+        await sleep(100);
+        continue;
+      }
+      if (isArtifactMineTask(task, config)) {
+        if (now >= nextArtifactMineAt) {
+          startArtifactMineTask(task, config, token);
+          nextArtifactMineAt = now + 1000;
+        }
+        await sleep(250);
+        continue;
+      }
+      if (isArtifactForgeTask(task, config)) {
+        if (now >= nextArtifactForgeAt) {
+          startArtifactForgeTask(task, config, token);
+          nextArtifactForgeAt = now + 250;
+        }
+        await sleep(150);
+        continue;
+      }
+      if (isTwinTowerTask(task, config)) {
+        try {
+          nextTwinTowerAt = startTwinTowerTask(task, now, nextTwinTowerAt);
+        } catch (error) {
+          addLog("双塔奇兵匹配处理异常：" + errorText(error), "warn");
+          nextTwinTowerAt = now + 5000;
+        }
+        await sleep(400);
+        continue;
+      }
+      var soulGrowthAction = soulCardGrowthAction(task, config);
+      if (soulGrowthAction) {
+        startSoulCardGrowthTask(task, soulGrowthAction, token);
+        await sleep(400);
+        continue;
+      }
+      if (isSoulCardInlayTask(task, config)) {
+        if (now >= nextSoulCardAt) {
+          startSoulCardInlayTask(task, config, token);
+          nextSoulCardAt = now + 1500;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isSoulCardSummonTask(task, config)) {
+        if (now >= nextSoulCardAt) {
+          startSoulCardSummonTask(task, config, token);
+          nextSoulCardAt = now + 1500;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isLairBossTask(task, config)) {
+        if (now >= nextLairBossAt) {
+          startLairBossTask(task, config, token);
+          nextLairBossAt = now + 3000;
+        }
+        await sleep(400);
+        continue;
+      }
+      if (isPartnerTrainTask(task, config)) {
+        startPartnerTrainTask(task, config, token);
+        await sleep(400);
+        continue;
+      }
+      if (isPartnerOutboundTask(task, config)) {
+        startPartnerOutboundTask(task, config, token);
+        await sleep(400);
+        continue;
+      }
+      if (isGrangeSowTask(task, config)) {
+        startGrangeSowTask(task, config, token);
+        await sleep(400);
+        continue;
+      }
+      if (isWarcraftTask(task, config)) {
+        if (now >= nextWarcraftAt) {
+          var warcraftActed = startWarcraftTask(task, config, token);
+          nextWarcraftAt = now + (warcraftActed ? 200 : 800);
+        }
+        await sleep(120);
+        continue;
+      }
+      if (isManorCollectTask(task, config)) {
+        startManorCollectTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isNeighborRefreshTask(task, config)) {
+        startNeighborRefreshTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isManorUpgradeTask(task, config)) {
+        startManorUpgradeTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isHorseExploreTask(task, config)) {
+        startHorseExploreTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isHorseUpgradeTask(task, config)) {
+        startHorseUpgradeTask(task, config, token);
+        await sleep(600);
+        continue;
+      }
+      if (isJewelTask(task, config)) {
+        var jewelActed = startJewelTask(task, config, token);
+        await sleep(jewelActed ? 900 : 600);
+        continue;
+      }
+      if (!guideDriven && now >= nextGuideStartAt) {
+        if (config && Number(config.guideIndex) > 0) {
+          try {
+            g.OpenBoxModel.guideTask(task.id);
+            addLog("启动任务引导 " + config.guideIndex);
+          } catch (e) {}
+          nextGuideStartAt = now + 2200;
+        } else if (now >= nextFallbackClickAt) {
+          clickLikelyTaskButton();
+          nextFallbackClickAt = now + 1200;
+        }
+      } else if (!guideDriven && now >= nextFallbackClickAt) {
+        clickLikelyTaskButton();
+        nextFallbackClickAt = now + 1600;
+      }
+      if (now - progressChangedAt > 30000) {
+        stallWarns += 1;
+        addLog("任务暂时没有进度变化，继续自动等待/重试：" +
+          mainTaskSummary(task), "warn");
+        progressChangedAt = now;
+        if (stallWarns >= 2) {
+          setStatus("主线长时间没有进度：" + mainTaskSummary(task) +
+            "。脚本会持续重试，必要时请手动点一下游戏界面。", "warn");
+        }
+        try {
+          clickTextButton(/^(采集|采集资源|前往|前往采集|立即前往|立即采集)$/);
+        } catch (e) {}
+      }
+      await sleep(150);
+    }
+    return { complete: false };
+  }
+

@@ -1,0 +1,126 @@
+  function updateVersionLine() {
+    versionLine.textContent = currentVersionSummary();
+  }
+  versionLine.setAttribute("data-control-version",
+    String(featureControl() && featureControl().controlVersion || 0));
+  versionLine.setAttribute("data-runtime-build",
+    String(window.__YD_RUNTIME_BUILD__ || ""));
+  updateVersionLine();
+  var versionTimer=setInterval(updateVersionLine, 1000);
+  function setSettingsVisible(visible) {
+    settingsPanel.style.display = visible ? "block" : "none";
+  }
+  settingsToggle.onclick = function (event) {
+    event.stopPropagation();
+    setPriorityPanelVisible(false);
+    setSettingsVisible(settingsPanel.style.display !== "block");
+  };
+  settingsToggle.addEventListener("mousedown", function (event) {
+    event.stopPropagation();
+  });
+  settingsToggle.addEventListener("touchstart", function (event) {
+    event.stopPropagation();
+  }, { passive: true });
+  box.querySelector("#yd_settings_close").onclick = function () {
+    setSettingsVisible(false);
+  };
+  function setPriorityPanelVisible(visible) {
+    priorityPanel.style.display = visible ? "block" : "none";
+  }
+  function renderPriorityPanel() {
+    priorityRows.innerHTML = CHEST_BASE_PRIORITY.map(function(type, index) {
+      var attr = chestPriorityAttr(type);
+      return (
+        "<div style='display:grid;grid-template-columns:24px 1fr 34px 34px;gap:5px;" +
+        "align-items:center;margin:4px 0;padding:5px;border:1px solid #465141;" +
+        "border-radius:6px;background:#1b251a'>" +
+        "<span style='color:#ffd67d;font-weight:bold;text-align:center'>" +
+        (index + 1) + "</span>" +
+        "<span style='color:#f0e8d3;font-weight:bold'>" + attr.label + "</span>" +
+        "<button type='button' data-priority-move='-1' data-priority-slot='" + index +
+        "' " + (index === 0 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↑</button>" +
+        "<button type='button' data-priority-move='1' data-priority-slot='" + index +
+        "' " + (index === CHEST_BASE_PRIORITY.length - 1 ? "disabled" : "") +
+        " style='padding:3px;border:1px solid #586353;border-radius:5px;" +
+        "background:#2b3428;color:#d8d2c3'>↓</button>" +
+        "</div>"
+      );
+    }).join("");
+    Array.prototype.forEach.call(
+      priorityRows.querySelectorAll("button[data-priority-move]"),
+      function(button) {
+        button.onclick = function() {
+          var slot = Number(button.getAttribute("data-priority-slot"));
+          var delta = Number(button.getAttribute("data-priority-move"));
+          if (!moveChestPriority(slot, delta)) return;
+          var chestFeature = FEATURES.find(function(feature) {
+            return feature.name === "开箱";
+          });
+          if (chestFeature) {
+            var priorityAction = chestFeature.buttons.find(function(action) {
+              return action.key === "chestPriorityConfig";
+            });
+            if (priorityAction) priorityAction.text = chestPrioritySummaryText();
+          }
+          renderPriorityPanel();
+          renderConsole();
+          st.textContent = chestPrioritySummaryText();
+          uiLog(chestPrioritySummaryText(), "info");
+        };
+      }
+    );
+  }
+  box.querySelector("#yd_priority_close").onclick = function () {
+    setPriorityPanelVisible(false);
+  };
+  Array.prototype.forEach.call(
+    box.querySelectorAll("#yd_log_filters input[data-log-type]"),
+    function (input) {
+      var type = input.getAttribute("data-log-type");
+      input.checked = UI_LOG_FILTERS[type] !== false;
+      input.onchange = function () {
+        UI_LOG_FILTERS[type] = !!input.checked;
+        try {
+          window.localStorage.setItem(
+            UI_LOG_FILTER_KEY,
+            JSON.stringify(UI_LOG_FILTERS)
+          );
+        } catch (e) {}
+        renderUiLog();
+      };
+    }
+  );
+  resetUiSession();
+  uiLog("控制台就绪，等待操作", "info");
+  installPetDragGuard();
+  var petGuardAttempts = 0;
+  var petGuardTimer = setInterval(function() {
+    petGuardAttempts++;
+    if (installPetDragGuard() || petGuardAttempts >= 120) {
+      clearInterval(petGuardTimer);
+    }
+  }, 500);
+  var clickScope=new AbortController();
+  document.addEventListener("click", function(event) {
+    var button = event.target && event.target.closest
+      ? event.target.closest("button")
+      : null;
+    if (!button) return;
+    if (
+      button.closest("#yd_console_box") ||
+      /^(yd_|sk_|se_)/.test(button.id || "")
+    ) {
+      recordUiClick(button);
+    }
+  }, {capture:true,signal:clickScope.signal});
+  document.addEventListener("click", function (event) {
+    if (
+      settingsPanel.style.display === "block" &&
+      !settingsPanel.contains(event.target) &&
+      !settingsToggle.contains(event.target)
+    ) {
+      setSettingsVisible(false);
+    }
+  }, {signal:clickScope.signal});

@@ -1,0 +1,776 @@
+  function isTwinTowerTask(task, config) {
+    var id = Number(task && task.id);
+    return id === 2506 || id === 2507 || Number(config && config.type) === 63;
+  }
+
+  function twinTowerPanel(name) {
+    var cached = gameViewShown(name) && gameView(name);
+    return cached || walkGameDisplays(function (display) {
+      if (display.visible === false) return null;
+      return (display.__class__ === name || display.name === name ||
+        (display.constructor && display.constructor.name === name)) ? display : null;
+    });
+  }
+
+  function startTwinTowerTask(task, now, retryAt) {
+    if (now < retryAt) return retryAt;
+    var g = window.GameGlobalYDXZ;
+    var result = twinTowerPanel("DefenceTowerBattleEndPanel");
+    if (result) {
+      if (result.certainBtn && result.certainBtn.visible !== false &&
+        dispatchGameTap(result.certainBtn)) {
+        addLog("双塔奇兵匹配已结算，等待主线进度刷新");
+        g.OpenBoxModel.refreshTask();
+        return now + 1200;
+      }
+      return now + 500;
+    }
+    var battle = twinTowerPanel("DefenceTowerBattleLayer");
+    if (battle) {
+      // 如果之前弹窗已打开，先关闭残留确认框，直接调用对局退出结算回调，不再依赖点“确认”按钮
+      try {
+        var warn = twinTowerPanel("WarnWin");
+        if (warn && typeof warn.CloseSelf === "function") warn.CloseSelf();
+      } catch (e) {}
+      if (typeof battle.endGame === "function") {
+        try {
+          battle._battleResult = 2;
+          battle.endGame(true, 0);
+          if (typeof battle.CloseSelf === "function") battle.CloseSelf();
+          addLog("双塔奇兵：已直接结算并退出对局", "success");
+          try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+          return now + 800;
+        } catch (e) {}
+      }
+      if (battle.closeBtn && battle.closeBtn.visible !== false) {
+        dispatchGameTap(battle.closeBtn);
+        addLog("双塔奇兵：返回并确认退出对局");
+      }
+      return now + 800;
+    }
+    if (twinTowerPanel("DefenceTowerBattleMatchingPanel") ||
+      twinTowerPanel("DefenceTowerBattleMatchedPanel") ||
+      twinTowerPanel("DefenceTowerBattleLayer")) return now + 500;
+    var setup = twinTowerPanel("DefenceTowerStartBattlePanel");
+    if (setup && setup.battleBtn && setup.battleBtn.enabled !== false &&
+      dispatchGameTap(setup.battleBtn)) {
+      addLog("双塔奇兵：开始普通匹配");
+      return now + 1200;
+    }
+    var lobby = twinTowerPanel("DefenceTowerMainPanel");
+    if (lobby && lobby.mateBtn && lobby.mateBtn.enabled !== false &&
+      dispatchGameTap(lobby.mateBtn)) return now + 600;
+    var egret = window.egret;
+    var manager = gameViewManager();
+    var Lobby = egret && typeof egret.getDefinitionByName === "function" &&
+      egret.getDefinitionByName("DefenceTowerMainPanel");
+    if (manager && typeof manager.open === "function" && typeof Lobby === "function") {
+      addLog("双塔奇兵：打开匹配大厅");
+      manager.open(Lobby);
+    } else {
+      addLog("双塔奇兵：等待大厅接口加载", "warn");
+    }
+    return now + 1000;
+  }
+
+
+  var elementTrialNextAt = 0;
+  function startElementTrial(task) {
+    var now = Date.now();
+    if (now < elementTrialNextAt) return;
+    elementTrialNextAt = now + 10000;
+    var g = window.GameGlobalYDXZ;
+    var model = g.ElementBossModel;
+    if (!model || typeof model.sendFight !== "function") return;
+    var table = g.Config.SoulCardTowerConfig || {};
+    var types = Object.keys(table).map(Number).filter(function (type) {
+      return !model.isMaxTier(type) && table[type][model.getNextTier(type)];
+    }).sort(function (a, b) { return model.getNextTier(a) - model.getNextTier(b) || a - b; });
+    if (!types.length) return;
+    addLog("挑战元素试炼：类型 " + types[0] + "，第 " + model.getNextTier(types[0]) + " 关");
+    model.sendFight(types[0]);
+  }
+
+  var minionTutorialAt = 0;
+  function advanceMinionTutorial(token, now) {
+    if (driveCurrentGuide(token) || now < minionTutorialAt) return;
+    minionTutorialAt = now + 1500;
+    var g = window.GameGlobalYDXZ;
+    if (gameViewShown("MinionBattlePanel")) return;
+    var info = gameViewShown("MinionPveLevelInfoPanel") && gameView("MinionPveLevelInfoPanel");
+    if (info && info.challengeBtn) {
+      dispatchGameTap(info.challengeBtn);
+      addLog("战宠塔防：开始教学关卡");
+      minionTutorialAt = now + 6000;
+      return;
+    }
+    var stages = Object.values(g.Config.MinionStageConfig || {});
+    var first = stages.find(function (stage) { return !stage.lastId; }) || stages[0];
+    var Class = window.egret.getDefinitionByName("MinionPveLevelInfoPanel");
+    if (Class && first) gameViewManager().open(Class, first.id);
+  }
+
+  function closeCardWarSettlementIfShown() {
+    var names = ["CardWarPveSettlementPanel", "CardWarSettlementPanel"];
+    for (var i = 0; i < names.length; i++) {
+      var view = gameViewShown(names[i]) && gameView(names[i]);
+      if (view) {
+        try {
+          if (typeof view.CloseSelf === "function") view.CloseSelf();
+          else if (gameViewManager() && typeof gameViewManager().close === "function") {
+            gameViewManager().close(view);
+          }
+          addLog("群雄对局结算：已自动关闭结算界面", "success");
+        } catch (e) {}
+        return true;
+      }
+    }
+    return false;
+  }
+
+  var conquestActionAt = 0;
+  var matchWatch=null;
+  function handleConquestMatch(now){
+    if(!gameViewShown("CardWarMatchedPanel")){matchWatch=null;return false;}
+    var view=gameView("CardWarMatchedPanel");
+    if(!view)return true;
+    if(!matchWatch||matchWatch.view!==view||matchWatch.frame!==view._frame){
+      matchWatch={view:view,frame:view._frame,since:now,tried:false};
+      setStatus("群雄争霸：等待匹配动画进入战斗");
+    }
+    if(now-matchWatch.since<15000||matchWatch.tried)return true;
+    matchWatch.tried=true;
+    try{
+      var Main=window.egret.getDefinitionByName("CardWarBattleMainPanel");
+      if(!Main||view._frame!==0||view.vsSpine?.visible!==false||!view.stage)throw Error("动画状态未确认");
+      gameViewManager().open(Main);
+      if(!gameViewShown("CardWarBattleMainPanel"))throw Error("战斗界面未打开");
+      if(gameViewShown("CardWarMatchedPanel"))view.CloseSelf();
+      setStatus("群雄争霸：匹配动画卡住，已进入战斗");
+    }catch(e){setStatus("群雄争霸：匹配等待超时，未重复挑战，请切窗查看","error");}
+    return true;
+  }
+  function advanceConquestBattle(now) {
+    if (now < conquestActionAt) return;
+    conquestActionAt = now + 500;
+    if (closeCardWarSettlementIfShown()) return;
+    var Type = window.egret.getDefinitionByName("CardWarBattleManager");
+    var manager = Type && Type.ins();
+    if (!manager) return;
+    var hand = gameViewShown("CardWarBattleChangeHandCardPanel") &&
+      gameView("CardWarBattleChangeHandCardPanel");
+    if (hand) {
+      hand._changeIdxList = manager.getFirsthHandCardDataList(true).reduce(function (indices, card, index) {
+        if (Number(card.cost) > 3) indices.push(index);
+        return indices;
+      }, []);
+      dispatchGameTap(hand.confirmBtn);
+      addLog("群雄争霸：舍弃费用大于3的初始卡牌");
+      return;
+    }
+    var panel = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
+    if (!panel) {
+      if (handleConquestMatch(now)) return;
+      var g = window.GameGlobalYDXZ;
+      var task = currentMainTask();
+      var config = g.Config.KnightsMainTaskConfig[task.id];
+      var story = Number(config.targetValue1) || 1;
+      var target = Number(config.targetValue2) || 4;
+      var cleared = Number(g.CardWarModel.getLevelByStory(story)) || 0;
+      if (cleared >= target) {
+        g.OpenBoxModel.refreshTask();
+        return;
+      }
+      var next = cleared + 1;
+      var info = gameViewShown("CardWarPveLevelInfoPanel") && gameView("CardWarPveLevelInfoPanel");
+      if (info && info._config && Number(info._config.story) === story &&
+        Number(info._config.stage) === next && info.challengeBtn.enabled !== false) {
+        dispatchGameTap(info.challengeBtn);
+        addLog("群雄争霸：挑战未通关关卡 " + story + "-" + next);
+        conquestActionAt = now + 5000;
+        return;
+      }
+      var Info = window.egret.getDefinitionByName("CardWarPveLevelInfoPanel");
+      if (Info) gameViewManager().open(Info, story, next);
+      return;
+    }
+    if (!panel.readyBtn || panel.readyBtn.visible === false) return;
+    var cards = manager.selfHandCardDataList || [];
+    var prepared = manager._selfReadyRecordDataList || [];
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (Number(card.cost) > Number(manager.selfCost) ||
+        prepared.some(function (entry) { return entry.uid === card.uid; })) continue;
+      var target = manager.checkCardTargetUseType(card.id);
+      var sides = target === 2 || target === 102 ? [false] :
+        target === 3 || target === 103 ? [false, true] : [true];
+      for (var sideIndex = 0; sideIndex < sides.length; sideIndex++) {
+        var own = sides[sideIndex];
+        var ground = (own ? panel.selfShip : panel.otherShip).ground;
+        var rows = Object.keys(ground._blockMap || {}).map(Number).sort(function (a,b) { return a-b; });
+        for (var r = 0; r < rows.length; r++) {
+          var row = rows[r];
+          var columns = Object.keys(ground._blockMap[row]).map(Number).sort(function (a,b) { return a-b; });
+          for (var c = 0; c < columns.length; c++) {
+            var col = columns[c];
+            if (!manager.checkReadyCardWithBlockPos(card.id, row, col, own, [])) continue;
+            manager.setReadyCardEffect({ row: row, col: col, uid: card.uid,
+              posIsSelf: own, isSelf: true }, true);
+            return;
+          }
+        }
+      }
+    }
+    dispatchGameTap(panel.readyBtn);
+    addLog("群雄争霸：本轮布阵完成，开始战斗");
+  }
+
+  var warlordPrep = { pending: false, nextAt: 0, optimized: false };
+  var parallelWarlord = { token: 0, timer: null };
+
+  function warlordCardLabel(card) {
+    if (!card) return "";
+    var cfg = card.Config;
+    if (!cfg) {
+      try {
+        var g = window.GameGlobalYDXZ;
+        var table = g && g.Config &&
+          (g.Config.WarlordConfig || g.Config.WarlordCardConfig || g.Config.KnightsWarlordConfig);
+        cfg = table && table[card.id];
+      } catch (e) {}
+    }
+    var name = "";
+    try { name = cfg && cfg.name ? translatedText(cfg.name, "") : ""; } catch (e) {}
+    var lvText = Number(card.level) > 0 ? (" Lv." + card.level) : "";
+    if (name && name !== String(cfg && cfg.name)) {
+      return name + "（" + card.id + lvText + "）";
+    }
+    return card.id + lvText;
+  }
+
+  function stepWarlordCardGrowth(now, tag, packsOnly) {
+    var state = warlordPrep;
+    if (state.pending || now < state.nextAt) return "wait";
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel || !g.WarlordModel ||
+      typeof g.WarlordModel.getWarlordList !== "function") {
+      return "unavailable";
+    }
+    var items = (g.Config && g.Config.KnightsItemConfig) || {};
+    var ids = Object.keys(items);
+    for (var i = 0; i < ids.length; i++) {
+      var item = items[ids[i]];
+      var name = translatedText(item.name, "");
+      var count = Number(g.OpenBoxModel.getItemCountById(item.id)) || 0;
+      if (!count || !/群雄/.test(name) || !/包|箱/.test(name) ||
+        [1, 5].indexOf(Number(item.useType)) < 0) continue;
+      state.pending = true;
+      state.nextAt = now + 400;
+      addParallelLog("warlord", tag + "：打开 " + name + " ×" + count +
+        (Number(item.useType) === 5 ? "（自选包默认选择第一项）" : ""));
+      gameRpc(g.OpenBoxModel, 10025, {
+        index: item.id, count: count,
+        selects: Number(item.useType) === 5 ? [0] : null
+      }, 15000).then(function (reply) {
+        if (!rpcSucceeded(reply)) {
+          addParallelLog("warlord", "群雄道具开启失败：" + responseMessage(reply, "未知原因"), "warn");
+          state.nextAt = Date.now() + 15000;
+        }
+      }).catch(function (error) {
+        addParallelLog("warlord", "群雄道具开启异常：" + errorText(error), "warn");
+        state.nextAt = Date.now() + 15000;
+      }).finally(function () { state.pending = false; });
+      return "acted";
+    }
+    if (packsOnly) return "idle";
+    var model = g.WarlordModel;
+    var cards = [];
+    try { cards = model.getWarlordList() || []; } catch (e) {}
+    if (!cards.length) return "idle";
+    function enough(costs) {
+      return Array.isArray(costs) && costs.length > 0 && costs.every(function (cost) {
+        return g.OpenBoxModel.getItemCountById(cost.id) >= cost.count;
+      });
+    }
+    var activate = cards.find(function (card) {
+      var config = card.Config;
+      return card.uid <= 0 && config && Number(config.activateType) === 1 &&
+        enough(config.activateCost || []);
+    });
+    if (activate) {
+      state.nextAt = now + 80;
+      addParallelLog("warlord", tag + "：激活卡牌 " + warlordCardLabel(activate), "success");
+      addParallelStat("warlord", "activates", 1);
+      model.sendWarlordActive(activate.id);
+      return "acted";
+    }
+    var upgrade = cards.find(function (card) {
+      return card.uid > 0 && !card.IsLimitMaxLevel() && enough(card.getLevelUpCost());
+    });
+    if (upgrade) {
+      state.pending = true;
+      state.nextAt = now + 20;
+      addParallelLog("warlord", tag + "：升级卡牌 " + warlordCardLabel(upgrade));
+      addParallelStat("warlord", "upgrades", 1);
+      var done = false;
+      var finish = function () {
+        if (done) return;
+        done = true;
+        state.pending = false;
+        state.nextAt = Date.now() + 20;
+      };
+      setTimeout(finish, 4000);
+      model.sendWarlordUpgrade(upgrade.uid, finish);
+      return "acted";
+    }
+    return "idle";
+  }
+
+  function stopParallelWarlordLoop() {
+    parallelWarlord.token += 1;
+    if (parallelWarlord.timer) {
+      clearTimeout(parallelWarlord.timer);
+      parallelWarlord.timer = null;
+    }
+  }
+
+  function startParallelWarlordLoop(token) {
+    if(islandOnlyMode)return;
+    stopParallelWarlordLoop();
+    var loopToken = parallelWarlord.token;
+    var tick = function () {
+      parallelWarlord.timer = null;
+      if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
+      var delay = 1500;
+      try {
+        var res = stepWarlordCardGrowth(Date.now(), "群雄并行", false);
+        delay = res === "acted" ? 40 : (res === "wait" ? 40 : 2000);
+      } catch (e) {
+        delay = 3000;
+      }
+      if (loopToken !== parallelWarlord.token || !running || token !== runToken) return;
+      parallelWarlord.timer = setTimeout(tick, delay);
+    };
+    parallelWarlord.timer = setTimeout(tick, 400);
+    addParallelLog("warlord", "群雄卡牌并行升级循环已启动", "success");
+  }
+
+  function prepareWarlordConquest(now) {
+    var state = warlordPrep;
+    if (state.optimized) return;
+    var tip=gameViewShown("OpenBoxComfimTipWin")&&gameView("OpenBoxComfimTipWin");
+    if(tip&&/^是否确认一键优化当前卡组[？?]?$/.test(String(tip.desLabel?.text||"").trim())){
+      if(!state.confirmAt&&dispatchGameTap(tip.comfinBtn))state.confirmAt=now;
+      if(!state.confirmAt||now-state.confirmAt>6000)setStatus("群雄争霸：等待确认一键优化卡组","warn");
+      return;
+    }
+    if(state.confirmAt||gameViewShown("CardWarMatchedPanel")||gameViewShown("CardWarBattleMainPanel")){
+      state.optimized=true;return;
+    }
+    if(state.askedAt){
+      if(now-state.askedAt>=3000&&!tip)state.optimized=true;
+      return;
+    }
+    if(tip)return;
+    // 只等待打开背包里的群雄礼盒；卡牌激活/升级由后台并行循环同步完成，不再阻塞主线 #2802
+    var res = stepWarlordCardGrowth(now, "群雄并行", true);
+    if (res === "acted" || res === "wait" || res === "unavailable") return;
+    state.nextAt = now + 800;
+    var lineup = gameViewShown("CardWarLineupPanel") && gameView("CardWarLineupPanel");
+    if (lineup && lineup.optimizeBtn) {
+      if(dispatchGameTap(lineup.optimizeBtn))state.askedAt=now;
+      setStatus("群雄争霸：等待卡组优化确认");
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("CardWarLineupPanel");
+    if (Class) gameViewManager().open(Class);
+  }
+
+  var warlordUpgradeAt = 0;
+  function advanceWarlordUpgrade(now) {
+    if (now < warlordUpgradeAt) return;
+    warlordUpgradeAt = now + 200;
+    var g = window.GameGlobalYDXZ;
+    var model = g.WarlordModel;
+    if (!model || typeof model.getWarlordList !== "function") return;
+    var cards = model.getWarlordList();
+    var ready = cards.filter(function (card) {
+      return card.uid > 0 && !card.IsLimitMaxLevel() &&
+        card.getLevelUpCost().every(function (cost) {
+          return g.OpenBoxModel.getItemCountById(cost.id) >= cost.count;
+        });
+    }).sort(function (a, b) { return a.level - b.level || a.id - b.id; });
+    if (ready.length) {
+      addLog("群雄升级：升级卡牌 " + warlordCardLabel(ready[0]));
+      model.sendWarlordUpgrade(ready[0].uid, function () {
+        g.OpenBoxModel.refreshTask();
+      });
+      return;
+    }
+    addLog("群雄升级等待：当前已激活卡牌的升级碎片不足", "warn");
+    warlordUpgradeAt = now + 20000;
+  }
+
+  var warlordRecruitAt = 0;
+  var warlordRecruitBuying = false;
+  var warlordRecruitPackExhausted = false;
+  var warlordRecruitPackUsed = {};
+  var warlordRecruitPackFailed = {};
+  function closeStaleCardWarOverlayIfShown() {
+    var staleNames = ["CardWarBattleChangeHandCardPanel", "CardWarResultWin", "CardWarBattleEndWin"];
+    var closed = false;
+    try {
+      var vm = gameViewManager();
+      for (var i = 0; i < staleNames.length; i++) {
+        var v = gameViewShown(staleNames[i]) && gameView(staleNames[i]);
+        if (v) {
+          if (typeof v.CloseSelf === "function") v.CloseSelf();
+          else if (vm && typeof vm.close === "function") vm.close(v);
+          closed = true;
+        }
+      }
+    } catch (e) {}
+    return closed;
+  }
+
+  function advanceWarlordRecruit(now) {
+    if (now < warlordRecruitAt || warlordRecruitBuying) return;
+    warlordRecruitAt = now + 1400;
+    var g = window.GameGlobalYDXZ;
+    var wm = g && g.WarlordModel;
+    var ob = g && g.OpenBoxModel;
+    if (closeStaleCardWarOverlayIfShown()) {
+      addLog("群雄招募：已关闭残留的群雄逐鹿手牌/结算浮层", "info");
+      return;
+    }
+    var confirm = gameViewShown("ConfirmInputCheckWin") && gameView("ConfirmInputCheckWin");
+    if (confirm && confirm.textInput && confirm.numLabel && confirm.comfinBtn) {
+      var digits = String(confirm.numLabel.text || "").trim();
+      if (/^\d{3}$/.test(digits)) {
+        confirm.textInput.text = digits;
+        dispatchGameTap(confirm.comfinBtn);
+        addLog("群雄招募：已填写游戏内数字确认并提交");
+      }
+      return;
+    }
+    if (clickTextButton(/^确认$|^确定$/)) {
+      addLog("群雄招募：关闭/确认招募弹窗");
+      return;
+    }
+    // 优先直接走 WarlordModel RPC 招募/刷新；池内出红卡且缺高级招募令时自动买群雄礼包拿下红卡
+    if (wm && ob && wm.warlordPoolData && Array.isArray(wm.warlordPoolData.pool) && wm.warlordPoolData.pool.length &&
+      typeof wm.sendPoolDrawRequest === "function") {
+      var pool = wm.warlordPoolData;
+      var base = (g.Config && g.Config.WarlordBaseConfig) || {};
+      var available = pool.pool.filter(function (p) { return Number(p.status) !== 1; });
+      var drawnCount = pool.pool.length - available.length;
+      if (!available.length) {
+        if (typeof wm.sendPoolRefreshRequest === "function") {
+          wm.sendPoolRefreshRequest(1, 0, 0);
+          addLog("群雄招募：当前卡池已抽完，自动免费刷新卡池");
+          warlordRecruitAt = now + 1500;
+        }
+        return;
+      }
+      var drawCosts = Array.isArray(base.drawCost) ? base.drawCost : [];
+      var diaCosts = Array.isArray(base.drawDiamondCost) ? base.drawDiamondCost : [];
+      var cost = drawCosts[Math.min(drawnCount, drawCosts.length - 1)];
+      var diaCost = diaCosts[Math.min(drawnCount, diaCosts.length - 1)];
+      var hasTok = cost && Number(ob.getItemCountById(cost.id)) >= Number(cost.count || 0);
+      var hasDia = cost && Number(cost.id) !== 15500001 && diaCost && Number(ob.getItemCountById(diaCost.id)) >= Number(diaCost.count || 0);
+      var hasRedInPool = available.some(function (p) {
+        try { return getPoolRewardQuality(p, g, true) >= 7; } catch (e) { return false; }
+      });
+      if (hasTok) {
+        wm.sendPoolDrawRequest(1);
+        addLog("群雄招募：直发招募请求（使用招募令" + (hasRedInPool ? "，池内有红卡" : "") + "）", "success");
+        try { ob.refreshTask(); } catch (e) {}
+        warlordRecruitAt = now + 1500;
+        return;
+      }
+      // 池内出现红卡且缺高级招募令（15500001），或首抽就需要高级令：按 E3 群雄礼包配置自动购包
+      if ((hasRedInPool || drawnCount === 0) && cost && Number(cost.id) === 15500001 && !warlordRecruitPackExhausted) {
+        var e3Cfg = Object.assign({ buyLimitPack: true, packPlans: null }, loadDailyAdvCfg().e3 || {});
+        if (e3Cfg.buyLimitPack !== false) {
+          warlordRecruitBuying = true;
+          warlordRecruitAt = now + 3500;
+          var wDefs = getWarlordPackDefs(g);
+          var wPlans = buildPackPlans(wDefs, e3Cfg.packPlans);
+          buyNextConfiguredPack(g, wDefs, wPlans, warlordRecruitPackUsed, warlordRecruitPackFailed,
+            "主线群雄招募", hasRedInPool ? "池内出现红卡且缺高级招募令" : "主线招募缺高级招募令").then(function (res) {
+            if (res && res.ok) {
+              addLog("群雄招募：已购礼包补充高级招募令，继续招募", "success");
+            } else {
+              warlordRecruitPackExhausted = true;
+              addLog("群雄招募：缺高级招募令但未买到可用礼包：" + ((res && res.reason) || "无可用档位"), "warn");
+            }
+          }).catch(function () {
+            warlordRecruitPackExhausted = true;
+          }).finally(function () {
+            warlordRecruitBuying = false;
+            warlordRecruitAt = Date.now() + 1200;
+          });
+          return;
+        }
+      }
+      if (hasDia) {
+        wm.sendPoolDrawRequest(1);
+        addLog("群雄招募：直发招募请求（使用钻石）", "success");
+        try { ob.refreshTask(); } catch (e) {}
+        warlordRecruitAt = now + 1500;
+        return;
+      }
+      if (!hasRedInPool && drawnCount >= Math.max(1, Number(base.drawAbandonCount) || 1) && typeof wm.sendPoolRefreshRequest === "function") {
+        wm.sendPoolRefreshRequest(1, 0, 0);
+        addLog("群雄招募：当前抽次材料不足且无红卡，自动免费放弃并刷新卡池");
+        warlordRecruitAt = now + 1500;
+        return;
+      }
+    }
+    var summon = walkGameDisplays(function (display) {
+      if (display.visible === false) return null;
+      return display.skinName === "WarlordSummonPanelSkin" ||
+        (display.summonBtn && typeof display.onClickSummonBtn === "function") ? display : null;
+    });
+    if (summon && summon.summonBtn) {
+      dispatchGameTap(summon.summonBtn);
+      addLog("群雄招募：点击招募，等待结果及游戏内确认");
+      warlordRecruitAt = now + 1500;
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("WarlordMainWin");
+    var manager = gameViewManager();
+    if (Class && manager) manager.open(Class, 2);
+  }
+
+  var cardWarQuestAt = 0;
+  function advanceCardWarLadder(task, now) {
+    if (now < cardWarQuestAt) return;
+    cardWarQuestAt = now + 1200;
+    if (closeCardWarSettlementIfShown()) return;
+    var hand = gameViewShown("CardWarBattleChangeHandCardPanel") &&
+      gameView("CardWarBattleChangeHandCardPanel");
+    if (hand && hand.confirmBtn) {
+      dispatchGameTap(hand.confirmBtn);
+      addLog("群雄逐鹿天梯：确认初始手牌");
+      return;
+    }
+    var battle = gameViewShown("CardWarBattleMainPanel") && gameView("CardWarBattleMainPanel");
+    if (battle) {
+      try {
+        var warn = twinTowerPanel("WarnWin");
+        if (warn && typeof warn.CloseSelf === "function") warn.CloseSelf();
+      } catch (e) {}
+      try {
+        var BattleMgr = window.egret && typeof window.egret.getDefinitionByName === "function" &&
+          window.egret.getDefinitionByName("CardWarBattleManager");
+        var mgr = BattleMgr && typeof BattleMgr.ins === "function" && BattleMgr.ins();
+        if (mgr && typeof mgr.giveUp === "function") {
+          mgr.giveUp();
+          addLog("群雄逐鹿天梯：已直接投降结算", "success");
+          cardWarQuestAt = now + 1500;
+          return;
+        }
+      } catch (e) {}
+      if (battle.giveUpGr && battle.giveUpGr.visible !== false) {
+        dispatchGameTap(battle.giveUpGr);
+        addLog("群雄逐鹿天梯：进入对局后投降");
+      }
+      return;
+    }
+    if (gameViewShown("CardWarMatchingPanel") || gameViewShown("CardWarMatchedPanel")) return;
+    var setup = gameViewShown("CardWarStartPanel") && gameView("CardWarStartPanel");
+    if (setup && setup.challengeBtn) {
+      dispatchGameTap(setup.challengeBtn);
+      return;
+    }
+    var Class = window.egret.getDefinitionByName("CardWarStartPanel");
+    var manager = gameViewManager();
+    if (Class && manager) manager.open(Class);
+  }
+
+  var loopGenreNextAt = 0;
+  var loopSecretExitAt = 0;
+  function exitLoopSecretIfLeftover(task, config, now) {
+    if (isLoopSecretTask(task, config)) return false;
+    var g = window.GameGlobalYDXZ;
+    var Manager = null;
+    try {
+      Manager = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("LoopDuelGameMgr")
+        : null;
+    } catch (e) {}
+    var mgr = Manager && typeof Manager.ins === "function" ? Manager.ins() : null;
+    var fsmRunning = false;
+    try {
+      fsmRunning = !!(mgr && mgr._procedureFsm &&
+        typeof mgr._procedureFsm.IsRunning === "function" &&
+        mgr._procedureFsm.IsRunning());
+    } catch (e) {}
+    var leftoverPanels = [
+      "LoopDuelResultWin",
+      "LoopDuelGenreWin",
+      "LoopDuelGameWin",
+      "LoopDuelMainWin",
+      "LoopDuelWin"
+    ];
+    var shownPanel = null;
+    for (var i = 0; i < leftoverPanels.length; i++) {
+      if (gameViewShown(leftoverPanels[i])) {
+        shownPanel = leftoverPanels[i];
+        break;
+      }
+    }
+    if (!fsmRunning && !shownPanel) return false;
+    if (now < loopSecretExitAt) return true;
+    loopSecretExitAt = now + 1200;
+    addLog("循环秘境任务已完成，先退出循环秘境再继续后续主线", "warn");
+    try {
+      if (g && g.LoopDuelModel && typeof g.LoopDuelModel.sendLoopDuelEnd === "function") {
+        g.LoopDuelModel.sendLoopDuelEnd(function () {});
+      }
+      if (g && g.LoopDuelModel && typeof g.LoopDuelModel.ClearRennector === "function") {
+        g.LoopDuelModel.ClearRennector();
+      }
+    } catch (e) {}
+    try {
+      if (fsmRunning && typeof mgr.ExitGame === "function") {
+        mgr.ExitGame();
+      }
+    } catch (e) {}
+    try {
+      var vm = gameViewManager();
+      for (var j = 0; j < leftoverPanels.length; j++) {
+        var view = gameViewShown(leftoverPanels[j]) && gameView(leftoverPanels[j]);
+        if (view) {
+          if (typeof view.CloseSelf === "function") view.CloseSelf();
+          else if (vm && typeof vm.close === "function") vm.close(view);
+        }
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  var loopResumeNextAt = 0;
+  function advanceLoopSecretTutorial(token) {
+    var now = Date.now();
+    var panel = gameViewShown("LoopDuelGenreWin") && gameView("LoopDuelGenreWin");
+    if (panel && now >= loopGenreNextAt) {
+      var guide = guideSnapshot();
+      if (guide && guide.active && driveCurrentGuide(token)) return;
+      var list = panel.list;
+      var provider = list && list.dataProvider;
+      var item = provider && provider.length > 0 && provider.getItemAt(0);
+      var EventType = window.eui && window.eui.ItemTapEvent;
+      if (item && EventType && list.touchChildren !== false) {
+        loopGenreNextAt = now + 3000;
+        var event = new EventType(EventType.ITEM_TAP);
+        event.item = item;
+        event.itemIndex = 0;
+        list.dispatchEvent(event);
+        addLog("循环秘境：自动选择第一个可用祝福");
+        return;
+      }
+    }
+    // 选完祝福或进入循环秘境后，若卡在暂停状态或 StartLoop 新手引导导致角色静止不走，自动解除暂停并启动寻路移动
+    if (now < loopResumeNextAt) return;
+    try {
+      var Manager = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("LoopDuelGameMgr") : null;
+      var mgr = Manager && typeof Manager.ins === "function" ? Manager.ins() : null;
+      var fsm = mgr && mgr._procedureFsm;
+      if (!mgr || !fsm || typeof fsm.IsRunning !== "function" || !fsm.IsRunning()) return;
+      var didResume = false;
+      if (mgr.pauseProtagonistMove && typeof mgr.SetPauseProtagonistMove === "function") {
+        mgr.SetPauseProtagonistMove(false);
+        didResume = true;
+      }
+      var curState = fsm._currentState || fsm.currentState || (typeof fsm.GetCurrentState === "function" ? fsm.GetCurrentState() : null);
+      if (curState && typeof curState.StartFindNextTile === "function" && curState._nextTile == null) {
+        var g2 = guideSnapshot();
+        if (g2 && g2.active) {
+          try { driveCurrentGuide(token); } catch (e) {}
+        }
+        curState.StartFindNextTile();
+        didResume = true;
+      }
+      if (didResume) {
+        loopResumeNextAt = now + 2000;
+        addLog("循环秘境：已自动解除暂停并启动角色行进", "success");
+      }
+    } catch (e) {}
+  }
+
+  var loopSecretState = { nextAt: 0, pending: false, startedKey: "" };
+  function isLoopSecretTask(task, config) {
+    return Number(task && task.id) === 2602 || Number(config && config.type) === 112;
+  }
+  function startLoopSecretTask(task, token) {
+    var state = loopSecretState;
+    var now = Date.now();
+    if (state.pending || now < state.nextAt) return;
+    state.nextAt = now + 10000;
+    var g = window.GameGlobalYDXZ;
+    var model = g.LoopDuelModel;
+    if (!model || typeof model.sendLoopDuelStart !== "function") {
+      addLog("循环秘境：等待玩法接口加载", "warn");
+      return;
+    }
+    var key = token + ":" + task.id;
+    if (state.startedKey === key || model.reconnectData) {
+      g.OpenBoxModel.refreshTask();
+      return;
+    }
+    var level = Number(model.level);
+    if (!Number.isInteger(level) || level < 1) {
+      addLog("循环秘境：等待章节数据同步", "warn");
+      return;
+    }
+    var heroes = model.getEinherjarList();
+    if (!heroes || !heroes.length) {
+      addLog("循环秘境：当前没有可出战的战魂", "warn");
+      return;
+    }
+    var hero = heroes[0];
+    if (hero.uid === undefined || hero.uid === null || String(hero.uid) === "0") {
+      addLog("循环秘境：战魂数据尚未同步", "warn");
+      return;
+    }
+    var Manager = window.egret.getDefinitionByName("LoopDuelGameMgr");
+    var StartProcedure = window.egret.getDefinitionByName("LoopDuelProcedureStartGame");
+    var manager = Manager && Manager.ins();
+    if (!manager || !manager._procedureFsm || !StartProcedure) {
+      addLog("循环秘境：等待对局界面加载", "warn");
+      return;
+    }
+    if (manager._procedureFsm.IsRunning()) return;
+    state.pending = true;
+    addLog("循环秘境：使用战魂 " + hero.id + " 开始第 " + level + " 章挑战");
+    gameRpc(model, 11600, { id: level, uid: hero.uid, type: 0 }, 15000)
+      .then(function (reply) {
+        if (!rpcSucceeded(reply)) {
+          addLog("循环秘境启动失败：" + responseMessage(reply, "服务器拒绝挑战"), "warn");
+          return;
+        }
+        if (!(Number(reply.challengeId) > 0) || !reply.map || !reply.attrs) {
+          addLog("循环秘境未进入：服务器没有返回有效挑战数据：" +
+            responseMessage(reply, "缺少 challengeId、map 或 attrs"), "warn");
+          return;
+        }
+        var data = model.convertStartGameData(reply);
+        manager._procedureFsm.Start(StartProcedure, false, data);
+        if (!manager._procedureFsm.IsRunning()) {
+          addLog("循环秘境未进入：对局流程未启动", "warn");
+          return;
+        }
+        state.startedKey = key;
+        addLog("循环秘境对局流程已启动，等待主线进度刷新", "success");
+        g.OpenBoxModel.refreshTask();
+      }).catch(function (error) {
+        addLog("循环秘境启动异常：" + errorText(error), "warn");
+      }).finally(function () {
+        state.pending = false;
+        state.nextAt = Date.now() + 5000;
+      });
+  }
+

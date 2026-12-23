@@ -1,0 +1,749 @@
+  function fleetVoucherOwner() {
+    var u=window.UserInfo;
+    return u&&(typeof u.openId==="string"||typeof u.openId==="number")&&(typeof u.ServerID==="string"||typeof u.ServerID==="number")&&u.openId&&u.ServerID?JSON.stringify([String(u.openId),String(u.ServerID)]):"";
+  }
+  function refreshFleetVoucherBalance() {
+    var owner=fleetVoucherOwner(),now=Date.now();
+    if(fleetVoucherCache.owner!==owner)fleetVoucherCache={owner:owner,balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
+    var state=fleetVoucherCache;
+    if(!owner||!window.VOUCHER_API||state.pending||now<state.nextAt)return;
+    state.pending=true;state.nextAt=now+15000;
+    var version=state.version,controller=window.AbortController?new window.AbortController():null,request={};state.request=request;
+    var timeout=setTimeout(function(){if(controller)controller.abort();if(state.request===request){state.version++;state.pending=false;state.request=null;}},10000);
+    var u=window.UserInfo;
+    window.fetch(window.VOUCHER_API,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"query",key:window.VOUCHER_KEY||"",username:u.openId,serverId:u.ServerID}),signal:controller?controller.signal:undefined})
+      .then(function(r){if(!r.ok)throw new Error("balance query failed");return r.json();})
+      .then(function(r){
+        if(fleetVoucherCache!==state||fleetVoucherOwner()!==owner||state.version!==version||!r||!r.ok||!r.data)return;
+        var raw=r.data.balance,value=Number(raw);
+        if((typeof raw!=="number"&&typeof raw!=="string")||String(raw).trim()===""||!Number.isFinite(value)||value<0)return;
+        state.balance=value;state.updatedAt=Date.now();
+      }).catch(function(){}).finally(function(){clearTimeout(timeout);if(state.request===request){state.pending=false;state.request=null;}});
+  }
+  function updateFleetVoucherBalanceFromPay(paid) {
+    var owner=fleetVoucherOwner(),value=Number(paid&&paid.balance);
+    if(!owner||!paid||paid.balance==null||String(paid.balance).trim()===""||!Number.isFinite(value)||value<0)return;
+    if(fleetVoucherCache.owner!==owner)fleetVoucherCache={owner:owner,balance:null,updatedAt:0,nextAt:0,pending:false,version:0};
+    fleetVoucherCache.version++;fleetVoucherCache.balance=value;fleetVoucherCache.updatedAt=Date.now();fleetVoucherCache.nextAt=Date.now()+15000;
+  }
+
+  // 仅记录可验证的每日结果，不改变日常任务是否执行。
+  const dailyChecks={
+    daily_chest_exchange:"一键开箱",claim_mails:"邮件附件",mall_daily_free:"每日免费礼包",
+    daily_turntable:"每日转盘",lucky_wheel:"幸运转盘",camp_war:"三军攻城票",island_pack_weekend:"海岛周末礼包",guild_inspire:"联盟 BOSS 助力",
+    login_priv33:"登录特权", fortune_59:"招财进宝", mysterious_gift50:"神秘馈赠免费档", mall_daily_special:"每日特价", smashing_eggs39:"一锤定音签到", addup_recharge:"累充回馈", back_old2101:"回归签到", guild_auto_join:"自动加入联盟"
+  };
+  function dailyRoleKey(g){
+    return g?.actorModel?.actorID ? [window.UserInfo?.ServerID,g.actorModel.actorID].join("_") : "";
+  }
+  function dailyDate(){
+    return new Date(Date.now()+28800000).toISOString().slice(0,10);
+  }
+  let dailyLedger={};
+  function roleLedger(g){
+    const role=dailyRoleKey(g),day=dailyDate();
+    if(!role)return null;
+    if(dailyLedger.role!==role||dailyLedger.day!==day){
+      dailyLedger={role,day,entries:{}};
+      try{
+        const old=JSON.parse(window.localStorage.getItem("yd_daily_results_"+role));
+        if(old?.day===day&&old.role===role&&old.entries){
+          for(const id of Object.keys(dailyChecks)){
+            const r=old.entries[id];
+            if(r)dailyLedger.entries[id]=r.state==="执行中"?{...r,state:"待确认",note:"上次执行中断"}:r;
+          }
+        }
+      }catch{}
+    }
+    return dailyLedger;
+  }
+  function huntGrowthRow(g){
+    const row={id:"hunt_goal",name:"捕猎进度",state:"未读取",note:"等待捕猎数据同步"};
+    try{
+      const info=g?.FishingModel?.info,ob=g?.OpenBoxModel;
+      if(ob?.isSystemOpen && !ob.isSystemOpen(21,false))return {...row,state:"未解锁",note:"捕猎尚未开放"};
+      if(!info)return row;
+      const summary=huntSummary(g).split("\n");
+      const names=(info.slots||[]).map(f=>huntFishName(g.Config,f.id));
+      const hits=huntTargets.filter(name=>names.includes(name)).length;
+      const done=info.level>=10 && huntSkill(g).count===4 && hits===4;
+      row.state=done?"已达标":"养成中";
+      row.note=[summary[0],summary[2],summary[1],"指定野兽 "+hits+"/4",...summary.slice(3)].filter(Boolean).join(" · ");
+    }catch(e){try{row.note=huntSummary(g).replace(/\n/g," · ");}catch(_){}}
+    return row;
+  }
+  function buildGrowthProgress(g){
+    try{
+      var m=collectAccountDetailedMetrics(g), pm=g&&g.PetModel, wcMap=(g&&g.Config&&g.Config.KnightsWarcraftConfig)||{};
+      var tMain=Number(recruitPowerCaps.petMainLv)||500, tAssist=Number(recruitPowerCaps.petAssistLv)||300;
+      var mainP=pm&&pm.petSlot&&Number(pm.petSlot.uid)>0?pm.petSlot:null;
+      var mainLv=mainP?Number(mainP.lv||0):0, mainEnh=mainP?Number(mainP.enhanceLv||0):0, mainQ=mainP&&wcMap[mainP.id]?Number(wcMap[mainP.id].quality||0):0;
+      // getAssistPetList includes bag candidates. Count only equipped assist slots.
+      const active=pm?.getAssistOnPetList?.()||pm?.petAssistList||[];
+      const slots=new Map();
+      for(const item of active){
+        const uid=Number(item?.uid??item);
+        if(!(uid>0)||uid===Number(mainP?.uid)||slots.has(uid))continue;
+        const pet=typeof item==="object"?item:pm.getPetByUid?.(uid)||pm.petList?.find(p=>Number(p?.uid)===uid);
+        if(pet)slots.set(uid,Number(pet.lv||pet.level||0));
+      }
+      const aLvs=[...slots.values()].slice(0,3);
+      const achieved=aLvs.filter(lv=>lv>=tAssist).length;
+      const petDone=mainQ>=9&&mainEnh>=25&&mainLv>=tMain&&achieved===3;
+      var wlWan=Number(recruitPowerCaps.warlordWan)||0, wlNow=Math.round((Number(m.warlordPower)||0)/10000);
+      var rlWan=Number(recruitPowerCaps.rarityWan)||0, rlNow=Math.round((Number(m.rarityPower)||0)/10000);
+      var eMode=recruitPowerCaps.einherjarMode||"red_or_color";
+      var eModeLabel=eMode==="all_color_atk"?"全彩+主属性攻击百分比":eMode==="all_color"?"全彩保留":"全红/彩保留";
+      var eDone=false,attackNote="";
+      try{
+        var em=g&&g.EinherjarModel, hs=getTranscendentEinherjars(g), h0=hs&&hs[0];
+        if(h0&&Array.isArray(h0.attrLocal)&&eMode==="all_color_atk"){
+          const types=soulAttackTypes(g);
+          attackNote=types.size?" · 命中 "+h0.attrLocal.filter(a=>Number(a.starLv)===8&&soulHasAttack(a,types)).length+"/"+(Number(h0.refineMaxLevel)||10):" · 属性未识别";
+        }
+        if(h0&&Array.isArray(h0.attrLocal)&&h0.attrLocal.length>=(Number(h0.refineMaxLevel)||10)){
+          eDone=soulReady(g,h0,eMode);
+        }
+      }catch(e){}
+      return [
+        {id:"pet_goal",name:"魔兽进度",state:petDone?"已达标":"养成中",note:"出战 "+(mainQ>=9?"璀璨":"非璀璨")+"+"+mainEnh+" Lv."+mainLv+"/"+tMain+" · 助战 "+(aLvs.length?aLvs.map(lv=>lv?"Lv."+lv:"未读取").join("、"):"未上阵或未读取")+" · 达到 Lv."+tAssist+"："+achieved+"/3"},
+        {id:"warlord_goal",name:"群雄进度",state:(wlWan>0&&wlNow>=wlWan)?"已达标":"养成中",note:"战力 "+wlNow+"万 / "+(wlWan>0?(wlWan+"万"):"不限")+"（"+(m.warlordCount||0)+"将）"},
+        {id:"rarity_goal",name:"秘宝进度",state:(rlWan>0&&Number(m.rarityPower)>=rlWan*10000)?"已达标":"养成中",note:"战力 "+rlNow+"万 / "+(rlWan>0?(rlWan+"万"):"不限")+"（"+(m.rarityCount||0)+"件） · "+rarityProgressNote(g)},
+        {id:"einherjar_goal",name:"战魂进度",state:eDone?"已达标":"养成中",note:(m.einherjarText||"未读取")+" · 目标："+eModeLabel+attackNote},
+        huntGrowthRow(g)
+      ];
+    }catch(e){return [];}
+  }
+  function dailyReport(g){
+    try{
+      const book=roleLedger(g);
+      if(!book)return null;
+      const sel=loadDailySelection();
+      return {day:book.day,growth:buildGrowthProgress(g),items:Object.keys(dailyChecks).filter(id=>sel[id]||book.entries[id]).map(id=>
+        ({id,name:dailyChecks[id],state:"未执行",...book.entries[id]}))};
+    }catch{return null}
+  }
+  // 只校验已有任务的结果；这里不购买、不领奖、不发请求。
+  function auditDaily(id,g){
+    const pending=note=>({done:null,note});
+    const remaining=(n,label)=>({done:n===0,note:label+"剩余 "+n+" 项"});
+    const skip=note=>({done:true,note});
+    const ob=g.OpenBoxModel,c=g.Config||{};
+    if(id==="guild_auto_join"){
+      const joined=g.OpenBoxGuildModel?.isJoinGuild?.();
+      if(joined==null)return pending("联盟数据未同步");
+      return joined?skip("已加入联盟"):{done:false,note:dailyBatchState.stopReasons?.[id]?.text||"尚未加入联盟"};
+    }
+    if(id==="grange_auto_growth"){
+      const list=g.GrangeModel?.getDailyTasks?.();
+      if(!Array.isArray(list)||!list.length)return pending("家园每日任务未读取");
+      const done=list.filter(t=>Number(t.status)===20).length,ready=list.filter(t=>Number(t.status)===10).length;
+      return {done:done===list.length,note:"已领 "+done+"/"+list.length+"，待领取 "+ready+"，未达成 "+(list.length-done-ready)};
+    }
+    if(id==="mall_daily_special"){
+      const goods=c.KnightsShopConfig?.[29]?.goods;
+      if(!goods?.length||!ob?.info?.rechargeinfo?.records)return pending("特价商品或购买记录未同步");
+      let left=0,open=0;
+      for(const gid of new Set(goods)){
+        const row=c.KnightsShopGoodsConfig?.[gid];
+        if(!row)return pending("缺少特价商品配置 #"+gid);
+        if(ob.isOpenGoods&&!ob.isOpenGoods(gid))continue;
+        const limit=Number(row.limit||1),count=Number(ob.getBuyItemCount(gid));
+        if(!Number.isSafeInteger(count)||count<0||!Number.isSafeInteger(limit)||limit<1)return pending("限购记录异常 #"+gid);
+        open++;left+=Math.max(0,limit-count);
+      }
+      return open?{done:left===0,note:"已开放 "+open+" 档，剩余 "+left+" 份"}:skip("今日没有开放的特价档");
+    }
+    const type=({login_priv33:33,fortune_59:59,mysterious_gift50:50,smashing_eggs39:39,addup_recharge:7,back_old2101:2101})[id];
+    if(!type)return;
+    const model=g.OpenBoxActivityModel;
+    if(!model?.activityData||!Object.keys(model.activityData).length)return pending("活动列表未同步");
+    const a=model.GetActivityDataByType(type);
+    if(!a||a.isOpenActivity?.()===false)return skip("活动未开放，本次无需执行");
+    if(type===33){
+      const cfg=c.KnightsActivityType33Config?.[a.id];
+      if(!cfg||!Object.keys(cfg).length||typeof a.isHaveReward!=="function")return pending("登录奖励未同步");
+      if(!a.checkIsBuyPrivileges())return {done:false,note:"登录特权尚未开通"};
+      return remaining(Object.keys(cfg).map(k=>Number(cfg[k].day||k)).filter(d=>a.checkDayOpen(d)&&a.isHaveReward(d)).length,"可领登录奖励");
+    }
+    if(type===59){
+      const turn=Number(a.getCurTurn()),limit=Number(a.getMaxTurn());
+      if(!(turn>=1&&limit>=1))return pending("招财轮次未同步");
+      const left=Math.max(0,limit-turn+1),reward=a.checkTaskRedPoint();
+      const noDrawCost=left>0&&!a.checkCanDrawRedPoint();
+      return {done:(!left||noDrawCost)&&!reward,note:"剩余 "+left+" 抽"+(noDrawCost?"（已无抽取消耗，本轮完成）":"")+(reward?"，任务奖励待领":"")};
+    }
+    const cfg=type===39?c.KnightsActivityType39SignInConfig?.[a.id]:a.GetConfig?.();
+    if(!cfg||!Object.keys(cfg).length||a.score==null||!Number.isFinite(Number(a.score)))return pending("活动进度未同步");
+    if(type===50){
+      const cur=Number(a.getCurId()),row=cfg[cur];
+      if(!row&&cur>Math.max(...Object.keys(cfg).map(Number)))return skip("免费奖励已领完");
+      if(!row||![1,2,3].includes(Number(row.type)))return pending("馈赠档位未读取");
+      if(Number(row.type)===1)return skip("当前为付费档，无可直接领取的免费奖励");
+      return {done:false,note:"第 "+cur+" 档"+(Number(row.type)===2?"免广奖励待领":"免费奖励待领")};
+    }
+    if(!Array.isArray(a.recordList)&&!a.records)return pending("领奖记录未同步");
+    let left=0;
+    for(const [k,row] of Object.entries(cfg)){
+      const idx=Number(type===39?k:type===7?row.index??k:row.day||row.id||k);
+      const need=type===7?Number(row.value):idx;
+      if(!Number.isFinite(idx)||!Number.isFinite(need))return pending("奖励条件未读取");
+      if(Number(a.score)>=need&&!a.recordList?.some(n=>Number(n)===idx)&&!(Number(a.records?.[idx])>0))left++;
+    }
+    return remaining(left,type===7?"已达标奖励":type===39?"签到锤子":"回归签到");
+  }
+  async function trackedDaily(id,g,tok,run){
+    if(!dailyChecks[id])return run(g,tok);
+    const book=roleLedger(g);
+    if(!book)return run(g,tok);
+    const prev=book.entries[id];
+    function stamp(state,note){
+      if(book!==dailyLedger||book.day!==dailyDate()||book.role!==dailyRoleKey(g))return;
+      book.entries[id]={state,note:String(note||"").slice(0,100),at:Date.now()};
+      try{window.localStorage.setItem("yd_daily_results_"+book.role,JSON.stringify(book))}catch{}
+    }
+    stamp("执行中","");
+    try{
+      const result=await run(g,tok);
+      if(!dailyTaskStillAlive(tok)){stamp("未完成","已停止");return}
+      let audit;
+      try{audit=auditDaily(id,g)}catch(e){audit={done:null,note:"核对失败："+errorText(e)}}
+      if(audit)stamp(audit.done==null?"待确认":audit.done?"已完成":"未完成",audit.note);
+      else if(result?.done!=null)stamp(result.done?"已完成":"未完成",result.note);
+      else if(prev?.state==="已完成")stamp("已完成",prev.note);
+      else stamp("待确认",result?.note||dailyBatchState.stopReasons?.[id]?.text||"未取得有效结果");
+      return result;
+    }catch(e){
+      stamp("异常",errorText(e));throw e;
+    }
+  }
+
+  const avatarImages=new Map();
+  let avatarChanging=false;
+  function avatarPreview(g,id){
+    const res=window.RES,key=g?.Config?.HeadIconConfig?.[id]?.icon;
+    if(!key||!res)return "";
+    const cached=avatarImages.get(key);
+    if(cached)return cached;
+    const load=(async()=>{
+      let tex=res.getRes?.(key);
+      if(!tex&&res.getResAsync){
+        tex=await new Promise(resolve=>{
+          const timer=setTimeout(()=>resolve(null),3200);
+          function finish(x){clearTimeout(timer);resolve(x)}
+          try{res.getResAsync(key,finish,null)?.then?.(finish,()=>finish(null))}catch{finish(null)}
+        });
+      }
+      if(!tex)return "";
+      const canvas=document.createElement("canvas");
+      canvas.width=canvas.height=72;
+      const ctx=canvas.getContext("2d"),bitmap=tex.bitmapData||tex.$bitmapData;
+      let src=bitmap?.source||bitmap?.$source;
+      if(!src&&bitmap?.$resourceInfo?.url&&!tex.$rotated){
+        const info=bitmap.$resourceInfo;
+        const url=new URL(info.url,new URL(info.root||"./",document.baseURI));
+        if(/^https?:$/.test(url.protocol)){
+          const img=new Image();
+          img.crossOrigin="anonymous";
+          img.src=res.getVirtualUrl?.(url.href)||url.href;
+          try{await Promise.race([img.decode(),new Promise(r=>setTimeout(r,3000))]);if(img.naturalWidth)src=img}catch{}
+        }
+      }
+      if(src&&tex.$bitmapWidth>0&&!tex.$rotated){
+        ctx.drawImage(src,tex.$bitmapX||0,tex.$bitmapY||0,tex.$bitmapWidth,tex.$bitmapHeight,0,0,72,72);
+      }else{
+        const url=tex.toDataURL?.("image/png");
+        if(!url)return "";
+        const img=new Image();img.src=url;await img.decode();
+        ctx.drawImage(img,0,0,72,72);
+      }
+      return canvas.toDataURL("image/png");
+    })().catch(()=>"");
+    avatarImages.set(key,load);
+    load.then(image=>{
+      if(image)avatarImages.set(key,image);
+      else setTimeout(()=>avatarImages.delete(key),30000);
+    });
+    return load;
+  }
+  function avatarSnapshot(g){
+    const ob=g?.OpenBoxModel;
+    if(!ob?.info||!g.actorModel?.actorID)return {};
+    const avatarId=Number(ob.getHeadId?.()??ob.info.headid)||0;
+    const custom=Boolean(ob.info.headurl&&!ob.info.headSwitched);
+    const image=custom?"":avatarPreview(g,avatarId);
+    return {avatarId,avatarCustom:custom?1:0,avatarImage:typeof image==="string"?image:""};
+  }
+  function availableAvatars(g){
+    const settings=g.SettingModel;
+    if(!settings?.getNormalHeadIds)throw Error("头像数据尚未加载");
+    const ids=new Set(settings.getNormalHeadIds().map(Number));
+    for(const row of settings.getSpecHeadDataList?.()||[]){
+      for(const id of row.headIdList||[])ids.add(Number(id));
+    }
+    return [...ids].filter(id=>Number.isSafeInteger(id)&&id>0&&g.Config.HeadIconConfig[id]);
+  }
+  async function avatarCommand(action,payload){
+    const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel;
+    if(!ob?.info||!g.actorModel?.actorID||String(g.actorModel.actorID)==="0"||!islandCharacterOnline())throw Error("请先登录角色");
+    const actor=String(g.actorModel.actorID),server=String(window.UserInfo?.ServerID||"");
+    const current=avatarSnapshot(g);
+    const ids=availableAvatars(g);
+    if(action==="avatar_list"&&payload.idsOnly)return {ok:true,actor,server,current,ids};
+    if(action==="avatar_list"){
+      const page=Math.min(Math.max(0,Math.trunc(Number(payload.page)||0)),Math.max(0,Math.ceil(ids.length/16)-1));
+      if(!current.avatarCustom)await avatarPreview(g,current.avatarId);
+      const choices=await Promise.all(ids.slice(page*16,page*16+16).map(async id=>({id,image:await avatarPreview(g,id)})));
+      return {ok:true,actor,server,current:avatarSnapshot(g),choices,page,total:ids.length};
+    }
+    const id=Number(payload.id);
+    if(avatarChanging)throw Error("正在更换头像，请勿重复提交");
+    if(payload.actor!==actor||payload.server!==server||current.avatarId!==payload.previous||current.avatarCustom!==payload.custom)throw Error("角色或头像已变化，请重新打开");
+    if(!ids.includes(id))throw Error("该头像未解锁");
+    if(!current.avatarCustom&&id===current.avatarId)return {ok:true,current};
+    avatarChanging=true;
+    try{
+      const info=ob.info;
+      // 原生换头像同步更新角色并单向提交，不等待 10211 回调。
+      if(typeof ob.sendSwitchHeadId!=="function")throw Error("游戏换头像功能尚未就绪");
+      ob.sendSwitchHeadId(id);
+      await avatarPreview(g,id);
+      if(window.GameGlobalYDXZ!==g||info!==ob.info||actor!==String(g.actorModel.actorID)||server!==String(window.UserInfo?.ServerID||""))throw Error("角色已切换，请重新核对");
+      const updated=avatarSnapshot(g);
+      if(updated.avatarId!==id||updated.avatarCustom)throw Error("已提交，当前头像未更新，请重新登录核对");
+      return {ok:true,submitted:true,current:updated};
+    }finally{avatarChanging=false}
+  }
+  function fleetLiveTasks(state,chest,metrics){
+    const rows=[];
+    for(const r of state.executionRecords||[]){
+      if(!r.started||r.ended||!state.runningFlags?.[r.id])continue;
+      let detail=String(state.statusMap?.[r.id]?.text||"").trim();
+      if(/^执行中[.…]*$/.test(detail))detail="";
+      if(r.id==="pagoda_einherjar48"&&metrics.einherjarText)detail=[metrics.einherjarText,detail].filter(Boolean).join(" · ");
+      rows.push({title:r.title,detail:detail.slice(0,100)});
+    }
+    if(chest)rows.push({title:"自动开箱",detail:"本轮 "+chest.opened+" 次"});
+    return rows;
+  }
+
+  function getFleetSnapshot() {
+    refreshFleetVoucherBalance();
+    var g = window.GameGlobalYDXZ;
+    var ob = g && g.OpenBoxModel;
+    var accVal = "";
+    var srvText = "";
+    try {
+      var aEl = panel && panel.querySelector("#ys_account");
+      if (aEl && aEl.value) accVal = String(aEl.value).trim();
+    } catch (e) {}
+    try {
+      var sEl = panel && panel.querySelector("#ys_server");
+      if (sEl && sEl.selectedOptions && sEl.selectedOptions[0]) {
+        srvText = String(sEl.selectedOptions[0].textContent || "").trim();
+      }
+    } catch (e) {}
+    var roleName = "";
+    var lv = 0;
+    try {
+      if (ob) {
+        if (typeof ob.getPlayerLv === "function") lv = Number(ob.getPlayerLv()) || 0;
+        var pi = ob.playerInfo || ob.roleInfo || ob._playerInfo || ob.info || null;
+        if (pi) {
+          roleName = String(pi.name || pi.nickName || pi.roleName || "");
+        }
+      }
+    } catch (e) {}
+    var metrics = collectAccountDetailedMetrics(g);
+    var power = metrics.power;
+    var mainTaskTxt = "", chainDone = false;
+    try {
+      var mt = currentMainTask();
+      chainDone = mainTaskChainComplete(mt, ob?.info?.taskinfo?.tasks);
+      if (mt && !chainDone) mainTaskTxt = mainTaskSummary(mt);
+    } catch (e) {}
+    var activeDailyNames = [];
+    try {
+      if (dailyBatchState && dailyBatchState.runningFlags) {
+        Object.keys(dailyBatchState.runningFlags).forEach(function (k) {
+          if (dailyBatchState.runningFlags[k]) activeDailyNames.push(k);
+        });
+      }
+    } catch (e) {}
+    var statusTxt = pendingStatus ? pendingStatus[0] : (statusEl && statusEl.textContent) ? String(statusEl.textContent).trim() : (running ? "起号运行中" : "待命");
+    var recent = [];
+    try {
+      if (fleetLite){recent=lastLiteError?[lastLiteError]:[];} else if (Array.isArray(logLines)) {
+        recent = logLines.slice(-18).map(function (item) {
+          return typeof item === "string" ? item : (item && item.text ? item.text : String(item || ""));
+        });
+      }
+    } catch (e) {}
+    return {
+      loggedIn:islandCharacterOnline(),islandLogin:{running:islandLoginState.running,phase:islandLoginState.phase,error:islandLoginState.error},
+      islandOnly:islandOnlyMode,
+      tabId: FLEET_TAB_ID,
+      ...avatarSnapshot(g),
+      dailyReport: dailyReport(g),
+      voucherBalance: fleetVoucherCache.balance,
+      voucherBalanceUpdatedAt: fleetVoucherCache.updatedAt,
+      meritGoods: campShopRows(g),
+      recruitPowerCaps: recruitPowerCaps,
+      specialist: specialistSnapshot(),
+      account: accVal || roleName || ("页签-" + FLEET_TAB_ID.slice(-4)),
+      roleName: roleName,
+      serverName: srvText,
+      lv: lv,
+      power: power,
+      warlordPower: metrics.warlordPower,
+      warlordCount: metrics.warlordCount,
+      rarityPower: metrics.rarityPower,
+      rarityCount: metrics.rarityCount,
+      petMain: metrics.petMain,
+      petAssists: metrics.petAssists,
+      partnerMain: metrics.partnerMain,
+      partnerAssists: metrics.partnerAssists,
+      einherjarText: metrics.einherjarText,
+      diamonds: metrics.diamonds,
+      voucher: metrics.voucher,
+      chests: metrics.chests,
+      yufu: metrics.yufu,
+      superOre: metrics.superOre,
+      hpRuneLv: metrics.hpRuneLv,
+      supremeCnt: metrics.supremeCnt,
+      minRefineStar: metrics.minRefineStar,
+      trialStage: metrics.trialStage,
+      dailyErrorCount: metrics.dailyErrorCount,
+      lastErrorText: metrics.lastErrorText,
+      running: !!running,
+      dailyRunning: !!(dailyBatchState && dailyBatchState.running),
+      dailyActiveCount: activeDailyNames.length,
+      liveTasks:fleetLiveTasks(dailyBatchState,parallelChestEnabled()&&(parallelChest.independent||running&&parallelChest.runToken===runToken)?parallelChest:null,metrics),
+      hidden: !!document.hidden,
+      keepAlive: !!bgKeepAlive.enabled,
+      workerOk: !!bgKeepAlive.workerOk,
+      statusText: statusTxt,
+      taskText: chainDone ? ("主线已完成" + (activeDailyNames.length ? " · 日常执行中（"+activeDailyNames.length+"项）" : running && parallelChestEnabled() ? " · 并行开箱中" : "")) : mainTaskTxt || (activeDailyNames.length ? ("日常并行中(" + activeDailyNames.length + "项)") : ""),
+      fleetPulse:{...fleetPulse},
+      recentLogs: recent,
+      ts: Date.now()
+    };
+  }
+
+  function updateFleetOnlineBadge() {
+    var now = Date.now();
+    var alive = 0;
+    Object.keys(fleetState.peers).forEach(function (id) {
+      if (now - (fleetState.peers[id].ts || 0) < 12000) alive++;
+    });
+    if (alive < 1) alive = 1;
+    var btn = panel && panel.querySelector("#ys_fleet_console_btn");
+    if (btn) btn.textContent = "多号总控台 (" + alive + "在线)";
+  }
+
+  function sendFleetMessage(msg) {
+    if (!fleetState.channel) return;
+    try { fleetState.channel.postMessage(msg); } catch (e) {}
+  }
+
+  var specialistState = {running:false,token:0,type:"",phase:"",message:"",voucherSpent:0,startedAt:0,cfg:null,packs:{}};
+  function specialistDefinitions(type) {
+    if(type==="warlord"){
+      var g=window.GameGlobalYDXZ,act=g&&g.OpenBoxActivityModel&&g.OpenBoxActivityModel.GetActivityDataByType(52),base=act&&g.Config.KnightsActivityType52BaseConfig&&g.Config.KnightsActivityType52BaseConfig[act.id],pack=act&&findActivity648Pack(g,act,"KnightsActivityType52ShopConfig",Number(base&&base.cost&&base.cost.id)||15400001);
+      return WARLORD_PACK_DEFS.concat([{id:Number(pack&&pack.payId)||520007,name:"幸运扭蛋648礼包（补玉符）",cash:648,desc:"扭蛋券→奖励箱→传奇玉符",defEn:false}]);
+    }
+    if(type==="rarity")return RARITY_PACK_DEFS.concat(getRarityPackDefs(window.GameGlobalYDXZ));
+    if(type==="pet")return PET_LIMIT_PACK_DEFS.concat(PET_ENHANCE_ORE_PACK_DEFS);
+    throw new Error("未知专项类型");
+  }
+  function specialistInfo(type) {
+    var g=window.GameGlobalYDXZ,ob=g&&g.OpenBoxModel;
+    if(!ob)throw new Error("游戏数据未就绪，请先启动并登录账号");
+    var activity=ob.getActivityInfo?ob.getActivityInfo():{},active=(activity.activity_limitpackage||[]).map(function(p){return Number(p.id);});
+    return {ok:true,type:type,state:specialistSnapshot(),packs:specialistDefinitions(type).map(function(d){
+      var sg=(g.Config.KnightsShopGoodsConfig||{})[d.id],bought=0;try{bought=Number(ob.getBuyItemCount(d.id))||0;}catch(e){}
+      return {id:d.id,name:d.name,cash:d.cash,desc:d.desc,limit:sg&&Number(sg.limit)>0?Math.max(0,Number(sg.limit)-bought):null,triggered:active.indexOf(d.id)>=0};
+    })};
+  }
+  function specialistSnapshot(){return {running:specialistState.running,type:specialistState.type,phase:specialistState.phase,message:specialistState.message,voucherSpent:specialistState.voucherSpent,diamondSpent:specialistState.diamondSpent||0,voucherBudget:specialistState.voucherBudget,diamondBudget:specialistState.diamondBudget,startedAt:specialistState.startedAt,endedAt:specialistState.endedAt||0,logs:(specialistState.logs||[]).slice(-80)};}
+  function specialistPurchase(payId,count) {
+    if(!specialistState.running||!specialistState.cfg)return null;
+    if(specialistState.cancelled)return "专项已停止，不再购买礼包";
+    var plan=specialistState.packs[payId],qty=Number(count)||1;
+    if(!plan||qty<=0||qty>plan.remaining)return "专项未允许此礼包或已达到购买数量上限";
+    var cost=plan.cash*qty;
+    if(specialistState.voucherSpent+cost>specialistState.voucherBudget)return "专项代金券预算不足，停止此礼包购买";
+    plan.remaining-=qty;specialistState.voucherSpent+=cost;
+    specialistState.phase="补充资源";specialistState.message="购买"+plan.name+"×"+qty+"，累计代金券"+specialistState.voucherSpent+"/"+specialistState.voucherBudget;
+    return null;
+  }
+  async function runSpecialist(type,payload) {
+    var state=specialistState,token="special:"+state.token;
+    function phase(text){state.phase=text;state.message=text;addLog("专项强化："+text,"info");}
+    try{
+      phase("等待该账号旧任务退出");
+      // 主线与日常均先停，防止同一账号同时使用资源。等待原请求与支付队列完成。
+      saveResume({main:false,daily:false});
+      if(running){running=false;runToken++;}
+      dailyBatchState.running=false;dailyBatchState.token++;
+      var until=Date.now()+120000;
+      while(runSettling||Object.keys(dailyBatchState.runningFlags||{}).some(function(k){return dailyBatchState.runningFlags[k];})){
+        if(!dailyTaskStillAlive(token))return;
+        if(Date.now()>until)throw new Error("旧日常任务尚未退出，请稍后重试；未启动专项购买");
+        await sleep(250);
+      }
+      await voucherPayQueue;await sleep(1500);
+      if(!dailyTaskStillAlive(token))return;
+      var cfg=loadDailyAdvCfg(),defs=specialistDefinitions(type),plans={};
+      defs.forEach(function(d){var qty=Math.max(0,Math.min(9999,Math.floor(Number((payload.packs||{})[d.id])||0)));plans[d.id]={enabled:qty>0,batch:1,maxTimes:qty};state.packs[d.id]={remaining:qty,cash:Number(d.cash),name:d.name};});
+      var dia=state.diamondBudget;
+      if(type==="warlord"){
+        cfg.e3=Object.assign({},cfg.e3,{allowDiamond:dia>0,maxDiamond:dia,buyLimitPack:true,packPlans:plans});
+        cfg.e4=Object.assign({},cfg.e4,{autoGashaponYufu:true,gashapon648Batch:1,gashapon648MaxBatches:plans[defs[defs.length-1].id].maxTimes});
+      }else if(type==="rarity")cfg.e5=Object.assign({},cfg.e5,{allowDiamond:dia>0,maxDiamond:dia,buyLimitPack:true,packPlans:plans});
+      else cfg.e2=Object.assign({},cfg.e2,{maxLv:Math.max(1,Math.min(25,Number(payload.enhanceTarget)||25)),buyDiamondEgg:dia>0,maxDiamondEgg:dia,buyPackEgg:true,packPlans:plans,buyEnhanceOrePack:true,orePackPlans:plans,autoComposeAndShard:true,autoAwake:true,hatchRedEgg:true,hatchAllEggs:true,mergeExpSpirits:true});
+      state.cfg=cfg;
+      var g=window.GameGlobalYDXZ;
+      if(type==="warlord"){
+        phase("群雄招募");await runWarlordAutoRecruit(g,token);
+        if(dailyTaskStillAlive(token)){phase("群雄培养（缺玉符自动扭蛋开箱补给）");await runWarlordAutoTrain(g,token);}
+      }else if(type==="rarity"){
+        phase("秘宝招募");await runRarityAutoRecruit(g,token);
+        if(dailyTaskStillAlive(token)){phase("秘宝培养");await runRarityAutoTrain(g,token);}
+      }else{phase("魔兽升阶、升级、强化与材料补给");await runPetAutoEnhance(g,token);}
+      state.message=dailyTaskStillAlive(token)?"本轮已结束：目标达成或现有材料/配置购买额度已用完；详见该账号日志":"用户停止专项";
+    }catch(e){state.message="专项停止："+errorText(e);addLog(state.message,"error");}
+    finally{state.endedAt=Date.now();state.phase="已结束";addLog(state.message,"info");state.running=false;state.cfg=null;}
+  }
+
+
+  var islandOnlyMode=false,islandDetailLogs=[];
+  var islandSceneLoadState={scene:null,promise:null};
+  var islandLoginState={running:false,token:0,phase:"未开始",error:"",startedAt:0};
+  try{islandOnlyMode=window.localStorage.getItem("yd_island_only")==="1";}catch(e){}
+  function islandLog(text){islandDetailLogs.push("["+new Date().toLocaleTimeString()+"] "+text);if(islandDetailLogs.length>300)islandDetailLogs.shift();}
+  function syncIslandOnlyPanels(){
+    if(typeof document==="undefined")return;
+    var ids=["yd_starter_panel","yd_daily_tasks_panel","yd_daily_sub_modal","yd_parallel_log_panel","yd_fleet_console_panel","yd_starter_toggle"];
+    var style=document.getElementById("yd_island_only_style");
+    if(!style){style=document.createElement("style");style.id="yd_island_only_style";style.textContent=ids.map(function(id){return 'html[data-yd-island-only="1"] #'+id;}).join(",")+"{display:none!important}";(document.head||document.documentElement).appendChild(style);}
+    if(islandOnlyMode){document.documentElement.setAttribute("data-yd-island-only","1");ids.forEach(function(id){var el=document.getElementById(id);if(el)el.style.display="none";});}
+    else{document.documentElement.removeAttribute("data-yd-island-only");var toggle=document.getElementById("yd_starter_toggle");if(toggle)toggle.style.display="";}
+  }
+  function setIslandOnlyMode(enabled){
+    if(enabled)saveResume({main:false,daily:false});
+    islandOnlyMode=!!enabled;try{window.localStorage.setItem("yd_island_only",enabled?"1":"0");}catch(e){}
+    if(enabled){running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
+      stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();if(discountShop.enabled)stopDiscountShop("纯海岛模式");
+      redeemRunToken++;redeemIndependentRunning=false;redeemStopped=true;
+      lv160State.running=false;
+      Object.keys(dailyBatchState.runningFlags||{}).forEach(function(id){dailyBatchState.runningFlags[id]=false;});
+      (dailyBatchState.executionRecords||[]).forEach(function(r){if(!r.ended){r.ended=Date.now();r.outcome="已停止：纯海岛模式";}});
+      dailyBatchState.executionFinished=true;dailyBatchState.currentTask="";
+      if(dailyBatchState.executionTimer){clearInterval(dailyBatchState.executionTimer);dailyBatchState.executionTimer=null;}
+      resetStartButton();
+    }
+    syncIslandOnlyPanels();
+    if(!enabled){resetStartButton();setStatus("已恢复普通模式，可手动启动起号或日常","info");}
+    if(enabled)setStatus("纯海岛模式：仅海岛操作，其他任务已请求停止","info");
+    islandLog(enabled?"纯海岛模式已开启：起号、日常、专项及并行任务已请求停止":"纯海岛模式已关闭：不会自动恢复其他任务");
+    return {ok:true,message:enabled?"已开启纯海岛模式":"已关闭纯海岛模式",only:islandOnlyMode};
+  }
+
+  function islandCharacterOnline(){
+    if(!alreadyInGame())return false;
+    try{var Socket=window.GameSocket||(window.egret&&window.egret.getDefinitionByName("GameSocket"));if(Socket&&Socket.ins)return Socket.ins().connected!==false;}catch(e){}
+    return true;
+  }
+  async function loginIslandAccount(payload){
+    if(islandLoginState.running)throw new Error("该账号正在上线，请等待或点击下线取消");
+    var token="island-login:"+(++islandLoginState.token);
+    islandLoginState.running=true;islandLoginState.phase="准备登录";islandLoginState.error="";islandLoginState.startedAt=Date.now();
+    try{
+      for(var attempt=0;attempt<=20;attempt++){
+      ensureRunning(token);
+      try{
+      if(islandCharacterOnline()){if(window.__YD_TAB_ACCOUNT__&&String(window.UserInfo?.openId||"")!==String(window.__YD_TAB_ACCOUNT__))throw Error("标签页账号不符，暂停执行，请切回独立窗口");islandLoginState.phase="角色已登录";return {ok:true,message:"角色已登录，未启动起号或日常任务"};}
+      var account=String(payload.account||"").trim(),password=String(payload.password||""),zone=checkFleetZone(payload.server);
+      if(!account||!password)throw new Error("账号或密码为空，请先在总控台填写");
+      islandLoginState.phase="等待登录引擎";islandLog("海岛上线：等待登录引擎，仅登录，不注册、不启动起号");
+      var auth=await waitFor(function(){try{return authClient();}catch(e){return null;}},20000,function(){ensureRunning(token);});
+      ensureRunning(token);if(!auth||typeof auth.AccountUserLogin!=="function")throw new Error("登录引擎未就绪，请稍后重试");
+      islandLoginState.phase="账号登录中";
+      var login=await auth.AccountUserLogin(account,password);ensureRunning(token);
+      if(!login||Number(login.iResult)!==0)throw new Error(responseMessage(login,"账号登录失败"));
+      var controller=gameLoginController();if(!controller)throw new Error("登录控制器未就绪");
+      try{controller.insertOrUpdateAccountInfo(account,password);}catch(e){}
+      await Promise.resolve(controller.onLoginOK());ensureRunning(token);
+      islandLoginState.phase="选服并进入角色";islandLog("海岛上线：登录成功，正在选服进入游戏");
+      await waitMainScene(token,zone);ensureRunning(token);
+      var roleReady=await waitFor(function(){return islandCharacterOnline();},10000,function(){ensureRunning(token);});
+      if(!roleReady)throw new Error("游戏角色数据尚未确认，请稍后刷新");
+      islandLoginState.phase="角色已登录";islandLog("海岛上线完成：角色已进入游戏；未启动主线、日常、开箱或礼包购买");
+      return {ok:true,message:"角色上线成功，仅登录，未启动起号或日常任务"};
+      }catch(retryError){
+        if((retryError&&retryError.code==="STARTER_STOPPED")||!/loginTheme/i.test(errorText(retryError))||attempt>=20)throw retryError;
+        islandLog("海岛上线：登录主题尚未就绪，10秒后重试（"+(attempt+1)+"/20）");
+        for(var remaining=10;remaining>0;remaining--){ensureRunning(token);islandLoginState.phase="等待登录主题（重试"+(attempt+1)+"/20，"+remaining+"秒）";await sleep(1000);}
+      }
+      }
+    }catch(e){if(token!=="island-login:"+islandLoginState.token)throw e;islandLoginState.phase="上线失败";islandLoginState.error=errorText(e);islandLog("海岛上线停止："+errorText(e));throw e;}
+    finally{if(token==="island-login:"+islandLoginState.token)islandLoginState.running=false;}
+  }
+
+  function ensureIslandSceneLoaded(g){
+    var model=g&&g.IslandModel,scene=g&&g.IslandSceneModel;
+    if(!model||!scene)return Promise.reject(new Error("海岛模块尚未就绪"));
+    if(scene._isEnterScene&&Object.keys(scene.buildings||{}).length)return Promise.resolve();
+    if(!islandCharacterOnline())return Promise.reject(new Error("角色尚未登录，请先上线"));
+    if(!model.isEntryOpen())return Promise.reject(new Error("海岛入口未开放："+model.getEntryOpenText()));
+    if(islandSceneLoadState.scene===scene&&islandSceneLoadState.promise)return islandSceneLoadState.promise;
+    var pending=new Promise(function(resolve,reject){var done=false,timer,poll;
+      function finish(error){if(done)return;done=true;clearTimeout(timer);clearInterval(poll);if(error)reject(error);else resolve();}
+      function check(){if(scene._isEnterScene&&Object.keys(scene.buildings||{}).length)finish();}
+      timer=setTimeout(function(){finish(new Error("实时战场读取超时，请重试；未发送进攻指令"));},12000);
+      poll=setInterval(check,150);
+      var previous=scene._enterSceneRequest&&scene._enterSceneRequest.ready;
+      try{scene.requestEnterScene(function(){if(previous){try{previous();}catch(e){}}check();});check();}catch(e){finish(e);}
+    });
+    islandSceneLoadState={scene:scene,promise:pending};
+    pending.then(function(){if(islandSceneLoadState.promise===pending)islandSceneLoadState={scene:null,promise:null};},function(){if(islandSceneLoadState.promise===pending)islandSceneLoadState={scene:null,promise:null};});
+    return pending;
+  }
+
+  // 海岛指挥台：读取模型，所有变更等待服务端确认；不自动报名、不自动购买。
+  function islandFleetSnapshot() {
+    var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,scene=g&&g.IslandSceneModel,cfg=g&&g.Config;
+    if(!m||!scene||!cfg)throw new Error("海岛模块尚未就绪，请先登录游戏");
+    function text(id){try{var cc=resolveGameBinding("CC");return cc&&cc.ConvertLanguageToText?cc.ConvertLanguageToText(id):String(id||"");}catch(e){return String(id||"");}}
+    var maps=Object.keys(cfg).filter(function(k){return /^Island.*MapConfig$/.test(k);}).map(function(key){
+      var tiles=[];Object.values(cfg[key]||{}).forEach(function(col){Object.values(col||{}).forEach(function(t){if(t&&Number.isFinite(Number(t.x))&&Number.isFinite(Number(t.y))){var row=(cfg.IslandBuildingConfig||{})[t.buildingId]||{},uid=(Number(t.x)<<16)|Number(t.y),name="";try{name=scene.getBuildingUniqueNameByUid(uid);}catch(e){}tiles.push({x:Number(t.x),y:Number(t.y),type:t.tileResType,buildingId:t.buildingId||0,buildingType:row.type||0,name:name||text(t.name),buildingName:text(row.name),camp:scene._mapTile&&scene._mapTile[t.x]&&scene._mapTile[t.x][t.y]&&scene._mapTile[t.x][t.y].camp});}});});
+      return {key:key,name:key==="IslandMapConfig"?"当前海岛地图":key,tiles:tiles};
+    });
+    var buildings=Object.values(scene.buildings||{}).map(function(b){var row=scene.getBuildingConfigDataByUid(b.id)||{};
+      var reachable=null,maxHp=Number(b.maxHp)||null;
+      if(scene._isEnterScene&&m.stage===2){
+        try{reachable=Number(m.building)===Number(b.id)||!!m.isCanMoveToBuilding(b.id,false,[]);}catch(e){}
+        try{var bonus=scene.getAltarEffectValueByCamp(2,b.camp)||0;maxHp=maxHp||Math.floor(row.monsterHp*(100+Number(bonus))/100*row.monsterCount)||null;}catch(e){}
+      }
+      return {reachable:reachable,maxHp:maxHp,id:b.id,x:b.id>>>16,y:b.id&65535,type:row.type||0,name:scene.getBuildingUniqueNameByUid(b.id)||text(row.name)||("建筑"+b.id),camp:b.camp,shipLv:b.shipLv,monsterHp:b.monsterHp,atkTime:b.atkTime};
+    });
+    var packs=(cfg.IslandBaseConfig.islandBoxPack||[]).map(function(id){var pkg=(cfg.KnightsPackageConfig||{})[id]||{},good=(cfg.KnightsShopGoodsConfig||{})[pkg.ShopGoodsId]||{},pay=(cfg.PayItemsConfig||{})[good.payId||id]||{};
+      var limit=Number(good.limit)||0,bought=Number(g.OpenBoxModel.getBuyItemCount(good.id||pkg.ShopGoodsId))||0;
+      return {id:Number(id),goodsId:Number(good.id||pkg.ShopGoodsId)||0,payId:Number(good.payId||id),name:pay.nameCN||(Number(id)===830000?"钻石补给礼包":("海岛礼包"+id)),price:Number(pay.cash)||0,costs:(good.costId||[]).map(function(id,i){return {id:Number(id),count:Number((good.costCount||[])[i])||0};}),limit:limit,bought:bought,remaining:limit>0?Math.max(0,limit-bought):null,available:!!good.id&&(!g.OpenBoxModel.isOpenGoods||g.OpenBoxModel.isOpenGoods(good.id)),rewards:(pkg.item||[]).map(function(id,i){return {id:id,count:(pkg.count||[])[i]||0};})};
+    });
+    return {ok:true,autoSupply:islandMissionState?{target:islandMissionState.target,phase:islandMissionState.phase,paused:islandMissionState.paused}:null,returnRefill:islandReturnState?{target:islandReturnState.target,phase:islandReturnState.phase,busy:islandReturnState.busy}:null,autoSpeedEnabled:!!(islandAutoSpeed&&islandAutoSpeed.timer),autoSpeedBusy:!!(islandAutoSpeed&&islandAutoSpeed.busy),loggedIn:islandCharacterOnline(),seaPower:Number(m.startPower)||0,barracksTroops:Number(m.barracksTroops)||0,barracksMaxTroops:Number(m.barracksMaxTroops)||0,restore:!!m.restore,inBattle:!!(m.isInBattle&&m.isInBattle()),serverTime:Number(window.GameServer&&window.GameServer.serverTimeMilli)||Date.now(),campNames:Object.keys(m._campServerNames||{}).map(function(id){return {id:Number(id),name:m.getServerName(Number(id)),colorIndex:m.getColorCamp(Number(id))};}),islandOnly:islandOnlyMode,logs:islandDetailLogs.slice(-100),updatedAt:Date.now(),stage:m.stage,camp:m.camp,campName:m.getServerName(m.camp),campInfo:m.campInfo,round:m.round,floor:m.floor,bigIsland:m.bigIsland,troops:m.troops,maxTroops:m.maxTroops,building:m.building,moveInfo:m.moveInfo,state:m.state,trackBuilding:m.trackBuilding,entryOpen:m.isEntryOpen(),entryText:m.getEntryOpenText(),sceneReady:!!scene._isEnterScene&&Object.keys(scene.buildings||{}).length>0,buildings:buildings,maps:maps,packs:packs};
+  }
+  function islandFleetRpc(model,tag,data) {
+    checkFleetZone();
+    var readOnly=[13105,13108,13122].indexOf(Number(tag))>=0,timeout=Number(tag)===13123&&Number(data?.id)>0?12000:readOnly?45000:60000;
+    var actionName={13103:"行军",13108:"读取阵营建设",13109:"发木材",13112:"建设",13124:"领取船升级奖励",13116:"开启后备补给箱",10080:"领取兑换码",13122:"读取预备兵",13115:"补充兵力",13104:"行军加速",13123:"设置矿点追踪",10210:"修改游戏昵称"}[tag]||"海岛操作";
+    return new Promise(function(resolve,reject){var done=false,timer=setTimeout(function(){finish(new Error(actionName+"等待"+(timeout/1000)+"秒未确认（"+tag+"）；"+(readOnly?"本次只读未消耗资源，下次检查继续读取":"不重复发送消耗请求，请核对最新状态")));},timeout);
+      function finish(e,r){if(done)return;done=true;clearTimeout(timer);e?reject(e):resolve(r);}
+      try{islandLog(actionName+" 请求："+JSON.stringify(data));model.Rpc(tag,data,function(r){islandLog((done?"迟到回包 ":"回包 ")+tag+"："+(r&&r.result||0)+(r&&r.errInfo?" / "+r.errInfo:"")+(done?"；原流程已暂停，按最新状态核对":""));if(!r||Number(r.result||0)!==0||r.pending)finish(new Error((r&&r.errInfo)||responseMessage(r,"海岛请求未成功")));else finish(null,r);},function(e){finish(new Error(responseMessage(e,"网络连接异常")));});}catch(e){finish(e);}
+    });
+  }
+  async function redeemIslandGift(g){
+    var code="HDBUJBC",role=g.actorModel&&g.actorModel.actorID;
+    if(!islandCharacterOnline()||!role)throw new Error("角色尚未登录，不能领取海岛兑换码");
+    if(!g.FuliModel||typeof g.FuliModel.Rpc!=="function")throw new Error("兑换码接口尚未就绪");
+    var key="yd_island_redeemed_"+String(role)+"_"+code,cached;
+    try{cached=window.localStorage.getItem(key);}catch(e){}
+    if(cached){islandLog("海岛兑换码 "+code+" 本账号已领取，跳过");return {ok:true,message:"兑换码 "+code+" 已领取，跳过"};}
+    try{await islandFleetRpc(g.FuliModel,10080,{redeemcode:code});}
+    catch(e){if(!/已领取|已经领取|已兑换|已经兑换|already.*(?:redeem|claim|used)/i.test(errorText(e)))throw e;}
+    try{window.localStorage.setItem(key,String(Date.now()));}catch(e){}
+    islandLog("海岛兑换码 "+code+" 已确认领取（奖励按游戏规则到账）");
+    return {ok:true,message:"兑换码 "+code+" 已确认领取"};
+  }
+  async function buildIslandWithWood(g,constructionOnly){
+    var m=g.IslandModel,ob=g.OpenBoxModel,deadline=Date.now()+180000,used=0,batches=0,camp=m.camp;
+    function current(){if(window.__YD_STARTER_GENERATION__!==starterGeneration||m.stage!==2||m.camp!==camp)throw new Error("海岛状态已变化，结果待确认，停止追加木材和建设");}
+    current();
+    var initial=await islandFleetRpc(m,13108,{});current();
+    if(!initial.info||Number(initial.info.camp)!==Number(m.camp))throw new Error("本阵营建设信息未确认");
+    m._campInfo=initial.info;
+    if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])return {ok:true,message:"船舰已满级，无需发木材或建设"};
+    var types=constructionOnly?[]:Object.keys(g.Config.IslandBaseConfig.woodAddExp||{}).map(Number);
+    woodTypes:for(var id of types){
+      while(Number(ob.getItemCountById(id))>0){
+        if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])break woodTypes;
+        if(window.__YD_STARTER_GENERATION__!==starterGeneration)throw new Error("脚本已更新，木材建设已停止");
+        if(Date.now()>=deadline||batches>=40)throw new Error("木材建设达到本轮保护上限，已停止；请核对剩余木材");
+        var before=Number(ob.getItemCountById(id)),count=Math.min(9999,Math.floor(before));
+        if(count<1)break;
+        current();var reply=await islandFleetRpc(m,13109,{item:{id:id,count:count}});current();
+        if(reply.info)m._campInfo=reply.info;
+        else if(reply.record&&m.campInfo){if(!Array.isArray(m.campInfo.record))m.campInfo.record=[];m.campInfo.record.push(reply.record);}
+        else throw new Error("发木材回包缺少建设记录，结果待确认，不重复发送");
+        used+=count;batches++;
+        islandLog("发木材已确认：道具"+id+" ×"+count+"，累计"+used);
+        try{m.sendUseWood();}catch(e){islandLog("木材已发放，阵营通知失败："+errorText(e));}
+        for(var wait=0;wait<20&&Number(ob.getItemCountById(id))>=before;wait++)await sleep(100);
+        if(Number(ob.getItemCountById(id))>=before)throw new Error("木材消耗未确认，不重复发送；请刷新核对");
+      }
+    }
+    current();var info=used>0?await islandFleetRpc(m,13108,{}):{info:m.campInfo};current();
+    if(!info.info||Number(info.info.camp)!==Number(m.camp))throw new Error("发木材后阵营记录未确认");
+    m._campInfo=info.info;
+    if(!g.Config.IslandSupplyShipConfig[m.campInfo.lv])return {ok:true,message:"船舰已满级，停止追加；本轮已发木材"+used+"个"};
+    if(!(m.campInfo.record||[]).length)return {ok:true,message:"木材已处理"+used+"个，无待建设记录"};
+    current();var built=await islandFleetRpc(m,13112,{});current();
+    if(built.info)m._campInfo=built.info;
+    else if(Number.isFinite(built.lv)&&Number.isFinite(built.exp)){
+      var oldLv=m.campInfo.lv;m._campInfo=Object.assign({},m.campInfo,{lv:built.lv,exp:built.exp,record:[]});
+      if(built.lv>oldLv)m._campInfo.rewardCount=built.lv-oldLv;
+    }else throw new Error("建设回包未确认，不重复建设；请刷新核对");
+    var message=(constructionOnly?"定时建设已确认：船舰 Lv.":"发木材"+used+"个，建设已确认：船舰 Lv.")+m.campInfo.lv+"，经验 "+m.campInfo.exp;
+    islandLog(message);return {ok:true,message:message};
+  }
+  var islandConstructionPending=null;
+  var islandAutoSpeed={timer:0,busy:false,lastTrip:"",retryTrip:"",retryCount:0,retryAt:0};
+  async function runIslandConstruction(g,only){
+    if(islandShipClaimPending)await islandShipClaimPending;
+    while(islandConstructionPending){try{await islandConstructionPending;}catch(e){throw new Error("前次建设结果待核对，本次不重复发送："+errorText(e));}}
+    var task=buildIslandWithWood(g,only);islandConstructionPending=task;
+    try{return await task;}finally{if(islandConstructionPending===task)islandConstructionPending=null;}
+  }
+  async function tickIslandAutoSpeed(){
+    try{checkFleetZone()}catch(e){return}
+    if(window.__YD_STARTER_GENERATION__!==starterGeneration){clearInterval(islandAutoSpeed.timer);islandAutoSpeed.timer=0;return;}
+    var g=window.GameGlobalYDXZ,m=g&&g.IslandModel,move=m&&m.moveInfo;
+    if(islandAutoSpeed.busy||!m||m.stage!==2||!move||!islandCharacterOnline()||m._pendingSpeedUp)return;
+    var key=String(g.actorModel&&g.actorModel.actorID)+"/"+move.departureTime+"/"+move.toBuilding;
+    if(key===islandAutoSpeed.lastTrip)return;
+    if(key===islandAutoSpeed.retryTrip&&Date.now()<islandAutoSpeed.retryAt)return;
+    if(m.isCanSpeedUp&&!m.isCanSpeedUp(false)){
+      if(islandAutoSpeed.retryTrip!==key){islandAutoSpeed.retryTrip=key;islandAutoSpeed.retryCount=0;}
+      islandAutoSpeed.retryCount++;
+      if(islandAutoSpeed.retryCount>=6){islandAutoSpeed.lastTrip=key;}
+      else{islandAutoSpeed.retryAt=Date.now()+500;}
+      return;
+    }
+    islandAutoSpeed.busy=true;
+    try{
+      islandLog("检测到新行军，自动加速拉满：目标"+move.toBuilding);
+      var res=await executeIslandFleetCommand("island_speed_max",{});
+      if(res&&res.times>0){
+        islandAutoSpeed.lastTrip=key;islandAutoSpeed.retryTrip="";islandAutoSpeed.retryCount=0;
+      }else{
+        if(islandAutoSpeed.retryTrip!==key){islandAutoSpeed.retryTrip=key;islandAutoSpeed.retryCount=0;}
+        islandAutoSpeed.retryCount++;
+        if(islandAutoSpeed.retryCount>=6)islandAutoSpeed.lastTrip=key;
+        else islandAutoSpeed.retryAt=Date.now()+500;
+      }
+    }catch(e){
+      var msg=errorText(e);
+      var zeroSent=/^已确认加速0次/.test(msg);
+      var uncertain=/超时|待核对|未确认|变化|缺少|配置不符合|刷新核对|处理中/.test(msg);
+      if(!zeroSent||uncertain){
+        islandAutoSpeed.lastTrip=key;
+      }else{
+        if(islandAutoSpeed.retryTrip!==key){islandAutoSpeed.retryTrip=key;islandAutoSpeed.retryCount=0;}
+        islandAutoSpeed.retryCount++;
+        if(islandAutoSpeed.retryCount>=3)islandAutoSpeed.lastTrip=key;
+        else islandAutoSpeed.retryAt=Date.now()+800;
+      }
+      islandLog("本次行军自动加速停止："+msg+"；不会自动重复扣钻");
+    }finally{islandAutoSpeed.busy=false;}
+  }

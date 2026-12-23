@@ -1,0 +1,372 @@
+async function fleetFetch(url,args={}){
+ const r=await fetch(url,{...args,headers:{...args.headers,'X-Fleet-Key':fleetKey}});
+ if(r.status===401)location.replace('/');
+ return r;
+}
+
+let selectedId = '';
+let lastData = null;
+const byId=id=>document.getElementById(id);
+const sortableFields={
+ account:'账号',label:'备注',roleName:'角色名',server:'区服',batch:'批次',online:'在线状态',daily:'今日完成率',done:'已完成数',dailyState:'今日状态',
+ lv:'等级',power:'总战力',diamonds:'钻石',voucherBalance:'代金券',chests:'宝箱',supremeCnt:'至尊件数',minRefineStar:'最低精炼星',yufu:'玉符',superOre:'极品矿',hpRuneLv:'血符等级',
+ warlordPower:'群雄战力',warlordCount:'群雄数量',rarityPower:'秘宝战力',rarityCount:'秘宝数量',trialStage:'试炼',
+ petMain:'出战魔兽',petAssists:'助战魔兽',partnerMain:'出战战宠',partnerAssists:'助战战宠',einherjarText:'战魂',state:'窗口状态',run:'运行状态',dailyActiveCount:'执行中日常数',dailyErrorCount:'异常数',lastErrorText:'异常信息',taskText:'主线进度',statusText:'执行状态',script:'脚本版本',commit:'提交版本',notice:'更新结果',source:'脚本来源',build:'运行包',cap:'上限下发状态',warlordWan:'群雄上限（万）',rarityWan:'秘宝上限（万）',time:'数据时间',
+ daily_chest_exchange:'一键开箱',claim_mails:'邮件附件',mall_daily_free:'每日免费礼包',daily_turntable:'每日转盘',lucky_wheel:'幸运转盘',camp_war:'三军攻城票',guild_inspire:'联盟 BOSS 助力',
+ "login_priv33":"登录特权","fortune_59":"招财进宝","mysterious_gift50":"神秘馈赠免费档","mall_daily_special":"每日特价","smashing_eggs39":"一锤定音签到","addup_recharge":"累充回馈","back_old2101":"回归签到","grange_auto_growth":"家园每日任务","guild_auto_join":"自动加入联盟"
+};
+const numericFields=new Set('lv power diamonds voucherBalance chests supremeCnt minRefineStar yufu superOre hpRuneLv warlordPower warlordCount rarityPower rarityCount dailyActiveCount dailyErrorCount done daily warlordWan rarityWan'.split(' '));
+const windowState={stopped:'未启动',starting:'启动中',connecting:'连接中',injecting:'注入中',injected:'已注入',online:'已连接',error:'异常'};
+const roleOnline=a=>a.snapshot?.loggedIn&&!a.snapshot.historyAt&&a.state==='online'?'在线':'离线';
+function dayView(a){
+ const d=a.snapshot?.dailyReport;
+ const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+ const rows=d?.day===today&&Array.isArray(d.items)?d.items:[];
+ const done=rows.filter(t=>t.state==='已完成').length;
+ const state=!rows.length?'无记录':done===rows.length?'全部完成':rows.some(t=>t.state==='异常')?'有异常':rows.some(t=>t.state==='执行中')?'执行中':rows.every(t=>t.state==='未执行')?'未执行':'未完成';
+ return {rows,done,state};
+}
+function field(a,k){
+ const s=a.snapshot||{};
+ if(k==='online')return roleOnline(a);
+ if(k==='trialStage')return s.trialStage;
+ if(k==='state')return windowState[a.state]||'未启动';
+ if(k==='run')return s.specialist?.running?'专项中':s.running?'起号中':s.dailyRunning?'日常中':'空闲';
+ if(k==='batch')return (lastData.config.restartBatches||[]).filter(b=>b.accountIds.includes(a.id)).map(b=>b.name).join(' / ')||'未分批';
+ if(k==='server')return s.serverName||a.server;
+ if(k==='account'||k==='label')return a[k];
+ if(k==='commit')return a.scriptInfo?.commit;
+ if(k==='notice')return lastData.scriptUpdate?.results?.[a.id];
+ if(k==='script')return a.scriptInfo?.version;
+ if(k==='source'||k==='build')return a.scriptInfo?.[k];
+ if(k==='time')return s.historyAt||s.ts?new Date(s.historyAt||s.ts).toLocaleString('sv-SE'):null;
+ if(k==='cap'){
+   const c=lastData.config.recruitCaps||{},v=s.recruitPowerCaps;
+   return v&&['warlordWan','rarityWan'].every(f=>Number(c[f]||0)===Number(v[f]||0))?'已下发':'待下发';
+ }
+ if(k==='warlordWan'||k==='rarityWan')return lastData.config.recruitCaps?.[k]||0;
+ if(k==='warlordCount'||k==='rarityCount')return s[k]==null?null:parseInt(s[k],10);
+ if(k==='daily'||k==='done'||k==='dailyState'||taskField(k)){
+   const d=dayView(a);
+   if(k==='dailyState')return d.state;
+   if(k==='daily')return d.rows.length?100*d.done/d.rows.length:null;
+   if(k==='done')return d.rows.length?d.done:null;
+   return d.rows.find(t=>t.id===k)?.state||'无记录';
+ }
+ return s[k];
+}
+function taskField(k){return ['daily_chest_exchange','claim_mails','mall_daily_free','daily_turntable','lucky_wheel','camp_war','guild_inspire',"login_priv33","fortune_59","mysterious_gift50","mall_daily_special","smashing_eggs39","addup_recharge","back_old2101","grange_auto_growth","guild_auto_join"].includes(k)}
+const collator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+const missing=v=>v==null||v===''||Number.isNaN(v);
+const filterRules=[];
+function matchesRule(a,{k,op,query}){
+ const v=field(a,k);
+ if(op==='空白')return missing(v);
+ if(op==='有值')return !missing(v);
+ if(missing(v))return false;
+ if(op==='包含')return String(v).toLowerCase().includes(query.toLowerCase());
+ if(op==='不含')return !String(v).toLowerCase().includes(query.toLowerCase());
+ const n=numericFields.has(k)?Number(v)-Number(query):collator.compare(v,query);
+ return {'等于':n===0,'不等于':n!==0,'≥':n>=0,'≤':n<=0,'>':n>0,'<':n<0}[op];
+}
+function showRuleInput(){
+ byId('ruleEntry').hidden=false;
+ const k=byId('ruleKey').value;
+ const choices=({online:['在线','离线'],state:Object.values(windowState),dailyState:['全部完成','未完成','有异常','执行中','未执行','无记录'],run:['起号中','日常中','专项中','空闲'],cap:['已下发','待下发']})[k]||(taskField(k)?['已完成','未完成','未执行','执行中','异常','待确认','无记录']:null);
+ const ops=numericFields.has(k)?['≥','≤','等于','不等于','>','<']:choices?['等于','不等于']:['包含','不含','等于','不等于'];
+ byId('ruleOp').innerHTML=ops.concat(['空白','有值']).map(t=>'<option>'+esc(t)+'</option>').join('');
+ byId('ruleEntry').innerHTML=choices?'<select id="ruleValue">'+choices.map(t=>'<option>'+esc(t)+'</option>').join('')+'</select>':'<input style="width:140px" id="ruleValue" placeholder="'+(numericFields.has(k)?'输入数值，可用万、亿':'输入关键词')+'">';
+}
+function applyRules(){
+ byId('filters').innerHTML=filterRules.map((r,i)=>'<button onclick="filterRules.splice('+i+',1);applyRules()">'+sortableFields[r.k]+' '+esc(r.op)+' '+esc(r.label)+' ×</button>').join('');
+ setPage(1);
+}
+function addRule(){
+ const k=byId('ruleKey').value,op=byId('ruleOp').value;
+ const label=['空白','有值'].includes(op)?'':byId('ruleValue').value.trim();
+ let query=label;
+ if(!label&&!['空白','有值'].includes(op))return byId('ruleValue').focus();
+ if(numericFields.has(k)&&label){
+   query=Number(label.replace(/[,，]/g,'').replace(/[万亿%]$/,''))*(label.endsWith('亿')?1e8:label.endsWith('万')?1e4:1);
+   if(!Number.isFinite(query))return alert('请输入有效数值');
+ }
+ filterRules.push({k,op,label,query});applyRules();
+}
+function taskCell(a){
+ const d=dayView(a),online=roleOnline(a);
+ return '<td><span class="badge '+(online==='在线'?'b-on':'b-off')+'">'+online+'</span></td><td><button data-progress="'+esc(a.id)+'" style="white-space:nowrap">'+(d.rows.length?d.done+' / '+d.rows.length:'无记录')+'</button><div class="sub">'+(d.state==='全部完成'?'日常已完成':d.state)+'</div></td>';
+}
+let avatarBatchBusy=false;
+async function batchAvatars(chosen){
+ const ids=checkedFleetIds();
+ if(!ids.length)return alert('请先勾选要换头像的账号');
+ if(avatarBatchBusy)return;
+ const targets=ids.map(id=>lastData.items.find(a=>a.id===id)).filter(Boolean);
+ const mode=chosen?'统一换成头像 #'+chosen:'随机更换为每个角色已解锁的其他头像';
+ if(!confirm('已选 '+targets.length+' 个账号，'+mode+'。离线、未解锁和已使用的账号会跳过。继续？'))return;
+ avatarBatchBusy=true;
+ if(avDialog.open)avDialog.close();
+ const report=byId('avatarReport'),body=byId('avatarResults');
+ body.replaceChildren();
+ report.showModal();
+ let success=0,skipped=0,failed=0;
+ const summary=()=>byId('avatarTotals').textContent='已选 '+targets.length+' · 成功 '+success+' · 跳过 '+skipped+' · 失败 '+failed;
+ summary();
+ try{
+  await Promise.all(targets.map(async it=>{
+   const line=document.createElement('div');body.appendChild(line);
+   const show=t=>{line.textContent=(it.label||it.account)+' · '+t;summary()};
+   const skip=t=>{skipped++;show('跳过 · '+t)};
+   if(roleOnline(it)!=='在线')return skip('角色离线');
+   const send=async(action,payload)=>{
+     const res=await fleetFetch('/api/instance/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:it.id,action,payload})});
+     const r=await res.json();
+     if(!r.ok)throw Error(r.reason||r.error||'游戏未确认');
+     return r;
+   };
+   try{
+    show('核对可用头像');
+    const r=await send('avatar_list',{idsOnly:true});
+    if(!Array.isArray(r.ids))throw Error('请更新起号脚本');
+    if(chosen&&!r.ids.includes(chosen))return skip('尚未解锁');
+    const pool=r.ids.filter(id=>r.current.avatarCustom||r.current.avatarId!==id);
+    if(chosen&&!pool.includes(chosen))return skip('已使用');
+    if(!pool.length)return skip('没有其他可用头像');
+    const id=chosen||pool[Math.floor(Math.random()*pool.length)];
+    const out=await send('avatar_set',{id,actor:r.actor,server:r.server,previous:r.current.avatarId,custom:r.current.avatarCustom});
+    if(out.current?.avatarId!==id)throw Error('结果待核对');
+    success++;show('已换成 #'+id);
+   }catch(e){failed++;show(e.message)}
+  }));
+ }finally{avatarBatchBusy=false;summary();refresh()}
+}
+byId('avatarAll').onclick=()=>batchAvatars(avSession?.payload?.id||avSession?.currentId);
+function gearStars(level){
+ if(!Number.isInteger(level)||level<=0)return '';
+ const colors=['#299aff','#db51ff','#ff9225','#ff3932','#42dedb','#ffd738','#49f4fa',
+   '#89b6ff','#ba95ff','#ffad28','#ff6840','#30efde','#ffcf39',
+   '#489fff','#ac6bff','#ff9931','#ff4747','#ffdd47','#ff93ef','#8ebdff','#e2a1ff','#c8faff'];
+ const tier=Math.floor(level/5);
+ let html='';
+ for(let i=0;i<5;i++){
+  const n=tier+(i<level%5?1:0);
+  if(!n)continue;
+  const color=colors[n-1]||'#fff';
+  const gradient=n===5||n===12?'#f0eeff,#45dfff,#13c475':n===6||n===13?'#fff971,#ffdc32,#ff88b9':n>=18?'#73ffff,#ff96ff,#ffe75a':n>=8?'#fff,'+color:color+', '+color;
+  const icon=n>=20?'✧':n>=14?'☀':n>=7?'✦':'★';
+  html+='<span title="精炼第 '+n+' 档" style="background:linear-gradient(155deg,'+gradient+');background-clip:text;color:transparent;text-shadow:none;filter:drop-shadow(0 1px 1px #321)">'+icon+'</span>';
+ }
+ return '<span class="g-stars" title="精炼 '+level+' 星">'+html+'</span><span class="g-part-ref">'+level+'★</span>';
+}
+function avatarPic(s){
+ const img=s?.avatarImage;
+ if(typeof img==='string'&&img.length<40000&&/^data:image[/]png;base64,[a-zA-Z0-9+/=]+$/.test(img))return '<img width="44" height="44" style="border-radius:50%;display:block" src="'+img+'" alt="头像">';
+ return s?.avatarCustom?'平台':s?.avatarId?'#'+Number(s.avatarId):'头像';
+}
+function avatarBtn(it,s){
+ return '<button type="button" data-avatar="'+esc(it.id)+'" style="vertical-align:middle;min-width:46px;padding:3px;margin-right:5px" title="查看或更换头像">'+avatarPic(s)+'</button> ';
+}
+const avDialog=byId('avatarDialog');
+let avSession;
+async function loadAvatars(id,page){
+ const it=lastData.items.find(x=>x.id===id);
+ if(!it)return;
+ const session=avSession={id};
+ byId('avatarTitle').textContent=(it.snapshot?.roleName||it.label||it.account)+' · 更换头像';
+ byId('avatarNow').innerHTML=avatarPic(it.snapshot);
+ byId('avatarApply').disabled=true;
+ byId('avatarAll').disabled=true;
+ byId('avatarGrid').replaceChildren();
+ byId('avatarPages').hidden=true;
+ if(!avDialog.open)avDialog.showModal();
+ const note=byId('avatarNote');
+ if(roleOnline(it)!=='在线'){note.textContent='当前离线，显示上次记录。请先登录角色再更换。';return}
+ note.textContent='正在读取可用头像…';
+ try{
+  const r=await api('/api/instance/cmd',{id,action:'avatar_list',payload:{page}});
+  if(avSession!==session||!avDialog.open)return;
+  if(!r.ok||!r.choices)throw Error(r.reason||r.error||'请更新起号脚本');
+  session.currentId=r.current.avatarCustom?0:r.current.avatarId;
+  byId('avatarAll').disabled=!session.currentId;
+  byId('avatarNow').innerHTML=avatarPic(r.current);
+  note.textContent=r.total?'选择头像后点确认更换。':'没有读取到可用头像';
+  byId('avatarPages').hidden=r.total<=16;
+  byId('avatarPage').textContent=(r.page+1)+' / '+Math.ceil(r.total/16);
+  byId('avatarPrev').disabled=r.page===0;
+  byId('avatarNext').disabled=(r.page+1)*16>=r.total;
+  byId('avatarPrev').onclick=()=>loadAvatars(id,r.page-1);
+  byId('avatarNext').onclick=()=>loadAvatars(id,r.page+1);
+  for(const x of r.choices){
+   const btn=document.createElement('button');
+   const active=!r.current.avatarCustom&&x.id===r.current.avatarId;
+   btn.innerHTML=avatarPic({avatarImage:x.image,avatarId:x.id})+'<small>'+(active?'当前':'#'+Number(x.id))+'</small>';
+   btn.disabled=active;
+   btn.onclick=()=>{
+    if(session.busy)return;
+    if(session.btn)session.btn.style.outline='';
+    byId('avatarAll').disabled=false;session.btn=btn;btn.style.outline='2px solid #48d7b8';
+    session.payload={id:x.id,actor:r.actor,server:r.server,previous:r.current.avatarId,custom:r.current.avatarCustom};
+    note.textContent='已选头像 #'+x.id;
+    byId('avatarApply').disabled=false;
+   };
+   byId('avatarGrid').appendChild(btn);
+  }
+ }catch(e){if(avSession===session)note.textContent=e.message}
+}
+byId('avatarApply').onclick=async()=>{
+ const s=avSession;
+ if(!s?.payload||s.busy)return;
+ s.busy=true;byId('avatarApply').disabled=true;byId('avatarPages').hidden=true;
+ byId('avatarNote').textContent='正在等待游戏确认…';
+ try{
+  const r=await api('/api/instance/cmd',{id:s.id,action:'avatar_set',payload:s.payload});
+  if(!r.ok)throw Error(r.reason||r.error||'未确认，请重新登录核对');
+  if(avSession===s){byId('avatarNow').innerHTML=avatarPic(r.current);byId('avatarNote').textContent='已更换头像';byId('avatarGrid').replaceChildren()}
+  await refresh();
+ }catch(e){if(avSession===s)byId('avatarNote').textContent=e.message+'，请核对后重新打开'}
+};
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-avatar]');
+ if(btn)loadAvatars(btn.dataset.avatar,0);
+});
+function renderProgress(){
+ const dialog=byId('dayDialog');
+ if(!dialog.open)return;
+ const a=lastData.items.find(x=>x.id===dialog.dataset.id);
+ if(!a)return dialog.close();
+ const d=dayView(a);
+ byId('dayTitle').textContent=(a.label||a.account)+' · 今日完成 '+d.done+'/'+d.rows.length;
+ const gRows=Array.isArray(a.snapshot?.dailyReport?.growth)?a.snapshot.dailyReport.growth:[];
+ const gBlock=gRows.length?('<div style="margin:6px 0 10px;padding:10px;background:#102234;border:1px solid #35587a;border-radius:8px"><div style="margin-bottom:4px"><b style="color:#ffd885">养成目标进度</b> <span style="color:#88a6c4;font-size:11px">（目标可在「⚙ 设置 → 游戏设置」调整）</span></div>'+
+   gRows.map(t=>'<div style="padding:6px 0;border-top:1px solid #28425e"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已达标'?'b-on':'b-run')+'">'+esc(t.state)+'</span><div style="margin-top:2px;color:#cfe2f5;font-size:12px">'+esc(t.note)+'</div></div>').join('')+'</div>'):'';
+ byId('dayList').innerHTML=gBlock+(d.rows.map(t=>'<div style="padding:10px 0;border-top:1px solid #39506a"><b>'+esc(t.name)+'</b>　<span class="badge '+(t.state==='已完成'?'b-on':t.state==='异常'?'b-err':'b-run')+'">'+esc(t.state)+'</span>　'+(t.at?new Date(t.at).toLocaleTimeString():'')+'<div style="margin-top:4px">'+esc(t.note)+'</div></div>').join('')||'今日暂无记录。请确认已登录新版起号脚本并勾选每日任务。');
+}
+byId('tbody').addEventListener('click',e=>{
+ const btn=e.target.closest('[data-progress]');if(!btn)return;
+ const d=byId('dayDialog');d.dataset.id=btn.dataset.progress;d.showModal();renderProgress();
+});
+for(const [k,label] of Object.entries(sortableFields)){
+ byId('ruleKey').add(new Option(label,k));
+ if(k!=='power')for(const dir of ['asc','desc'])byId('powerOrder').add(new Option(label+(dir==='asc'?' ↑':' ↓'),k+':'+dir));
+}
+byId('ruleKey').value='online';showRuleInput();
+byId('ruleKey').addEventListener('change',()=>{byId('ruleEntry').hidden=false});
+const skins={navy:['#0b131c','#111d2b','#162638','#304b69'],forest:['#071b19','#102c28','#193d36','#396656'],plum:['#191428','#261e38','#36294b','#584574'],graphite:['#131517','#202326','#2c3036','#474f56']};
+function applySkin(reset){
+ const name=byId('skin').value,colors=skins[name];
+ if(reset)byId('wall').value=colors[0];
+ const wall=byId('wall').value;
+ ['wall','panel','raised','edge'].forEach((k,i)=>document.body.style.setProperty('--'+k,i?colors[i]:wall));
+ try{localStorage.setItem('fleetLook',JSON.stringify({name,wall,size:byId('pageSize').value,order:byId('powerOrder').value}))}catch{}
+}
+try{
+ const pref=JSON.parse(localStorage.getItem('fleetLook')||'{}');
+ if(Object.hasOwn(skins,pref.name)){
+   byId('skin').value=pref.name;byId('wall').value=pref.wall;
+   if(['5','10','20','50','100'].includes(pref.size))byId('pageSize').value=pref.size;
+   if(Array.from(byId('powerOrder').options).some(o=>o.value===pref.order))byId('powerOrder').value=pref.order;
+ }
+}catch{}
+
+applySkin(false);
+function openPrefs(){if(lastData){showPrefs(true);byId('prefs').showModal()}}
+function showPrefs(game){
+ byId('gamePrefs').hidden=!game;byId('deskPrefs').hidden=game;
+ byId('gameTab').classList.toggle('btn-green',game);byId('deskTab').classList.toggle('btn-green',!game);
+}
+let pageNo=1;
+function setPage(n){pageNo=n;applySkin(false);if(lastData)renderTable(lastData)}
+function pageRows(items){
+ const size=Number(byId('pageSize').value)||10,order=byId('powerOrder').value;
+ const pages=Math.max(1,Math.ceil(items.length/size));
+ pageNo=Math.max(1,Math.min(pages,pageNo));
+ byId('prevPage').disabled=pageNo===1;byId('nextPage').disabled=pageNo===pages;
+ byId('pageInfo').textContent=pageNo+' / '+pages+' 页 · 共 '+items.length+' 号';
+ const list=items.slice();
+ if(order!=='0'){
+   const [key,dir]=order.includes(':')?order.split(':'):['power',order==='1'?'asc':'desc'];
+   const values=new Map(list.map(a=>[a,field(a,key)]));
+   list.sort((a,b)=>{
+     const x=values.get(a),y=values.get(b);
+     if(missing(x)||missing(y))return Number(missing(x))-Number(missing(y));
+     return (dir==='asc'?1:-1)*(numericFields.has(key)?x-y:collator.compare(x,y));
+   });
+ }
+ return list.slice((pageNo-1)*size,pageNo*size);
+}
+function amount(v){return v!=null&&Number.isFinite(Number(v))?Number(v).toLocaleString('zh-CN'):'—'}
+function wallet(s){
+ if(s.loggedIn===false&&!s.historyAt)return '<div class="wallet">余额待登录</div>';
+ const stale=s.voucherBalanceUpdatedAt&&Date.now()-s.voucherBalanceUpdatedAt>60000;
+ return '<div class="wallet"><div>钻石 '+amount(s.diamonds)+'</div><div>代金券 '+amount(s.voucherBalance)+(stale?' · 待更新':'')+'</div></div>';
+}
+let viewing=null;
+const PART_ICONS=['🪖','🦺','👖','🥾','📿','🥋','🧤','⚔️','🛡️','🥊','💍','🔰'];
+function fmtPct(v){const n=Number(v)||0;return (n/100).toFixed(2)+'%';}
+function fmtWan(v){const n=Number(v)||0;if(n>=1e8)return (n/1e8).toFixed(2)+'亿';if(n>=1e4)return (n/1e4).toFixed(1)+'万';return String(n);}
+function renderGear(session){
+ const it=lastData.items.find(a=>a.id===session.id),s=it?.snapshot||{};
+ const rName=s.roleName||it?.label||it?.account||'角色';
+ byId('gearTitle').textContent=rName+' · 账号 '+(it?.account||'—')+' · 装备预览';
+ byId('gearInfo').innerHTML=
+   '<div class="g-role"><span class="g-lv">Lv.'+amount(s.lv)+'</span><b>'+esc(rName)+'</b><span style="color:#caa978;font-size:12px">区服 '+esc(it?.server||'—')+' · 至尊 '+amount(s.supremeCnt)+'/12</span></div>'+
+   '<div class="g-res"><span class="g-pill">📦 宝箱 '+fmtWan(s.chests)+'</span><span class="g-pill dia">💎 '+fmtWan(s.diamonds)+'</span><span class="g-pill vou">🎫 '+amount(s.voucherBalance)+'</span></div>';
+
+ // 左侧：角色战力 + 基础4属性 + 战斗6百分比属性（最高2项自动标👍青色高亮）+ 详细信息展开
+ const baseRows=(session.baseStats&&session.baseStats.length)?session.baseStats:[{name:'速度',val:0},{name:'生命',val:0},{name:'攻击',val:0},{name:'防御',val:0}];
+ const combatRows=(session.combatStats&&session.combatStats.length)?session.combatStats:[{name:'吸血',val:0},{name:'反击',val:0},{name:'连击',val:0},{name:'闪避',val:0},{name:'暴击',val:0},{name:'击晕',val:0}];
+ const top2=new Set(combatRows.slice().sort((a,b)=>b.val-a.val).slice(0,2).filter(x=>x.val>0).map(x=>x.name));
+ const extraOpen=!!session.showExtra;
+ byId('gearSide').innerHTML=
+   '<div class="g-hero-card">'+
+     '<button class="g-crest" style="padding:0" data-avatar="'+esc(session.id)+'" title="点击更换头像">'+avatarPic(s)+'</button><button style="margin-bottom:6px" data-avatar="'+esc(session.id)+'">更换头像</button>'+
+     '<div class="g-power-bar">⚔ '+amount(s.power)+'</div>'+
+   '</div>'+
+   '<div class="g-stat-box">'+
+     baseRows.map(r=>'<div class="g-stat-row"><span>'+esc(r.name)+'</span><b>'+amount(r.val)+'</b></div>').join('')+
+   '</div>'+
+   '<div class="g-stat-box">'+
+     combatRows.map(r=>{const hot=top2.has(r.name);return '<div class="g-stat-row'+(hot?' hot':'')+'"><span>'+(hot?'👍 ':'')+esc(r.name)+'</span><b>'+fmtPct(r.val)+'</b></div>';}).join('')+
+   '</div>'+
+   '<button type="button" class="g-detail-btn" id="gearExtraBtn"><span>详细信息</span><span>'+(extraOpen?'▾':'▸')+'</span></button>'+
+   (extraOpen&&session.extraStats?.length?'<div class="g-extra-stats">'+session.extraStats.map(r=>'<div>'+esc(r.name)+' <b>'+(r.type===2?fmtPct(r.val):amount(r.val))+'</b></div>').join('')+'</div>':'');
+ const eb=byId('gearExtraBtn');
+ if(eb)eb.onclick=()=>{session.showExtra=!session.showExtra;renderGear(session);};
+
+ // 右侧上：4x3 十二件主装备（按品质配色 + 部位图标 + 等级 + 精炼角标）
+ if(session.slots){
+   const picked=session.slots[session.index];
+   byId('gearGrid').innerHTML=session.slots.map((e,i)=>{
+     const q=e?e.quality:0;
+     const rank=!e?'#8a7052':q>=10?'#ffe27a':q>=8?'#ff8080':q>=7?'#ff9c66':q>=5?'#d896ff':'#7cc7ff';
+     const bg=!e?'linear-gradient(155deg,#664d36,#4a3624)':q>=10?'linear-gradient(155deg,#e09c2b,#9c4c14)':q>=8?'linear-gradient(155deg,#c93e3e,#7d1b20)':q>=7?'linear-gradient(155deg,#c96b28,#7a3710)':'linear-gradient(155deg,#4f4587,#2a2352)';
+     const qTxt=!e?'':q>=10?'至尊':q>=8?'红':'品'+q;
+     return '<button style="--rank:'+rank+';--bg:'+bg+'" data-slot="'+i+'" aria-pressed="'+(i===session.index)+'">'+
+       gearStars(e?.refineStars)+
+       (qTxt?'<span class="g-part-q">'+qTxt+'</span>':'')+
+       '<span class="g-part-ico">'+(PART_ICONS[i]||'🛡️')+'</span>'+
+       '<span class="g-part-name">'+esc(e?e.name:'未穿戴')+'</span>'+
+       '<span class="g-part-lv">'+(e?'Lv.'+amount(e.level):'空槽')+'</span>'+
+     '</button>';
+   }).join('');
+   byId('gearAttrs').innerHTML=picked
+     ?'<b>'+(PART_ICONS[session.index]||'')+' '+esc(picked.name)+'（Lv.'+amount(picked.level)+(picked.refineStars==null?' · 星级未读取':' · 精炼 '+picked.refineStars+' 星')+(picked.refine?' · 精炼值 '+amount(picked.refine):'')+'）</b>　'+(picked.attrs.map(([k,v,t])=>'<span>'+esc(k)+' '+(t===2?fmtPct(v):amount(v))+'</span>').join('')||'暂无属性数据')
+     :'该部位未穿戴';
+ }
+ // 右侧中：4 个特殊装备槽（坐骑 / 神器 / 战鹰 / 战旗）
+ const specs=session.specials||[{icon:'🐴',label:'坐骑',name:'坐骑',lv:0},{icon:'🏺',label:'神器',name:'神器',lv:0},{icon:'🦅',label:'战鹰',name:'战鹰',lv:0},{icon:'🚩',label:'战旗',name:'战旗',lv:0}];
+ byId('gearSpecials').innerHTML=specs.map(sp=>'<div class="g-spec-tile"><div class="ico">'+sp.icon+'</div><b>'+esc(sp.label)+(sp.name&&sp.name!==sp.label?' · '+esc(sp.name):'')+'</b><small>'+(sp.lv>0?'Lv.'+amount(sp.lv):'已装配')+'</small></div>').join('');
+
+ // 右侧下：8 大养成系统圆徽（宝石 / 魔兽 / 符文 / 魂卡 / 战魂 / 群雄 / 战宠 / 秘宝）
+ const sysItems=[
+   ['💎','宝石',s.gemText||'已开启'],
+   ['👹','魔兽',s.petMain||'—'],
+   ['🪨','符文',s.runeText||'已开启'],
+   ['🃏','魂卡',s.soulText||'已开启'],
+   ['🔥','战魂',s.einherjarText||'—'],
+   ['⚔️','群雄',s.warlordPower?fmtWan(s.warlordPower):'—'],
+   ['🐾','战宠',s.minionText||s.petAssist||'—'],
+   ['🔮','秘宝',s.rarityPower?fmtWan(s.rarityPower):'—']
+ ];
+ byId('gearSystems').innerHTML=sysItems.map(([ico,name,val])=>'<div class="g-sys-item" title="'+esc(name+'：'+val)+'"><div class="g-sys-badge">'+ico+'</div><b>'+name+'</b><small>'+esc(val)+'</small></div>').join('');
+}

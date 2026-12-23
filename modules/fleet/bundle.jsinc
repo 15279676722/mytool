@@ -1,0 +1,345 @@
+async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false, startup = false) {
+  if (!forceRefresh && cachedBundle && Date.now() - cachedBundle.fetchedAt < 300000) {
+    return cachedBundle;
+  }
+  // 优先用 raw.githubusercontent.com / ghfast.top 拉取最新 starter_loader.js（避免 jsDelivr @master 缓存旧版本）
+  const isJsDelivrMaster = primaryUrl && /cdn\.jsdelivr\.net\/gh\/.*@master\//i.test(primaryUrl);
+  const urls = (isJsDelivrMaster
+    ? [...DEFAULT_LOADER_URLS, primaryUrl]
+    : [primaryUrl, ...DEFAULT_LOADER_URLS]
+  ).filter((u, i, a) => u && a.indexOf(u) === i);
+  let loaderTxt = '';
+  let lastErr = null;
+  const movingProject=/mytool-dist(?:@master|\/master\/)/i.test(primaryUrl||DEFAULT_LOADER_URLS[0]);
+  const requests=(startup?DEFAULT_LOADER_URLS:urls).map(async u=>{const sep=u.includes('?')?'&':'?';return fetchText(u+sep+'_t='+Date.now(),10000);});
+  if(movingProject)requests.push(fetchText('https://api.github.com/repos/15279676722/mytool-dist/contents/starter_loader.js?ref=master&_t='+Date.now(),8000).then(txt=>{const api=JSON.parse(txt);if(!api.content)throw new Error('GitHub未返回加载器内容');return Buffer.from(api.content,'base64').toString('utf8');}));
+  // Git branch refs remain available when the REST API is rate-limited.
+  if(movingProject)requests.push((async()=>{
+    const refs=await fetchText('https://github.com/15279676722/mytool-dist.git/info/refs?service=git-upload-pack',5000);
+    const head=refs.match(/([a-f0-9]{40}) refs\/heads\/master(?:\x00|\s|$)/)?.[1];
+    if(!head)throw Error('未获取到发布分支');
+    return fetchText('https://raw.githubusercontent.com/15279676722/mytool-dist/'+head+'/starter_loader.js',6000);
+  })());
+  const candidates=await Promise.allSettled(requests);
+  const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
+  const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
+  if(movingProject)valid.sort((a,b)=>Number((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-Number((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
+  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12,14}["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
+  if(verifyUpdate&&!remote)throw Error('未获得有效线上版本，保留当前脚本');
+  const remoteVersion=remote?.match(/loaderVersion\s*=\s*["'](\d+)/)?.[1];
+  if(movingProject||verifyUpdate){
+    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>Number(b.loaderVersion)-Number(a.loaderVersion))[0];
+    if(best&&Number(remoteVersion||0)<=Number(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
+  }
+  loaderTxt=remote||valid[0]||'';
+  if(movingProject&&Number((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<Number(MIN_STARTER_BUNDLE.loaderVersion)){
+    loaderTxt='const runtimeToken = "'+MIN_STARTER_BUNDLE.runtimeToken+'"; const loaderVersion = "'+MIN_STARTER_BUNDLE.loaderVersion+'"; const commit = "'+MIN_STARTER_BUNDLE.commit+'";';
+  }
+  if (!loaderTxt) throw lastErr || new Error('无法拉取 starter_loader.js');
+
+  const tokM = loaderTxt.match(/runtimeToken\s*=\s*"([^"]+)"/);
+  const verM = loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/);
+  const shaM = loaderTxt.match(/commit\s*=\s*"([^"]+)"/);
+  if(verifyUpdate&&(!tokM||!shaM||!verM))throw Error('线上加载器格式无效');
+  if (!tokM || !shaM) {
+    // Fallback: execute loader directly if custom URL format
+    cachedBundle = { fallbackLoader: loaderTxt, fetchedAt: Date.now() };
+    return cachedBundle;
+  }
+  const runtimeToken = tokM[1];
+  const loaderVersion = verM ? verM[1] : 'fleet';
+  const commit = shaM[1];
+  const pkgUrls = [
+    'https://cdn.jsdelivr.net/gh/15279676722/mytool-dist@' + commit + '/starter.protected.js',
+    'https://raw.githubusercontent.com/15279676722/mytool-dist/' + commit + '/starter.protected.js',
+    'https://ghfast.top/https://raw.githubusercontent.com/15279676722/mytool-dist/' + commit + '/starter.protected.js',
+    'https://gh-proxy.com/https://raw.githubusercontent.com/15279676722/mytool-dist/' + commit + '/starter.protected.js'
+  ];
+  let protectedCode = '';
+  try {
+    protectedCode = await Promise.any((startup?[pkgUrls[0],pkgUrls[1],pkgUrls[2]]:pkgUrls).map(async (pu) => {
+      const txt = await fetchText(pu, startup?6000:8000);
+      if (!txt || txt.length <= 50000) throw Error('包体不完整');
+      if((movingProject||verifyUpdate)&&(!txt.includes('checkFleetZone')||!txt.includes('getFleetSnapshot')||!txt.includes('executeFleetCommand')))throw Error('运行包缺少区服校验或控制接口');
+      new (require('node:vm').Script)(txt);
+      return txt;
+    }));
+  } catch (e) { lastErr = (e && e.errors && e.errors[0]) || e; }
+  if (!protectedCode) throw lastErr || new Error('无法拉取 starter.protected.js');
+  if(cachedBundle?.protectedCode&&Number(cachedBundle.loaderVersion)>Number(loaderVersion))return cachedBundle;
+  cachedBundle = { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt: Date.now() };
+  return cachedBundle;
+}
+
+// Lightweight CDP client over Node 24 built-in WebSocket
+class CdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.connected = false;
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch (e) {}
+        reject(new Error('CDP连接超时'));
+      }, 8000);
+
+      ws.addEventListener('open', () => {
+        clearTimeout(timer);
+        this.connected = true;
+        resolve();
+      });
+      ws.addEventListener('message', (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data || ''));
+          if (msg.id && this.pending.has(msg.id)) {
+            const p = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            clearTimeout(p.timer);
+            if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+            else p.resolve(msg.result);
+          }
+        } catch (e) {}
+      });
+      ws.addEventListener('close', () => {
+        this.connected = false;
+        for (const [, p] of this.pending) {
+          clearTimeout(p.timer);
+          p.reject(new Error('CDP已断开'));
+        }
+        this.pending.clear();
+      });
+      ws.addEventListener('error', (err) => {
+        clearTimeout(timer);
+        this.connected = false;
+        reject(new Error(err && err.message ? err.message : 'CDP WebSocket 错误'));
+      });
+    });
+  }
+
+  send(method, params = {}, timeoutMs = 15000) {
+    return new Promise((resolve, reject) => {
+      if (!this.connected || !this.ws) return reject(new Error('CDP未连接'));
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('CDP调用超时: ' + method));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (e) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+
+  async evalJson(expression, awaitPromise = false, timeoutMs = 15000) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise
+    }, timeoutMs);
+    if (res && res.exceptionDetails) {
+      const desc = (res.exceptionDetails.exception && (res.exceptionDetails.exception.description || res.exceptionDetails.exception.value)) || res.exceptionDetails.text || 'JS执行异常';
+      throw new Error(String(desc));
+    }
+    return res && res.result ? res.result.value : undefined;
+  }
+
+  close() {
+    this.connected = false;
+    try { if (this.ws) this.ws.close(); } catch (e) {}
+    this.ws = null;
+  }
+}
+
+// Display only. Never restore task flags, commands or credentials into instances.
+function createRoleHistory(dir, accounts) {
+  const file=path.join(dir,'fleet_role_history.json');
+  const fields=('avatarId avatarCustom roleName lv power warlordPower warlordCount rarityPower rarityCount petMain petAssists partnerMain partnerAssists einherjarText diamonds voucherBalance voucherBalanceUpdatedAt chests yufu superOre hpRuneLv supremeCnt minRefineStar trialStage taskText').split(' ');
+  const key=a=>require('node:crypto').createHash('sha256').update(JSON.stringify([a.account,a.server||''])).digest('hex');
+  let rows={},timer,dirty=false;
+  function pick(source) {
+    const item={};
+    for(const field of fields){
+      const v=source[field];
+      if(typeof v==='string')item[field]=v.slice(0,400);
+      else if(Number.isFinite(v))item[field]=v;
+    }
+    if(typeof source.avatarImage==='string'&&source.avatarImage.length<40000&&/^data:image[/]png;base64,[a-zA-Z0-9+/=]+$/.test(source.avatarImage))item.avatarImage=source.avatarImage;
+    const d=source.dailyReport;
+    if(typeof d?.day==='string'&&Array.isArray(d.items)){
+      item.dailyReport={day:d.day,growth:Array.isArray(d.growth)?d.growth.slice(0,10).map(t=>({
+        id:String(t.id).slice(0,48),name:String(t.name).slice(0,60),
+        state:String(t.state||'').slice(0,16),note:String(t.note||'').slice(0,140)
+      })):[],items:d.items.slice(0,40).map(t=>({
+        id:String(t.id).slice(0,48),name:String(t.name).slice(0,60),
+        state:t.state==='执行中'?'待确认':String(t.state).slice(0,16),
+        at:Number(t.at)||0,note:String(t.note||'').slice(0,100)
+      }))};
+    }
+    return item;
+  }
+  try{
+    const data=JSON.parse(fs.readFileSync(file,'utf8'));
+    for(const a of accounts){
+      const id=key(a),r=data[id];
+      if(r?.info?.lv>0 && Number.isFinite(r.at))rows[id]={at:r.at,info:pick(r.info),gear:r.gear};
+    }
+  }catch(e){if(e.code!=='ENOENT')console.warn('无法读取本机角色记录',e.message)}
+  function flush(){
+    clearTimeout(timer);timer=null;
+    if(!dirty)return;
+    try{
+      const tmp=file+'.'+process.pid+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify(rows),'utf8');
+      fs.renameSync(tmp,file);dirty=false;
+    }catch(e){console.warn('保存本机角色记录失败',e.message)}
+  }
+  function schedule(){
+    dirty=true;
+    if(!timer)timer=setTimeout(flush,10000).unref();
+  }
+  function remember(a,s){
+    if(!a||!s?.loggedIn||!(s.lv>0)||!(s.power>0))return;
+    const id=key(a),prev=rows[id],info=pick(s);
+    if(prev&&prev.at>s.ts)return;
+    if(!info.avatarImage&&info.avatarId&&info.avatarId===prev?.info.avatarId&&!info.avatarCustom&&prev.info.avatarImage)info.avatarImage=prev.info.avatarImage;
+    if(!info.dailyReport&&prev?.info.dailyReport)info.dailyReport=prev.info.dailyReport;
+    if(info.voucherBalance==null&&prev?.info.voucherBalance!=null){
+      info.voucherBalance=prev.info.voucherBalance;
+      info.voucherBalanceUpdatedAt=prev.info.voucherBalanceUpdatedAt;
+    }
+    rows[id]={info,at:Number.isFinite(s.ts)?s.ts:Date.now(),gear:prev?.gear};
+    schedule();
+  }
+  function display(a,inst){
+    const s=inst?.snapshot,r=rows[key(a)];
+    const connected=!!inst?.cdp?.connected;
+    if(connected&&s?.loggedIn&&s.lv>0&&s.power>0&&(!s.ts||Date.now()-s.ts<30000)){
+      if(s.voucherBalance==null&&r?.info.voucherBalance!=null)return {...s,voucherBalance:r.info.voucherBalance,voucherBalanceUpdatedAt:r.info.voucherBalanceUpdatedAt};
+      return s;
+    }
+    if(!r)return connected?s:null;
+    return {...r.info,historyAt:r.at,loggedIn:false};
+  }
+  function prune(accounts){
+    const keep=new Set(accounts.map(key));
+    for(const k of Object.keys(rows))if(!keep.has(k)){delete rows[k];dirty=true}
+    flush();
+  }
+  function gear(a,value){
+    const entry=a&&rows[key(a)];
+    if(!entry)return;
+    if(value?.slots?.length===12&&value.slots.some(Boolean)){
+      const {slots,baseStats,combatStats,extraStats,specials,ts}=value;
+      entry.gear={slots,baseStats,combatStats,extraStats,specials,ts};
+      schedule();
+    }
+    return entry.gear;
+  }
+  return {remember,display,flush,prune,gear};
+}
+
+let config = loadConfig();
+const roleHistory=createRoleHistory(BASE_DIR,config.accounts);
+process.on('exit',roleHistory.flush);
+const instances = new Map(); // id -> { id, acc, port, proc, cdp, state, lastMsg, snapshot, logs }
+let nextAutoRestartAt = !config.islandOnly && config.autoRestartEnabled ? Date.now() + Math.max(1, Number(config.autoRestartMinutes) || 60) * 60000 : 0;
+let restartAllInProgress = false;
+let lastAutoRestartAt = 0;
+
+let batchRotation = {
+  running: false,
+  switching: false,
+  batchIds: [],
+  currentIdx: 0,
+  currentBatchId: '',
+  currentBatchName: '',
+  minutesPerBatch: 60,
+  switchOnIdle: false,
+  startedAt: 0,
+  nextSwitchAt: 0,
+  status: ''
+};
+
+async function switchRotationBatch(idx) {
+  if (!batchRotation.running || batchRotation.switching || !batchRotation.batchIds.length) return;
+  batchRotation.switching = true;
+  try {
+    const safeIdx = ((idx % batchRotation.batchIds.length) + batchRotation.batchIds.length) % batchRotation.batchIds.length;
+    const bid = batchRotation.batchIds[safeIdx];
+    const batch = (config.restartBatches || []).find(b => b.id === bid);
+    if (!batch || !batch.accountIds || !batch.accountIds.length) {
+      batchRotation.status = '批次无效或无账号，已停止轮转';
+      batchRotation.running = false;
+      rescheduleAutoRestart();
+      return;
+    }
+    batchRotation.currentIdx = safeIdx;
+    batchRotation.currentBatchId = batch.id;
+    batchRotation.currentBatchName = batch.name;
+    batchRotation.status = '正在关闭旧批次窗口，准备切换至【' + batch.name + '】...';
+    if (fleetOperation.running) fleetOperation.cancelled = true;
+    await closeAllWindows();
+    await sleep(3000);
+    if (!batchRotation.running) return;
+    const ids = accountsInBatches([batch.id]);
+    batchRotation.startedAt = Date.now();
+    batchRotation.nextSwitchAt = Date.now() + Math.max(5, Number(batchRotation.minutesPerBatch) || 60) * 60000;
+    batchRotation.status = '正在启动第 ' + (safeIdx + 1) + '/' + batchRotation.batchIds.length + ' 批【' + batch.name + '】（' + ids.length + ' 号）';
+    startFleetOperation('launch', ids, '批次轮转:' + batch.name);
+  } catch (e) {
+    batchRotation.status = '切批异常：' + e.message;
+  } finally {
+    batchRotation.switching = false;
+  }
+}
+
+function accountDailyAllDone(id) {
+  const inst = instances.get(id);
+  const d = inst && inst.snapshot && inst.snapshot.dailyReport;
+  const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  const rows = d && d.day === today && Array.isArray(d.items) ? d.items : [];
+  return rows.length > 0 && rows.every(t => t && t.state === '已完成');
+}
+
+async function tickBatchRotation() {
+  if (!batchRotation.running || batchRotation.switching || fleetOperation.running || scriptUpdate.running || config.islandOnly) return;
+  const now = Date.now();
+  let shouldSwitch = batchRotation.nextSwitchAt > 0 && now >= batchRotation.nextSwitchAt;
+  if (!shouldSwitch && batchRotation.switchOnIdle && batchRotation.startedAt > 0 && now - batchRotation.startedAt >= 180000) {
+    const ids = accountsInBatches([batchRotation.currentBatchId]);
+    if (ids.length > 0 && ids.every(id => accountWindowRunning(id) && (accountDailyAllDone(id) || !accountTrainingActive(id)))) {
+      shouldSwitch = true;
+      batchRotation.status = '当前批次【' + batchRotation.currentBatchName + '】今日任务已全部完成/空闲，提前切换下一批';
+    }
+  }
+  if (shouldSwitch) {
+    await switchRotationBatch(batchRotation.currentIdx + 1);
+  }
+}
+
+function rescheduleAutoRestart() {
+  if (batchRotation.running) {
+    nextAutoRestartAt = 0;
+    return;
+  }
+  if (!config.islandOnly && config.autoRestartEnabled) {
+    const mins = Math.max(1, Math.min(1440, Number(config.autoRestartMinutes) || 60));
+    config.autoRestartMinutes = mins;
+    nextAutoRestartAt = Date.now() + mins * 60000;
+  } else {
+    nextAutoRestartAt = 0;
+  }
+}
+

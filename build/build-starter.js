@@ -40,6 +40,7 @@ function git(args, cwd) {
 // ---------- 1. 构建 ----------
 const now = new Date();
 const buildId = stamp(now) + "-" + label;
+require('../scripts/assemble.cjs').assemble(['starter']);
 let source = fs.readFileSync(SOURCE, "utf8");
 new vm.Script(source, { filename: "starter.js" }); // 源码语法检查
 

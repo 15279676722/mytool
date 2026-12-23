@@ -1,0 +1,739 @@
+  async function fetchGameServerList() {
+    var HttpLogic = null;
+    try {
+      HttpLogic = window.egret && typeof window.egret.getDefinitionByName === "function"
+        ? window.egret.getDefinitionByName("HttpLogic")
+        : null;
+    } catch (e) {}
+    var inst = HttpLogic && typeof HttpLogic.getInst === "function" ? HttpLogic.getInst() : null;
+    if (!inst || typeof inst.GetServerPages !== "function" ||
+      typeof inst.GetServerDetailInfo !== "function") {
+      return [];
+    }
+    try {
+      var pageResp = await Promise.resolve(inst.GetServerPages());
+      if (!pageResp || Number(pageResp.ret) !== 0 || !Array.isArray(pageResp.pages)) {
+        return [];
+      }
+      var all = [];
+      for (var i = 0; i < pageResp.pages.length; i++) {
+        var page = pageResp.pages[i];
+        if (!page) continue;
+        try {
+          var detail = await Promise.resolve(inst.GetServerDetailInfo(page.pageId));
+          if (detail && Number(detail.ret) === 0 && Array.isArray(detail.servers)) {
+            for (var j = 0; j < detail.servers.length; j++) {
+              all.push(detail.servers[j]);
+            }
+          }
+        } catch (e) {}
+      }
+      return all;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function refreshServerSelectOptions(silent) {
+    return fetchGameServerList().then(function (list) {
+      if (list && list.length) {
+        populateServerSelect(list);
+        if (!silent) {
+          var countEl = panel && panel.querySelector("#ys_server_count");
+          addLog("已拉取最新区服列表（" + (countEl ? countEl.textContent : (list.length + "个")) + "）", "success");
+        }
+      } else if (!silent) {
+        addLog("暂未拉取到在线区服列表，当前使用默认 1~" + DEFAULT_MAX_SERVER_ZONE + " 区", "warn");
+      }
+      return list;
+    });
+  }
+
+  async function selectServerInUI(serverUI, zone, token) {
+    if (!serverUI || !zone) return null;
+    try {
+      if (serverUI.reqPromise) await serverUI.reqPromise;
+    } catch (e) {}
+    ensureRunning(token);
+    var pages = Array.isArray(serverUI.serverPages) ? serverUI.serverPages : [];
+    for (var i = 0; i < pages.length; i++) {
+      ensureRunning(token);
+      var page = pages[i];
+      if (!page) continue;
+      var list = null;
+      try {
+        var req = (serverUI.serverList && serverUI.serverList[page.pageId]) ||
+          (typeof serverUI.requestPageDetailInfo === "function"
+            ? serverUI.requestPageDetailInfo(page.pageId)
+            : null);
+        list = await Promise.resolve(req);
+      } catch (e) { list = null; }
+      if (!Array.isArray(list)) continue;
+      for (var j = 0; j < list.length; j++) {
+        if (matchServerZone(list[j], zone)) return list[j];
+      }
+    }
+    return null;
+  }
+
+  async function waitMainScene(token, targetServerZone) {
+    var zone = checkFleetZone(targetServerZone||null);
+    var lastLoginClick = 0;
+    var serverSelecting = false;
+    var serverSelected = false;
+    var serverNotFound = false;
+    var openedServerUIAt = 0;
+    var game = await waitFor(function () {
+      var g = window.GameGlobalYDXZ;
+      if (g && g.actorModel && g.actorModel.actorID) {if(window.__YD_TAB_ACCOUNT__&&String(window.UserInfo?.openId||"")!==String(window.__YD_TAB_ACCOUNT__))throw Error("标签页账号不符，暂停执行，请切回独立窗口");return g;}
+      if (findGameDisplay("RealNameView")) {
+        throw new Error("请先在游戏中手动完成实名认证");
+      }
+      if (findGameDisplay("AgeTipsUI")) {
+        throw new Error("请先在游戏中手动完成年龄确认");
+      }
+      var loginUI = findGameDisplay("LoginUI");
+      if (loginUI) {
+        try {
+          if (loginUI.userCheckBox && !loginUI.userCheckBox.selected) {
+            loginUI.userCheckBox.selected = true;
+            if (typeof loginUI._OnClickBox === "function") {
+              loginUI._OnClickBox();
+            }
+          }
+        } catch (e) {}
+
+        // 需要指定区服且尚未选区
+        if(serverNotFound)throw Error('当前区服未授权，请检查账号选区。');
+        if (zone > 0 && !serverSelected && !serverNotFound) {
+          var curLabel = "";
+          try { curLabel = String((loginUI.m_Label && loginUI.m_Label.text) || ""); } catch (e) {}
+          if (curLabel && matchServerZone({ serverName: curLabel }, zone)) {
+            serverSelected = true;
+            addLog("当前默认区服已匹配 " + zone + " 区（" + curLabel + "），直接进入游戏", "success");
+          } else {
+            var serverUI = findGameDisplay("ServerUI");
+            if (!serverUI) {
+              if (typeof loginUI._OnClickServer === "function" && Date.now() - openedServerUIAt > 2000) {
+                openedServerUIAt = Date.now();
+                addLog("正在打开选区列表，准备选择 " + zone + " 区...");
+                try { loginUI._OnClickServer(); } catch (e) {}
+              }
+              return null;
+            }
+            if (!serverSelecting) {
+              serverSelecting = true;
+              selectServerInUI(serverUI, zone, token).then(function (matched) {
+                serverSelecting = false;
+                ensureRunning(token);
+                if (matched) {
+                  serverSelected = true;
+                  addLog("已选择区服：" + (matched.serverName || (zone + "区")) + "，正在进入游戏", "success");
+                  lastLoginClick = Date.now();
+                  try {
+                    if (typeof serverUI._RightClick === "function") {
+                      serverUI._RightClick({ item: matched });
+                    }
+                  } catch (e) {}
+                } else {
+                  serverNotFound = true;
+                }
+              }).catch(function () {
+                serverSelecting = false;
+              });
+            }
+            return null;
+          }
+        }
+
+        if (typeof loginUI._OnClickLogin === "function" &&
+          Date.now() - lastLoginClick > 1800) {
+          lastLoginClick = Date.now();
+          try { loginUI._OnClickLogin(); } catch (e) {}
+        }
+      }
+      return null;
+    }, 120000, function () {
+      ensureRunning(token);
+    });
+    ensureRunning(token);
+    if (!game) {
+      throw new Error(
+        "登录已完成，但主城未自动进入；请手动完成用户协议或区服选择"
+      );
+    }
+    return game;
+  }
+
+  async function redeemCodes(token, independent) {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.FuliModel || typeof g.FuliModel.Rpc !== "function") {
+      setStatus("兑换码接口尚未加载，已跳过", "warn");
+      return { success: 0, failed: 0, skipped: true };
+    }
+    var success = 0;
+    var failed = 0;
+    redeemStopped = false;
+    for (var i = 0; i < REDEEM_CODES.length && !redeemStopped; i++) {
+      ensureRedeemRunning(token, independent);
+      var row = REDEEM_CODES[i];
+      var progressText = "领取兑换码 " + (i + 1) + "/" +
+        REDEEM_CODES.length + "：" + row.code;
+      if (independent) {
+        updateRedeemPopup(progressText);
+      } else {
+        setStatus(progressText);
+        addParallelLog("redeem", progressText);
+      }
+      addParallelStat("redeem", "operations", 1);
+      try {
+        var reply = null;
+        for (var redeemAttempt = 1; redeemAttempt <= 5; redeemAttempt++) {
+          reply = await Promise.race([
+            new Promise(function (resolve, reject) {
+              g.FuliModel.Rpc(
+                10080,
+                { redeemcode: row.code },
+                resolve,
+                reject
+              );
+            }),
+            new Promise(function (_, reject) {
+              setTimeout(function () {
+                reject(new Error("兑换码请求超时"));
+              }, 12000);
+            })
+          ]);
+          var redeemMessage = String(
+            reply && (reply.error || reply.message || reply.strMsgTxt) || ""
+          );
+          if (!/action_rate_limited/i.test(redeemMessage)) break;
+          await sleep(Math.min(3000, 250 * redeemAttempt));
+        }
+        if (reply && Number(reply.result) === 0) {
+          success++;
+          addParallelLog("redeem",
+            "兑换码 " + row.code + " 领取成功", "success");
+          addParallelStat("redeem", "success", 1);
+        } else {
+          failed++;
+          addParallelLog("redeem",
+            "兑换码 " + row.code + " 领取失败/已领取：" +
+            responseMessage(reply, "未知原因"), "warn");
+          addParallelStat("redeem", "failed", 1);
+        }
+      } catch (e) {
+        failed++;
+        addParallelLog("redeem",
+          "兑换码 " + row.code + " 请求异常：" +
+          errorText(e), "error");
+        addParallelStat("redeem", "failed", 1);
+      }
+      await sleep(100);
+    }
+    return { success: success, failed: failed, skipped: false };
+  }
+
+  function ensureRedeemPopup() {
+    if(fleetLite)return;
+    ensureParallelLogPanel();
+    redeemPopup = parallelLogPanel;
+    redeemPopupStatus = null;
+    redeemPopupLog = parallelLogEls.redeem;
+  }
+
+  function updateRedeemPopup(text, level) {
+    addParallelLog("redeem", text, level);
+  }
+
+  function appendRedeemPopupLog(text, level) {
+    addParallelLog("redeem", text, level);
+  }
+
+  function updateRedeemButton(text) {
+    updateRedeemActionButton();
+  }
+
+  async function runRedeemIndependent() {
+    if (redeemIndependentRunning) {
+      ensureRedeemPopup();
+      updateRedeemPopup("兑换码正在领取中，请稍候", "warn");
+      return;
+    }
+    ensureRedeemPopup();
+    redeemRunToken += 1;
+    var token = redeemRunToken;
+    redeemIndependentRunning = true;
+    redeemStopped = false;
+    var current = window.GameGlobalYDXZ;
+    if (!current || !current.FuliModel ||
+      typeof current.FuliModel.Rpc !== "function") {
+      updateRedeemPopup("兑换码接口尚未加载", "error");
+      redeemIndependentRunning = false;
+      updateRedeemActionButton();
+      return;
+    }
+    updateRedeemButton("兑换码领取中...");
+    addParallelLog("redeem",
+      "开始领取兑换码，共 " + REDEEM_CODES.length + " 个");
+    try {
+      var result = await redeemCodes(token, true);
+      if (!redeemIndependentRunning || token !== redeemRunToken) return;
+      var summary = "兑换码领取完成：成功 " + result.success +
+        "，失败/已领取 " + result.failed;
+      updateRedeemPopup(summary, result.success > 0 ? "success" : "warn");
+    } catch (error) {
+      if (error && error.code === "STARTER_STOPPED") return;
+      updateRedeemPopup("兑换码领取异常：" + errorText(error), "error");
+    } finally {
+      if (token === redeemRunToken) redeemIndependentRunning = false;
+      updateRedeemActionButton();
+    }
+  }
+
+  function closeStartupPopups() {
+    var g = window.GameGlobalYDXZ;
+    if (!g) return;
+    var itemInfo = findGameDisplay("OpenBoxItemInfoPanel");
+    if (itemInfo) {
+      if (itemInfo.colorCanvas && dispatchGameTap(itemInfo.colorCanvas)) {
+        // The information panel closes through its full-screen color canvas.
+      } else {
+        try { itemInfo.CloseSelf(); } catch (e) {}
+      }
+    }
+    var useTips = findGameDisplay("OpenBoxItemUseTipsWin");
+    if (useTips) {
+      try { useTips.CloseSelf(); } catch (e) {}
+    }
+    [
+      "OpenBoxCommonGetRewardWin",
+      "OpenBoxGetEquipLayer",
+      "OpenBoxRewardLayer",
+      "CommonRewardLayer",
+      "PleasanceGuessPanel",
+      "PleasanceGuessResultPanel",
+      "ArtifactMakeRewardTip",
+      "OpenBoxItemUseTipsWin",
+      "OpenBoxItemInfoPanel",
+      "OpenBoxItemInfo2Panel",
+      "OpenBoxItemInfo3Panel",
+      "OpenBoxItemInfo4Panel",
+      "OpenBoxItemInfo5Panel",
+      "OpenBoxItemDetailPopup",
+      "LevelUpTipsPanel",
+      "UnlockNewSystemTipsPanel",
+      "UnlockSystemTipsPanel"
+    ].forEach(function (name) {
+      try { g.ViewManager.closeEasy(name); } catch (e) {}
+    });
+  }
+
+  var BATTLE_LAYER_NAMES = [
+    "CkServerFightingLayer",
+    "CkServerPvPFightingEndWin",
+    "CkServerFightingEndWin",
+    "CkLairBossFightingEndWin"
+  ];
+  var SKIP_BATTLE_AFTER_MS = 15000;
+  var battleLayerState = { fightingSince: 0, lastActionAt: 0 };
+
+  function gameViewManager() {
+    var g = window.GameGlobalYDXZ;
+    return (g && g.ViewManager) || null;
+  }
+
+  function gameViewShown(name) {
+    var vm = gameViewManager();
+    if (!vm) return false;
+    try {
+      if (typeof vm._IsShow === "function") return !!vm._IsShow(name);
+    } catch (e) {}
+    return false;
+  }
+
+  function gameView(name) {
+    var vm = gameViewManager();
+    if (!vm) return null;
+    var views = null;
+    try { views = vm._views; } catch (e) {}
+    if (!views) return null;
+    try { return views[name] || null; } catch (e) { return null; }
+  }
+
+  function battleLayerActive() {
+    for (var i = 0; i < BATTLE_LAYER_NAMES.length; i++) {
+      if (gameViewShown(BATTLE_LAYER_NAMES[i])) return true;
+    }
+    return false;
+  }
+
+  function dispatchGameMessage(type) {
+    var g = window.GameGlobalYDXZ;
+    var center = g && g.MessageCenter;
+    if (center && typeof center.dispatch === "function") {
+      try { center.dispatch(type); return true; } catch (e) {}
+    }
+    return false;
+  }
+
+  // 战斗结束后游戏会停在战斗层/结算层等待玩家点击，这里自动关掉继续推进主线。
+  function handleBattleLayers() {
+    var now = Date.now();
+    var endNames = ["CkServerPvPFightingEndWin", "CkServerFightingEndWin", "CkLairBossFightingEndWin"];
+    for (var i = 0; i < endNames.length; i++) {
+      var name = endNames[i];
+      if (!gameViewShown(name)) continue;
+      var view = gameView(name);
+      var closeBtn = view && (view.closeBtn || view.nextBtn);
+      if (closeBtn && dispatchGameTap(closeBtn)) {
+        addLog("自动关闭战斗结算界面：" + name, "success");
+        battleLayerState.fightingSince = 0;
+        return true;
+      }
+      try {
+        var vm = gameViewManager();
+        if (vm && typeof vm.closeEasy === "function") vm.closeEasy(name);
+      } catch (e) {}
+      dispatchGameMessage(33);
+      addLog("战斗结算界面未找到关闭按钮，已强制关闭：" + name, "warn");
+      battleLayerState.fightingSince = 0;
+      return true;
+    }
+    if (!gameViewShown("CkServerFightingLayer")) {
+      battleLayerState.fightingSince = 0;
+      return false;
+    }
+    if (!battleLayerState.fightingSince) battleLayerState.fightingSince = now;
+    if (now - battleLayerState.fightingSince < SKIP_BATTLE_AFTER_MS) return true;
+    if (now - battleLayerState.lastActionAt < 3000) return true;
+    battleLayerState.lastActionAt = now;
+    var fightView = gameView("CkServerFightingLayer");
+    var skipBtn = fightView && fightView.closeBtn;
+    if (skipBtn && skipBtn.visible !== false && dispatchGameTap(skipBtn)) {
+      addLog("战斗时间过长，自动跳过战斗动画", "warn");
+      return true;
+    }
+    try {
+      if (fightView && typeof fightView.skipBattleToResult === "function") {
+        fightView.skipBattleToResult();
+        addLog("战斗时间过长，已直接跳到结算界面", "warn");
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function mainTaskText() {
+    var g = window.GameGlobalYDXZ;
+    try {
+      var task = g.OpenBoxModel && g.OpenBoxModel.getMainTask();
+      if (!task) return "未读取到当前主线任务";
+      var config = g.Config.KnightsMainTaskConfig[task.id] || {};
+      var desc = config.desc;
+      try {
+        if (desc && window.OpenBoxUtil) {
+          desc = window.OpenBoxUtil.ConvertLanguageToText(desc);
+        }
+      } catch (e) {}
+      return "当前主线任务 #" + task.id + "：" +
+        (desc || "无描述") + "，进度 " +
+        Number(task.progress || 0) + "/" +
+        Number(config.targetValue1 || 0);
+    } catch (e) {
+      return "主线任务暂未读取";
+    }
+  }
+
+  function translatedText(value, fallback) {
+    if (value == null || value === "") return fallback || "";
+    try {
+      if (window.GameGlobalYDXZ && window.GameGlobalYDXZ.Config) {
+        var lang = window.GameGlobalYDXZ.Config.KnightsLangConfig;
+        if (lang) {
+          if (lang[value]) return String(lang[value]);
+          return fallback || String(value);
+        }
+      }
+    } catch (e) {}
+    try {
+      if (window.OpenBoxUtil &&
+        typeof window.OpenBoxUtil.ConvertLanguageToText === "function") {
+        return String(window.OpenBoxUtil.ConvertLanguageToText(value));
+      }
+    } catch (e) {}
+    try {
+      var langApi = resolveGameBinding("CC");
+      if (langApi && typeof langApi.ConvertLanguageToText === "function") {
+        var text = String(langApi.ConvertLanguageToText(value));
+        if (text && text !== "undefined" && text !== String(value)) {
+          return text;
+        }
+      }
+    } catch (e) {}
+    return String(value);
+  }
+
+  function currentMainTask() {
+    try {
+      var g = window.GameGlobalYDXZ;
+      return g && g.OpenBoxModel &&
+        typeof g.OpenBoxModel.getMainTask === "function"
+        ? g.OpenBoxModel.getMainTask()
+        : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function alreadyInGame() {
+    var g = window.GameGlobalYDXZ;
+    var actorId = "";
+    try { actorId = String(g.actorModel.actorID || ""); } catch (e) {}
+    return !!(
+      actorId &&
+      g.OpenBoxModel &&
+      g.OpenBoxModel.info &&
+      g.OpenBoxModel.info.taskinfo
+    );
+  }
+
+  function mainTaskSummary(task) {
+    if (!task) return "等待主线任务数据";
+    var config = {};
+    try {
+      config = window.GameGlobalYDXZ.Config.KnightsMainTaskConfig[task.id] || {};
+    } catch (e) {}
+    var target = Number(config.targetValue1) || 0;
+    var progress = Number(task.progress) || 0;
+    return "#" + task.id + " " +
+      translatedText(config.desc, "主线任务") +
+      (target > 0 ? "（" + Math.min(progress, target) + "/" + target + "）" : "");
+  }
+
+  function updateStarterProgress(task) {
+    if (!progressEl) return;
+    var g = window.GameGlobalYDXZ;
+    var level = 0;
+    var power = 0;
+    try { level = Number(g.OpenBoxModel.getPlayerLv()) || 0; } catch (e) {}
+    try { power = Number(g.OpenBoxModel.getServerPower()) || 0; } catch (e) {}
+    progressEl.innerHTML =
+      "<span>等级 <b style='color:#ffe6a8'>" + (level || "-") + "</b></span>" +
+      "<span>战力 <b style='color:#ffe6a8'>" +
+        (power ? power.toLocaleString() : "-") + "</b></span>" +
+      "<span style='flex:1 1 100%;color:#c9d8cc'>" +
+        escapeHtml(mainTaskSummary(task)) + "</span>";
+  }
+
+  function guideSnapshot() {
+    try {
+      var rfObj = resolveGameBinding("rf");
+      var guide = rfObj && rfObj.GuideUtil;
+      if (!guide) return null;
+      return {
+        util: guide,
+        id: Number(guide.GuideId) || 0,
+        step: Number(guide.RunningStep) || 0,
+        active: Number(guide.ShowState) > 0
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var guideAttempts = {};
+  function driveCurrentGuide(token) {
+    ensureRunning(token);
+    var state = guideSnapshot();
+    if (!state || !state.active || state.id <= 0 || state.step <= 0) {
+      return false;
+    }
+    var key = state.id + ":" + state.step;
+    var now = Date.now();
+    guideAttempts[key] = guideAttempts[key] || { at: 0, count: 0 };
+    if (now - guideAttempts[key].at < 850) return true;
+    guideAttempts[key].at = now;
+    guideAttempts[key].count += 1;
+    var stepConfig = null;
+    try {
+      stepConfig =
+        window.GameGlobalYDXZ.Config.GuideStepConfig[state.id][state.step];
+    } catch (e) {}
+    if (stepConfig && Number(stepConfig.guideType) === 3) {
+      try {
+        state.util.OnTargetTap(state.id, state.step);
+        addLog("推进剧情对话：" + state.id + "-" + state.step);
+        return true;
+      } catch (e) {}
+    }
+    var target = null;
+    try {
+      target = state.util.mGuideHand && state.util.mGuideHand.m_Target;
+    } catch (e) {}
+    if (target && target.visible !== false && dispatchGameTap(target)) {
+      addLog("自动点击引导：" + state.id + "-" + state.step);
+      return true;
+    }
+    if (guideAttempts[key].count >= 3) {
+      try {
+        state.util.DoGuide(state.step);
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function clickLikelyTaskButton() {
+    var now = Date.now();
+    if (now - lastClickedAt < 900) return false;
+    var preferred = /(challenge|fight|battle|start|continue|confirm|goBtn|goButton)/i;
+    var blocked = /(buy|pay|purchase|recharge|advert|adBtn|delete|sell|giveup|reset|skip|lock|award|receive|recieve|mail|bag)/i;
+    var best = null;
+    var bestScore = -1;
+    walkGameDisplays(function (display) {
+      var keys = [];
+      try { keys = Object.keys(display); } catch (e) { return null; }
+      keys.forEach(function (key) {
+        if (!preferred.test(key) || blocked.test(key)) return;
+        if ((clickStrikes[key] || 0) >= 3) return;
+        var button;
+        try { button = display[key]; } catch (e) { return; }
+        if (!button || typeof button !== "object" ||
+          typeof button.dispatchEvent !== "function") return;
+        try {
+          if (button.visible === false || button.touchEnabled === false) return;
+        } catch (e) {}
+        var score = /challenge|fight|battle/i.test(key) ? 4 :
+          /start|continue/i.test(key) ? 3 :
+          /confirm/i.test(key) ? 2 : 1;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { button: button, key: key };
+        }
+      });
+      return null;
+    });
+    if (!best) return false;
+    var signature = bestScore + ":" + best.key;
+    if (signature === lastClickedButton && now - lastClickedAt < 1600) {
+      return false;
+    }
+    if (dispatchGameTap(best.button)) {
+      lastClickedButton = signature;
+      lastClickedAt = now;
+      clickStrikes[best.key] = (clickStrikes[best.key] || 0) + 1;
+      addLog("自动操作游戏按钮：" + best.key);
+      return true;
+    }
+    return false;
+  }
+
+  function buttonLabelText(display) {
+    try {
+      if (display && typeof display.text === "string") return display.text;
+      if (display && display.textField &&
+        typeof display.textField.text === "string") {
+        return display.textField.text;
+      }
+      if (display && display.label &&
+        typeof display.label.text === "string") {
+        return display.label.text;
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function clickTextButton(pattern) {
+    var now = Date.now();
+    if (now - lastTextTapAt < 1200) return false;
+    var hit = walkGameDisplays(function (display) {
+      if (!display || typeof display !== "object") return null;
+      if (typeof display.dispatchEvent !== "function") return null;
+      try {
+        if (display.visible === false || display.touchEnabled === false) {
+          return null;
+        }
+      } catch (e) {
+        return null;
+      }
+      var label = buttonLabelText(display).trim();
+      if (!label || label.length > 8) return null;
+      return pattern.test(label) ? display : null;
+    });
+    if (!hit) return false;
+    if (!dispatchGameTap(hit)) return false;
+    lastTextTapAt = now;
+    addLog("自动点击界面按钮：" + buttonLabelText(hit).trim());
+    return true;
+  }
+
+  var claimingTasks = {};
+  function claimMainTask(task) {
+    if (!task || claimingTasks[task.id]) return;
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel ||
+      typeof g.OpenBoxModel.Rpc !== "function") return;
+    claimingTasks[task.id] = true;
+    addLog("领取主线任务奖励：" + mainTaskSummary(task), "success");
+    try {
+      g.OpenBoxModel.Rpc(10070, { id: task.id, type: 1 }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog("任务奖励领取失败：" +
+            responseMessage(reply, "未知原因"), "error");
+        } else {
+          addLog("主线任务奖励已领取", "success");
+        }
+        setTimeout(closeStartupPopups, 500);
+      });
+    } catch (error) {
+      addLog("任务奖励请求异常：" + errorText(error), "error");
+    }
+    setTimeout(function () { delete claimingTasks[task.id]; }, 5000);
+  }
+
+  function mainTaskChainComplete(task, allTasks) {
+    if (!task || Number(task.status) !== 20) return false;
+    var mainTasks = (allTasks || []).filter(function (item) {
+      return Number(item.type) === 1;
+    });
+    return mainTasks.length > 0 && mainTasks.every(function (item) {
+      return Number(item.status) === 20;
+    });
+  }
+
+  function currentChestOpenStrategy() {
+    var g = window.GameGlobalYDXZ;
+    var task = null;
+    try { task = currentMainTask(); } catch (e) {}
+    var config = null;
+    if (task && g && g.Config && g.Config.KnightsMainTaskConfig) {
+      try { config = g.Config.KnightsMainTaskConfig[task.id] || null; } catch (e) {}
+    }
+    if (isEquipTask(task, config)) return "equip";
+    if (isSellEquipTask(task, config)) return "sell";
+    return fastOpenEnabled() ? "fast" : "normal";
+  }
+
+  function isEquipTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1003) return true;
+    if (config && Number(config.type) === 17) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /(穿戴|穿着|佩戴).*装备|装备.*(穿戴|穿着|佩戴)/.test(description);
+  }
+
+  function isStageTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 2508 || Number(config && config.type) === 114 ||
+      /元素试炼/.test(translatedText(config && config.desc, ""))) return false;
+    if (config && Number(config.type) === 6) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /试炼|章节|关卡/.test(description);
+  }
+

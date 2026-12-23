@@ -1,0 +1,736 @@
+  function artifactDailyPower(g, artifact) {
+    if (!artifact) return 0;
+    var row = g.Config.KnightsArtifactConfig[artifact.id];
+    if (!row || !Array.isArray(row.type) || !Array.isArray(artifact.attrs)) throw new Error("神器战力数据不完整，停止回收");
+    var attrs = artifact.attrs.slice();
+    row.type.forEach(function(type,i) { attrs.push({type:type,value:row.value[i]}); });
+    var total = 0;
+    attrs.forEach(function(a) {
+      var cfg = g.Config.KnightsAttributeConfig[a.type];
+      if (!cfg || !Number.isFinite(Number(a.value))) throw new Error("神器属性战力配置缺失，停止回收");
+      total += Number(cfg.power || 0) * Number(a.value);
+    });
+    return Math.floor(total);
+  }
+
+  // 等待原生回调完成，保留原生库存、体力、矿脉等状态更新。
+  function artifactDailyNative(model, method, args, tag, options) {
+    options=options||{};
+    var prefix=[15005,15006,15008].includes(Number(tag))?"秘宝":Number(tag)>=14400&&Number(tag)<14500?"家园":Number(tag)>=13400&&Number(tag)<13500?"群雄":Number(tag)>=11100&&Number(tag)<11200?"魂卡":"养成";
+    return new Promise(function(resolve,reject) {
+      var original=model.Rpc,captured=false,done=false,applied=false;
+      var timeoutMs=Math.max(1000,Number(options.timeoutMs)||45000);
+      var timer=setTimeout(function(){finish(new Error(prefix+"请求等待"+(timeoutMs/1000)+"秒仍未确认："+method+"；本轮暂停，避免重复消耗"));},timeoutMs);
+      function finish(err,reply){if(done)return;done=true;clearTimeout(timer);if(err)reject(err);else resolve(reply);}
+      model.Rpc=function(cmd,payload,ok,fail){
+        if(tag!=null&&Number(cmd)!==tag)return original.apply(this,arguments);
+        captured=true;
+        return original.call(this,cmd,payload,function(reply){
+          var accepted=rpcSucceeded(reply)||(reply&&options.allowFailureResult===Number(reply.result)&&!reply.retryAfterMs);
+          if(!accepted){finish(new Error(prefix+"请求失败："+method+"；"+responseMessage(reply,"返回码 "+(reply&&reply.result))));return;}
+          // A delayed successful reply must still update the native model after our timeout.
+          try{if(!applied){applied=true;if(ok)ok(reply);}finish(null,reply);}catch(e){if(done)addLog(prefix+"延迟回包处理异常："+errorText(e),"warn");else finish(e);}
+        },function(err){if(fail){try{fail(err);}catch(e){}}finish(new Error(prefix+"请求异常："+method+"；"+(typeof err==="string"?err:responseMessage(err,"网络连接未就绪"))));});
+      };
+      try{model[method].apply(model,args||[]);if(!captured)finish(new Error(prefix+"原生操作未发起："+method));}catch(e){finish(e);}finally{model.Rpc=original;}
+    });
+  }
+
+  async function runArtifactDailyOnce(g, token) {
+    var model=g.ArtifactModel, ob=g.OpenBoxModel, base=g.Config.KnightsArtifactBaseConfig;
+    if(!model||!model.checkData()||!base)throw new Error("神器模块尚未解锁或数据未就绪");
+    var stats={draws:0,energyBuys:0,mines:0,claims:0,quick:0,forged:0,equipped:0,recycled:0,diamonds:0};
+    function alive(){return dailyTaskStillAlive(token);}
+    function progress(text){updateDailyRowBadge("artifact_daily_once",text,"#ffd27a");}
+    async function native(method,args,tag){if(!alive())throw new Error("用户停止神器任务");var r=await artifactDailyNative(model,method,args,tag);await sleep(320);return r;}
+    async function mines(){
+      if(model.isCanRecieveMineProduceReward()){
+        await native("getAllMineProduceReward",[],10910);stats.claims++;addLog("神器矿脉：已领取当前产出","success");
+      }
+      while(alive()&&model.isCanUpgradeMineHoles()){
+        var before=JSON.stringify(model.mineHoleList);
+        await native("allMineHoleUpgrade",[],10907);
+        if(JSON.stringify(model.mineHoleList)===before)throw new Error("矿脉开发状态未变化，停止重复请求");
+        stats.mines++;
+      }
+    }
+    async function clean(){
+      var list=model.getAllArtifact().slice(), best=model.getEquipArtifact(),bestPower=artifactDailyPower(g,best);
+      list.forEach(function(a){if(a.lock)return;var power=artifactDailyPower(g,a);if(!best||power>bestPower){best=a;bestPower=power;}});
+      var worn=model.getEquipArtifact();
+      if(best&&(!worn||Number(worn.uid)!==Number(best.uid))){
+        if(!alive())return;
+        model.sendArtifactEquip(best.uid);await sleep(320);
+        if(!model.getEquipArtifact()||Number(model.getEquipArtifact().uid)!==Number(best.uid))throw new Error("神器穿戴未确认，停止回收");
+        stats.equipped++;addLog("神器：自动替换更高战力，属性战力 "+bestPower,"success");
+      }
+      if(!alive()||!best)return;
+      var trash=model.getAllArtifact().filter(function(a){return !a.lock&&Number(a.uid)!==Number(best.uid)&&artifactDailyPower(g,a)<=bestPower;});
+      for(var i=0;i<trash.length&&alive();i+=20){
+        var uids=trash.slice(i,i+20).map(function(a){return Number(a.uid);});
+        // 原生分解会提前移除列表；这里等服务端确认后才移除，避免失败时丢失本地记录。
+        var r=await gameRpc(model,10905,{uids:uids},15000);
+        if(!rpcSucceeded(r))throw new Error("神器分解失败："+responseMessage(r,"未知错误"));
+        var all=model.getAllArtifact();for(var j=all.length-1;j>=0;j--)if(uids.indexOf(Number(all[j].uid))>=0)all.splice(j,1);
+        stats.recycled+=uids.length;await sleep(320);
+      }
+    }
+    progress("矿脉领奖/开发");await mines();
+    while(alive()){
+      var idx=Number(model.getForceSyncTime())||0,price=(base.mineCollectCost||[])[idx];
+      if(price==null)break;
+      if(Number(ob.getItemCountById(10300000))<Number(price)){addLog("神器快速挖矿：钻石不足，停止补购","warn");break;}
+      await native("sendSeedUpMine",[],10911);
+      if(Number(model.getForceSyncTime())<=idx)throw new Error("快速挖矿次数未更新，停止重复购买");
+      stats.quick++;stats.diamonds+=Number(price);progress("快速挖矿×"+stats.quick);
+    }
+    while(alive()){
+      var energy=Number(model.turntableEnergy)||0, cost=Number(base.FortuneWheelEnergyCost)||1;
+      var table=g.Config.KnightsFortuneWheelMagnificateConfig||{},options=Object.keys(table).map(function(k){return {id:Number(k),row:table[k]};}).filter(function(x){return Number(x.row.needWheelLv||1)<=Number(model.turntableLv)&&Number(x.row.Magnification)*cost<=energy;}).sort(function(a,b){return Number(b.row.Magnification)-Number(a.row.Magnification);});
+      if(options.length){
+        model.turntableMultipleId=options[0].id;
+        await native("turntanleDraw",[],10901);stats.draws+=Number(options[0].row.Magnification);progress("转盘×"+stats.draws+" / 购体力"+stats.energyBuys);continue;
+      }
+      var beforeBuy=Number(model.buyTurntableEnergyTimes)||0,energyPrice=model.getBuyEnergyPrice();
+      if(energyPrice==null)break;
+      if(Number(ob.getItemCountById(base.energyBuyItem))<Number(energyPrice)){addLog("神器体力：钻石不足，停止购买","warn");break;}
+      await native("buyTurntableEnergy",[],10902);
+      if(Number(model.buyTurntableEnergyTimes)<=beforeBuy)throw new Error("体力购买次数未更新，停止重复购买");
+      stats.energyBuys++;stats.diamonds+=Number(energyPrice);
+    }
+    await clean();
+    while(alive()&&model.checkMaterialEnough()){
+      if(model.checkArtifactIsFull()){await clean();if(model.checkArtifactIsFull())throw new Error("神器背包已满，剩余均为保留/锁定神器");}
+      var level=Number(model.getMakeLv()),costRow=g.Config.KnightsArtifactForgeCostConfig[level];
+      var beforeMaterials=costRow&&costRow.itemCost.map(function(id){return Number(ob.getItemCountById(id))||0;});
+      var reply=await native("sendArtifactForge",[false],10903);
+      if(!reply||!reply.artifact)throw new Error("锻造未返回神器，停止");
+      if(!beforeMaterials||!costRow.itemCost.some(function(id,i){return Number(ob.getItemCountById(id))<beforeMaterials[i];}))throw new Error("锻造材料未减少，停止重复请求");
+      stats.forged++;await clean();
+      if(Number(model.getMakeLv())!==level)await mines();
+      try{g.ViewManager.closeEasy("ArtifactMakeRewardTip");}catch(e){}
+      progress("锻造×"+stats.forged+" / 换装"+stats.equipped+" / 分解"+stats.recycled);
+    }
+    var reason=alive()?"材料不足，本轮结束":"用户停止";
+    var summary=reason+"；转盘"+stats.draws+"、体力购买"+stats.energyBuys+"、挖矿"+stats.quick+"、开发"+stats.mines+"、锻造"+stats.forged+"、换装"+stats.equipped+"、分解"+stats.recycled+"、耗钻"+stats.diamonds;
+    addLog("神器："+summary,"success");setDailyStopReason("artifact_daily_once",summary,"#a8df9b");
+  }
+
+  // E10: 四部位全自动（坐骑 / 战鹰 / 战旗 / 神器）
+  async function runFourSlotsAuto(g, token) {
+    var ob = g && g.OpenBoxModel;
+    var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+    if (!ob) return;
+    var cfg = Object.assign({ horse: true, elfin: true, wing: true, mythic: true }, loadDailyAdvCfg().e10 || {});
+
+    // 1. 坐骑（HorseModel.horseInfos：领寻宝 + 自动骑乘最高品 + 消耗材料升级，绝不刷/买坐骑商店）
+    if (cfg.horse && g.HorseModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理坐骑：解锁、寻宝、升级","#ffd27a");
+      var hm = g.HorseModel;
+      var slotCost = Number(g.Config.KnightsSettingConfig.mountSlotUnlockCost);
+      for (var unlockAttempt = 0; unlockAttempt < 100 && dailyTaskStillAlive(token); unlockAttempt++) {
+        var slotList = hm.horseInfos || [];
+        var currentSlots = Number(hm.slotUnlockCount) || 0;
+        if (!Array.isArray(slotList) || !slotList.some(function (slot) { return slot && slot.isLock; })) break;
+        if (!(slotCost >= 0) || (Number(ob.getItemCountById(10300000)) || 0) < slotCost) {
+          addLog("四部位[坐骑]：钻石不足以继续解锁格子，每格需要 " + slotCost, "warn");
+          break;
+        }
+        var slotReply = await gameRpc(hm, 10067, { count: currentSlots + 1 }, 15000);
+        if (!rpcSucceeded(slotReply) || Number(slotReply.count) !== currentSlots + 1) {
+          addLog("四部位[坐骑]：格子解锁未成功，停止继续扣费", "warn");
+          break;
+        }
+        hm.slotUnlockCount = Number(slotReply.count);
+        if (hm.horseInfos[hm.slotUnlockCount - 1]) hm.horseInfos[hm.slotUnlockCount - 1].isLock = false;
+        addLog("四部位[坐骑]：钻石解锁格子，当前 " + hm.slotUnlockCount + " 格", "success");
+        await sleep(200);
+      }
+      try {
+        if (typeof hm.sendKnightHorseSearchReward === "function") {
+          hm.sendKnightHorseSearchReward();
+          await sleep(260);
+        }
+      } catch (e) {}
+      var rawHorses = Array.isArray(hm.horseInfos) ? hm.horseInfos : (Array.isArray(hm.horseList) ? hm.horseList : []);
+      var horses = rawHorses.filter(function (h) { return h && Number(h.uid) > 0 && Number(h.id) > 0 && !h.isLock; });
+      if (horses.length) {
+        var mountCfgMap = (g.Config && g.Config.KnightsMountsConfig) || {};
+        horses.sort(function (a, b) {
+          var qa = Number((ic[a.id] && ic[a.id].quality) || (mountCfgMap[a.id] && mountCfgMap[a.id].quality) || a.quality || 0);
+          var qb = Number((ic[b.id] && ic[b.id].quality) || (mountCfgMap[b.id] && mountCfgMap[b.id].quality) || b.quality || 0);
+          return (qb - qa) || (Number(b.lv || 0) - Number(a.lv || 0)) || (Number(a.uid) - Number(b.uid));
+        });
+        var bestH = horses[0];
+        var eqHUid = Number((hm.drawHorseInfo && hm.drawHorseInfo.uid) || 0);
+        if (bestH && Number(bestH.uid) > 0 && Number(bestH.uid) !== eqHUid && typeof hm.sendKnightSwitchHorse === "function") {
+          try {
+            if (g.OpenBoxEquipmentSkinModel && typeof g.OpenBoxEquipmentSkinModel.checkNeedEquipSkin === "function") {
+              g.OpenBoxEquipmentSkinModel.checkNeedEquipSkin(17, bestH.id);
+            }
+            hm.sendKnightSwitchHorse(bestH.uid);
+            addLog("四部位[坐骑]：已自动骑乘最高品坐骑（id=" + bestH.id + ", Lv." + Number(bestH.lv || 1) + "）", "success");
+            await sleep(300);
+          } catch (e) {}
+        }
+        var hUp = 0;
+        for (var hi = 0; hi < 300 && dailyTaskStillAlive(token); hi++) {
+          var curH = (typeof hm.getHorseByUid === "function" ? hm.getHorseByUid(bestH.uid) : null) || bestH;
+          var mCfg = mountCfgMap[curH.id];
+          if (!mCfg || !Array.isArray(mCfg.levelUpCostValue) || !mCfg.levelUpCostType) break;
+          var rank = typeof hm.getHorseRankByLv === "function" ? Number(hm.getHorseRankByLv(curH.id, curH.lv) || 1) : 1;
+          var costCnt = Number(mCfg.levelUpCostValue[rank - 1] || 0);
+          if (costCnt <= 0 || Number(ob.getItemCountById(mCfg.levelUpCostType)) < costCnt) break;
+          try {
+            hm.sendKnightUpgradeHorse(curH.uid);
+            hUp++;updateDailyRowBadge("four_slots_auto","坐骑升级 ×"+hUp,"#ffd27a");
+          } catch (e) { break; }
+          await sleep(180);
+        }
+        var finalH = (typeof hm.getHorseByUid === "function" ? hm.getHorseByUid(bestH.uid) : bestH) || bestH;
+        addLog("四部位[坐骑]：升级 ×" + hUp + "（当前 Lv." + Number(finalH.lv || 1) + "）", hUp > 0 ? "success" : "info");
+      } else {
+        addLog("四部位[坐骑]：未读取到已拥有坐骑", "info");
+      }
+    }
+
+    // 2. 战鹰（上阵最高品 + 消耗宝珠/辉晶宝珠一键升级 + 自动升阶）
+    if (cfg.elfin && g.ElfinModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理战鹰：升级与升阶","#ffd27a");
+      var em = g.ElfinModel;
+      var unlockedElfs = (em.elfinSelectInfos || []).filter(function (e) { return e && !e.isLock; });
+      if (unlockedElfs.length) {
+        unlockedElfs.sort(function (a, b) {
+          var qa = Number((ic[a.id] && ic[a.id].quality) || 0);
+          var qb = Number((ic[b.id] && ic[b.id].quality) || 0);
+          return (qb - qa) || (Number(b.id) - Number(a.id));
+        });
+        var bestE = unlockedElfs[0];
+        if (bestE && em.elfinInfo && Number(em.elfinInfo.id) !== Number(bestE.id) && typeof em.sendKnightSwitchElf === "function") {
+          try { em.sendKnightSwitchElf(bestE.id); await sleep(260); } catch (e) {}
+        }
+      }
+      var eUp = 0;
+      var eRank = 0;
+      var elfItemsMap = (g.Config && g.Config.KnightsElfBaseConfig && g.Config.KnightsElfBaseConfig.ElfUpgradeItem) || {};
+      var elfItemIds = Object.keys(elfItemsMap).map(Number).filter(Boolean);
+      if (!elfItemIds.length) elfItemIds = [30100001, 30100002, 30100003, 30100004, 30100005];
+      var elfRankCfg = (g.Config && g.Config.KnightsElfRankConfig) || {};
+      for (var ei = 0; ei < 120 && dailyTaskStillAlive(token); ei++) {
+        if (isElfinMaxed(g)) break;
+        var st = typeof em.getSelfUpgradeState === "function" ? Number(em.getSelfUpgradeState()) : 0;
+        if (st === 2) {
+          var rRow = elfRankCfg[Number(em.elfinInfo && em.elfinInfo.rank || 0)];
+          var uId = rRow && Array.isArray(rRow.upgradeItem) ? Number(rRow.upgradeItem[0]) : 0;
+          var uCnt = rRow && Array.isArray(rRow.upgradeCount) ? Number(rRow.upgradeCount[0]) : 0;
+          if (!uId || !uCnt || Number(ob.getItemCountById(uId)) < uCnt) break;
+          try { em.sendKnightUpgradeElf(uId, false); eRank++; } catch (e) { break; }
+          await sleep(260);
+          continue;
+        }
+        if (st === 1) {
+          var pickedId = 0;
+          for (var k = 0; k < elfItemIds.length; k++) {
+            if (Number(ob.getItemCountById(elfItemIds[k])) > 0) { pickedId = elfItemIds[k]; break; }
+          }
+          if (!pickedId) break;
+          try { em.sendKnightUpgradeElf(pickedId, true); eUp++; } catch (e) { break; }
+          await sleep(260);
+          continue;
+        }
+        break;
+      }
+      addLog("四部位[战鹰]：一键升级 ×" + eUp + "，升阶 ×" + eRank + (isElfinMaxed(g) ? "（战鹰已满！）" : ""), (eUp + eRank) > 0 ? "success" : "info");
+    }
+
+    // 保留原生回调更新经验、属性和界面，每次回包后才发送下一次。
+    function upgradeWingOnce(model) {
+      return new Promise(function (resolve, reject) {
+        var original = model.Rpc;
+        var called = false;
+        var settled = false;
+        var timer = setTimeout(function () { finish(new Error("战旗升级请求超时")); }, 12000);
+        function finish(error, reply) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (error) reject(error); else resolve(reply);
+        }
+        var wrapper = function (tag, data, callback) {
+          if (tag !== 10030) return original.apply(this, arguments);
+          called = true;
+          return original.call(this, tag, data, function (reply) {
+            try { if (callback) callback(reply); } catch (error) { finish(error); return; }
+            finish(null, reply);
+          }, function (error) { finish(error || new Error("战旗升级请求失败")); });
+        };
+        model.Rpc = wrapper;
+        try {
+          model.sendKnightUpgradeWing();
+          if (!called) finish(new Error("战旗升级未发送请求"));
+        } catch (error) { finish(error); }
+        finally { if (model.Rpc === wrapper) model.Rpc = original; }
+      });
+    }
+    var wingStop = "";
+    // 3. 战旗（消耗全部可用材料，取消固定 300 次截断）
+    if (cfg.wing && g.WingModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理战旗：升级与赋能","#ffd27a");
+      var wm = g.WingModel;
+      var ranks = (g.Config && g.Config.KnightsWingsRankConfig) || {};
+      var levels = (g.Config && g.Config.KnightsWingsLevelUpConfig) || {};
+      var wUp = 0;
+      var unchangedWing = 0;
+      var wingRateRetries = 0;
+      while (dailyTaskStillAlive(token)) {
+        var p = wm.drawWingInfo;
+        if (!p || Number(p.id) <= 0) { wingStop = "战旗数据未就绪"; break; }
+        if (typeof wm.isMaxLv === "function" && wm.isMaxLv()) { wingStop = "战旗已满级"; break; }
+        var adv = typeof wm.isUpgrade === "function" && wm.isUpgrade();
+        var row = adv ? ranks[p.rank] : levels[p.lv];
+        var ids = row && (adv ? row.upgradeItem : row.costType);
+        var cnts = row && (adv ? row.upgradeCount : row.costCount);
+        if (!row || !Array.isArray(ids) || !ids.length || !Array.isArray(cnts)) { wingStop = "战旗配置未就绪"; break; }
+        if (adv && !ranks[p.rank + 1]) { wingStop = "战旗已满阶"; break; }
+        var enoughW = ids.every(function (id, idx) {
+          var need = Number(cnts[idx] || 0);
+          return need <= 0 || Number(ob.getItemCountById(id)) >= need;
+        });
+        if (!enoughW) { wingStop = adv ? "战旗进阶材料不足" : "战旗升级材料不足"; break; }
+        var beforeWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
+        var sentAt = Date.now();
+        try {
+          var wingReply = await upgradeWingOnce(wm);
+          if (!wingReply || !Number.isFinite(wingReply.level) || !Number.isFinite(wingReply.rank) || !Number.isFinite(wingReply.exp)) {
+            wingStop = "战旗升级回包异常"; break;
+          }
+          wUp++;
+        } catch (e) {
+          var wingError = errorText(e);
+          if (/action_rate_limited/i.test(wingError) && wingRateRetries < 6) {
+            wingRateRetries++;
+            addLog("四部位[战旗]：请求限流，等待后继续（" + wingRateRetries + "/6）", "info");
+            await sleep(Math.min(5000, 1000 * wingRateRetries));
+            continue;
+          }
+          wingStop = wingError; break;
+        }
+        wingRateRetries = 0;
+        var afterWing = [p.rank, p.lv, p.exp].concat(ids.map(function (id) { return Number(ob.getItemCountById(id)); })).join("/");
+        unchangedWing = beforeWing === afterWing ? unchangedWing + 1 : 0;
+        if (unchangedWing >= 3) { wingStop = "战旗连续3次无变化，已停止重试"; break; }
+        updateDailyRowBadge("four_slots_auto","战旗提升 ×"+wUp+" · "+p.rank+"阶"+p.lv+"级","#ffd27a");
+        if (wUp % 100 === 0) addLog("四部位[战旗]：已提升 ×" + wUp + "，当前 " + p.rank + "阶" + p.lv + "级，经验 " + p.exp + "/100", "info");
+        await sleep(Math.max(0, 30 - (Date.now() - sentAt)));
+      }
+      // 3b. 战旗一键赋能（直接调用 10033 sendKnightUpgradeTopAllWing，一次赋能全部6槽位，80ms高速循环耗尽众神之血 11000001）
+      var topCfg = (g.Config && g.Config.KnightsWingsTopLevelUpConfig) || {};
+      var topUp = 0;
+      var beforeBlood = Number(ob.getItemCountById(11000001)) || 0;
+      var initTopArr = (Array.isArray(wm.topLevels) && wm.topLevels.length) ? wm.topLevels : (wm.drawWingInfo && Array.isArray(wm.drawWingInfo.topLevels) ? wm.drawWingInfo.topLevels : []);
+      if (beforeBlood > 0 && typeof wm.Rpc === "function") {
+        var unchangedTop = 0;
+        for (var ti = 0; ti < 5000 && dailyTaskStillAlive(token); ti++) {
+          var curBlood = Number(ob.getItemCountById(11000001)) || 0;
+          if (curBlood <= 0) break;
+          var topArr = (Array.isArray(wm.topLevels) && wm.topLevels.length) ? wm.topLevels : (wm.drawWingInfo && Array.isArray(wm.drawWingInfo.topLevels) ? wm.drawWingInfo.topLevels : initTopArr);
+          if (topArr.length) {
+            var anyCanTop = false;
+            for (var si = 0; si < topArr.length; si++) {
+              var nextRow = topCfg[Number(topArr[si] || 0) + 1];
+              if (!nextRow || !Array.isArray(nextRow.upgradeItem) || !Array.isArray(nextRow.upgradeCount)) continue;
+              var okOne = nextRow.upgradeItem.every(function (id, k) {
+                return Number(ob.getItemCountById(id)) >= Number(nextRow.upgradeCount[k] || 0);
+              });
+              if (okOne) { anyCanTop = true; break; }
+            }
+            if (!anyCanTop) break;
+          }
+          var prevSnap = curBlood + ":" + topArr.join(",");
+          var empAt = Date.now();
+          try {
+            var topReply = await gameRpc(wm, 10033, {}, 12000);
+            if (topReply && Array.isArray(topReply.toplevels)) {
+              wm.topLevels = topReply.toplevels;
+              if (wm.drawWingInfo) wm.drawWingInfo.topLevels = topReply.toplevels;
+            }
+            topUp++;
+            updateDailyRowBadge("four_slots_auto", "战旗一键赋能 ×" + topUp + " · 剩血 " + (Number(ob.getItemCountById(11000001)) || 0), "#ffd27a");
+          } catch (e) {
+            if (/action_rate_limited/i.test(errorText(e))) {
+              await sleep(1200);
+              continue;
+            }
+            break;
+          }
+          await sleep(Math.max(0, 30 - (Date.now() - empAt)));
+          var afterSnap = (Number(ob.getItemCountById(11000001)) || 0) + ":" + (Array.isArray(wm.topLevels) ? wm.topLevels.join(",") : "");
+          unchangedTop = prevSnap === afterSnap ? unchangedTop + 1 : 0;
+          if (unchangedTop >= 3) break;
+        }
+        var leftBlood = Number(ob.getItemCountById(11000001)) || 0;
+        addLog("四部位[战旗赋能]：众神之血 " + beforeBlood + " → " + leftBlood + "，一键赋能 ×" + topUp +
+          "（当前各槽位：" + (Array.isArray(wm.topLevels) ? wm.topLevels.join("/") : "-") + "）",
+          topUp > 0 ? "success" : "info");
+      }
+      addLog("四部位[战旗]：自动升级/进阶 ×" + wUp + (topUp > 0 ? ("，众神之血赋能 ×" + topUp) : "") + "；" + (wingStop || "用户停止"), (wUp > 0 || topUp > 0) ? "success" : "info");
+    }
+
+    // 4. 神器/符文（MythicModel：先用各自碎片全升级 → 万能符文 11800000 全部升级血量符文 → 装备血量符文）
+    if (cfg.mythic && g.MythicModel && dailyTaskStillAlive(token)) {
+      updateDailyRowBadge("four_slots_auto","处理神器：升级与合成","#ffd27a");
+      var mm = g.MythicModel;
+      var mapCfg = (g.Config && g.Config.KnightsMythicsMapConfig) || {};
+      var mUp = 0;
+      var hpUp = 0;
+      // 4a. 先用各自碎片把全部符文升级
+      for (var mu = 0; mu < 300 && dailyTaskStillAlive(token); mu++) {
+        var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
+        var upgradedOne = false;
+        for (var j = 0; j < infos.length; j++) {
+          var item = infos[j];
+          var mc = item && mapCfg[item.mapId];
+          var itemId = mc && Number(mc.itemID);
+          if (!itemId) continue;
+          var cost = typeof mm.getLvUpCost === "function" ? Number(mm.getLvUpCost(item) || 0) : 0;
+          if (cost > 0 && Number(item.fragments || 0) >= cost) {
+            try { mm.sendKnightMythicUpgrade(itemId); mUp++; upgradedOne = true; } catch (e) {}
+            await sleep(200);
+            break;
+          }
+        }
+        if (!upgradedOne) break;
+      }
+      // 4b. 定位血量符文（按名称/描述匹配生命/血量），把全部万能符文（11800000）全用来升级血量符文并装备
+      function findHpMythicEntry() {
+        var infos = Array.isArray(mm.mythicJackpotInfos) ? mm.mythicJackpotInfos : [];
+        var cands = infos.filter(function (it) {
+          var mc = it && mapCfg[it.mapId];
+          var iid = mc && Number(mc.itemID);
+          if (!iid || Number(it.level || 0) <= 0) return false;
+          var meta = ic[iid] || {};
+          var txt = translatedText(meta.name, "") + " " + translatedText(meta.desc, "");
+          return /生命|血量|HP/i.test(txt);
+        });
+        if (!cands.length) return null;
+        cands.sort(function (a, b) {
+          var ia = Number(mapCfg[a.mapId].itemID), ib = Number(mapCfg[b.mapId].itemID);
+          var qa = Number((ic[ia] && ic[ia].quality) || 0), qb = Number((ic[ib] && ic[ib].quality) || 0);
+          return (qb - qa) || (Number(b.level || 0) - Number(a.level || 0));
+        });
+        return cands[0];
+      }
+      var hpEntry = findHpMythicEntry();
+      var hpItemId = hpEntry ? Number(mapCfg[hpEntry.mapId].itemID) : 0;
+      if (hpEntry && hpItemId > 0) {
+        for (var hu = 0; hu < 150 && dailyTaskStillAlive(token); hu++) {
+          var curHp = (mm.mythicJackpotInfos || []).find(function (x) { return x && x.mapId === hpEntry.mapId; });
+          if (!curHp || Number(curHp.level || 0) <= 0) break;
+          var hCost = typeof mm.getLvUpCost === "function" ? Number(mm.getLvUpCost(curHp) || 0) : 0;
+          var haveUni = Number(ob.getItemCountById(11800000)) || 0;
+          if (hCost <= 0 || (Number(curHp.fragments || 0) + haveUni) < hCost) break;
+          try { mm.sendKnightMythicUpgrade(hpItemId); hpUp++; } catch (e) { break; }
+          await sleep(220);
+        }
+        if (mm.mythicInfo && Number(mm.mythicInfo.equipId) !== hpItemId && typeof mm.sendKnightMythicSwitch === "function") {
+          try { mm.sendKnightMythicSwitch(hpItemId); await sleep(240); } catch (e) {}
+        }
+      }
+      var hpName = hpItemId ? translatedText((ic[hpItemId] && ic[hpItemId].name) || "", String(hpItemId)) : "未找到";
+      addLog("四部位[神器/符文]：常规升星 ×" + mUp + "，万能符文升血量符文【" + hpName + "】×" + hpUp + " 并已装备", (mUp + hpUp) > 0 ? "success" : "info");
+    }
+    setDailyStopReason("four_slots_auto", "停：四部位执行结束" + (wingStop ? "；" + wingStop : ""), "#a8df9b");
+  }
+
+  // E11: 符文连抽（消耗全部符文石 10900000 自动十连 + 免费抽，抽完顺手升级神器）
+  async function runRuneAutoDraw(g, token) {
+    var mm = g && g.MythicModel;
+    var ob = g && g.OpenBoxModel;
+    if (!mm || !ob || typeof mm.sendKnightMythicDraw !== "function") {
+      addLog("符文连抽：神器/符文模块未就绪", "warn");
+      return;
+    }
+    var initRune = Number(ob.getItemCountById(10900000)) || 0;
+    var drawn = 0;
+    var freeDrawn = 0;
+    addLog("符文连抽开始：当前符文石(10900000) = " + initRune + "（每抽消耗10，十连消耗100）", "info");
+    for (var step = 0; step < 50000 && dailyTaskStillAlive(token); step++) {
+      var freeLeft = typeof mm.surFreeDrawCount === "function" ? Number(mm.surFreeDrawCount() || 0) : 0;
+      if (freeLeft > 0) {
+        try { mm.sendKnightMythicDraw(true, 1); freeDrawn++; drawn++; } catch (e) { break; }
+        await sleep(220);
+        continue;
+      }
+      var have = Number(ob.getItemCountById(10900000)) || 0;
+      if (have < 10) break;
+      var cnt = have >= 100 ? 10 : 1;
+      try {
+        mm.sendKnightMythicDraw(false, cnt);
+        drawn += cnt;
+        if (drawn === cnt || drawn % 100 === 0) {
+          updateDailyRowBadge("rune_auto_draw", "已抽×" + drawn + " (剩" + Math.max(0, have - cnt * 10) + ")", "#ffd27a");
+        }
+      } catch (e) {
+        addLog("符文连抽异常：" + errorText(e), "warn");
+        break;
+      }
+      await sleep(200);
+    }
+    if(loadDailySelection().camp_war)await prepareCampRune(g,()=>dailyTaskStillAlive(token),false);
+    var leftRune = Number(ob.getItemCountById(10900000) || 0);
+    addLog("符文连抽完成：共抽 " + drawn + " 次（含免费 " + freeDrawn + " 次），剩余符文石 " + leftRune, "success");
+    setDailyStopReason("rune_auto_draw", "停：符文石不足(剩" + leftRune + "，抽×" + drawn + ")", "#a8df9b");
+  }
+
+  // ===== 第1批新增：商城月卡/日常礼包 + 零成本领奖 + 兑换 + 经典宝库 =====
+
+  // M1: 月卡 (300050) + 终身卡 (300051)
+  async function buyMonthAndLifeCards(g, token) {
+    var ob = g.OpenBoxModel;
+    if (!ob) return;
+    var monthDays = 0;
+    try { monthDays = typeof ob.getMonthCardDay === "function" ? Number(ob.getMonthCardDay()) || 0 : 0; } catch (e) {}
+    if (monthDays <= 0) {
+      addLog("月卡：当前未开通或已到期，自动购买月卡（300050）", "success");
+      var r1 = await voucherPayOnce(300050, 1, "月卡");
+      if (!r1.ok) addLog("月卡购买失败：" + r1.reason, "warn");
+      await sleep(400);
+    } else {
+      addLog("月卡：当前已生效（剩余 " + monthDays + " 天），跳过");
+    }
+    if (!dailyTaskStillAlive(token)) return;
+    var hasLife = false;
+    try { hasLife = typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300051); } catch (e) {}
+    if (!hasLife) {
+      addLog("终身卡：当前未购买，自动购买终身卡（300051）", "success");
+      var r2 = await voucherPayOnce(300051, 1, "终身卡");
+      if (!r2.ok) addLog("终身卡购买失败：" + r2.reason, "warn");
+      await sleep(400);
+    } else {
+      addLog("终身卡：已购买，跳过");
+    }
+  }
+
+  // M8: 商城特权卡（高级月卡/捕猎特权令/领地特权）
+  async function buyMallPrivilegeCards(g, token) {
+    var ob = g.OpenBoxModel;
+    if (!ob) return;
+    var cards = [
+      { id: 300053, name: "高级月卡", check: function () { return typeof ob.getMonthCardSuperDay === "function" && Number(ob.getMonthCardSuperDay()) > 0; } },
+      { id: 300052, name: "捕猎特权令", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300052); } },
+      { id: 300055, name: "领地特权30天", check: function () { return typeof ob.checkIsBuyItem === "function" && !!ob.checkIsBuyItem(300055); } }
+    ];
+    var boughtCount = 0;
+    for (var i = 0; i < cards.length && dailyTaskStillAlive(token); i++) {
+      var c = cards[i];
+      var active = false;
+      try { active = !!c.check(); } catch (e) {}
+      if (active) continue;
+      addLog("商城特权：尝试开通 " + c.name + "（" + c.id + "）", "success");
+      var res = await voucherPayOnce(c.id, 1, c.name);
+      if (res.ok) boughtCount++;
+      else addLog("商城特权 " + c.name + " 跳过/失败：" + res.reason, "warn");
+      await sleep(350);
+    }
+    addLog("商城特权：本轮共开通 " + boughtCount + " 项", boughtCount > 0 ? "success" : "info");
+  }
+
+  function goodsContainsMatcher(g, gid, testFn) {
+    var cfg = g.Config || {};
+    var pkg = (cfg.KnightsPackageConfig && cfg.KnightsPackageConfig[gid]) || null;
+    var loot = (cfg.KnightsLootConfig && cfg.KnightsLootConfig[gid]) || null;
+    var itemTable = cfg.KnightsItemConfig || {};
+    var ids = [];
+    if (pkg && Array.isArray(pkg.item)) ids = ids.concat(pkg.item);
+    if (loot && Array.isArray(loot.randomItemId)) ids = ids.concat(loot.randomItemId);
+    for (var i = 0; i < ids.length; i++) {
+      var iid = Number(ids[i]) || 0;
+      var it = itemTable[iid] || {};
+      var nm = translatedText(it.name, String(iid));
+      if (testFn(iid, nm)) return true;
+    }
+    return false;
+  }
+
+  // M2 / M3 / M4 / M6 / M7: 商城日常礼包（按 shopId 列表与可选过滤器买光限购）
+  async function buyMallShopByIds(g, token, shopIds, labelPrefix, openHuankaiAfter, filterFn) {
+    var ob = g.OpenBoxModel;
+    var cfg = g.Config || {};
+    var shops = cfg.KnightsShopConfig || {};
+    var goodsTable = cfg.KnightsShopGoodsConfig || {};
+    var payTable = cfg.PayItemsConfig || {};
+    if (!ob) return;
+    var totalBought = 0;
+    for (var i = 0; i < shopIds.length && dailyTaskStillAlive(token); i++) {
+      var shopId = shopIds[i];
+      var shop = shops[shopId];
+      if (!shop || !Array.isArray(shop.goods)) continue;
+      for (var j = 0; j < shop.goods.length && dailyTaskStillAlive(token); j++) {
+        var gid = Number(shop.goods[j]);
+        var gRow = goodsTable[gid];
+        if (!gRow) continue;
+        if (typeof filterFn === "function" && !filterFn(shopId, gid, gRow)) continue;
+        try {
+          if (typeof ob.isOpenGoods === "function" && !ob.isOpenGoods(gid)) continue;
+        } catch (e) {}
+        var limit = Number(gRow.limit || 1);
+        var bought = 0;
+        try { bought = Number(ob.getBuyItemCount(gid)) || 0; } catch (e) {}
+        var remain = Math.max(0, limit - bought);
+        if (remain <= 0) continue;
+        var payId = Number(gRow.payId || 0);
+        var pRow = payId > 0 ? payTable[payId] : null;
+        var itemName = (pRow && pRow.nameCN) ? pRow.nameCN : ("礼包" + gid);
+        if (payId > 0 && pRow && Number(pRow.cash) > 0) {
+          addLog(labelPrefix + "：批量购买 " + itemName + " ×" + remain, "success");
+          var batchRes = await voucherPayOnce(payId, remain, itemName);
+          if (batchRes.ok) {
+            totalBought += remain;
+            await sleep(350);
+          } else if (remain > 1 && /批量|数量|上限|超限|count/i.test(batchRes.reason || "")) {
+            // 服务端不支持批量时自动降级逐份购买
+            for (var c = 0; c < remain && dailyTaskStillAlive(token); c++) {
+              addLog(labelPrefix + "：逐份购买 " + itemName + "（" + (c + 1) + "/" + remain + "）", "success");
+              var res = await voucherPayOnce(payId, 1, itemName);
+              if (!res.ok) {
+                addLog(labelPrefix + " " + itemName + " 购买失败：" + res.reason, "warn");
+                break;
+              }
+              totalBought++;
+              await sleep(300);
+            }
+          } else {
+            addLog(labelPrefix + " " + itemName + " 购买失败：" + batchRes.reason, "warn");
+          }
+        } else if (Number(shopId) !== 41 && (!gRow.costId || !gRow.costId.length) && Number(gRow.timesForFree || 0) >= 0) {
+          try {
+            ob.sendBuyGoods(gid, 1);
+            totalBought++;
+            addLog(labelPrefix + "：领取免费 " + itemName, "success");
+            await sleep(250);
+          } catch (e) {}
+        }
+      }
+    }
+    if (totalBought > 0) {
+      addLog(labelPrefix + "：本轮共购买/领取 " + totalBought + " 份", "success");
+    } else {
+      addLog(labelPrefix + "：当前无可购限购礼包");
+    }
+    if (openHuankaiAfter && dailyTaskStillAlive(token)) {
+      await sleep(600);
+      await openAllHuankaiSelectionChests(g, token, labelPrefix);
+    }
+  }
+
+  // M5: 登录特权 (Type 33)
+  async function runLoginPrivileges33(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(33); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("登录特权：当前未开启");
+      return;
+    }
+    var bought = false;
+    try { bought = typeof act.checkIsBuyPrivileges === "function" && !!act.checkIsBuyPrivileges(); } catch (e) {}
+    if (!bought) {
+      var payId = 0;
+      try { payId = Number(act.getPayId()) || 330001; } catch (e) { payId = 330001; }
+      if (payId > 0) {
+        addLog("登录特权：自动购买特权（payId=" + payId + "）", "success");
+        var res = await voucherPayOnce(payId, 1, "登录特权");
+        if (!res.ok) addLog("登录特权购买失败：" + res.reason, "warn");
+        await sleep(600);
+      }
+    }
+    var cfg = (g.Config && g.Config.KnightsActivityType33Config && g.Config.KnightsActivityType33Config[act.id]) || {};
+    var days = Object.keys(cfg).map(function (k) { return Number(cfg[k].day || k); }).filter(Boolean).sort(function (a, b) { return a - b; });
+    var claimed = 0;
+    for (var i = 0; i < days.length && dailyTaskStillAlive(token); i++) {
+      var d = days[i];
+      var canOpen = true;
+      try { canOpen = typeof act.checkDayOpen === "function" ? !!act.checkDayOpen(d) : true; } catch (e) {}
+      if (!canOpen) continue;
+      for (var tries = 0; tries < 2 && dailyTaskStillAlive(token); tries++) {
+        var hasRew = false;
+        try { hasRew = typeof act.isHaveReward === "function" && !!act.isHaveReward(d); } catch (e) {}
+        if (!hasRew) break;
+        await sendActivityRewardAsync(actModel, act.id, 0, d, 0);
+        claimed++;
+        await sleep(220);
+      }
+    }
+    addLog("登录特权：共领取 " + claimed + " 项每日奖励", claimed > 0 ? "success" : "info");
+  }
+
+  // A2: 招财进宝 (Type 59)
+  async function runFortune59(g, token) {
+    var actModel = g.OpenBoxActivityModel;
+    if (!actModel) return;
+    var act = null;
+    try { act = actModel.GetActivityDataByType(59); } catch (e) {}
+    if (!act || (typeof act.isOpenActivity === "function" && !act.isOpenActivity())) {
+      addLog("招财进宝：当前未开启");
+      return;
+    }
+    try {
+      if (typeof act.checkTaskRedPoint === "function" && act.checkTaskRedPoint()) {
+        await sendActivityRewardAsync(actModel, act.id, act.MODULE_TASK != null ? act.MODULE_TASK : 1, 0, 0);
+        await sleep(300);
+      }
+    } catch (e) {}
+    var drawn = 0, boughtPacks = 0;
+    var ob = g.OpenBoxModel;
+    var pkgCfg = (g.Config && g.Config.KnightsPackageConfig) || {};
+    var goodsCfg = (g.Config && g.Config.KnightsShopGoodsConfig) || {};
+    async function tryBuyFortunePack() {
+      var shopMap = typeof act.getPackageConfig === "function" ? act.getPackageConfig() : (g.Config && g.Config.KnightsActivityType59ShopConfig && g.Config.KnightsActivityType59ShopConfig[act.id]);
+      if (!shopMap) return false;
+      var cands = Object.keys(shopMap).map(function (k) {
+        var row = shopMap[k]; if (!row) return null;
+        var sid = Number(row.shopId || k) || 0;
+        var limit = Number(row.limit) || 0;
+        var bought = typeof act.getPackageBuyCount === "function" ? Number(act.getPackageBuyCount(sid)) || 0 : 0;
+        var rem = limit > 0 ? Math.max(0, limit - bought) : 0;
+        if (limit > 0 && rem <= 0) return null;
+        var pkg = pkgCfg[sid], goods = goodsCfg[(pkg && pkg.ShopGoodsId) || sid] || goodsCfg[sid];
+        var payId = Number(goods && goods.payId) || 0;
+        var cash = Number((g.Config.PayItemsConfig && g.Config.PayItemsConfig[payId] && g.Config.PayItemsConfig[payId].cash) || 0);
+        return { shopId: sid, goodsId: Number(goods && goods.id) || sid, payId: payId, cash: cash, rem: rem || 1 };
+      }).filter(Boolean).sort(function (a, b) { return (a.payId > 0 ? 1 : 0) - (b.payId > 0 ? 1 : 0) || a.cash - b.cash; });
+      for (var ci = 0; ci < cands.length; ci++) {
+        var c = cands[ci];
+        if (c.payId > 0) {
+          var res = await voucherPayOnce(c.payId, 1, "招财进宝礼包#" + c.shopId);
+          if (res && res.ok) { boughtPacks++; await sleep(450); return true; }
+        } else if (ob && typeof ob.sendBuyGoods === "function") {
+          ob.sendBuyGoods(c.goodsId, 1);
+          boughtPacks++;
+          await sleep(450);
+          return true;
+        }
+      }
+      return false;
+    }
+    for (var i = 0; i < 40 && dailyTaskStillAlive(token); i++) {
+      var curTurn = typeof act.getCurTurn === "function" ? Number(act.getCurTurn()) : 0;
+      var maxTurn = typeof act.getMaxTurn === "function" ? Number(act.getMaxTurn()) : 0;
+      if (maxTurn > 0 && curTurn > maxTurn) break;
+      var canDraw = false;
+      try { canDraw = typeof act.checkCanDrawRedPoint === "function" && !!act.checkCanDrawRedPoint(); } catch (e) {}
+      if (!canDraw) {
+        var bought = await tryBuyFortunePack();
+        if (!bought) break;
+        try { canDraw = typeof act.checkCanDrawRedPoint === "function" && !!act.checkCanDrawRedPoint(); } catch (e) {}
+        if (!canDraw) break;
+      }
+      await sendActivityRewardAsync(actModel, act.id, act.MODULE_DRAW != null ? act.MODULE_DRAW : 0, 0, 0);
+      drawn++;
+      await sleep(350);
+    }
+    addLog("招财进宝：本轮共摇奖 " + drawn + " 次" + (boughtPacks > 0 ? ("，补购礼包 ×" + boughtPacks) : ""), drawn > 0 ? "success" : "info");
+  }
+
+  // A4: 每日转盘 (Rolling)

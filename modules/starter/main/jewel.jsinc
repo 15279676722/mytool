@@ -1,0 +1,756 @@
+  function isJewelTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 12 || type === 13 || type === 15) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /宝石/.test(description);
+  }
+
+  function isLairBossTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 111) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /洞穴探宝/.test(description);
+  }
+
+  function isTowerTask(task, config) {
+    if (!task) return false;
+    if (Number(config && config.type) === 114) return false;
+    if (config && Number(config.type) === 51) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /魔塔|试炼塔/.test(description);
+  }
+
+  function isMythicTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 25) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /抽取.*符文|符文.*抽取/.test(description);
+  }
+
+  var mythicTaskState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    drain: false
+  };
+  var mythicParallel = {
+    enabled: false,
+    timer: null,
+    draws: 0,
+    lastLogAt: 0
+  };
+  var mythicRuneUpgradeState = {
+    active: false,
+    running: false,
+    done: false,
+    nextAt: 0
+  };
+  var MYTHIC_FRAGMENT_ITEM_ID = 10900000;
+  var MYTHIC_UNIVERSAL_ITEM_ID = 11800000;
+  var HEALTH_RUNE_MAP_ID = 12;
+  var HEALTH_RUNE_ITEM_ID = 21408012;
+  var MYTHIC_DRAW_COST = 10;
+  var MYTHIC_TEN_DRAW_COUNT = 10;
+
+  function startMythicTask(task, config, token, parallelMode) {
+    var now = Date.now();
+    if (mythicTaskState.running || now < mythicTaskState.nextAt) return false;
+    mythicTaskState.drain = !parallelMode && !mythicParallel.enabled;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= mythicTaskState.nextLogAt) {
+        mythicTaskState.nextLogAt = now + 15000;
+        addParallelLog("rune",
+          "暂未找到符文抽取接口，等待游戏界面加载完成", "warn");
+      }
+      mythicTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var have = 0;
+    try {
+      have = Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_FRAGMENT_ITEM_ID
+      )) || 0;
+    } catch (e) {}
+    if (have < MYTHIC_DRAW_COST) {
+      mythicTaskState.drain = false;
+      if (now >= mythicTaskState.nextLogAt) {
+        mythicTaskState.nextLogAt = now + 20000;
+        addParallelLog("rune",
+          "符文抽取暂停：符文碎片需要 " + MYTHIC_DRAW_COST +
+          "，现有 " + have + "，先继续开箱攒碎片", "warn");
+      }
+      mythicTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var drawCount = have >= MYTHIC_DRAW_COST * MYTHIC_TEN_DRAW_COUNT ?
+      MYTHIC_TEN_DRAW_COUNT : 1;
+    var totalCost = MYTHIC_DRAW_COST * drawCount;
+    mythicTaskState.running = true;
+    mythicTaskState.attempts += 1;
+    addParallelLog("rune",
+      "抽取符文：" + (drawCount === MYTHIC_TEN_DRAW_COUNT ?
+        "优先 10 连" : "单抽") + "，消耗 " + totalCost +
+        " 个符文碎片（现有 " + have + "）");
+    if (!parallelMode) {
+      setStatus("正在执行主线：" + mainTaskSummary(task));
+    }
+    gameRpc(model, 10801, {
+      ad: false,
+      count: drawCount
+    }, 15000).then(function (reply) {
+      mythicTaskState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addParallelLog("rune",
+          "符文抽取失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        mythicTaskState.nextAt = Date.now() + 5000;
+        return;
+      }
+      try {
+        var mapConfig = g.Config.KnightsMythicsMapConfig || {};
+        var draws = reply && reply.draws;
+        if (Array.isArray(draws) && Array.isArray(model.mythicJackpotInfos)) {
+          for (var drawIndex = 0; drawIndex < draws.length; drawIndex++) {
+            var drawMapId = draws[drawIndex];
+            var drawConfig = mapConfig[drawMapId];
+            if (!drawConfig || !(Number(drawConfig.itemID) > 0)) continue;
+            for (var bonusIndex = 0;
+              bonusIndex < model.mythicJackpotInfos.length; bonusIndex++) {
+              var bonusItem = model.mythicJackpotInfos[bonusIndex];
+              if (bonusItem.mapId === drawMapId) {
+                bonusItem.fragments =
+                  (Number(bonusItem.fragments) || 0) + 1;
+                break;
+              }
+            }
+          }
+          if (typeof model.updateMytnicRecord === "function") {
+            model.updateMytnicRecord(draws);
+          }
+        }
+      } catch (e) {}
+      addParallelStat("rune", "operations", 1);
+      addParallelStat("rune", "draws", drawCount);
+      addParallelLog("rune", "符文抽取完成", "success");
+      if (parallelMode) mythicParallel.draws += 1;
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      mythicTaskState.nextAt = Date.now() + (parallelMode ? 120 : 2500);
+    }).catch(function (error) {
+      mythicTaskState.running = false;
+      mythicTaskState.nextAt = Date.now() + (parallelMode ? 2500 : 6000);
+      addParallelLog("rune",
+        "符文抽取请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+  function mythicParallelTick() {
+    if (!mythicParallel.enabled) return;
+    var delay = 700;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      delay = 3000;
+    } else {
+      var have = 0;
+      try {
+        have = Number(g.OpenBoxModel.getItemCountById(
+          MYTHIC_FRAGMENT_ITEM_ID
+        )) || 0;
+      } catch (e) {}
+      if (have >= MYTHIC_DRAW_COST) {
+        startMythicTask(null, null, runToken, true);
+        delay = 150;
+      } else {
+        if (!mythicTaskState.running) {
+          if (!mythicRuneUpgradeState.active &&
+            !mythicRuneUpgradeState.done) {
+            mythicRuneUpgradeState.active = true;
+            addParallelLog("rune",
+              "符文抽取结束，开始激活并升级生命符文", "success");
+          }
+          if (mythicRuneUpgradeState.active &&
+            !mythicRuneUpgradeState.done &&
+            Date.now() >= mythicRuneUpgradeState.nextAt) {
+            mythicHealthRuneStep();
+            delay = 350;
+          }
+        }
+        if (mythicRuneUpgradeState.done) delay = 3000;
+      }
+    }
+    if (mythicParallel.enabled) {
+      mythicParallel.timer = setTimeout(mythicParallelTick, delay);
+    }
+  }
+
+  function updateMythicParallelButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_mythic_toggle");
+    if (!button) return;
+    button.textContent = mythicParallel.enabled ?
+      "符文连抽：开启（后台并行）" : "符文连抽：关闭";
+    button.style.background = mythicParallel.enabled ? "#245d67" : "#303a32";
+    button.style.borderColor = mythicParallel.enabled ? "#63c6d8" : "#718277";
+  }
+
+  function startMythicParallelLoop() {
+    if(islandOnlyMode)return;
+    if (mythicParallel.enabled) return;
+    mythicParallel.enabled = true;
+    mythicTaskState.nextAt = 0;
+    mythicRuneUpgradeState.active = false;
+    mythicRuneUpgradeState.running = false;
+    mythicRuneUpgradeState.done = false;
+    mythicRuneUpgradeState.nextAt = 0;
+    updateMythicParallelButton();
+    addParallelLog("rune",
+      "符文后台连抽已开启：优先 10 连，独立于主线", "success");
+    clearTimeout(mythicParallel.timer);
+    mythicParallel.timer = setTimeout(mythicParallelTick, 200);
+  }
+
+  function stopMythicParallelLoop() {
+    if (!mythicParallel.enabled) return;
+    mythicParallel.enabled = false;
+    clearTimeout(mythicParallel.timer);
+    mythicParallel.timer = null;
+    mythicTaskState.drain = false;
+    updateMythicParallelButton();
+    addParallelLog("rune",
+      "符文后台连抽已关闭，本次共完成 " +
+      mythicParallel.draws + " 次抽取", "warn");
+  }
+
+  function mythicFragmentsAvailable() {
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.OpenBoxModel) return 0;
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_FRAGMENT_ITEM_ID
+      )) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function autoStartMythicParallelIfPossible(reason) {
+    if (mythicParallel.enabled) return true;
+    var g = window.GameGlobalYDXZ;
+    if (!g || !g.MythicModel || typeof g.MythicModel.Rpc !== "function") {
+      return false;
+    }
+    var have = mythicFragmentsAvailable();
+    if (have < MYTHIC_DRAW_COST) return false;
+    mythicTaskState.nextAt = 0;
+    startMythicParallelLoop();
+    addParallelLog("rune",
+      "符文启动探测成功：现有碎片 " + have +
+      "，已自动开启后台连抽" + (reason ? "（" + reason + "）" : ""),
+      "success");
+    return true;
+  }
+
+  function healthRuneEntry(model) {
+    var list = model && model.mythicJackpotInfos;
+    if (!Array.isArray(list)) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (Number(list[i].mapId) === HEALTH_RUNE_MAP_ID) return list[i];
+    }
+    return null;
+  }
+
+  function mythicUniversalFragments() {
+    var g = window.GameGlobalYDXZ;
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(
+        MYTHIC_UNIVERSAL_ITEM_ID
+      )) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function finishHealthRuneUpgrade(message, level) {
+    mythicRuneUpgradeState.running = false;
+    mythicRuneUpgradeState.active = false;
+    mythicRuneUpgradeState.done = true;
+    if (message) {
+      addParallelLog("rune", message, level || "warn");
+    }
+    addParallelLog("rune", "符文抽取与生命符文升级流程结束", "success");
+    stopMythicParallelLoop();
+  }
+
+  function mythicHealthRuneStep() {
+    if (mythicRuneUpgradeState.running ||
+      mythicRuneUpgradeState.done) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.MythicModel;
+    if (!model || typeof model.Rpc !== "function") {
+      mythicRuneUpgradeState.nextAt = Date.now() + 3000;
+      return false;
+    }
+    var entry = healthRuneEntry(model);
+    if (!entry) {
+      finishHealthRuneUpgrade("未找到生命符文数据，停止升级", "error");
+      return false;
+    }
+    var itemId = Number(
+      g.Config.KnightsMythicsMapConfig[HEALTH_RUNE_MAP_ID] &&
+      g.Config.KnightsMythicsMapConfig[HEALTH_RUNE_MAP_ID].itemID
+    ) || HEALTH_RUNE_ITEM_ID;
+    var level = Number(entry.level) || 0;
+    var specific = Number(entry.fragments) || 0;
+    var universal = mythicUniversalFragments();
+    var nextAttr = null;
+    try { nextAttr = model.getAttrs(entry, true); } catch (e) {}
+    var cost = 0;
+    try { cost = Number(model.getLvUpCost(entry)) || 0; } catch (e) {}
+    if (!nextAttr || cost <= 0) {
+      const token=runToken;
+      if(loadDailySelection().camp_war)prepareCampRune(g,()=>dailyTaskStillAlive(token),false).catch(e=>addLog(errorText(e),"warn"));
+      finishHealthRuneUpgrade(
+        "生命符文已满级，结束生命升级",
+        "success"
+      );
+      return false;
+    }
+    var canActivate = level > 0 || specific >= cost;
+    if (level === 0 && !canActivate) {
+      finishHealthRuneUpgrade(
+        "生命符文专属碎片不足，无法激活（现有 " + specific +
+        "/" + cost + "），万能碎片不用于首次激活",
+        "warn"
+      );
+      return false;
+    }
+    if (level > 0 && specific + universal < cost) {
+      finishHealthRuneUpgrade(
+        "生命符文升级结束：Lv." + level + "，升级需要 " + cost +
+        "，专属碎片 " + specific + "，万能碎片 " + universal,
+        "warn"
+      );
+      return false;
+    }
+    mythicRuneUpgradeState.running = true;
+    mythicRuneUpgradeState.nextAt = Date.now() + 350;
+    if (level === 0) {
+      addParallelLog("rune", "激活生命符文：Lv.0 → Lv.1", "success");
+    } else {
+      addParallelLog("rune",
+        "升级生命符文：Lv." + level + " → Lv." + (level + 1) +
+        "，专属碎片 " + specific + "，万能碎片 " + universal, "info");
+    }
+    gameRpc(model, 10802, { id: itemId }, 15000).then(function (reply) {
+      mythicRuneUpgradeState.running = false;
+      if (!rpcSucceeded(reply)) {
+        finishHealthRuneUpgrade(
+          "生命符文升级失败：" +
+          responseMessage(reply, "未知原因"),
+          "error"
+        );
+        return;
+      }
+      if (Number.isFinite(Number(reply && reply.level))) {
+        entry.level = Number(reply.level);
+      } else {
+        entry.level = level + 1;
+      }
+      if (Number.isFinite(Number(reply && reply.fragments))) {
+        entry.fragments = Number(reply.fragments);
+      } else {
+        entry.fragments = Math.max(0, specific - Math.min(specific, cost));
+      }
+      mythicRuneUpgradeState.nextAt = Date.now() + 350;
+      if (entry.level > 0 && Number(model.mythicInfo && model.mythicInfo.equipId) !== itemId) {
+        gameRpc(model, 10803, { id: itemId }, 15000).then(function (switchReply) {
+          if (rpcSucceeded(switchReply)) {
+            if (model.mythicInfo) model.mythicInfo.equipId = itemId;
+            model.drawMythicInfo = entry;
+            addParallelLog("rune", "生命符文已装备", "success");
+          } else {
+            addParallelLog("rune",
+              "生命符文装备失败：" +
+              responseMessage(switchReply, "未知原因"), "warn");
+          }
+          mythicRuneUpgradeState.nextAt = Date.now() + 350;
+        }).catch(function (error) {
+          addParallelLog("rune",
+            "生命符文装备请求异常：" + errorText(error), "error");
+          mythicRuneUpgradeState.nextAt = Date.now() + 1000;
+        });
+      }
+    }).catch(function (error) {
+      finishHealthRuneUpgrade(
+        "生命符文升级请求异常：" + errorText(error),
+        "error"
+      );
+    });
+    return true;
+  }
+
+  function featureButtonText(button, label, enabled) {
+    if (!button) return;
+    button.textContent = label + "：" + (enabled ? "开启" : "关闭");
+    button.style.background = enabled ? "#245d67" : "#303a32";
+    button.style.borderColor = enabled ? "#63c6d8" : "#718277";
+  }
+
+  function updateRedeemActionButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_redeem_action");
+    if (!button) return;
+    var active = !!redeemIndependentRunning;
+    button.textContent = active ?
+      "并行领取兑换码：领取中" : "并行领取兑换码：关闭";
+    button.style.background = active ? "#245d67" : "#303a32";
+    button.style.borderColor = active ? "#63c6d8" : "#718277";
+  }
+
+  function isChestMaxLevelNow() {
+    if (chestLevelMaxed) return true;
+    try {
+      var g = window.GameGlobalYDXZ;
+      var model = g && g.OpenBoxModel;
+      if (!model || typeof model.getBoxInfo !== "function") return false;
+      var info = model.getBoxInfo();
+      var lv = Number(info && info.level) || 0;
+      if (lv <= 0) return false;
+      var cfg = g.Config && g.Config.KnightsChestConfig;
+      if (cfg && cfg[lv] && !cfg[lv + 1]) {
+        chestLevelMaxed = true;
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  var lastAuthWasNewRegister = false;
+
+  function syncChestMaxOptionVisibility() {
+    if (!panel || !isChestMaxLevelNow()) return;
+    ["#ys_buy_gold", "#ys_buy_speed"].forEach(function (sel) {
+      var input = panel.querySelector(sel);
+      if (!input) return;
+      input.checked = false;
+      if (input.parentElement) input.parentElement.style.display = "none";
+    });
+    var cfgCard = panel.querySelector("#ys_starter_cfg_card");
+    if (cfgCard) cfgCard.style.display = "none";
+  }
+
+  function updateFeatureButtons() {
+    if (!panel) return;
+    var fast = starterOption("ys_fast_open");
+    var parallel = starterOption("ys_parallel_open");
+    updateRedeemActionButton();
+    featureButtonText(
+      panel.querySelector("#ys_fast_toggle"),
+      "极速开箱",
+      fast
+    );
+    featureButtonText(
+      panel.querySelector("#ys_parallel_toggle"),
+      "自动开箱",
+      parallel
+    );
+    var speedBtn = panel.querySelector("#ys_speed_toggle");
+    if (speedBtn) {
+      speedBtn.style.display=fast?"":"none";
+      speedBtn.textContent = "开箱倍速：" + starterChestSpeed + "x";
+    }
+    updateMythicParallelButton();
+  }
+
+  function cycleChestSpeedButton() {
+    var idx = CHEST_SPEEDS.indexOf(starterChestSpeed);
+    starterChestSpeed = CHEST_SPEEDS[(idx + 1) % CHEST_SPEEDS.length];
+    try { window.localStorage.setItem(CHEST_SPEED_KEY, String(starterChestSpeed)); } catch (e) {}
+    updateFeatureButtons();
+    syncChestMaxOptionVisibility();
+    addParallelLog("chest",
+      "开箱倍速已切换为 " + starterChestSpeed + "x（出售批量 " +
+      starterChestProfile().sellBatch + "，间隔约 " + starterChestGapMs() + "ms）",
+      "success");
+  }
+
+  function toggleFastOpenButton() {
+    if (!panel) return;
+    var input = panel.querySelector("#ys_fast_open");
+    if (!input) return;
+    input.checked = !input.checked;
+    updateFeatureButtons();
+    syncChestMaxOptionVisibility();
+    addParallelLog("chest",
+      "极速开箱已" + (input.checked ? "开启" : "关闭"),
+      input.checked ? "success" : "warn");
+  }
+
+  function toggleParallelOpenButton() {
+    if (!panel) return;
+    var input = panel.querySelector("#ys_parallel_open");
+    if (!input) return;
+    if (input.checked && !parallelChest.timer && !running) {
+      startParallelChestLoop(runToken, true);
+      addParallelLog("chest", "自动开箱并行任务已单独开启", "success");
+      return;
+    }
+    input.checked = !input.checked;
+    updateFeatureButtons();
+    syncChestMaxOptionVisibility();
+    if (input.checked) {
+      startParallelChestLoop(runToken, true);
+      addParallelLog("chest", "自动开箱并行任务已单独开启", "success");
+    } else {
+      stopParallelChestLoop();
+      addParallelLog("chest", "自动开箱并行任务已关闭", "warn");
+    }
+  }
+
+  function isHuntTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 36) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /捕猎/.test(description);
+  }
+
+  function isArtifactTurntableTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 10) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /神器转盘|秘晶辉石/.test(description);
+  }
+
+  function isArtifactMineTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 56) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /升级.*矿山|矿山.*升级/.test(description);
+  }
+
+  function isArtifactForgeTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 55 || type === 57) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /打造.*神器|穿戴.*神器/.test(description);
+  }
+
+  function isSoulCardSummonTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 58) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /魂卡召唤/.test(description);
+  }
+
+  var artifactForgeState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    mineNextAt: 0,
+    quickMineNextAt: 0,
+    packNextAt: 0,
+    packAttempts: 0,
+    packConfirmUntil: 0
+  };
+
+  var ARTIFACT_PURPLE_QUALITY = 4;
+  var ARTIFACT_THIRTY_PACK_ID = 800001;
+
+  function artifactQuality(g, artifact) {
+    if (!artifact) return 0;
+    try {
+      return Number(g.Config.KnightsArtifactConfig[artifact.id].quality) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function equippedPurpleArtifact(g, model) {
+    var equipped = null;
+    try { equipped = model.getEquipArtifact(); } catch (e) {}
+    return equipped &&
+      artifactQuality(g, equipped) >= ARTIFACT_PURPLE_QUALITY ?
+      equipped : null;
+  }
+
+  function bestPurpleArtifact(g, model) {
+    var list = [];
+    try { list = model.getAllArtifact() || []; } catch (e) {}
+    var candidates = list.filter(function (artifact) {
+      return artifact && Number(artifact.uid) > 0 &&
+        !artifact.lock &&
+        artifactQuality(g, artifact) >= ARTIFACT_PURPLE_QUALITY;
+    });
+    candidates.sort(function (a, b) {
+      return artifactQuality(g, b) - artifactQuality(g, a) ||
+        Number(b.uid) - Number(a.uid);
+    });
+    return candidates[0] || null;
+  }
+
+  function isArtifactEquipOnlyTask(task, config) {
+    if (!task) return false;
+    var type = config ? Number(config.type) || 0 : 0;
+    if (type === 57) return true;
+    if (type === 55) return false;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /穿戴.*神器/.test(desc) && !/打造/.test(desc);
+  }
+
+  function tryEquipPurpleArtifact(g, model, task) {
+    var equipped = null;
+    try { equipped = model.getEquipArtifact(); } catch (e) {}
+    var candidate = bestPurpleArtifact(g, model);
+    if (!candidate) return false;
+    if (equipped && Number(equipped.uid) === Number(candidate.uid)) {
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      return false;
+    }
+    addLog("穿戴神器：品质 " + artifactQuality(g, candidate) +
+      "，UID " + candidate.uid, "success");
+    // 10904 是单向通知包，服务端不回包；直接调用游戏自身 sendArtifactEquip 或发包后立即同步本地状态
+    try {
+      if (typeof model.sendArtifactEquip === "function") {
+        model.sendArtifactEquip(candidate.uid);
+      } else {
+        model.Rpc(10904, { uid: candidate.uid });
+        try { model._info.artifactData.equipUid = candidate.uid; } catch (e) {}
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      }
+      addLog("紫色以上神器已穿戴", "success");
+      artifactForgeState.nextAt = Date.now() + 300;
+      return true;
+    } catch (error) {
+      artifactForgeState.nextAt = Date.now() + 2000;
+      addLog("神器穿戴请求异常：" + errorText(error), "error");
+      return false;
+    }
+  }
+
+  function displayVisibleText(display) {
+    var values = [];
+    if (!display || typeof display !== "object") return "";
+    try {
+      ["text", "label", "prompt", "title"].forEach(function (key) {
+        var value = display[key];
+        if (typeof value === "string") values.push(value);
+      });
+      if (display.textField && typeof display.textField.text === "string") {
+        values.push(display.textField.text);
+      }
+      ["textId", "labelId"].forEach(function (key) {
+        var id = Number(display[key]);
+        if (id > 0) values.push(translatedText(id, ""));
+      });
+    } catch (e) {}
+    return values.join(" ");
+  }
+
+  function artifactPackConfirmVisible() {
+    var found = false;
+    walkGameDisplays(function (display) {
+      if (found || !display) return null;
+      try {
+        if (display.visible === false) return null;
+      } catch (e) {}
+      var text = displayVisibleText(display);
+      if (/30\s*代金券/.test(text) &&
+        /神器限时礼包/.test(text) &&
+        /确认|购买/.test(text)) {
+        found = true;
+      }
+      return null;
+    });
+    return found;
+  }
+
+  function artifactPackConfirmButton() {
+    var globalButton = walkGameDisplays(function (display) {
+      if (!display || typeof display !== "object") return null;
+      var keys = [];
+      try { keys = Object.keys(display); } catch (e) {}
+      for (var i = 0; i < keys.length; i++) {
+        if (!/(yes|sure|ok|confirm)/i.test(keys[i])) continue;
+        var button = null;
+        try { button = display[keys[i]]; } catch (e) {}
+        if (!button || typeof button !== "object" ||
+          typeof button.dispatchEvent !== "function") continue;
+        try {
+          if (button.visible === false ||
+            button.touchEnabled === false) continue;
+        } catch (e) {}
+        return button;
+      }
+      return null;
+    });
+    if (globalButton) return globalButton;
+    var promptNode = null;
+    walkGameDisplays(function (display) {
+      if (promptNode || !display) return null;
+      try {
+        if (display.visible === false) return null;
+      } catch (e) {}
+      var text = displayVisibleText(display);
+      if (/30\s*代金券/.test(text) &&
+        /神器限时礼包/.test(text)) {
+        promptNode = display;
+      }
+      return null;
+    });
+    if (!promptNode) return null;
+    var node = promptNode;
+    for (var depth = 0; depth < 9 && node; depth++) {
+      var keys = [];
+      try { keys = Object.keys(node); } catch (e) {}
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        if (!/(yes|sure|ok|confirm)/i.test(key)) continue;
+        var candidate = null;
+        try { candidate = node[key]; } catch (e) {}
+        if (!candidate || typeof candidate !== "object" ||
+          typeof candidate.dispatchEvent !== "function") continue;
+        try {
+          if (candidate.visible === false ||
+            candidate.touchEnabled === false) continue;
+        } catch (e) {}
+        return candidate;
+      }
+      try { node = node.parent || null; } catch (e) { node = null; }
+    }
+    return null;
+  }
+

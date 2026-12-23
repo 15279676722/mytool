@@ -1,0 +1,367 @@
+  function normalizeCosts(value){
+    if (!value) return [];
+    if (Array.isArray(value)) {
+      return value.reduce(function(all, item){
+        return all.concat(normalizeCosts(item));
+      }, []);
+    }
+    if (typeof value === "object") {
+      var id = Number(value.id || value.costId) || 0;
+      var count = Number(value.count || value.costCount) || 0;
+      return id > 0 && count > 0 ? [{ id: id, count: count }] : [];
+    }
+    return [];
+  }
+
+  function soulQualityConfig(){
+    var cardCfg = cur && cfg.SoulCardConfig[cur.id];
+    return cardCfg && cfg.SoulCardQualityConfig[cardCfg.quality] || {};
+  }
+
+  function quenchCosts(divine, lockCount){
+    var quality = soulQualityConfig();
+    if (divine) return normalizeCosts(quality.divineRemodelCost);
+    var costs = [{
+      id: Number(cfg.SoulCardBaseConfig.remodelCostMaterial) || 0,
+      count: Number(quality.remodelCost) || 0
+    }];
+    if (lockCount > 0) {
+      costs = costs.concat(normalizeCosts(
+        quality.entryLockCost && quality.entryLockCost[lockCount - 1]
+      ));
+    }
+    return costs.filter(function(cost){ return cost.id > 0 && cost.count > 0; });
+  }
+
+  function missingQuenchCosts(costs){
+    return costs.filter(function(cost){
+      return (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0) < cost.count;
+    });
+  }
+
+  function missingQuenchText(costs){
+    if (!costs.length) return "材料配置缺失";
+    return costs.map(function(cost){
+      return "道具" + cost.id + " 需要" + cost.count + "，现有" +
+        (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0);
+    }).join("；");
+  }
+
+  function materialSnapshot(costs){
+    var snapshot = {};
+    costs.forEach(function(cost){
+      snapshot[cost.id] =
+        (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0);
+    });
+    return snapshot;
+  }
+
+  function materialConsumed(before, costs){
+    return costs.some(function(cost){
+      return (Number(g.OpenBoxModel.getItemCountById(cost.id)) || 0) <
+        (Number(before[cost.id]) || 0);
+    });
+  }
+
+  async function waitForMaterialConsumed(before, costs, timeoutMs){
+    var end = Date.now() + (timeoutMs || 2000);
+    while (Date.now() < end) {
+      if (materialConsumed(before, costs)) return true;
+      await slp(100);
+    }
+    return materialConsumed(before, costs);
+  }
+
+  async function runBaseAwake(){
+    if (running || !cur) return;
+    if (!featureAllowed("soulRefine")) return;
+    running = true;
+    var sels = body.querySelectorAll("select");
+    var tb = Number(sels[0].value), ta = Number(sels[1].value);
+    var baseLock = [], awakeLock = [], rounds = 0;
+    uiLog("魂卡魂力/觉醒洗练开始", "info");
+    while (running) {
+      var c = model.getSoulCardByUid(cur.uid);
+      var bq = c.baseQuenchAttr || [], aq = c.awakeQuenchAttr || [];
+      var awakeTotal = (c.awakeAttr || []).length;
+      if (bq.length || aq.length) {
+        if (!running) break;
+        model.sendSoulCardQuenchSelect(cur.uid, 0, false);
+        for (var sync=0;running && sync<60;sync++) {
+          await slp(100);
+          c=model.getSoulCardByUid(cur.uid);
+          if(c && !(c.baseQuenchAttr||[]).length && !(c.awakeQuenchAttr||[]).length) break;
+        }
+        if(!running) break;
+        if(sync===60){st.textContent="替换结果未同步，已暂停洗练";running=false;break;}
+      }
+      var baseArr = c.baseAttr || [], awakeArr = c.awakeAttr || [];
+      var baseRight = baseArr.filter(function(a){ return Number(a.type) === tb; }).length;
+      var awakeRedRight = awakeArr.filter(function(a){ return Number(a.type) === ta && isRedOrTop(a.type, a.value, 1); }).length;
+      renderAttrs();
+      if (baseRight === baseArr.length && awakeRedRight === awakeArr.length) {
+        refineLocks.base = [];
+        refineLocks.awake = [];
+        syncNativeSoulLocks([], []);
+        renderAttrs();
+        st.innerHTML = cur.name + " 魂力+觉醒(下面全红) 完成！共 " + rounds + " 次";
+        running = false; break;
+      }
+      var locks = computeSoulRefineLocks(c, [], [], tb, ta, cur.maxLock);
+      baseLock = locks.base;
+      awakeLock = locks.awake;
+      refineLocks.base = baseLock.slice();
+      refineLocks.awake = awakeLock.slice();
+      syncNativeSoulLocks(baseLock, awakeLock);
+      renderAttrs();
+      var costs = quenchCosts(false, baseLock.length + awakeLock.length);
+      var missing = missingQuenchCosts(costs);
+      if (missing.length) {
+        st.textContent = "洗练材料不足，已停止：" + missingQuenchText(missing);
+        uiLog(
+          "魂卡洗练材料不足，已停止：" + missingQuenchText(missing),
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      var beforeMaterials = materialSnapshot(costs);
+      model.sendSoulCardQuench(cur.uid, false, baseLock.slice(), awakeLock.slice(), false);
+      if (!(await waitForMaterialConsumed(beforeMaterials, costs, 2200))) {
+        st.textContent = "洗练未扣除材料或请求失败，已停止";
+        uiLog(
+          "魂卡洗练请求未成功，未扣除材料，已停止",
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      await slp(100);
+      var afterCard = model.getSoulCardByUid(cur.uid);
+      recordSoulRefineDetail(
+        "魂力+觉醒",
+        afterCard,
+        rounds + 1,
+        {
+          target: attrName(tb) + " / " + attrName(ta),
+          locks: "魂力" + baseLock.length + " · 觉醒" + awakeLock.length
+        }
+      );
+      rounds++;
+      addUiMetric(
+        "soulRefine",
+        1,
+        UI_STATS.soulRefine % 10 === 0
+          ? "魂卡洗练累计 " + UI_STATS.soulRefine + " 次"
+          : "",
+        "info"
+      );
+      st.textContent = cur.name + " 第" + rounds + "次 | 下面红 " + awakeRedRight + "/" + awakeTotal + " · 锁 觉" + awakeLock.length + " 魂" + baseLock.length + " | 上面类型对 " + baseRight + "/" + baseArr.length;
+      renderAttrs();
+      if (rounds >= 8000) { st.textContent = "达到8000次，停止"; running = false; break; }
+    }
+    renderStopSummary("魂卡魂力/觉醒结束");
+  }
+
+  async function runDivine(){
+    if (running || !cur || !cur.hasDivine) return;
+    if (!featureAllowed("soulRefine")) return;
+    running = true;
+    var divSel = body.querySelector("#sk_divmin");
+    var minCount = divSel ? Number(divSel.value) : 3;
+    var targetValue = body.querySelectorAll("select")[2].value;
+    var td = targetValue === "" ? null : Number(targetValue);
+    var targetLabel = td === null ? "任意相同属性" : attrName(td);
+    var rounds = 0;
+    refineLocks.base = [];
+    refineLocks.awake = [];
+    syncNativeSoulLocks([], []);
+    uiLog("魂卡天赐洗练开始", "info");
+    while (running) {
+      var costs = quenchCosts(true, 0);
+      var missing = missingQuenchCosts(costs);
+      if (missing.length) {
+        st.textContent = "天赐洗练材料不足，已停止：" + missingQuenchText(missing);
+        uiLog(
+          "魂卡天赐洗练材料不足，已停止：" + missingQuenchText(missing),
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      var beforeMaterials = materialSnapshot(costs);
+      model.sendSoulCardDivine(cur.uid);
+      if (!(await waitForMaterialConsumed(beforeMaterials, costs, 2200))) {
+        st.textContent = "天赐洗练未扣除材料或请求失败，已停止";
+        uiLog(
+          "魂卡天赐洗练请求未成功，未扣除材料，已停止",
+          "error",
+          "error"
+        );
+        running = false;
+        break;
+      }
+      await slp(100);
+      var c = model.getSoulCardByUid(cur.uid);
+      recordSoulRefineDetail(
+        "天赐",
+        c,
+        rounds + 1,
+        {
+          target: targetLabel + " ≥" + minCount,
+          locks: "无锁定"
+        }
+      );
+      var dq = c.divineQuenchAttr || [];
+      var counts = {};
+      dq.forEach(function (attr) {
+        counts[attr.type] = (counts[attr.type] || 0) + 1;
+      });
+      var okCount = td === null ? Object.keys(counts).reduce(function (max, type) {
+        return Math.max(max, counts[type]);
+      }, 0) : (counts[td] || 0);
+      renderAttrs();
+      if (okCount >= minCount) {
+        model.sendSoulCardDivineSelect(cur.uid, 0);
+        await slp(200);
+        renderAttrs();
+        st.innerHTML = cur.name + " 天赐 达成！（" + targetLabel + " " + okCount + "/" + dq.length + "，要求≥" + minCount + "）共 " + rounds + " 次";
+        running = false; break;
+      } else {
+        model.sendSoulCardDivineSelect(cur.uid, -1);
+      }
+      rounds++;
+      addUiMetric(
+        "soulRefine",
+        1,
+        UI_STATS.soulRefine % 10 === 0
+          ? "魂卡天赐洗练累计 " + UI_STATS.soulRefine + " 次"
+          : "",
+        "info"
+      );
+      st.textContent = cur.name + " 天赐 第" + rounds + "次 | " + targetLabel + " " + okCount + "/" + dq.length + "（需≥" + minCount + "，不判断颜色）";
+      await slp(300);
+      if (rounds >= 20000) { st.textContent = "达到20000次，停止"; running = false; break; }
+    }
+    renderStopSummary("魂卡天赐洗练结束");
+  }
+
+  cardSel.onchange = function(){ if (running) { st.textContent = "运行中不能换卡"; return; } loadCard(Number(cardSel.value)); };
+  box.querySelector("#sk_stop").onclick = function(){ running = false; st.textContent = "已停止"; renderStopSummary(mode==="evolve"?"魂卡淬炼停止":"魂卡洗练停止"); };
+  box.querySelector("#sk_close").onclick = function(){ running = false; if (box.parentNode) box.parentNode.removeChild(box); };
+
+  var skDragHeader = box.querySelector("#sk_drag");
+  var skDragging = false, skDragX = 0, skDragY = 0;
+  function skMoveBox(e){
+    if (!skDragging) return;
+    var point = e.touches ? e.touches[0] : e;
+    var width = box.offsetWidth || 380;
+    box.style.left = Math.max(
+      6,
+      Math.min(window.innerWidth - width - 6, point.clientX - skDragX)
+    ) + "px";
+    box.style.top = Math.max(
+      6,
+      Math.min(window.innerHeight - 60, point.clientY - skDragY)
+    ) + "px";
+    box.style.right = "auto";
+    if (e.cancelable) e.preventDefault();
+  }
+  function skEndDrag(){
+    skDragging = false;
+    document.removeEventListener("mousemove", skMoveBox);
+    document.removeEventListener("mouseup", skEndDrag);
+    document.removeEventListener("touchmove", skMoveBox);
+    document.removeEventListener("touchend", skEndDrag);
+  }
+  function skBeginDrag(e){
+    var point = e.touches ? e.touches[0] : e;
+    var rect = box.getBoundingClientRect();
+    skDragging = true;
+    skDragX = point.clientX - rect.left;
+    skDragY = point.clientY - rect.top;
+    document.addEventListener("mousemove", skMoveBox);
+    document.addEventListener("mouseup", skEndDrag);
+    document.addEventListener("touchmove", skMoveBox, { passive: false });
+    document.addEventListener("touchend", skEndDrag);
+    if (e.cancelable) e.preventDefault();
+  }
+  skDragHeader.addEventListener("mousedown", skBeginDrag);
+  skDragHeader.addEventListener("touchstart", skBeginDrag, { passive: false });
+
+  loadCard(initialUid, autoLoadedCard);
+  console.log("[魂卡洗练] 镶嵌卡数量=" + equipped.length);
+
+  }
+  var box = document.createElement("div");
+  box.id = "yd_console_box";
+  box.style.cssText = "position:fixed;top:46px;right:12px;z-index:999998;background:#151d16;color:#e6e0cf;padding:11px;border:2px solid #d7b46a;border-radius:12px;font:13px/1.4 sans-serif;width:304px;max-height:90vh;overflow:auto;box-shadow:0 8px 34px #000b";
+  box.innerHTML =
+    "<div id='yd_drag' style='display:flex;align-items:flex-start;cursor:move;user-select:none;margin:-3px -3px 7px;padding:3px;color:#ffe6a8'>" +
+      "<div style='flex:1'>" +
+        "<div style='font-size:17px;font-weight:bold'>跃动控制台</div>" +
+        "<div id='yd_version_line' style='font-size:9px;line-height:1.45;color:#9b9f91'>版本读取中...</div>" +
+      "</div>" +
+      "<div style='display:flex;gap:5px;align-items:center'>" +
+        "<button id='yd_console_min' type='button' title='最小化' style='height:28px;padding:0 8px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:12px;cursor:pointer'>最小化</button>" +
+        "<button id='yd_settings_toggle' type='button' title='设置' style='width:30px;height:28px;padding:0;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#e8d9a8;font-size:18px;line-height:24px;cursor:pointer'>⚙</button>" +
+      "</div>" +
+    "</div>" +
+    "<div id='yd_settings_panel' style='display:none;position:absolute;right:8px;top:47px;width:226px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:20;box-sizing:border-box'>" +
+      "<div style='color:#ffe6a8;font-weight:bold;margin-bottom:7px'>日志与记录设置</div>" +
+      "<div id='yd_log_filters' style='display:flex;gap:10px;align-items:center;margin-bottom:8px;color:#c8c5b8;font-size:11px'>" +
+        "<span style='color:#788575'>日志：</span>" +
+        "<label><input type='checkbox' data-log-type='normal'> 正常</label>" +
+        "<label><input type='checkbox' data-log-type='rateLimit'> 限频</label>" +
+        "<label><input type='checkbox' data-log-type='error'> 报错</label>" +
+      "</div>" +
+      "<div style='display:grid;grid-template-columns:1fr 1fr;gap:6px'>" +
+        "<button id='yd_open_report' type='button' style='padding:6px;border:1px solid #5f816d;border-radius:7px;background:#20352a;color:#b8f0c9;font-size:11px'>打开HTML</button>" +
+        "<button id='yd_download_report' type='button' style='padding:6px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#d8d2c3;font-size:11px'>下载HTML</button>" +
+      "</div>" +
+      "<div style='margin-top:6px;color:#788575;font-size:9px'>记录仅保存在当前页面内存；导出时才生成HTML文件。</div>" +
+      "<button id='yd_settings_close' type='button' style='width:100%;margin-top:8px;padding:5px;border:1px solid #465141;border-radius:6px;background:#222c21;color:#c8c5b8;font-size:11px'>关闭设置</button>" +
+    "</div>" +
+    "<div id='yd_priority_panel' style='display:none;position:absolute;left:8px;right:8px;top:54px;padding:10px;border:1px solid #7d6a43;border-radius:10px;background:#151d16;box-shadow:0 8px 26px #000d;z-index:21;box-sizing:border-box'>" +
+      "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:7px'>" +
+        "<span style='color:#ffe6a8;font-weight:bold'>装备属性优先级</span>" +
+        "<button id='yd_priority_close' type='button' style='padding:3px 8px;border:1px solid #6b715f;border-radius:5px;background:#282d25;color:#d8d2c3'>关闭</button>" +
+      "</div>" +
+      "<div style='color:#9b9f91;font-size:10px;margin-bottom:7px'>上移/下移只交换相邻两项，数字越小优先级越高。</div>" +
+      "<div id='yd_priority_rows'></div>" +
+    "</div>" +
+    "<div id='yd_st' style='margin:5px 0 8px;padding:6px 8px;border:1px solid #354231;border-radius:7px;background:#1e281d;color:#9fd8ff;min-height:30px;box-sizing:border-box'>就绪（可并行；普通/黄金骰子互斥）</div>" +
+    "<div id='yd_content'></div>" +
+    "<div id='yd_stats' style='margin-top:8px;padding:7px 8px;border:1px solid #354231;border-radius:7px;background:#172018;color:#e6e0cf'></div>" +
+    "<div id='yd_log' style='margin-top:7px;padding:4px 8px;border:1px solid #354231;border-radius:7px;background:#111811;max-height:112px;overflow:auto'></div>" +
+    "<div style='display:flex;gap:6px;margin-top:8px'>" +
+      "<button id='yd_stop' style='flex:1;padding:7px 3px;border:1px solid #c87555;border-radius:7px;background:#4a251c;color:#ffd2b7;font-weight:bold'>全部停止</button>" +
+      "<button id='yd_close' style='flex:1;padding:7px 3px;border:1px solid #6b715f;border-radius:7px;background:#282d25;color:#c8c5b8'>关闭面板</button>" +
+    "</div>";
+  document.body.appendChild(box);
+  var st = box.querySelector("#yd_st");
+  var content = box.querySelector("#yd_content");
+  var versionLine = box.querySelector("#yd_version_line");
+  var settingsToggle = box.querySelector("#yd_settings_toggle");
+  var settingsPanel = box.querySelector("#yd_settings_panel");
+  var priorityPanel = box.querySelector("#yd_priority_panel");
+  var priorityRows = box.querySelector("#yd_priority_rows");
+  function currentVersionSummary() {
+    var control = featureControl();
+    var buildTime = window.__YD_RUNTIME_BUILD__ || "未知";
+    var controlVersion = control && control.controlVersion ||
+      window.__YD_CONTROL_VERSION__ || "旧缓存";
+    var source = String(window.__YD_CONTROL_SOURCE__ || "");
+    var sourceLabel = source.indexOf("ghfast.top") >= 0 ? "ghfast" :
+      source.indexOf("githack") >= 0 ? "githack" :
+      source.indexOf("raw.githubusercontent.com") >= 0 ? "GitHub raw" :
+      source.indexOf("jsdelivr") >= 0 ? "jsDelivr" : "未知";
+    var serverId = currentServerCompareId();
+    return "运行包：" + buildTime +
+      " · 配置：" + controlVersion +
+      " · 来源：" + sourceLabel +
+      " · 区服：" + (serverId ? serverId + "区" : "未读取");
+  }

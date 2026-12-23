@@ -1,0 +1,547 @@
+  function openSoulPanel(preferredUid) {
+    if (!featureAllowed("soulRefine")) return;
+    var existing = document.getElementById("yd_soul_panel");
+    if (existing) {
+      if (existing.dataset.busy) { alert("请先停止当前魂卡任务"); return; }
+      existing.remove();
+    }
+
+  var g = window.GameGlobalYDXZ;
+  if (!g) { alert("游戏未加载"); return; }
+  var cfg = g.Config, model = g.SoulCardModel, util = window.OpenBoxUtil;
+  function T(id){ try { return util.ConvertLanguageToText(id); } catch(e){ return id; } }
+  function attrName(type){ var c = cfg.KnightsAttributeConfig[type]; return T(c && c.name); }
+  function isTop(type, value, line){ try { return model.getIsTopAttrValue(type, value, line); } catch(e){ return false; } }
+  function isRedOrTop(type, value, line){ return attrTierIndex(type, value, line) === 6; }
+  function attrValueText(value){
+    return (Number(value || 0) / 100).toFixed(2) + "%";
+  }
+  var ATTR_TIER_COLORS = [
+    "#9aa7b2",
+    "#39d778",
+    "#3aa6ff",
+    "#b45cff",
+    "#ffdf32", "#ff881c", "#ff5049"
+  ];
+
+  function attrTierIndex(type, value, line){
+    try {
+      if (typeof model.getSoulCardAttrTierImage === "function") {
+        var image = model.getSoulCardAttrTierImage(
+          Number(type),
+          Number(value),
+          Number(line)
+        );
+        var matched = /dian([1-7])/.exec(String(image || ""));
+        if (matched) return Number(matched[1]) - 1;
+      }
+    } catch (e) {}
+
+    try {
+      var table = cfg.SoulCardEntryColorConfig &&
+        cfg.SoulCardEntryColorConfig[Number(type)];
+      if (!table) return 0;
+      var keys = Object.keys(table).map(Number).sort(function(a, b){
+        return a - b;
+      });
+      if (!keys.length) return 0;
+      var first = table[keys[0]], last = table[keys[keys.length - 1]];
+      var min = Number(
+        line === 0 ? first.min : line === 1 ? first.awakeMin : first.divineMin
+      );
+      var max = Number(
+        line === 0 ? last.max : line === 1 ? last.awakeMax : last.divineMax
+      );
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+        return 0;
+      }
+      var ratio = (Number(value) - min) / (max - min);
+      var thresholds = cfg.SoulCardBaseConfig &&
+        cfg.SoulCardBaseConfig.entryColor || [];
+      for (var i = thresholds.length - 1; i >= 0; i--) {
+        if (ratio >= Number(thresholds[i])) return i;
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function attrColor(type, value, line){
+    return ATTR_TIER_COLORS[
+      Math.max(0, Math.min(
+        ATTR_TIER_COLORS.length - 1,
+        attrTierIndex(type, value, line)
+      ))
+    ];
+  }
+  function attrHtml(attr, line){
+    if (!attr) return "";
+    var color = attrColor(attr.type, attr.value, line);
+    return (
+      "<span style='color:" + color + "'>●</span> " +
+      "<span style='color:" + color + "'>" + attrName(attr.type) + "</span> " +
+      "<span style='color:" + color + ";font-weight:bold'>" +
+      attrValueText(attr.value) + "</span>"
+    );
+  }
+
+  function soulAttrText(attrs, line){
+    return (attrs || []).map(function(attr){
+      return attrName(attr.type) + " " + attrValueText(attr.value) +
+        (isTop(attr.type, attr.value, line) ? "★" : "");
+    }).join(" · ") || "无";
+  }
+
+  function recordSoulRefineDetail(mode, card, round, extra){
+    if (!card) return;
+    pushBounded(UI_REFINE_DETAILS, {
+      time: uiNow(),
+      mode: mode,
+      round: round,
+      card: cur ? cur.name : String(card.id || ""),
+      target: extra && extra.target || "",
+      locks: extra && extra.locks || "",
+      baseCurrent: soulAttrText(card.baseAttr, 0),
+      baseWashed: soulAttrText(card.baseQuenchAttr, 0),
+      awakeCurrent: soulAttrText(card.awakeAttr, 1),
+      awakeWashed: soulAttrText(card.awakeQuenchAttr, 1),
+      divineCurrent: soulAttrText(card.divineAttr, 2),
+      divineWashed: soulAttrText(card.divineQuenchAttr, 2)
+    });
+  }
+
+  function computeSoulRefineLocks(card, pendingBase, pendingAwake, baseTarget, awakeTarget, maxLock){
+    var baseLock = [];
+    var awakeLock = [];
+    var awakeSource = pendingAwake && pendingAwake.length
+      ? pendingAwake
+      : (card.awakeAttr || []);
+    var baseSource = pendingBase && pendingBase.length
+      ? pendingBase
+      : (card.baseAttr || []);
+    var baseLocked = {};
+    var awakeLocked = {};
+    function remaining() {
+      return Math.max(0, Number(maxLock || 0) - baseLock.length - awakeLock.length);
+    }
+    function addAwake(index) {
+      if (!awakeLocked[index] && remaining() > 0) {
+        awakeLocked[index] = true;
+        awakeLock.push(index);
+      }
+    }
+    function addBase(index) {
+      if (!baseLocked[index] && remaining() > 0) {
+        baseLocked[index] = true;
+        baseLock.push(index);
+      }
+    }
+
+    // 仅原生 dian7 是红色。觉醒未全部达标时不锁基础魂力。
+    for (var i = 0; i < awakeSource.length; i++) {
+      var awakeAttr = awakeSource[i];
+      if (
+        awakeAttr &&
+        Number(awakeAttr.type) === awakeTarget &&
+        isRedOrTop(awakeAttr.type, awakeAttr.value, 1)
+      ) {
+        addAwake(i);
+      }
+    }
+
+    var awakeAllRed = awakeSource.length > 0 && awakeLock.length >= awakeSource.length;
+
+    if (awakeAllRed || !awakeSource.length) {
+      // 名额有限时保留品质最高的基础目标词条。
+      baseSource.map(function(a,i){return {attr:a,index:i};})
+        .filter(function(x){return x.attr && Number(x.attr.type)===baseTarget;})
+        .sort(function(a,b){return Number(b.attr.value)-Number(a.attr.value);})
+        .forEach(function(x){addBase(x.index);});
+    }
+    return { base: baseLock, awake: awakeLock };
+  }
+
+  function syncNativeSoulLocks(baseLocks, awakeLocks){
+    var nativePanel = findOpenSoulNode(["SoulCardQuenchingPanelSkin"]);
+    if (!nativePanel) return false;
+    baseLocks = baseLocks || [];
+    awakeLocks = awakeLocks || [];
+    nativePanel.baseAttrLockPos = {};
+    nativePanel.awakeAttrLosckPos = {};
+    baseLocks.forEach(function(index){
+      nativePanel.baseAttrLockPos[index] = true;
+    });
+    awakeLocks.forEach(function(index){
+      nativePanel.awakeAttrLosckPos[index] = true;
+    });
+    nativePanel.lockAttrCount = baseLocks.length + awakeLocks.length;
+    if (cur && cur.maxLock) nativePanel.maxLockAttrCount = cur.maxLock;
+    try {
+      if (typeof nativePanel.refreshUI === "function") {
+        nativePanel.refreshUI(cur && cur.uid, false);
+      } else if (typeof nativePanel.upDateInfoUI === "function") {
+        nativePanel.upDateInfoUI();
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function getEquippedCards(){
+    var base = model._baseInfo, result = [];
+    if (!base || !base.pages) return result;
+    var pageKeys = Object.keys(base.pages);
+    for (var ki = 0; ki < pageKeys.length; ki++) {
+      var pageKey = pageKeys[ki], page = base.pages[pageKey], equips = page && page.equips;
+      if (!equips) continue;
+      var slotKeys = Object.keys(equips);
+      for (var si = 0; si < slotKeys.length; si++) {
+        var uid = equips[slotKeys[si]];
+        if (!uid) continue;
+        var card = model.getSoulCardByUid(uid);
+        if (!card) continue;
+        var c2 = cfg.SoulCardConfig[card.id];
+        result.push({ page: Number(pageKey), uid: uid, id: card.id, name: T(c2 && c2.nameDesc), lv: card.lv || 0, star: card.starLv || 0 });
+      }
+    }
+    return result;
+  }
+  preferredUid = preferredUid || findOpenSoulUid(["SoulCardEvolvePanelSkin", "SoulCardQuenchingPanelSkin"]);
+  var equipped = getEquippedCards();
+  if (preferredUid) {
+    var prefCard = model.getSoulCardByUid(Number(preferredUid));
+    if (prefCard && !equipped.some(function(x){ return Number(x.uid) === Number(preferredUid); })) {
+      var pc2 = cfg.SoulCardConfig[prefCard.id];
+      equipped.unshift({ page: 0, uid: prefCard.uid, id: prefCard.id, name: T(pc2 && pc2.nameDesc) + " [背包]", lv: prefCard.lv || 0, star: prefCard.starLv || 0 });
+    }
+  }
+  if (!equipped.length) { alert("没有读到镶嵌的魂卡"); return; }
+  var initialUid = preferredUid ? Number(preferredUid) : findOpenSoulUid(["SoulCardQuenchingPanelSkin"]);
+  var autoLoadedCard = !!initialUid;
+  if (!initialUid) initialUid = equipped[0].uid;
+
+  var box = document.createElement("div");
+  box.id = "yd_soul_panel";
+  box.style.cssText = "position:fixed;top:40px;right:10px;z-index:999999;background:#1a2118;color:#e6e0cf;padding:10px;border:2px solid #d7b46a;border-radius:10px;font:12px/1.45 sans-serif;width:380px;max-height:88vh;overflow:auto;box-shadow:0 6px 30px #0008";
+  if (!document.getElementById("yd_soul_panel_style")) {
+    var soulStyle = document.createElement("style");
+    soulStyle.id = "yd_soul_panel_style";
+    soulStyle.textContent =
+      "#yd_soul_panel .yd-soul-field{display:grid;grid-template-columns:82px minmax(0,1fr);" +
+      "gap:8px;align-items:center;margin:6px 0;color:#d8d2c3}" +
+      "#yd_soul_panel .yd-soul-select{width:100%;min-width:0;height:32px;box-sizing:border-box;" +
+      "padding:5px 30px 5px 10px;border:1px solid #587064;border-radius:7px;" +
+      "background-color:#1b2a25;background-image:" +
+      "linear-gradient(45deg,transparent 50%,#d9c77a 50%)," +
+      "linear-gradient(135deg,#d9c77a 50%,transparent 50%);" +
+      "background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;" +
+      "background-size:5px 5px,5px 5px;background-repeat:no-repeat;" +
+      "color:#f3ead2;font:13px sans-serif;outline:none;color-scheme:dark;" +
+      "-webkit-appearance:none;appearance:none;box-shadow:inset 0 1px 0 #ffffff0d}" +
+      "#yd_soul_panel .yd-soul-select:hover{border-color:#c8a95d;background-color:#24382f}" +
+      "#yd_soul_panel .yd-soul-select:focus{border-color:#e0c06a;" +
+      "box-shadow:0 0 0 2px #e0c06a33}" +
+      "#yd_soul_panel .yd-soul-select option{background:#1b2118;color:#f3ead2}" +
+      "#yd_soul_panel .yd-soul-select-compact{width:92px}" +
+      "#yd_soul_panel button{min-height:34px;min-width:96px;padding:7px 16px;" +
+      "border:1px solid #7d6a43;border-radius:8px;cursor:pointer;" +
+      "background:linear-gradient(180deg,#4b3a1d,#2b2214);" +
+      "color:#ffe6a8;font:bold 13px sans-serif;text-shadow:0 1px 2px #000;" +
+      "box-shadow:inset 0 1px 0 #ffffff18,0 2px 5px #0008;transition:.12s}" +
+      "#yd_soul_panel button:hover{filter:brightness(1.15);transform:translateY(-1px)}" +
+      "#yd_soul_panel button:active{transform:translateY(1px);box-shadow:inset 0 2px 5px #0008}" +
+      "#yd_soul_panel button:disabled{opacity:.45;cursor:not-allowed;transform:none}" +
+      "#yd_soul_panel #sk_goBA,#yd_soul_panel #sk_goD{min-width:152px;" +
+      "border-color:#7cf2a2;background:linear-gradient(180deg,#35d86f,#178743);" +
+      "color:#fff;text-shadow:0 1px 2px #064c25}" +
+      "#yd_soul_panel #sk_stop{border-color:#e18e7c;" +
+      "background:linear-gradient(180deg,#7a3b30,#431f1a);color:#ffd6cb}" +
+      "#yd_soul_panel #sk_close{border-color:#6c7467;" +
+      "background:linear-gradient(180deg,#343b32,#20251f);color:#ddd8ca}";
+    document.head.appendChild(soulStyle);
+  }
+  var groups = { 1: [], 2: [], 3: [] };
+  equipped.forEach(function(c){
+    var cfg2 = cfg.SoulCardConfig[c.id];
+    var ct = cfg2 && cfg2.cardType;
+    if (groups[ct]) groups[ct].push(c);
+  });
+  var cardOpts = "";
+  [[1, "攻击"], [2, "防御"], [3, "特殊"]].forEach(function(g){
+    if (!groups[g[0]].length) return;
+    cardOpts += "<optgroup label='" + g[1] + "（" + groups[g[0]].length + "张）'>";
+    groups[g[0]].forEach(function(c){
+      cardOpts += "<option value='" + c.uid + "'>" + c.name + " +" + c.lv + " " + ("★".repeat(Math.min(c.star,8))) + " (" + c.uid + ")</option>";
+    });
+    cardOpts += "</optgroup>";
+  });
+  box.innerHTML =
+    "<div id='sk_drag' style='cursor:move;user-select:none;color:#ffe6a8;font-size:16px;font-weight:bold;margin:-2px 0 6px;padding:2px 0'>魂卡洗练与淬炼</div>" +
+    "<div class='yd-soul-field'><span>选择魂卡</span><select id='sk_card' class='yd-soul-select'>" + cardOpts + "</select></div>" +
+    "<div id='sk_attrs' style='margin:4px 0;padding:5px;background:linear-gradient(180deg,rgba(24,43,58,.82),rgba(19,34,46,.9));border:1px solid rgba(154,187,211,.25);border-radius:7px'></div>" +
+    "<div id='sk_evolve' style='margin:8px 0;display:flex;gap:6px;align-items:center'>" +
+    "<label style='cursor:pointer;padding:6px;flex:1'><input type='checkbox' id='sk_all' style='accent-color:#38d49a;vertical-align:middle'> 全选未满</label>" +
+    "<button id='sk_evolve_go' style='background:#20564b;border-color:#5cb89d'>淬炼所选</button></div>" +
+    "<div id='sk_body'></div>" +
+    "<div id='sk_st' style='margin:6px 0;color:#9fd8ff;min-height:32px'>就绪</div>" +
+    "<button id='sk_stop'>停止</button> <button id='sk_close'>关闭</button>";
+  document.body.appendChild(box);
+
+  var body = box.querySelector("#sk_body");
+  var attrBox = box.querySelector("#sk_attrs");
+  var st = box.querySelector("#sk_st");
+  var cardSel = box.querySelector("#sk_card");
+  var running = false, cur = null;
+  var refineLocks = { base: [], awake: [] };
+
+  function slp(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function makeOptions(baseId){
+    if (!baseId) return [];
+    var vc = cfg.SoulCardEntryValueConfig[baseId];
+    return (vc && vc.entryAttr || []).map(function(a){ return { type: a.id, name: attrName(a.id) }; });
+  }
+  function selHtml(label, opts){
+    var s = "<div class='yd-soul-field'><span>" + label + "</span>" +
+      "<select class='yd-soul-select'>";
+    opts.forEach(function(o){ s += "<option value='" + o.type + "'>" + o.name + "</option>"; });
+    return s + "</select></div>";
+  }
+
+  var selected = {}, mode = "", canEvolve = featureState("soulEvolve").enabled;
+  var tools = box.querySelector("#sk_evolve"), all = box.querySelector("#sk_all"), go = box.querySelector("#sk_evolve_go");
+  function updateSelection(){
+    var inputs = attrBox.querySelectorAll("input[data-key]:not(:disabled)");
+    var n = attrBox.querySelectorAll("input[data-key]:checked:not(:disabled)").length;
+    all.checked = n > 0 && n === inputs.length;
+    all.indeterminate = n > 0 && n < inputs.length;
+    all.disabled = !inputs.length;
+    go.disabled = !n;
+    go.textContent = "淬炼所选（" + n + "）";
+  }
+  attrBox.onchange = function(e){
+    if (!mode && e.target.dataset.key) { selected[e.target.dataset.key] = e.target.checked; updateSelection(); }
+  };
+  all.onchange = function(){
+    attrBox.querySelectorAll("input[data-key]:not(:disabled)").forEach(function(input){
+      selected[input.dataset.key] = input.checked = all.checked;
+    });
+    updateSelection();
+  };
+  async function startTask(kind, task){
+    if (mode || !cur) return;
+    mode = box.dataset.busy = kind;
+    cardSel.disabled = true;
+    body.querySelectorAll("button,select").forEach(function(el){el.disabled=true});
+    try { renderAttrs(); await task(); }
+    catch(e){ st.textContent = "已停止 · " + e.message; }
+    finally {
+      running = false;
+      mode = "";
+      delete box.dataset.busy;
+      cardSel.disabled = false;
+      body.querySelectorAll("button,select").forEach(function(el){el.disabled=false});
+      renderAttrs();
+    }
+  }
+  go.onclick = function(){return startTask("evolve",runSelected)};
+  function cardRows(card){
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var groups2 = [
+      { line: 0, prefix: "魂", attrs: card.baseAttr || [] },
+      { line: 1, prefix: "觉", attrs: card.awakeAttr || [] },
+      { line: 2, prefix: "天", attrs: card.divineAttr || [] }
+    ];
+    var rows = [];
+    groups2.forEach(function(group){
+      group.attrs.forEach(function(attr, index){
+        var key = group.line + ":" + index;
+        var max = Number(model.getEvolveMax(attr.type, cardCfg.quality, group.line)) || 0;
+        var isMax = !!model.getEvolveAttrIsMax(attr.type, cardCfg.quality, attr.value, group.line);
+        if (selected[key] === undefined) selected[key] = !isMax;
+        rows.push({
+          key: key, line: group.line, index: index, prefix: group.prefix,
+          attr: attr, name: attrName(attr.type), max: max, isMax: isMax, selected: selected[key] !== false
+        });
+      });
+    });
+    return rows;
+  }
+  function costState(){
+    var costs = cur && cur.qualityCfg && cur.qualityCfg.evolveCost;
+    var missing = [];
+    if (!costs || !costs.length) return { ok: false, missing: missing };
+    for (var i = 0; i < costs.length; i++) {
+      var need = Number(costs[i].count || 0);
+      var have = Number(g.OpenBoxModel.getItemCountById(costs[i].id) || 0);
+      if (have < need) missing.push({ id: costs[i].id, need: need, have: have });
+    }
+    return { ok: missing.length === 0, missing: missing };
+  }
+
+  function missingCostText(missing){
+    if (!missing.length) return "材料配置缺失";
+    return missing.map(function(item){
+      return "道具" + item.id + " 需要" + item.need + "，现有" + item.have;
+    }).join("；");
+  }
+
+  async function runSelected(){
+    if (running || !cur || !__consoleAllowed()) return;
+    if (!featureAllowed("soulEvolve")) return;
+    if (!model.isOpenEvolve || !model.isOpenEvolve(cur.quality)) { st.textContent = "品质不足"; return; }
+    var startCard = model.getSoulCardByUid(cur.uid);
+    if (!startCard) { st.textContent = "读不到卡"; return; }
+    if ((startCard.baseQuenchAttr || []).length || (startCard.awakeQuenchAttr || []).length || (startCard.divineQuenchAttr || []).length) {
+      st.textContent = "请先处理洗练的保留/替换"; return;
+    }
+    var allRows = cardRows(startCard);
+    var selectedRows = allRows.filter(function(row){ return row.selected; });
+    var chosen = selectedRows.filter(function(row){ return !row.isMax; });
+    if (!selectedRows.length) { st.textContent = "未选择任何词条"; return; }
+    if (!chosen.length) { st.textContent = "所选词条均已满值，无需淬炼"; return; }
+    var cost = costState();
+    if (!cost.ok) {
+      st.textContent = "淬炼材料不足，无法开始：" + missingCostText(cost.missing);
+      return;
+    }
+
+    running = true;
+    uiLog("魂卡淬炼开始", "info");
+    var stopMessage = "";
+    for (var ci = 0; ci < chosen.length && running; ci++) {
+      var row = chosen[ci], guard = 0;
+      while (running) {
+        var card = model.getSoulCardByUid(cur.uid);
+        if (!card) { st.textContent = "魂卡数据丢失"; running = false; break; }
+        var attrs = row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr);
+        var attr = attrs && attrs[row.index];
+        if (!attr || attr.type !== row.attr.type) { st.textContent="词条已变化，停止淬炼"; running = false; break; }
+        if (model.getEvolveAttrIsMax(attr.type, cur.quality, attr.value, row.line)) break;
+        cost = costState();
+        if (!cost.ok) {
+          stopMessage = "淬炼材料不足，已停止：" + missingCostText(cost.missing);
+          running = false;
+          break;
+        }
+        var before = Number(attr.value) || 0;
+        st.textContent = "正在淬炼 " + row.prefix + (row.index + 1) + " " + row.name + "，当前 " +
+          attrValueText(before) + " / " + attrValueText(row.max);
+        model.sendSoulCardEvolve(cur.uid, row.index, row.line);
+        addUiMetric(
+          "soulEvolve",
+          1,
+          UI_STATS.soulEvolve % 10 === 0
+            ? "魂卡淬炼累计 " + UI_STATS.soulEvolve + " 次"
+            : "",
+          "info"
+        );
+        var updated = false;
+        for (var wait = 0; running && wait < 24; wait++) {
+          await slp(100);
+          card = model.getSoulCardByUid(cur.uid);
+          attrs = card && (row.line === 0 ? card.baseAttr : (row.line === 1 ? card.awakeAttr : card.divineAttr));
+          attr = attrs && attrs[row.index];
+          if (attr && Number(attr.value) !== before) { updated = true; break; }
+        }
+        renderAttrs();
+        if (!running) return;
+        if (!updated) { st.textContent = "淬炼没有响应，已停止"; running = false; break; }
+        guard++;
+        if (guard >= 1000) { st.textContent = "单条达到1000次上限，停止"; running = false; break; }
+        await slp(90);
+      }
+    }
+    if (!running && !stopMessage) return;
+    running = false;
+    renderAttrs();
+    st.textContent = stopMessage || "所选词条已全部淬炼满值";
+    renderStopSummary("魂卡淬炼结束");
+  }
+  var COL = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 3px;box-sizing:border-box";
+  function cell(txt, color){ return "<div style='" + COL + ";width:168px;color:" + color + "'>" + txt + "</div>"; }
+  function renderAttrs(){
+    if (!cur) return;
+    var c = model.getSoulCardByUid(cur.uid);
+    if (!c) { attrBox.textContent = "读不到卡"; return; }
+    var showChecks = canEvolve && !mode;
+    tools.style.display = showChecks ? "flex" : "none";
+    var rows = {};
+    if (showChecks) cardRows(c).forEach(function(row){rows[row.key]=row});
+    function block(name, curArr, newArr, li, lockIndexes){
+      curArr = curArr || []; newArr = newArr || [];
+      lockIndexes = lockIndexes || [];
+      if (!curArr.length && !newArr.length) return "";
+      var html =
+        "<div style='margin-top:7px'>" +
+          "<div style='display:flex;align-items:center;gap:7px;margin:0 3px 4px;color:#fff;font-weight:bold;text-shadow:0 1px 2px #000'>" +
+            "<span style='flex:1;height:1px;background:linear-gradient(90deg,transparent,#8ea6c9)'></span>" +
+            "<span style='white-space:nowrap'>" + name + "</span>" +
+            "<span style='flex:1;height:1px;background:linear-gradient(90deg,#8ea6c9,transparent)'></span>" +
+          "</div>" +
+          "<div style='padding:3px 5px;background:rgba(31,48,60,.72);border:1px solid rgba(154,187,211,.22);border-radius:7px'>";
+      var n = Math.max(curArr.length, newArr.length);
+      for (var i = 0; i < n; i++) {
+        var a = curArr[i], b = newArr[i];
+        var lockMark = a && lockIndexes.indexOf(i) >= 0
+          ? "<span style='color:#d7e3e9;text-shadow:0 0 2px #000'>🔒</span>"
+          : "";
+        var row = rows[li+":"+i];
+        if (row) lockMark = row.isMax ? "<span title='已满值' style='color:#e9c573'>满</span>" :
+          "<input type='checkbox' aria-label='淬炼"+name+"第"+(i+1)+"条' data-key='"+row.key+"' style='width:16px;height:16px;margin:0;cursor:pointer;accent-color:#38d49a' "+(row.selected?"checked":"")+">";
+        html +=
+          "<div style='display:grid;grid-template-columns:20px 1fr 20px 1fr;gap:4px;align-items:center;min-height:21px;border-bottom:1px solid rgba(154,187,211,.12)'>" +
+            "<div style='text-align:center'>" + lockMark + "</div>" +
+            "<div style='min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" +
+              (a ? attrHtml(a, li) : "") + "</div>" +
+            "<div style='color:#35f08b;font-weight:bold;text-align:center'>" +
+              (a || b ? "➜" : "") + "</div>" +
+            "<div style='min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" +
+              (b ? attrHtml(b, li) : "") + "</div>" +
+          "</div>";
+      }
+      return html + "</div></div>";
+    }
+    var html = block("魂力", c.baseAttr, c.baseQuenchAttr, 0, refineLocks.base)
+      + block("觉醒魂力", c.awakeAttr, c.awakeQuenchAttr, 1, refineLocks.awake)
+      + block("天赐", c.divineAttr, c.divineQuenchAttr, 2, []);
+    attrBox.innerHTML = html || "（无属性）";
+    if (showChecks) updateSelection();
+  }
+
+  function loadCard(uid, autoLoaded){
+    var card = model.getSoulCardByUid(uid);
+    if (!card) { st.textContent = "读不到卡"; return; }
+    var cardCfg = cfg.SoulCardConfig[card.id];
+    var entry = cfg.SoulCardEntryConfig[card.id] || {};
+    var qc = cfg.SoulCardQualityConfig[cardCfg.quality] || {};
+    refineLocks.base = [];
+    refineLocks.awake = [];
+    syncNativeSoulLocks([], []);
+    selected = {};
+    cur = { quality: cardCfg.quality, qualityCfg: qc, uid: uid, id: card.id, name: T(cardCfg.nameDesc), maxLock: Number(qc.entryLockCountLimit) || 0,
+      hasDivine: !!entry.divineEntryBase,
+      baseOpts: makeOptions(entry.normalEntryBase), awakeOpts: makeOptions(entry.awakeEntryBase), divineOpts: makeOptions(entry.divineEntryBase) };
+    cardSel.value = String(uid);
+    var html = "<div style='color:#9fc6a0;font-size:11px'>锁定上限：" + cur.maxLock + "（先锁觉醒红色目标，觉醒全部达标后才锁魂力目标）</div>" +
+      "<div style='color:#ffd27a'>— 魂力 + 觉醒 —</div>" +
+      selHtml("魂力目标", cur.baseOpts) + selHtml("觉醒目标", cur.awakeOpts) +
+      "<button id='sk_goBA'>开始洗 魂力+觉醒</button>";
+    if (cur.hasDivine) {
+      html += "<div style='margin-top:5px;color:#ffd27a'>— 天赐（无锁定，达到最少条数就替换） —</div>" +
+        selHtml("天赐目标", cur.divineOpts) +
+      "<div class='yd-soul-field'><span>最少条数</span><select id='sk_divmin' class='yd-soul-select yd-soul-select-compact'>" +
+        "<option value='1'>1条</option><option value='2'>2条</option><option value='3' selected>3条</option></select></div>" +
+        "<button id='sk_goD'>开始洗 天赐</button>";
+    }
+    body.innerHTML = html;
+    if (cur.hasDivine) {
+      var divineTarget = body.querySelectorAll("select")[2];
+      var emptyTarget = document.createElement("option");
+      emptyTarget.value = "";
+      emptyTarget.textContent = "空（任意相同属性）";
+      divineTarget.insertBefore(emptyTarget, divineTarget.firstChild);
+    }
+    body.querySelector("#sk_goBA").onclick = function(){return startTask("wash",runBaseAwake)};
+    if (cur.hasDivine) body.querySelector("#sk_goD").onclick = function(){return startTask("wash",runDivine)};
+    renderAttrs();
+    st.textContent = (autoLoaded ? "已自动带入当前打开的魂卡：" : "已选择魂卡：") + cur.name + " (uid=" + uid + ")";
+  }
+

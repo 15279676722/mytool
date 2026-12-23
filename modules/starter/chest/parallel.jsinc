@@ -1,0 +1,474 @@
+  function startParallelChestLoop(token, independent) {
+    if(islandOnlyMode)return;
+    stopParallelChestLoop();
+    parallelChest.opened = 0;
+    parallelChest.lastReportAt = 0;
+    parallelChest.waitingSince = 0;
+    parallelChest.retryWear = false;
+    parallelChest.independent = !!independent;
+    parallelChest.runToken = token;
+    var loopToken = parallelChest.token;
+    var alive = function () {
+      if (loopToken !== parallelChest.token || !parallelChestEnabled()) {
+        return false;
+      }
+      return independent || (running && token === runToken);
+    };
+    var tick = async function () {
+      parallelChest.timer = null;
+      if (!alive()) return;
+      var delay = 600;
+      try {
+        delay = await parallelChestStep(token);
+      } catch (error) {
+        delay = 2000;
+      }
+      if (!alive()) return;
+      if (!(delay >= 25)) delay = 25;
+      parallelChest.timer = setTimeout(tick, delay);
+    };
+    parallelChest.timer = setTimeout(tick, 800);
+    addParallelLog("chest",
+      "开箱并行循环已启动（面板开关可随时关闭）", "success");
+  }
+
+  async function parallelChestStep(token) {
+    if(window.__ydChestExchange)return 300;
+    if (!parallelChestEnabled()) return 1500;
+    if (battleLayerActive()) return 400;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function") return 3000;
+    if (allEquippedSupreme(g)) {
+      var pendingList = [];
+      try {
+        if (typeof model.getOpenList === "function") {
+          pendingList = model.getOpenList() || [];
+        }
+      } catch (e) {}
+      if(!pendingList.length&&pendingSupremeConversion?.g===g&&pendingSupremeConversion.actor===g.actorModel?.actorID&&
+         !parallelChest.independent&&dailyTaskStillAlive(token)&&loadDailySelection().daily_chest_exchange&&
+         !chestRequestRunning&&!sellRequestRunning&&!keepEquipRunning&&!equipRefineState.running&&
+         !dailyBatchState.runningFlags?.equip_auto_refine&&!dailyBatchState.runningFlags?.chest_auto_open){
+        try{await trackedDaily("daily_chest_exchange",g,token,runDailyChestConversion);}
+        catch(e){addParallelLog("chest","一键开箱："+errorText(e),"warn");}
+        return 300;
+      }
+      if (!pendingList.length && await refineLowestStarBatch(token)) {
+        return 80;
+      }
+    }
+    var task = null;
+    try { task = currentMainTask(); } catch (e) {}
+    var config = null;
+    if (task) {
+      try {
+        config = g.Config.KnightsMainTaskConfig[task.id] || null;
+      } catch (e) {}
+    }
+    if (isEquipTask(task, config) || isSellEquipTask(task, config)) {
+      return 600;
+    }
+    var stock = 0;
+    try {
+      stock = Number(model.getItemCountById(OPEN_BOX_ITEM_ID)) || 0;
+    } catch (e) {}
+    var openList = [];
+    try {
+      if (typeof model.getOpenList === "function") {
+        openList = model.getOpenList() || [];
+      }
+    } catch (e) {}
+    var fastMode = fastOpenEnabled();
+    if (openList.length > 0) {
+      if (chestRequestRunning || sellRequestRunning || keepEquipRunning) {
+        return fastMode ? 35 : 200;
+      }
+      parallelChest.waitingSince = parallelChest.waitingSince || Date.now();
+      if (fastMode) {
+        if (!parallelChest.retryWear && equippedCountAtQuality(model, 1) < 12) {
+          parallelChest.retryWear = true;
+          lockedEquipParts = {};
+          await keepHighPowerEquipment(token);
+          return 40;
+        }
+        if (findMissingSupremeInOpenList(g, model).length > 0) {
+          await equipMissingSupremeInOpenList(token);
+        }
+        var quickSold = await autoSellOpenList(token, true, true);
+        if (quickSold) {
+          parallelChest.waitingSince = 0;
+          parallelChest.retryWear = false;
+          return starterChestGapMs();
+        }
+        // 开箱位残留装备卖不掉（如被标为 keptEquipmentUids / protectedEquip 且战力更高未穿戴）→ 先强制尝试穿戴，仍残留则强制出售清位
+        if (Date.now() - parallelChest.waitingSince > 2500) {
+          var stuckList = [];
+          try { stuckList = (model.getOpenList() || []).filter(function (eq) { return eq && Number(eq.uid) > 0; }); } catch (e) {}
+          if (stuckList.length) {
+            stuckList.forEach(function (eq) { delete keptEquipmentUids[eq.uid]; });
+            lockedEquipParts = {};
+            try { await keepHighPowerEquipment(token); } catch (e) {}
+            var stillStuck = [];
+            try { stillStuck = (model.getOpenList() || []).filter(function (eq) { return eq && Number(eq.uid) > 0; }); } catch (e) {}
+            if (stillStuck.length && !sellRequestRunning && typeof model.sendSellEquip === "function") {
+              addParallelLog("chest", "并行开箱：检测到 " + stillStuck.length + " 件残留阻塞装备，强制清理以恢复开箱", "warn");
+              sellRequestRunning = true;
+              try {
+                await recycleOpenEquipmentConfirmed(model,stillStuck,0,token);
+                await sleep(220);
+              } catch (e) {} finally {
+                sellRequestRunning = false;
+              }
+            }
+          }
+          parallelChest.waitingSince = Date.now();
+        }
+        return 400;
+      }
+      await autoSellOpenList(token,false,false);
+      return 600;
+    }
+    parallelChest.waitingSince = 0;
+    parallelChest.retryWear = false;
+    if (stock <= 0) {
+      if (Date.now() - parallelChest.lastReportAt > 60000) {
+        parallelChest.lastReportAt = Date.now();
+        addParallelLog("chest",
+          "并行开箱：宝箱库存为 0，等待游戏同步", "warn");
+      }
+      return 3000;
+    }
+    if (chestRequestRunning) return fastMode ? 30 : 120;
+    if (openTaskChest(null, null, true, true)) {
+      parallelChest.opened += 1;
+      if (fastMode) recordFastRound(Date.now());
+      if (Date.now() - parallelChest.lastReportAt > 30000) {
+        parallelChest.lastReportAt = Date.now();
+        addParallelLog("chest",
+          "并行开箱进行中：库存约 " + stock + "，已开 " +
+          parallelChest.opened + " 次", "info"
+        );
+      }
+      return fastMode ? starterChestGapMs() : 500;
+    }
+    return 500;
+  }
+
+  var CHEST_SPEEDS = [1, 2, 3, 5, 8, 10, 15];
+  var CHEST_PROFILES = {
+    1: { factor: 1, sellBatch: 20, batchGapMs: 50 },
+    2: { factor: 1.2, sellBatch: 20, batchGapMs: 42 },
+    3: { factor: 1.4, sellBatch: 25, batchGapMs: 36 },
+    5: { factor: 1.5, sellBatch: 50, batchGapMs: 33 },
+    8: { factor: 2.5, sellBatch: 80, batchGapMs: 20 },
+    10: { factor: 3.5, sellBatch: 100, batchGapMs: 14 },
+    15: { factor: 5.0, sellBatch: 150, batchGapMs: 8 }
+  };
+  var CHEST_SPEED_KEY = "yd_starter_chest_speed";
+  var starterChestSpeed = 5;
+  try {
+    var savedSpeed = Number(window.localStorage.getItem(CHEST_SPEED_KEY));
+    if (CHEST_SPEEDS.indexOf(savedSpeed) >= 0) starterChestSpeed = savedSpeed;
+  } catch (e) {}
+  var CHEST_FALLBACK_COUNTS = [50, 20, 15, 10, 5, 1];
+  var chestBatchCap = 50;
+  var lastKnownBoxTier = 0;
+
+  function starterChestProfile() {
+    return CHEST_PROFILES[starterChestSpeed] || CHEST_PROFILES[5];
+  }
+
+  function starterChestGapMs() {
+    return Math.max(8, starterChestProfile().batchGapMs + (fastChestThrottle.extraMs || 0));
+  }
+
+  function stepDownChestBatchCap(failedCount, capacity) {
+    var floor = Math.max(1, Number(capacity) || 1);
+    for (var i = 0; i < CHEST_FALLBACK_COUNTS.length; i++) {
+      var c = CHEST_FALLBACK_COUNTS[i];
+      if (c < failedCount) {
+        chestBatchCap = Math.max(floor, c);
+        return chestBatchCap;
+      }
+    }
+    chestBatchCap = floor;
+    return chestBatchCap;
+  }
+
+  var fastRoundStats = { rounds: 0, totalMs: 0, lastAt: 0 };
+  var fastChestThrottle = { extraMs: 0, okStreak: 0, count: 0 };
+
+  function recordFastRound(stamp) {
+    var now = Number(stamp) || Date.now();
+    if (fastRoundStats.lastAt) {
+      fastRoundStats.rounds += 1;
+      fastRoundStats.totalMs += now - fastRoundStats.lastAt;
+      if (fastRoundStats.rounds >= 20) {
+        addLog(
+          "极速开箱：近 " + fastRoundStats.rounds + " 轮平均 " +
+          Math.round(fastRoundStats.totalMs / fastRoundStats.rounds) +
+          " ms/轮",
+          "success"
+        );
+        fastRoundStats.rounds = 0;
+        fastRoundStats.totalMs = 0;
+      }
+    }
+    fastRoundStats.lastAt = now;
+  }
+
+  function equippedEquipmentConfig(g, equip) {
+    if (!equip) return null;
+    try { return g.Config.KnightsItemConfig[equip.id] || null; } catch (e) {}
+    return null;
+  }
+
+  function supremeProgress(g) {
+    const missing=[];
+    for(let part=1;part<=12;part++){
+      let quality=0;
+      try{quality=Number(equippedEquipmentConfig(g,g.OpenBoxModel.getEquipByPart(part))?.quality);}catch{}
+      if(!Number.isFinite(quality)||quality<EQUIP_SUPREME_QUALITY)missing.push(part);
+    }
+    return {complete:!missing.length,note:"至尊装备 "+(12-missing.length)+"/12"+(missing.length?"，缺部位 "+missing.join("、"):"")};
+  }
+
+  function allEquippedSupreme(g) {return supremeProgress(g).complete;}
+
+  function equipmentRefinePlan(g) {
+    const progress=supremeProgress(g);
+    if(!progress.complete)return {reason:progress.note+"，保留至尊神石"};
+    const ob=g.OpenBoxModel,em=g.EquipModel,table=g.Config?.KnightsRefineConfig;
+    if(!table||!em?.Rpc||!ob.updateEquipByPart)return {reason:"精炼模块未就绪"};
+    const max=Math.max(...Object.keys(table).map(Number).filter(Number.isFinite));
+    const rows=[];
+    for(let part=1;part<=12;part++){
+      const eq=ob.getEquipByPart(part);
+      if(!eq||!em.checkRefineOpenById?.(eq.id))return {reason:"部位 "+part+" 未开放精炼，保留神石"};
+      const star=Number(em.getLvBySlot(part)??NaN);
+      const costs=table[star]?.cost;
+      if(!Number.isInteger(star)||star<0||!table[star])return {reason:"部位 "+part+" 精炼数据未同步"};
+      if(star===max && !costs?.length)continue;
+      if(!Array.isArray(costs)||!costs.length||costs.some(c=>!(c?.id>0&&c.count>0)))
+        return {reason:"部位 "+part+" 精炼消耗未同步"};
+      const map=(eq.getProtoData?.()||eq).refineMap||{};
+      const sum=Object.values(map).reduce((n,v)=>n+Number(v||0),0);
+      if(!Number.isFinite(sum))return {reason:"部位 "+part+" 精炼进度未同步"};
+      rows.push({part,star,sum,costs,uid:eq.uid,id:eq.id});
+    }
+    rows.sort((a,b)=>a.star-b.star||a.sum-b.sum||a.part-b.part);
+    const target=rows[0];
+    if(!target)return {reason:"12 件至尊已全部精炼满级"};
+    const lack=target.costs.find(c=>!(Number(ob.getItemCountById(c.id))>=Number(c.count)));
+    if(lack)return {reason:"最低进度部位 "+target.part+" "+(Number(lack.id)===14600000?"至尊神石":"材料 #"+lack.id)+"不足"};
+    return {target};
+  }
+
+  async function requestEquipRefine(g, target, alive) {
+    const ob=g.OpenBoxModel,actor=g.actorModel?.actorID;
+    for(let attempt=0;attempt<5;attempt++){
+      if(!alive())return false;
+      if(attempt){
+        const next=equipmentRefinePlan(g).target;
+        if(!next||next.part!==target.part||next.uid!==target.uid||next.star!==target.star||next.sum!==target.sum)return false;
+      }
+      const reply=await gameRpc(g.EquipModel,10009,{type:target.part},12000);
+      if(/action_rate_limited/i.test(reply?.error||reply?.message||reply?.strMsgTxt||"")){
+        equipRefineState.gapMs=Math.min(1500,equipRefineState.gapMs+120);
+        const wait=Number(reply.retryAfterMs||reply.data?.retryAfterMs)||EQUIP_REFINE_BASE_GAP_MS*2**attempt;
+        await sleep(Math.min(60000,Math.max(equipRefineState.gapMs,wait)));
+        continue;
+      }
+      if(!reply?.slot||(reply.result!==undefined&&Number(reply.result)!==0))
+        throw Error("精炼回包未确认，暂停精炼");
+      if(g.OpenBoxModel!==ob||g.actorModel?.actorID!==actor||window.GameGlobalYDXZ!==g)return false;
+      const current=ob.getEquipByPart(target.part),slot=reply.slot;
+      if(!current||current.uid!==target.uid||current.id!==target.id||
+         (slot.uid!=null&&target.uid!=null&&String(slot.uid)!==String(target.uid))||
+         (slot.type!=null&&Number(slot.type)!==target.part))
+        throw Error("装备变动，已暂停精炼");
+      ob.updateEquipByPart(target.part,slot);
+      try{g.MessageCenter.ins().dispatch(25);}catch{}
+      const updated=ob.getEquipByPart(target.part);
+      const map=(updated?.getProtoData?.()||updated)?.refineMap||{};
+      const sum=Object.values(map).reduce((n,v)=>n+Number(v||0),0);
+      if(!(sum>target.sum||Number(g.EquipModel.getLvBySlot(target.part))>target.star))
+        throw Error("精炼进度未变化，暂停重复请求");
+      return true;
+    }
+    throw Error("装备精炼连续限频");
+  }
+
+  async function refineEvenly(g,alive,limit,onSuccess){
+    if(equipRefineState.running)return {done:0,reason:"已有精炼任务在执行"};
+    const actor=g.actorModel?.actorID,ob=g.OpenBoxModel;
+    const valid=()=>window.GameGlobalYDXZ===g&&actor===g.actorModel?.actorID&&ob===g.OpenBoxModel&&alive();
+    equipRefineState.running=true;
+    let done=0,reason="本轮已结束";
+    try{
+      while(done<limit&&valid()){
+        const plan=equipmentRefinePlan(g);
+        if(!plan.target){reason=plan.reason;break;}
+        const target=plan.target;
+        if(!await requestEquipRefine(g,target,valid)){reason="任务或装备状态已变化";break;}
+        done++;
+        if(!valid())break;
+        onSuccess(target,done);
+        await sleep(equipRefineState.gapMs);
+      }
+    }catch(e){
+      if(e?.code==="STARTER_STOPPED")throw e;
+      reason="暂停："+errorText(e);
+    }finally{equipRefineState.running=false;}
+    return {done,reason};
+  }
+
+  async function refineLowestStarBatch(token) {
+    const g=window.GameGlobalYDXZ;
+    if(!g||equipRefineState.running||window.__ydChestExchange||!allEquippedSupreme(g))return false;
+    const result=await refineEvenly(g,()=>{
+      ensureRunning(token);
+      return !window.__ydChestExchange&&parallelChestEnabled();
+    },10,(row)=>{
+      equipRefineState.total++;
+      addParallelStat("chest","refines",1);
+      addParallelLog("chest","平均精炼：部位 "+row.part+"，"+row.star+" 星 → "+g.EquipModel.getLvBySlot(row.part)+" 星","success");
+    });
+    if(!result.done&&Date.now()-equipRefineState.lastNoMaterialLogAt>30000){
+      equipRefineState.lastNoMaterialLogAt=Date.now();
+      addParallelLog("chest","平均精炼："+result.reason,"info");
+    }
+    return result.done>0;
+  }
+
+  var mainLogRenderTimer = null;
+  var parallelLogRenderTimers = {};
+  var parallelStatsTimer = null;
+
+  function formatClock() {
+    var d = new Date();
+    var h = d.getHours();
+    var m = d.getMinutes();
+    var s = d.getSeconds();
+    return (h < 10 ? "0" : "") + h + ":" +
+      (m < 10 ? "0" : "") + m + ":" +
+      (s < 10 ? "0" : "") + s;
+  }
+
+  var visibleOnly=true;
+  function drawable(box){
+    return !!box && (!visibleOnly || (!document.hidden && box.isConnected && box.style.display!=="none" && !box.classList.contains("yd-compact-panel")));
+  }
+  function syncLines(el,items,daily){
+    var last=el.lastElementChild;
+    var from=last?items.lastIndexOf(last._ydItem):-1;
+    if(from<0)el.textContent="";
+    if(from===items.length-1&&from>=0)return;
+    var fragment=document.createDocumentFragment();
+    for(var i=from+1;i<items.length;i++){
+      var item=items[i],row=document.createElement("div");
+      row._ydItem=item;
+      row.style.cssText=daily?"margin-bottom:2px;word-break:break-all":"white-space:pre-wrap";
+      row.style.color=item.level==="error"?"#ff8b7d":item.level==="warn"?"#ffd27a":item.level==="success"?"#a8df9b":daily?"#c7d4cb":"#a9c6d9";
+      row.textContent=(item.task?"["+item.task+"] ":"")+item.text;
+      fragment.appendChild(row);
+    }
+    el.appendChild(fragment);
+    while(el.childElementCount>items.length)el.firstElementChild.remove();
+    el.scrollTop=el.scrollHeight;
+  }
+  function repaintPanels(only){
+    if(document.hidden && visibleOnly)return;
+    if((!only||only===panel)&&drawable(panel)){
+      if(pendingStatus)setStatus(pendingStatus[0],pendingStatus[1]);
+      if(!fleetLite&&!mainLogRenderTimer)flushMainLog();
+    }
+    if((!only||only===dailyBatchState.panel)&&drawable(dailyBatchState.panel))refreshDailyRunButton();
+    if(fleetLite)return;
+    if((!only||only===parallelLogPanel)&&drawable(parallelLogPanel)){
+      Object.keys(parallelLogs).forEach(function(k){if(!parallelLogRenderTimers[k])renderParallelLog(k);});
+      if(!parallelStatsTimer)updateParallelStatsNow();
+    }
+    var box=dailyBatchState.panel;
+    if((!only||only===box)&&drawable(box)){
+      if(!dailyBatchState.liveTimer)renderDailyLiveBox();
+      renderDailyErrorBox();
+      renderDailyExecutionGraph();
+      Object.keys(dailyBatchState.statusMap||{}).forEach(function(id){
+        var v=dailyBatchState.statusMap[id];paintBadge(id,v.text,v.color);
+      });
+    }
+  }
+  function onPanelVisibility(){if(!document.hidden)repaintPanels();}
+  document.addEventListener("visibilitychange",onPanelVisibility);
+  function flushMainLog() {
+    mainLogRenderTimer = null;
+    if (!logEl) return;
+    if(!fleetLite&&drawable(panel))syncLines(logEl,logLines.slice(-60),false);
+  }
+
+  function addLog(text, level) {
+    recordFleetEvent(text,level);
+    if(fleetLite){
+      if(level==="error"){
+        lastLiteError=String(text||"").slice(0,300);
+        setStatus(lastLiteError,"error");
+      }
+      return;
+    }
+    var line = "[" + formatClock() + "] " + String(text || "");
+    logLines.push({ text: line, level: level || "info" });
+    if(specialistState&&specialistState.running){specialistState.logs=specialistState.logs||[];specialistState.logs.push(line);if(specialistState.logs.length>100)specialistState.logs.shift();}
+    if (logLines.length > 80) logLines.shift();
+    if (level === "error" || level === "warn") {
+      window.console.log("[YDStarter] " + text);
+      try {
+        if (typeof dailyBatchState !== "undefined" && dailyBatchState && dailyBatchState.running) {
+          appendDailyErrorLog(line, level);
+        }
+      } catch (e) {}
+    }
+    try {
+      if (typeof dailyBatchState !== "undefined" && dailyBatchState && dailyBatchState.running) {
+        appendDailyLiveLog(line, level || "info");
+      }
+    } catch (e) {}
+    if (!logEl || mainLogRenderTimer || !drawable(panel)) return;
+    mainLogRenderTimer = setTimeout(flushMainLog, 220);
+  }
+
+  function parallelLogTitle(kind) {
+    if (kind === "chest") return "开箱";
+    if (kind === "warlord") return "群雄";
+    if (kind === "rune") return "符文";
+    return "兑换码";
+  }
+
+  function attachPanelMinimize(panelEl, btnEl, opts) {
+    if (!panelEl || !btnEl) return;
+    var style=document.getElementById("ys_compact_panel_style");
+    if(!style){
+      style=document.createElement("style");
+      style.id="ys_compact_panel_style";
+      document.head.appendChild(style);
+    }
+    style.textContent =
+      ".yd-compact-panel{width:max-content!important;max-width:calc(100vw - 32px)!important;max-height:none!important;overflow:visible!important;padding:5px 8px!important;box-sizing:border-box!important}" +
+      ".yd-compact-panel>:not(:first-child),.yd-compact-panel>:first-child>:first-child>div,.yd-compact-panel>:first-child>:first-child>b{display:none!important}" +
+      ".yd-compact-panel>:first-child{margin:0!important;gap:8px}" +
+      ".yd-compact-panel>:first-child>:first-child{font-size:0!important}" +
+      ".yd-compact-panel>:first-child>:first-child::before{content:attr(data-yd-short);font:bold 13px sans-serif;white-space:nowrap}" +
+      ".yd-compact-panel button{white-space:nowrap;padding:4px 7px!important}";
+    var label=panelEl.firstElementChild.firstElementChild;
+    label.setAttribute("data-yd-short", {ys_min:"自动起号",ys_daily_min:"日常任务",ys_parallel_logs_min:"并行日志"}[btnEl.id]);
+    function collapse(on){
+      panelEl.classList.toggle("yd-compact-panel",on);
+      btnEl.textContent=on?"展开":"最小化";
+      btnEl.setAttribute("aria-expanded",String(!on));
+      if(opts && typeof opts.onToggle==="function")opts.onToggle(on);
+    }
+    btnEl.onclick=function(){collapse(!panelEl.classList.contains("yd-compact-panel"));if(!panelEl.classList.contains("yd-compact-panel"))repaintPanels(panelEl);};
+    collapse(window.__YD_COLLAPSE_PANELS__===true && !(fleetLite && btnEl.id==="ys_daily_min"));
+  }
+

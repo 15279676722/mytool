@@ -1,0 +1,793 @@
+  function scheduleArtifactPackConfirmation() {
+    var now = Date.now();
+    artifactForgeState.packConfirmUntil = now + 18000;
+    var tick = function () {
+      if (Date.now() > artifactForgeState.packConfirmUntil) return;
+      var confirmButton = artifactPackConfirmButton();
+      if (artifactPackConfirmVisible() && confirmButton &&
+        dispatchGameTap(confirmButton)) {
+        addLog("已自动确认30元神器限时礼包购买", "success");
+        artifactForgeState.packConfirmUntil = Date.now() + 2500;
+      }
+      setTimeout(tick, 280);
+    };
+    setTimeout(tick, 250);
+  }
+
+  function artifactMineFallback(g, model, task) {
+    var now = Date.now();
+    var canMine = false;
+    try { canMine = !!model.isCanUpgradeMineHoles(); } catch (e) {}
+    if (canMine && now >= artifactForgeState.mineNextAt) {
+      artifactForgeState.running = true;
+      addLog("打造材料不足：先进行矿脉开发", "warn");
+      gameRpc(model, 10907, {}, 15000).then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("矿脉开发失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+        } else {
+          addLog("矿脉开发完成，矿区产量已提升", "success");
+        }
+        artifactForgeState.mineNextAt = Date.now() + 5000;
+        artifactForgeState.quickMineNextAt = Date.now() + 500;
+        artifactForgeState.nextAt = Date.now() + 2500;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.mineNextAt = Date.now() + 8000;
+        artifactForgeState.nextAt = Date.now() + 6000;
+        addLog("矿脉开发请求异常：" + errorText(error), "error");
+      });
+      return true;
+    }
+    if (now >= artifactForgeState.quickMineNextAt) {
+      artifactForgeState.running = true;
+      addLog("打造材料不足：执行快速挖矿领取", "warn");
+      gameRpc(model, 10911, {}, 15000).then(function (reply) {
+        artifactForgeState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("快速挖矿领取失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+        } else {
+          addLog("快速挖矿领取完成", "success");
+        }
+        artifactForgeState.quickMineNextAt = Date.now() + 15000;
+        artifactForgeState.nextAt = Date.now() + 2500;
+      }).catch(function (error) {
+        artifactForgeState.running = false;
+        artifactForgeState.quickMineNextAt = Date.now() + 20000;
+        artifactForgeState.nextAt = Date.now() + 6000;
+        addLog("快速挖矿请求异常：" + errorText(error), "error");
+      });
+      return true;
+    }
+    if (now >= artifactForgeState.packNextAt) {
+      var activity = null;
+      try { activity = g.OpenBoxModel.getActivityInfo(); } catch (e) {}
+      var activePack = false;
+      try {
+        activePack = (activity.activity_limitpackage || []).some(function (pkg) {
+          return Number(pkg.id) === ARTIFACT_THIRTY_PACK_ID;
+        });
+      } catch (e) {}
+      if (activePack && typeof g.OpenBoxModel.sendBuyGoods === "function") {
+        artifactForgeState.packAttempts += 1;
+        artifactForgeState.packNextAt = Date.now() + 30000;
+        artifactForgeState.nextAt = Date.now() + 10000;
+        addLog("打造材料仍不足：发起购买30元神器限时礼包（第 " +
+          artifactForgeState.packAttempts + " 次）", "warn");
+        try {
+          var started = g.OpenBoxModel.sendBuyGoods(
+            ARTIFACT_THIRTY_PACK_ID,
+            1
+          );
+          if (started === false) {
+            addLog("30元神器限时礼包购买未发起", "error");
+          } else {
+            scheduleArtifactPackConfirmation();
+          }
+        } catch (error) {
+          addLog("30元神器限时礼包购买异常：" +
+            errorText(error), "error");
+        }
+        return true;
+      }
+      if (Date.now() >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = Date.now() + 30000;
+        addLog("打造材料不足：矿脉处理后仍不足，当前没有可购买的30元神器限时礼包",
+          "warn");
+      }
+      artifactForgeState.nextAt = Date.now() + 10000;
+      return false;
+    }
+    artifactForgeState.nextAt = Date.now() + 5000;
+    return false;
+  }
+
+  function startArtifactForgeTask(task, config, token) {
+    var now = Date.now();
+    if (artifactForgeState.running || now < artifactForgeState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 15000;
+        addLog("暂未找到神器打造接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactForgeState.nextAt = now + 4000;
+      return false;
+    }
+    var canForge = false;
+    var isFull = false;
+    try { canForge = !!model.checkMaterialEnough(); } catch (e) {}
+    try { isFull = !!model.checkArtifactIsFull(); } catch (e) {}
+    var isEquipOnly = isArtifactEquipOnlyTask(task, config);
+    if (isEquipOnly) {
+      if (equippedPurpleArtifact(g, model)) {
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        artifactForgeState.nextAt = now + 800;
+        return false;
+      }
+      if (tryEquipPurpleArtifact(g, model, task)) return true;
+    }
+    if (isFull) {
+      if (now >= artifactForgeState.nextLogAt) {
+        artifactForgeState.nextLogAt = now + 30000;
+        addLog("神器背包已满：不会自动分解或出售神器，请手动清理后继续",
+          "warn");
+      }
+      artifactForgeState.nextAt = now + 8000;
+      return false;
+    }
+    if (!canForge) {
+      return artifactMineFallback(g, model, task);
+    }
+    artifactForgeState.running = true;
+    artifactForgeState.attempts += 1;
+    addLog("打造神器：第 " + artifactForgeState.attempts + " 次");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10903, { upgrade: false }, 15000).then(function (reply) {
+      artifactForgeState.running = false;
+      if (!rpcSucceeded(reply) || !reply || !reply.artifact) {
+        var forgeFailure = responseMessage(reply, "服务器未返回神器");
+        addLog("神器打造失败：" + forgeFailure, "warn");
+        if (/材料不足|材料.*不够|not enough|item.*short/i.test(
+          forgeFailure
+        )) {
+          artifactForgeState.nextAt = Date.now() + 500;
+          artifactMineFallback(g, model, task);
+          return;
+        }
+        artifactForgeState.nextAt = Date.now() + 5000;
+        return;
+      }
+      try {
+        var artifacts = model._info.artifactData.artifacts;
+        if (!artifacts.some(function (artifact) {
+          return Number(artifact.uid) === Number(reply.artifact.uid);
+        })) {
+          artifacts.push(reply.artifact);
+        }
+        if (Number(reply.level) >= 0) {
+          model._info.artifactData.level = Number(reply.level);
+        }
+        if (Number(reply.exp) >= 0) {
+          model._info.artifactData.exp = Number(reply.exp);
+        }
+      } catch (e) {}
+      addLog("神器打造完成", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      if (isEquipOnly && artifactQuality(g, reply.artifact) >= ARTIFACT_PURPLE_QUALITY) {
+        artifactForgeState.nextAt = Date.now() + 200;
+        tryEquipPurpleArtifact(g, model, task);
+      } else {
+        artifactForgeState.nextAt = Date.now() + 180;
+      }
+    }).catch(function (error) {
+      artifactForgeState.running = false;
+      var forgeError = errorText(error);
+      addLog("神器打造请求异常：" + forgeError, "error");
+      if (/材料不足|材料.*不够|not enough|item.*short/i.test(forgeError)) {
+        artifactForgeState.nextAt = Date.now() + 500;
+        artifactMineFallback(g, model, task);
+      } else {
+        artifactForgeState.nextAt = Date.now() + 6000;
+      }
+    });
+    return true;
+  }
+
+  var artifactMineState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0
+  };
+
+  function startArtifactMineTask(task, config, token) {
+    var now = Date.now();
+    if (artifactMineState.running || now < artifactMineState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 15000;
+        addLog("暂未找到神器矿山接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactMineState.nextAt = now + 4000;
+      return false;
+    }
+    if (!model._info || !model.mineHoleList) {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 15000;
+        addLog("神器矿山数据尚未同步，等待重新读取", "warn");
+      }
+      artifactMineState.nextAt = now + 4000;
+      return false;
+    }
+    var canUpgrade = false;
+    try { canUpgrade = !!model.isCanUpgradeMineHoles(); } catch (e) {}
+    if (!canUpgrade) {
+      if (now >= artifactMineState.nextLogAt) {
+        artifactMineState.nextLogAt = now + 30000;
+        addLog("神器矿山暂停：当前没有可升级矿山，材料不足", "warn");
+      }
+      artifactMineState.nextAt = now + 8000;
+      return false;
+    }
+    artifactMineState.running = true;
+    artifactMineState.attempts += 1;
+    addLog("升级神器矿山：第 " + artifactMineState.attempts + " 次");
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10907, {}, 15000).then(function (reply) {
+      artifactMineState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("神器矿山升级失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        artifactMineState.nextAt = Date.now() + 5000;
+        return;
+      }
+      addLog("神器矿山升级完成", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      artifactMineState.nextAt = Date.now() + 1500;
+    }).catch(function (error) {
+      artifactMineState.running = false;
+      artifactMineState.nextAt = Date.now() + 6000;
+      addLog("神器矿山升级请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+  var artifactTurntableState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    draws: 0
+  };
+
+  function bestArtifactMultiplier(g, model) {
+    var table = g.Config.KnightsFortuneWheelMagnificateConfig || {};
+    var level = Number(model.turntableLv) || 1;
+    var bestId = 1;
+    var bestMag = 1;
+    Object.keys(table).forEach(function (key) {
+      var row = table[key] || {};
+      var need = Number(row.needWheelLv) || 1;
+      var mag = Number(row.Magnification) || 1;
+      if (level >= need && mag > bestMag) {
+        bestId = Number(key) || 1;
+        bestMag = mag;
+      }
+    });
+    return { id: bestId, magnification: bestMag };
+  }
+
+  function startArtifactTurntableTask(task, config, token) {
+    var now = Date.now();
+    if (artifactTurntableState.running ||
+      now < artifactTurntableState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.ArtifactModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= artifactTurntableState.nextLogAt) {
+        artifactTurntableState.nextLogAt = now + 15000;
+        addLog("暂未找到神器转盘接口 ArtifactModel，等待游戏界面加载", "warn");
+      }
+      artifactTurntableState.nextAt = now + 4000;
+      return false;
+    }
+    var multiplier = bestArtifactMultiplier(g, model);
+    var cost = 0;
+    try {
+      cost = Number(model.getTurntableResumeEnergy()) || multiplier.magnification;
+    } catch (e) {
+      cost = multiplier.magnification;
+    }
+    var energy = Number(model.turntableEnergy) || 0;
+    if (energy < cost) {
+      if (now >= artifactTurntableState.nextLogAt) {
+        artifactTurntableState.nextLogAt = now + 30000;
+        addLog("神器转盘暂停：能量不足，需要 " + cost +
+          "，现有 " + energy + "，等待自然恢复", "warn");
+      }
+      artifactTurntableState.nextAt = now + 8000;
+      return false;
+    }
+    artifactTurntableState.running = true;
+    artifactTurntableState.attempts += 1;
+    artifactTurntableState.draws += multiplier.magnification;
+    addLog("神器转盘：第 " + artifactTurntableState.attempts +
+      " 次，使用 " + multiplier.magnification + " 倍，消耗能量 " + cost);
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 10901, { multiId: multiplier.id }, 15000)
+      .then(function (reply) {
+        artifactTurntableState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("神器转盘抽取失败：" +
+            responseMessage(reply, "未知原因"), "warn");
+          artifactTurntableState.nextAt = Date.now() + 5000;
+          return;
+        }
+        try {
+          model.turntableEnergy = Math.max(0, energy - cost);
+        } catch (e) {}
+        addLog("神器转盘抽取完成，等待秘晶辉石进度刷新", "success");
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        artifactTurntableState.nextAt = Date.now() + 120;
+      }).catch(function (error) {
+        artifactTurntableState.running = false;
+        artifactTurntableState.nextAt = Date.now() + 6000;
+        addLog("神器转盘请求异常：" + errorText(error), "error");
+      });
+    return true;
+  }
+
+  var soulCardSummonState = {
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false,
+    attempts: 0,
+    draws: 0,
+    taskId: 0,
+    localProgress: 0
+  };
+
+  function soulCardItemCount(g, itemId) {
+    try {
+      return Number(g.OpenBoxModel.getItemCountById(itemId)) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function soulCardGachaPools(g) {
+    var table = {};
+    try { table = g.Config.SoulCardGachaConfig || {}; } catch (e) {}
+    return Object.keys(table).map(function (key) {
+      var row = table[key] || {};
+      return {
+        id: Number(row.id) || Number(key) || 0,
+        cost: row.cost || {},
+        diamondCost: row.diamondCost || {}
+      };
+    }).filter(function (pool) {
+      return pool.id > 0;
+    }).sort(function (a, b) {
+      return a.id - b.id;
+    });
+  }
+
+  function soulCardDrawPlan(g) {
+    var pools = soulCardGachaPools(g);
+    for (var index = 0; index < pools.length; index++) {
+      var pool = pools[index];
+      var costId = Number(pool.cost.id) || 0;
+      var costCount = Number(pool.cost.count) || 1;
+      if (costId > 0 && soulCardItemCount(g, costId) >= costCount) {
+        return {
+          poolId: pool.id,
+          costId: costId,
+          costCount: costCount,
+          useDiamond: false
+        };
+      }
+    }
+    var diamondPlans = pools.filter(function (pool) {
+      var diamondId = Number(pool.diamondCost.id) || 0;
+      var diamondCount = Number(pool.diamondCost.count) || 0;
+      return diamondId > 0 && diamondCount > 0 &&
+        soulCardItemCount(g, diamondId) >= diamondCount;
+    }).sort(function (a, b) {
+      return Number(a.diamondCost.count) - Number(b.diamondCost.count) ||
+        a.id - b.id;
+    });
+    if (!diamondPlans.length) return null;
+    var fallback = diamondPlans[0];
+    return {
+      poolId: fallback.id,
+      costId: Number(fallback.diamondCost.id) || 0,
+      costCount: Number(fallback.diamondCost.count) || 0,
+      useDiamond: true
+    };
+  }
+
+  function soulCardRemaining(task, config) {
+    var target = Math.max(1, Number(config && config.targetValue1) || 1);
+    var progress = Math.max(
+      Number(task && task.progress) || 0,
+      soulCardSummonState.localProgress
+    );
+    return Math.max(0, target - progress);
+  }
+
+  function startSoulCardSummonTask(task, config, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
+    var now = Date.now();
+    if (soulCardSummonState.running ||
+      now < soulCardSummonState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.SoulCardModel;
+    if (!model || typeof model.Rpc !== "function") {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 15000;
+        addLog("暂未找到魂卡召唤接口 SoulCardModel，等待游戏界面加载", "warn");
+      }
+      soulCardSummonState.nextAt = now + 4000;
+      return false;
+    }
+    var taskId = Number(task && task.id) || 0;
+    if (soulCardSummonState.taskId !== taskId) {
+      soulCardSummonState.taskId = taskId;
+      soulCardSummonState.localProgress = 0;
+      soulCardSummonState.attempts = 0;
+      soulCardSummonState.draws = 0;
+    }
+    soulCardSummonState.localProgress = Math.max(
+      soulCardSummonState.localProgress,
+      Number(task && task.progress) || 0
+    );
+    if (soulCardRemaining(task, config) <= 0) return false;
+    var canDraw = true;
+    try {
+      if (typeof model.checkSoulCardNumber === "function") {
+        canDraw = !!model.checkSoulCardNumber(1);
+      }
+    } catch (e) {
+      canDraw = true;
+    }
+    if (!canDraw) {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 30000;
+        addLog("魂卡召唤暂停：魂卡背包已满，请先清理魂卡", "warn");
+      }
+      soulCardSummonState.nextAt = now + 10000;
+      return false;
+    }
+    var plan = soulCardDrawPlan(g);
+    if (!plan) {
+      if (now >= soulCardSummonState.nextLogAt) {
+        soulCardSummonState.nextLogAt = now + 30000;
+        addLog("魂卡召唤暂停：召唤券和钻石都不足", "warn");
+      }
+      soulCardSummonState.nextAt = now + 10000;
+      return false;
+    }
+    soulCardSummonState.running = true;
+    soulCardSummonState.attempts += 1;
+    soulCardSummonState.draws += 1;
+    addLog(
+      "魂卡召唤：第 " + soulCardSummonState.attempts + " 次，使用" +
+      (plan.useDiamond ? "钻石" : "召唤券") + "（池 " +
+      plan.poolId + "，消耗 " + plan.costCount + "）"
+    );
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 11105, {
+      type: plan.poolId,
+      times: 1
+    }, 15000).then(function (reply) {
+      soulCardSummonState.running = false;
+      if (!rpcSucceeded(reply)) {
+        addLog("魂卡召唤失败：" +
+          responseMessage(reply, "未知原因"), "warn");
+        soulCardSummonState.nextAt = Date.now() + 5000;
+        return;
+      }
+      soulCardSummonState.localProgress += 1;
+      addLog("魂卡召唤完成，等待任务进度刷新", "success");
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      soulCardSummonState.nextAt = Date.now() + 1200;
+    }).catch(function (error) {
+      soulCardSummonState.running = false;
+      soulCardSummonState.nextAt = Date.now() + 6000;
+      addLog("魂卡召唤请求异常：" + errorText(error), "error");
+    });
+    return true;
+  }
+
+  // ---------- 镶嵌魂卡（如 #2502 镶嵌1张魂卡） ----------
+  function isSoulCardInlayTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 2502) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /(镶嵌|装备|穿戴).*魂卡/.test(description);
+  }
+
+  var soulCardInlayState = {
+    completedTaskKey: "",
+    nextAt: 0,
+    nextLogAt: 0,
+    running: false
+  };
+
+  function soulCardInlayLog(now, text) {
+    if (now >= soulCardInlayState.nextLogAt) {
+      soulCardInlayState.nextLogAt = now + 15000;
+      addLog(text, "warn");
+    }
+  }
+
+  // 找一个已解锁、为空、且背包里有同类型魂卡可放的槽位
+  function findSoulCardInlayPlan(g, model, growth) {
+    var table = (g.Config && g.Config.SoulCardEquipConfig) || {};
+    var cardTable = (g.Config && g.Config.SoulCardConfig) || {};
+    var slots = Object.keys(table).map(Number).filter(function (slot) {
+      var row = table[slot];
+      if (!row) return false;
+      try {
+        if (model.getSlotLocked(slot)) return false;
+        if (row.unlockType > 1 && !model.checkUnLockSoulSolt(row.unlockType)) return false;
+        if (model.getEquipSoulCardBySlotId(slot)) return false;
+      } catch (e) { return false; }
+      return true;
+    }).sort(function (a, b) {
+      return (table[a].openLevel || 0) - (table[b].openLevel || 0) || a - b;
+    });
+    var hasFreeSlot = slots.length > 0;
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      var cards = [];
+      try {
+        cards = typeof model.getBagSoulCardsByType === "function" ?
+          model.getBagSoulCardsByType(table[slot].slotType) :
+          model.getBagSoulCards();
+      } catch (e) { cards = []; }
+      cards = (cards || []).filter(function (card) {
+        var cardConfig = card && cardTable[card.id];
+        if(growth&&(!cardConfig||Number(cardConfig.quality)<7||card.temp))return false;
+        if (!card || !card.uid || !cardConfig ||
+          Number(cardConfig.cardType) !== Number(table[slot].slotType)) return false;
+        try { return model.checkInlaySameCard(card.id); } catch (e) { return false; }
+      }).sort(function (a, b) {
+        return (Number(cardTable[b.id].quality) || 0) -
+          (Number(cardTable[a.id].quality) || 0)||Number(b.starLv||0)-Number(a.starLv||0)||Number(b.lv||0)-Number(a.lv||0);
+      });
+      if (cards.length) return { slot: slot, card: cards[0] };
+    }
+    return { slot: 0, card: null, hasFreeSlot: hasFreeSlot };
+  }
+
+  function startSoulCardInlayTask(task, config, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
+    var now = Date.now();
+    if (soulCardInlayState.running || now < soulCardInlayState.nextAt) return false;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.SoulCardModel;
+    if (!model || typeof model.Rpc !== "function" ||
+      typeof model.getBaseInfo !== "function" || !model.getBaseInfo()) {
+      soulCardInlayLog(now, "暂未取到魂卡数据 SoulCardModel，等待游戏加载");
+      soulCardInlayState.nextAt = now + 3000;
+      return false;
+    }
+    var taskKey = token + ":" + task.id + ":" + (Number(task.progress) || 0);
+    if (soulCardInlayState.completedTaskKey === taskKey) {
+      try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+      soulCardInlayState.nextAt = now + 5000;
+      return false;
+    }
+    var plan = findSoulCardInlayPlan(g, model);
+    if (!plan.card) {
+      if (plan.hasFreeSlot) {
+        // 背包里没有可镶嵌的魂卡：先召唤一张
+        soulCardInlayLog(now, "背包没有可镶嵌的魂卡，先召唤一张");
+        soulCardInlayState.nextAt = now + 2000;
+        return startSoulCardSummonTask(task, config, token);
+      }
+      soulCardInlayLog(now, "没有可用的魂卡槽位（全部未解锁或已占用）");
+      soulCardInlayState.nextAt = now + 8000;
+      return false;
+    }
+    var pageId = model.getPage();
+    soulCardInlayState.running = true;
+    addLog("镶嵌魂卡：槽位 " + plan.slot + "，魂卡 " + plan.card.id);
+    setStatus("正在执行主线：" + mainTaskSummary(task));
+    gameRpc(model, 11100, { uid: plan.card.uid, slot: plan.slot }, 15000)
+      .then(function (reply) {
+        soulCardInlayState.running = false;
+        if (!rpcSucceeded(reply)) {
+          addLog("镶嵌魂卡失败：" + responseMessage(reply, "未知原因"), "warn");
+          soulCardInlayState.nextAt = Date.now() + 5000;
+          return;
+        }
+        soulCardInlayState.completedTaskKey = taskKey;
+        try {
+          var info = model.getBaseInfo();
+          var page = info.pages[pageId];
+          page.equips[plan.slot] = plan.card.uid;
+          if (reply && reply.skillMap) page.skillMap = reply.skillMap;
+        } catch (e) {}
+        addLog("魂卡镶嵌完成，等待任务进度刷新", "success");
+        try { g.OpenBoxModel.refreshTask(); } catch (e) {}
+        soulCardInlayState.nextAt = Date.now() + 1500;
+      }).catch(function (error) {
+        soulCardInlayState.running = false;
+        soulCardInlayState.nextAt = Date.now() + 6000;
+        addLog("镶嵌魂卡请求异常：" + errorText(error), "error");
+      });
+    return true;
+  }
+
+  function soulCardGrowthAction(task, config) {
+    var id = Number(task && task.id);
+    var type = Number(config && config.type);
+    if (id === 2503 || type === 60) return "强化";
+    if (id === 2504 || type === 61) return "突破";
+    return "";
+  }
+
+  function planSoulCardGrowth(g, model, info, action) {
+    var config = g.Config;
+    var cards = info.realSoulCards;
+    var current = new Set(model.getNowPageEquipsUID().map(String));
+    var equipped = new Set();
+    Object.keys(info.pages || {}).forEach(function (page) {
+      var slots = info.pages[page].equips || {};
+      Object.keys(slots).forEach(function (slot) { equipped.add(String(slots[slot])); });
+    });
+    var definitions = config.SoulCardConfig || {};
+    var targets = cards.filter(function (card) {
+      return card && card.uid && definitions[card.id] && !card.temp;
+    }).sort(function (a, b) {
+      return Number(current.has(String(b.uid))) - Number(current.has(String(a.uid))) ||
+        definitions[a.id].quality - definitions[b.id].quality || a.lv - b.lv;
+    });
+    var materials = cards.filter(function (card) {
+      return card && card.uid && !equipped.has(String(card.uid)) &&
+        !card.lock && !card.isLock && !card.temp &&
+        Number(card.lv) === 0 && Number(card.starLv) === 0 &&
+        !(card.baseQuenchAttr || []).length && !(card.awakeQuenchAttr || []).length &&
+        !(card.divineQuenchAttr || []).length && !(card.evolveAttrList || []).length;
+    });
+    for (var i = 0; i < targets.length; i++) {
+      var card = targets[i];
+      var row = definitions[card.id];
+      var level = Number(card.lv) || 0;
+      var star = Number(card.starLv) || 0;
+      if (action === "强化") {
+        var limits = config.SoulCardEnhanceLimitConfig || {};
+        var limit = (limits[row.quality] || {})[star];
+        if (!limit || level >= limit.levelLimit) continue;
+        var cost = model.getStrengthenMaterial(card.id, level);
+        if (cost && Object.keys(cost).length) {
+          return { card: card, field: "lv", before: level, tag: 11101,
+            payload: { uid: card.uid, costMap: cost, equipped: false }, materials: [] };
+        }
+        continue;
+      }
+      if (star >= Number(row.maxStar)) continue;
+      var top = Number(row.quality) >= 8;
+      var duplicateId = top ? model.getBeforeCardId(card.id) : card.id;
+      var requirements = (config.SoulCardStarUpCostConfig || {})[star];
+      if (top && (!requirements || g.OpenBoxModel.getPlayerLv() < requirements.openLevel ||
+        (requirements.starUpItemCost || []).some(function (item) {
+          return g.OpenBoxModel.getItemCountById(item.id) < item.count;
+        }))) continue;
+      var counts = top ? requirements.starUpCardCost : [1, 0];
+      var same = materials.filter(function (item) {
+        return String(item.uid) !== String(card.uid) && Number(item.id) === Number(duplicateId);
+      }).slice(0, counts[0]).map(function (item) { return item.uid; });
+      if (same.length < counts[0]) continue;
+      var other = materials.filter(function (item) {
+        return String(item.uid) !== String(card.uid) && same.indexOf(item.uid) < 0 &&
+          definitions[item.id] && definitions[duplicateId] &&
+          definitions[item.id].quality === definitions[duplicateId].quality;
+      }).slice(0, counts[1]).map(function (item) { return item.uid; });
+      if (other.length < counts[1]) continue;
+      return { card: card, field: "starLv", before: star, tag: 11102,
+        payload: { uid: card.uid, costUIds: same, other: other, equipped: false },
+        materials: same.concat(other) };
+    }
+    return null;
+  }
+
+  var soulCardGrowthState = { running: false, nextAt: 0, completedKey: "" };
+
+  function startSoulCardGrowthTask(task, action, token) {
+    if(soulCardAutomationState&&soulCardAutomationState.running)return false;
+    var state = soulCardGrowthState;
+    var now = Date.now();
+    if (state.running || now < state.nextAt) return;
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.SoulCardModel;
+    var info = model && model.getBaseInfo();
+    var key = token + ":" + task.id + ":" + (Number(task.progress) || 0);
+    state.nextAt = now + 5000;
+    if (state.completedKey === key) {
+      g.OpenBoxModel.refreshTask();
+      return;
+    }
+    if (!info || !Array.isArray(info.realSoulCards)) {
+      soulCardInlayLog(now, "等待魂卡数据加载");
+      return;
+    }
+    var plan = planSoulCardGrowth(g, model, info, action);
+    if (!plan) {
+      if (action === "突破") {
+        var canDrawCard = true;
+        try {
+          if (typeof model.checkSoulCardNumber === "function") {
+            canDrawCard = !!model.checkSoulCardNumber(1);
+          }
+        } catch (e) { canDrawCard = true; }
+        var drawPlan = canDrawCard ? soulCardDrawPlan(g) : null;
+        if (drawPlan) {
+          var canTen = soulCardItemCount(g, drawPlan.costId) >= drawPlan.costCount * 10 &&
+            (typeof model.checkSoulCardNumber !== "function" || !!model.checkSoulCardNumber(10));
+          var drawTimes = canTen ? 10 : 1;
+          state.running = true;
+          addLog("魂卡突破缺同名卡：自动召唤 " + drawTimes + " 次（使用" +
+            (drawPlan.useDiamond ? "钻石" : "召唤券") + "，池 " + drawPlan.poolId + "）凑突破材料");
+          gameRpc(model, 11105, { type: drawPlan.poolId, times: drawTimes }, 15000).then(function (reply) {
+            if (!rpcSucceeded(reply)) {
+              addLog("魂卡突破补抽失败：" + responseMessage(reply, "未知原因"), "warn");
+              return;
+            }
+            addLog("魂卡突破补抽 " + drawTimes + " 次完成，重新检测可突破魂卡", "success");
+          }).catch(function (error) {
+            addLog("魂卡突破补抽异常：" + errorText(error), "warn");
+          }).finally(function () {
+            state.running = false;
+            state.nextAt = Date.now() + 1000;
+          });
+          return;
+        }
+      }
+      soulCardInlayLog(now, action === "强化" ?
+        "魂卡强化等待：魂尘不足或魂卡已达到当前强化上限" :
+        "魂卡突破等待：缺少符合条件的闲置同名魂卡或突破材料（且召唤券/钻石不足或背包已满）");
+      return;
+    }
+    state.running = true;
+    addLog("魂卡" + action + "：魂卡 " + plan.card.id);
+    gameRpc(model, plan.tag, plan.payload, 15000).then(function (reply) {
+      if (!rpcSucceeded(reply)) {
+        addLog("魂卡" + action + "失败：" + responseMessage(reply, "未知原因"), "warn");
+        return;
+      }
+      state.completedKey = key;
+      var data = model.getBaseInfo();
+      var cards = data && data.realSoulCards;
+      if (Array.isArray(cards)) {
+        var index = cards.findIndex(function (card) { return card.uid === plan.card.uid; });
+        if (index >= 0) {
+          if (reply.card && reply.card.uid === plan.card.uid) cards[index] = reply.card;
+          else cards[index][plan.field] = Math.max(Number(cards[index][plan.field]) || 0, plan.before + 1);
+        }
+        plan.materials.forEach(function (uid) {
+          var index = cards.findIndex(function (card) { return card.uid === uid; });
+          if (index >= 0) cards.splice(index, 1);
+        });
+      }
+      addLog("魂卡" + action + "完成，等待任务进度刷新", "success");
+      g.OpenBoxModel.refreshTask();
+    }).catch(function (error) {
+      addLog("魂卡" + action + "请求异常：" + errorText(error), "warn");
+    }).finally(function () {
+      state.running = false;
+      state.nextAt = Date.now() + 3000;
+    });
+  }
+
+

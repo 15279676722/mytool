@@ -1,0 +1,311 @@
+function healthFor(inst,now){
+  const h=inst?.health;if(!h)return null;
+  const stale=now-h.seen>60000,minutes=Math.floor((now-h.changed)/60000);
+  const p=inst.snapshot||{}, tasks=Array.isArray(p.liveTasks)?p.liveTasks:[];
+  const finished=/起号完成|主线已完成/.test((p.taskText||'')+' '+(p.statusText||''));
+  const chest=tasks.length===1&&tasks[0].title==='自动开箱'&&!p.dailyRunning&&!p.specialist?.running;
+  const idle=finished&&!p.dailyRunning&&!p.specialist?.running&&!tasks.length;
+  const waiting=tasks.length>0&&tasks.every(t=>/材料不足|缺少材料|等待材料|等待下次|等待宝箱/.test(t.detail||''));
+  const stuck=!waiting&&!stale&&h.active&&minutes>=15&&!idle&&!(chest&&Number(p.chests)===0)&&p.loggedIn!==false;
+  let color='green',label=h.active?'正常执行':'空闲';
+  if(inst.netJob&&!inst.netJob.cancelled){
+    color='orange';label=(inst.netReason==='remote'?'异地登录':'游戏离线')+' · 正在第'+Math.max(1,inst.netAttempts||0)+'次重连';
+  }else if(stale||!inst.cdp?.connected){
+    color='red';label=!inst.cdp?.connected?'浏览器连接中断':'脚本超过 1 分钟未响应';
+  }else if(p.loggedIn===false){
+    color='orange';
+    const wait=Math.ceil(remoteWait(inst,now)/1000);
+    label=inst.netStopped?'已手动停止':inst.netCancelled?'本次重连已取消':inst.netManual?'立即重连排队中':
+      inst.netAttempts>=2?'重连失败，请检查日志':!inst.offlineSince?'游戏未登录':
+      inst.netReason==='remote'?'异地登录 · '+(!Number.isFinite(wait)?'不自动重连':wait?Math.floor(wait/60)+'分'+wait%60+'秒后重连':'等待重连'):
+      inst.netReason==='network'?'网络异常 · 等待重连':'游戏离线 · 未确认原因';
+  }else if(waiting){
+    color='blue';label='等待资源 · '+String(tasks[0].detail).slice(0,48);
+  }else if(stuck){
+    color='yellow';label=(chest?'开箱':'任务')+'连续 '+minutes+' 分钟无进展';
+  }else if(chest||idle){
+    const d=p.dailyReport,done=d?.day===new Date(now+28800000).toISOString().slice(0,10)&&d.items?.length&&d.items.every(t=>t.state==='已完成');
+    color='blue';label=(done?'日常已完成':finished?'主线已完成':'日常未运行')+(chest?(Number(p.chests)===0?' · 等待宝箱':' · 自动开箱中'):' · 待机');
+  }
+  if((color==='orange'||color==='red'||stuck)&&!config.recoverStalled)label+=' · 自动恢复已关闭';
+  else if((stale||stuck)&&recoveries.get(inst.id)&&now-recoveries.get(inst.id)<3600000)label+=' · 重启冷却中';
+  return {color,label,chest,waiting,idle,finished,
+    reconnectable:!!(p.loggedIn===false&&inst.offlineSince&&!inst.netStopped&&!inst.netJob&&!stale&&inst.cdp?.connected&&inReconnectBatch(inst)&&!p.islandLogin?.running),
+    cancelled:!!inst.netCancelled,seen:h.seen,changed:h.changed,minutes,timeouts:h.timeouts,memMB:h.memMB||0,stale,
+    stuck,active:h.active,restarted:recoveries.get(inst.id)||0};
+}
+function canRecover(inst,now,ownJob=false){
+  const p=inst?.snapshot,h=healthFor(inst,now);
+  return config.recoverStalled===true&&config.autoStartOnLaunch&&!config.islandOnly&&!scriptUpdate.running&&(ownJob||!restartAllInProgress)&&
+    h&&(h.stuck||h.stale)&&!inst.netStopped&&!inst.netJob&&!inst.acc?.activityConsole&&h.timeouts!==null&&(!h.restarted||now-h.restarted>=3600000)&&inst.state==='online'&&inst.cdp?.connected&&
+    p?.loggedIn&&(p.running||p.dailyRunning)&&!p.specialist?.running&&!p.islandOnly&&
+    (h.stale?!h.idle&&!h.waiting&&!(h.chest&&Number(p.chests)===0)&&!!inst.targetId&&!!inst.port:!h.idle&&(!h.finished||h.chest||p.dailyRunning))&&accountTrainingActive(inst.id);
+}
+// Keep the same tab and sessionStorage so daily checkpoints survive both reloads.
+const reconnecting=new Set();
+function inReconnectBatch(inst){
+  return !inst.manualClose&&!inst.acc?.activityConsole&&(typeof batchRotation==='undefined'||(!batchRotation.switching&&
+    (!batchRotation.running||config.restartBatches?.some(b=>b.id===batchRotation.currentBatchId&&b.accountIds.includes(inst.id)))));
+}
+function remoteWait(inst,now){
+  const mins=config.remoteLoginMinutes??30;
+  return mins<0?Infinity:Math.max(0,Math.max(inst.offlineSince+mins*60000,inst.remoteCooldown||0)-now);
+}
+function disconnectReason(){
+  const parts=[];
+  function visit(n){
+    if(!n||n.visible===false||n.alpha===0)return;
+    if(typeof n.text==='string')parts.push(n.text);
+    for(const child of n.$children||[])visit(child);
+  }
+  visit(window.egret?.MainContext?.instance?.stage);
+  const text=parts.join('').replace(/\s/g,'');
+  if(/(?:异地|别处|他处|其他|其它|另一|另外一台).{0,12}(?:登录|登陆|登入)|被顶下线|重复登录/.test(text))return 'remote';
+  return parts.includes('网络异常')?'network':'unknown';
+}
+function observeDisconnect(inst,p,now){
+  if(inst.netJob)return;
+  if(!config.recoverStalled||config.islandOnly){inst.offlineSince=0;return;}
+  if(p.loggedIn===true){
+    inst.netReason=null;inst.netCancelled=false;inst.netManual=false;
+    inst.wasOnline=true;inst.offlineSince=0;inst.netAttempts=0;return;
+  }
+  if(p.loggedIn!==false||p.specialist?.running||p.islandOnly||(!p.running&&!p.dailyRunning&&!inst.wasOnline)){
+    inst.offlineSince=0;return;
+  }
+  if(!inst.offlineSince){inst.offlineSince=now;inst.netReason=null;}
+  if(inst.netStopped||inst.netCancelled||inst.netProbe||!inst.cdp?.connected)return;
+  const cdp=inst.cdp,since=inst.offlineSince;
+  inst.netProbe=true;
+  cdp.evalJson('('+disconnectReason.toString()+')()').then(reason=>{
+    if(inst.cdp===cdp&&inst.offlineSince===since&&!inst.netJob&&inst.netReason!=='remote')inst.netReason=reason;
+  }).catch(()=>{}).finally(()=>{inst.netProbe=false});
+}
+function netEligible(inst,now){
+  return config.recoverStalled===true&&!config.islandOnly&&!scriptUpdate.running&&!restartAllInProgress&&!restartCheckPending&&
+    inst.state==='online'&&inst.cdp?.connected&&!inst.netStopped&&!inst.netJob&&inst.offlineSince&&!inst.netCancelled&&inReconnectBatch(inst)&&
+    (inst.netManual||(inst.netReason==='remote'?remoteWait(inst,now)===0:inst.netReason!=='unknown'&&now-inst.offlineSince>=30000))&&
+    now-inst.health.seen<15000&&inst.snapshot?.loggedIn===false&&!inst.snapshot.specialist?.running&&
+    !inst.snapshot.islandLogin?.running&&(inst.netAttempts||0)<2&&(inst.netReason==='remote'||now>=(inst.netAfter||0));
+}
+function checkDisconnects(now){
+  for(const inst of instances.values()){
+    if(reconnecting.size>=2)return;
+    if(!netEligible(inst,now))continue;
+    inst.netAfter=now+5000;
+    const job=inst.netJob={cdp:inst.cdp,manual:!!inst.netManual};
+    inst.netManual=false;
+    reconnecting.add(job);
+    recoverNetwork(inst,job).catch(e=>{
+      if(job.cancelled||inst.cdp!==job.cdp||!job.cdp.connected)return;
+      addInstLog(inst,'断线恢复失败：'+e.message);
+    }).finally(()=>{
+      reconnecting.delete(job);
+      if(inst.netJob===job)inst.netJob=null;
+    });
+  }
+}
+async function recoverNetwork(inst,job){
+  const cdp=job.cdp,acc=inst.acc;
+  const current=()=>{
+    if(job.cancelled||instances.get(inst.id)!==inst||inst.cdp!==cdp||!cdp.connected||
+      config.islandOnly||!config.recoverStalled||scriptUpdate.running||inst.netStopped||!inReconnectBatch(inst))throw Error('恢复已取消');
+  };
+  const origin=new URL(config.gameUrl).origin;
+  const inspect=async()=>{
+    current();
+    const state=await cdp.evalJson(`(()=>{
+      if(location.origin!==${JSON.stringify(origin)})return null;
+      const p=window.YDStarter?.getFleetSnapshot?.();
+      if(!p||p.specialist?.running||p.islandOnly||p.islandLogin?.running)return null;
+      if(p.loggedIn)return 'online';
+      if(p.loggedIn!==false)return null;
+      const actor=window.GameGlobalYDXZ?.actorModel?.actorID;
+      if(actor&&String(window.UserInfo?.openId||'')!==${JSON.stringify(String(acc.account))})return null;
+      return (${disconnectReason.toString()})();
+    })()`);
+    current();return state;
+  };
+  const allowed=reason=>{
+    if(!['remote','network','unknown'].includes(reason))return false;
+    if(reason==='remote')inst.netReason='remote';
+    if(job.manual)return true;
+    return inst.netReason==='remote'?reason==='remote'&&remoteWait(inst,Date.now())===0:reason==='network';
+  };
+  if(!allowed(await inspect()))return;
+  await checkZone(acc,cdp);
+  if(!allowed(await inspect()))return;
+  const remote=inst.netReason==='remote';
+  if(remote||job.manual)inst.remoteCooldown=Date.now()+3600000;
+  for(let attempt=0;attempt<2;attempt++){
+    current();
+    try{
+      if(attempt){
+        await sleep(5000);current();
+        const state=await inspect();
+        if(state==='online')break;
+        if(state==='remote'){inst.netReason='remote';inst.remoteCooldown=Date.now()+3600000;return;}
+      }
+      inst.netAttempts=(inst.netAttempts||0)+1;
+      addInstLog(inst,attempt?'重连失败，重新加载本号游戏并登录':job.manual?'手动立即重连':remote?'异地登录等待结束，正在重连':'网络异常持续30秒，正在自动重连');
+      const old=await cdp.evalJson('performance.timeOrigin');
+      current();
+      await cdp.send('Page.reload',{ignoreCache:!!attempt},10000);
+      let ready=false;
+      for(let n=0;n<60;n++){
+        await sleep(500);current();
+        ready=await cdp.evalJson('performance.timeOrigin!=='+Number(old)+'&&location.origin==='+JSON.stringify(origin)+'&&document.readyState==="complete"&&!!window.egret').catch(()=>false);
+        if(ready)break;
+      }
+      if(!ready)throw Error('游戏页面加载超时');
+      current();
+      await injectConnectedAccount(inst,cdp,false);
+      current();
+      const r=await sendAccountCommand(inst.id,'island_login',{account:acc.account,password:acc.password,server:acc.server});
+      current();
+      if(!r?.ok||await inspect()!=='online')throw Error(r?.reason||'登录未确认');
+      break;
+    }catch(e){
+      current();
+      if(remote||job.manual||attempt||/未授权|密码|账号不符/.test(e.message)){
+        inst.netAttempts=2;
+        throw Error(e.message+'，请手动检查');
+      }
+    }
+  }
+  current();
+  inst.offlineSince=0;inst.netReason=null;inst.netAfter=remote||job.manual?0:Date.now()+3600000;
+  addInstLog(inst,'游戏已重连，检查原任务续跑记录');
+  await resumeConnected(inst,cdp,job);
+}
+async function originalPage(inst){
+  if(!inst.targetId||!inst.port||!inst.acc)return null;
+  const pages=await httpGetJson('http://127.0.0.1:'+inst.port+'/json/list',1500);
+  return pages.find(t=>{
+    if(t.id!==inst.targetId||t.type!=='page'||!t.webSocketDebuggerUrl)return false;
+    try{
+      const marker=targetAccount(t.url);
+      return new URL(t.url).origin===new URL(config.gameUrl).origin&&
+        (marker===String(inst.acc.account||inst.id)||(!marker&&!inst.sharedMode));
+    }catch{return false}
+  });
+}
+async function restoreSocket(inst){
+  const valid=()=>instances.get(inst.id)===inst&&!inst.cdp?.connected&&!inst.manualClose&&
+    !restartAllInProgress&&!scriptUpdate.running&&config.recoverStalled&&!config.islandOnly;
+  const page=await originalPage(inst);
+  if(!valid())return;
+  if(!page){inst.state='stopped';inst.socketUntil=0;addInstLog(inst,'原页签已关闭，不自动打开');return;}
+  const cdp=new CdpClient(page.webSocketDebuggerUrl);
+  try{
+    await cdp.connect();
+    if(!valid())return;
+    await checkZone(inst.acc,cdp);
+    if(!valid())return;
+    inst.cdp=cdp;inst.state='online';inst.socketUntil=0;
+    addInstLog(inst,'已重新连接原页签，保留当前任务');
+  }finally{if(inst.cdp!==cdp)cdp.close();}
+}
+function checkRecovery(){
+  checkDisconnects(Date.now());
+  if(reconnecting.size)return;
+  const now=Date.now();
+  for(const inst of instances.values()){
+    if(!inst.cdp?.connected&&inst.health&&inst.targetId&&!inst.manualClose&&config.recoverStalled&&!config.islandOnly&&!restartAllInProgress&&!scriptUpdate.running){
+      if(inst.socketUntil==null)inst.socketUntil=now+60000;
+      if(now<inst.socketUntil&&!inst.socketBusy){
+        inst.socketBusy=true;
+        restoreSocket(inst).catch(()=>{}).finally(()=>{inst.socketBusy=false;});
+      }
+      continue;
+    }
+    if(inst.cdp?.connected)inst.socketUntil=null;
+    if(!canRecover(inst,now)||now<(inst.probeAfter||0))continue;
+    const changed=inst.health.changed;
+    const stale=healthFor(inst,now).stale,source=inst.cdp;
+    inst.probeAfter=now+30000;
+    startFleetOperation('restart',[inst.id],stale?'脚本超过1分钟未响应':'连续15分钟未检测到进展',{
+      activeOnly:true,guard:async()=>{
+        const valid=()=>inst===instances.get(inst.id)&&!inst.manualClose&&inst.cdp===source&&
+          inst.health?.changed===changed&&healthFor(inst,Date.now()).stale===stale&&canRecover(inst,Date.now(),true);
+        if(!valid())return false;
+        if(!await originalPage(inst)||!valid())return false;
+        const snap=await source.evalJson('window.YDStarter?.getFleetSnapshot?.()',false,3000).catch(()=>null);
+        if(!valid())return false;
+        if(snap){
+          inst.snapshot=snap;observeProgress(inst,snap,Date.now());observeDisconnect(inst,snap,Date.now());
+        }else if(!stale)return false;
+        return valid()&&!!await originalPage(inst)&&valid();
+      }
+    });break;
+  }
+}
+sampleHost();
+setInterval(()=>{sampleHost();try{checkRecovery()}catch(e){console.warn('性能监控',e.message)}},5000).unref();
+function startFleetOperation(action,ids,reason,options={}){
+  if(!['restart','launch','close'].includes(action))throw new Error('批次操作无效');
+  if(config.islandOnly&&action!=='close')throw new Error('纯海岛模式中请使用海岛上线；练号重启请先恢复普通模式');
+  if(scriptUpdate.running)throw Error('正在更新起号脚本，请稍后操作');
+  if(restartAllInProgress)throw new Error('已有批次操作在执行，请等待或取消');
+  if(action!=='close'&&reconnecting.size)throw Error('正在断线恢复，请稍后操作');
+  if(!Array.isArray(ids)||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('账号范围无效');
+  ids=[...new Set(ids)].filter(id=>action==='restart'&&options.includeOffline?true:action==='launch'?!accountWindowRunning(id):accountWindowRunning(id));
+  if(!ids.length){fleetOperation={running:false,rows:[],action,reason,message:'所选范围没有需要操作的账号；未启动其他账号'};return {ok:true,count:0,message:fleetOperation.message};}
+  const job=fleetOperation={running:true,cancelled:false,rows:ids.map(id=>({id,status:'排队',message:''})),action,reason,startedAt:Date.now()};restartAllInProgress=true;
+  (async()=>{try{
+    if(action==='close'){
+      await Promise.all(job.rows.map(async row=>{
+        if(options.activeOnly&&!accountTrainingActive(row.id)){row.status='已跳过';row.message='任务已结束或停止';row.endedAt=Date.now();return;}
+        if(job.cancelled||row.cancelled){row.status='已取消';row.endedAt=Date.now();return;}
+        try{
+          row.startedAt=Date.now();
+          row.status='关闭中';
+          await stopAccountWindow(row.id,{fast:true});
+          row.status='已关闭';
+        }catch(e){row.status='失败';row.message=e.message;}
+        finally{row.endedAt=Date.now();}
+      }));
+    }else{
+      getBundle(config.loaderUrl,true).catch(()=>{job.warning='更新检查失败，将按现有加载器尝试启动';});
+      for(const row of job.rows){
+        if(options.activeOnly&&!accountTrainingActive(row.id)){row.status='已跳过';row.message='任务已结束或停止';row.endedAt=Date.now();continue;}
+        if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
+        try{
+          row.startedAt=Date.now();
+          await checkZone(config.accounts.find(a=>a.id===row.id));
+          if(job.cancelled||row.cancelled)continue;
+          if(options.guard){
+            if(!await options.guard()||job.cancelled||row.cancelled){row.status='已跳过';continue;}
+            recoveries.set(row.id,Date.now());
+          }
+          if(action!=='launch'&&(!options.includeOffline||accountWindowRunning(row.id))){row.status='关闭中';await stopAccountWindow(row.id);if(action==='restart')await sleep(1500);}
+          if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
+          // CPU 水位保护：若当前整机 CPU >= 75%，错峰等待回落后再启下一个号（最多等 30 秒）
+          if(hostHealth.cpu!=null&&hostHealth.cpu>=75){
+            const cpuWaitEnd=Date.now()+30000;
+            while(!job.cancelled&&!row.cancelled&&Date.now()<cpuWaitEnd&&hostHealth.cpu>=75){
+              row.status='等待CPU回落('+hostHealth.cpu+'%)';
+              await sleep(2000);
+            }
+          }
+          if(job.cancelled||row.cancelled||config.islandOnly){row.status='已取消';continue;}
+          row.status='启动中';if(!accountWindowRunning(row.id))await launchAccount(row.id);
+          row.status='已提交启动';row.message='按全局自动起号设置执行';
+        }catch(e){row.status='失败';row.message=e.message;}
+        finally{row.endedAt=Date.now();}
+        if(!job.cancelled&&row!==job.rows[job.rows.length-1]){
+          const openCnt=Array.from(instances.values()).filter(x=>x&&x.state==='online').length;
+          const baseDelay=openCnt>=15?3000:2000;
+          const delay=Math.max(baseDelay,Number(config.launchIntervalMs)||baseDelay);
+          await sleep(delay);
+          if(action==='launch' && getActivePerfMode().sharedBrowser && config.sharedCdpPort){
+            const deadline=Date.now()+3000;
+            while(!job.cancelled && Date.now()<deadline && !await isCdpPortAlive(config.sharedCdpPort))await sleep(150);
+          }
+        }
+      }
+    }
+    if(action==='restart'&&!options.guard)lastAutoRestartAt=Date.now();
+  }finally{job.running=false;job.endedAt=Date.now();restartAllInProgress=false;if(!options.guard)rescheduleAutoRestart();}})();
+  return {ok:true,count:ids.length};
+}

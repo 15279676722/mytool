@@ -1,0 +1,89 @@
+async function closeAllWindows() {
+  if (config.sharedCdpPort && (await isCdpPortAlive(config.sharedCdpPort))) {
+    await closeBrowserByCdpPort(config.sharedCdpPort);
+    for (let i = 0; i < 12; i++) {
+      if (!(await isCdpPortAlive(config.sharedCdpPort))) break;
+      await sleep(250);
+    }
+  }
+  await Promise.all(config.accounts.map((a) => stopAccountWindow(a.id).catch(() => {})));
+}
+
+let fleetOperation={running:false,rows:[],action:'',reason:''};
+let restartCheckPending=false,restartCheckToken=0;
+function accountWindowRunning(id){const i=instances.get(id);return !!(i&&((i.cdp&&i.cdp.connected)||(i.proc&&!i.proc.killed&&i.proc.exitCode===null&&i.proc.signalCode===null)));}
+function accountTrainingActive(id){const i=instances.get(id),p=i&&i.snapshot;return accountWindowRunning(id)&&!!(p&&(p.running||p.dailyRunning||(p.specialist&&p.specialist.running)));}
+function accountsInBatches(batchIds){
+  if(!Array.isArray(batchIds)||!batchIds.length)throw new Error('请先选择批次');
+  const batches=config.restartBatches||[];if(batchIds.some(id=>!batches.some(b=>b.id===id)))throw new Error('包含不存在的批次');
+  const ids=new Set(batches.filter(b=>batchIds.includes(b.id)).flatMap(b=>b.accountIds));return config.accounts.filter(a=>ids.has(a.id)).map(a=>a.id);
+}
+function restartTargets(selection={}){
+  const kind=selection.kind||config.autoRestartScope||'active';let ids;
+  if(kind==='all')return config.accounts.map(a=>a.id);
+  if(kind==='batches'){const chosen=selection.batchIds||config.autoRestartBatchIds||[];if(!chosen.length)return [];ids=accountsInBatches(chosen);}
+  else if(kind==='accounts'){ids=selection.ids;if(!Array.isArray(ids)||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw new Error('账号选择无效');}
+  else if(kind==='running'||kind==='active')ids=config.accounts.map(a=>a.id);else throw new Error('重启范围无效');
+  return [...new Set(ids)].filter(id=>kind==='active'?accountTrainingActive(id):accountWindowRunning(id));
+}
+async function runCheckedFleetAction({action,ids}){
+  if(!Array.isArray(ids)||!ids.length||ids.some(id=>!config.accounts.some(a=>a.id===id)))throw Error('请重新勾选有效账号');
+  const targets=[...new Set(ids)];
+  if(['launch','restart','close'].includes(action)){
+    const result=startFleetOperation(action,targets,'勾选账号');
+    return {...result,message:result.message||('已提交 '+result.count+' 号，跳过 '+(targets.length-result.count)+' 号')};
+  }
+  if(!['start_starter','stop_starter'].includes(action))throw Error('不支持该批量操作');
+  const results=await Promise.all(targets.map(async id=>{
+    if(!instances.get(id)?.cdp?.connected)return 'offline';
+    try{
+      const result=await sendAccountCommand(id,action);
+      return result?.ok?'ok':'failed';
+    }catch(e){return 'failed'}
+  }));
+  const count=status=>results.filter(x=>x===status).length;
+  return {ok:true,message:(action==='start_starter'?'起号':'停止')+'已确认 '+count('ok')+' 号 · 离线跳过 '+count('offline')+' 号 · 未确认 '+count('failed')+' 号'};
+}
+// Fleet health: sample once per host, independently of dashboard tabs.
+const hostOS=require('os'),recoveries=new Map();
+let previousCPU=null,hostHealth={cpu:null,fleetCpu:null,fleetMem:0};
+let fleetSampleBusy=false,prevFleetProcCpu=null,lastFleetSampleAt=0;
+function sampleFleetProcesses(){
+  if(fleetSampleBusy||Date.now()-lastFleetSampleAt<15000)return;
+  fleetSampleBusy=true;lastFleetSampleAt=Date.now();
+  const selfPid=process.pid,selfRss=process.memoryUsage().rss;
+  const profKey=String(PROFILES_DIR||'').replace(/'/g,"''");
+  const sharedKey=String(SHARED_PROFILES_DIR||'').replace(/'/g,"''");
+  const ps=`$all=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" -ErrorAction SilentlyContinue; $ids=@{}; foreach($x in $all){ if($x.CommandLine -like '*${profKey}*' -or $x.CommandLine -like '*${sharedKey}*' -or $x.CommandLine -like '*profiles_shared*'){$ids[$x.ProcessId]=$true} }; for($k=0;$k -lt 3;$k++){ foreach($x in $all){ if($ids.ContainsKey($x.ParentProcessId)){$ids[$x.ProcessId]=$true} } }; $m=0; $c=0; foreach($x in $all){ if($ids.ContainsKey($x.ProcessId)){ $m+=[double]$x.WorkingSetSize; $c+=([double]$x.KernelModeTime+[double]$x.UserModeTime)/1e7 } }; "$m|$c"`;
+  require('child_process').execFile('powershell',['-NoProfile','-Command',ps],{timeout:8000,windowsHide:true},(err,stdout)=>{
+    fleetSampleBusy=false;
+    if(err)return;
+    const parts=String(stdout||'').trim().split('|');
+    const bMem=Number(parts[0])||0,bCpuSec=Number(parts[1])||0;
+    const selfCpu=process.cpuUsage(),selfCpuSec=(selfCpu.user+selfCpu.system)/1e6;
+    const totalCpuSec=bCpuSec+selfCpuSec,now=Date.now(),cores=Math.max(1,hostOS.cpus().length);
+    let fCpu=hostHealth.fleetCpu;
+    if(prevFleetProcCpu&&now>prevFleetProcCpu.at){
+      const dSec=totalCpuSec-prevFleetProcCpu.sec,dWall=(now-prevFleetProcCpu.at)/1000;
+      if(dSec>=0&&dWall>0.5)fCpu=Math.min(100,Math.round((dSec/(dWall*cores))*100));
+    }
+    prevFleetProcCpu={sec:totalCpuSec,at:now};
+    hostHealth={...hostHealth,fleetMem:Math.round(bMem+selfRss),fleetCpu:fCpu};
+  });
+}
+function sampleHost(){
+  const tick=hostOS.cpus().reduce((a,c)=>{
+    a.idle+=c.times.idle;a.total+=Object.values(c.times).reduce((x,y)=>x+y,0);return a;
+  },{idle:0,total:0});
+  const total=hostOS.totalmem(),free=hostOS.freemem();
+  const cpu=previousCPU&&tick.total>previousCPU.total?Math.round(100*(1-(tick.idle-previousCPU.idle)/(tick.total-previousCPU.total))):null;
+  previousCPU=tick;hostHealth={...hostHealth,cpu,total,free,ram:Math.round(100*(1-free/total))};
+  sampleFleetProcesses();
+}
+function observeProgress(inst,p,now){
+  const active=!!(p.running||p.dailyRunning||p.specialist?.running);
+  const key=JSON.stringify([p.tabId,p.roleName,p.lv,p.power,p.taskText,p.dailyActiveCount,p.fleetPulse?.at,p.chests,p.liveTasks?.find?.(t=>t.title==="自动开箱")?.detail]);
+  const old=inst.health;
+  inst.health={key,seen:now,active,changed:!old||now-old.seen>60000||old.key!==key||old.active!==active?now:old.changed,
+    timeouts:p.fleetPulse?.timeouts??null,memMB:Number(p.jsHeapMB)||old?.memMB||0};
+}

@@ -1,0 +1,732 @@
+  function startStageTask(task, config) {
+    if (stageRequestRunning) return false;
+    if (battleLayerActive()) return false;
+    var g = window.GameGlobalYDXZ;
+    var fightModel = g && g.CkFightingModel;
+    if (!fightModel || typeof fightModel.sendFight !== "function") {
+      addLog("未找到试炼战斗接口 CkFightingModel", "error");
+      return false;
+    }
+    var chapter = Math.max(1, Number(config && config.targetValue1) || 1);
+    var level = Math.max(1, Number(config && config.targetValue2) || 1);
+    var chapterConfig = null;
+    try {
+      chapterConfig = g.Config.KnightsChapterConfig[chapter];
+    } catch (e) {}
+    var enemyId =
+      chapterConfig && chapterConfig.contain &&
+      chapterConfig.contain[level - 1];
+    if (!enemyId) {
+      addLog(
+        "未找到试炼关卡配置：" + chapter + "-" + level,
+        "error"
+      );
+      return false;
+    }
+    stageRequestRunning = true;
+    addLog(
+      "自动开始试炼 " + chapter + "-" + level +
+      "，怪物ID " + enemyId
+    );
+    var timeout = setTimeout(function () {
+      if (!stageRequestRunning) return;
+      stageRequestRunning = false;
+      addLog("试炼战斗请求超时，将重新尝试", "warn");
+    }, 20000);
+    try {
+      // sendFight(type, enemyId, index, extra, gm, success, failure)
+      fightModel.sendFight(
+        101,
+        String(enemyId),
+        null,
+        0,
+        false,
+        function (reply) {
+          clearTimeout(timeout);
+          stageRequestRunning = false;
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "试炼战斗失败：" +
+              responseMessage(reply, "未知原因"),
+              "error"
+            );
+          } else {
+            addLog("试炼战斗已开始，等待任务进度更新", "success");
+          }
+        },
+        function (error) {
+          clearTimeout(timeout);
+          stageRequestRunning = false;
+          addLog(
+            "试炼战斗请求异常：" + responseMessage(error, errorText(error)),
+            "error"
+          );
+        }
+      );
+      return true;
+    } catch (error) {
+      clearTimeout(timeout);
+      stageRequestRunning = false;
+      addLog("启动试炼失败：" + errorText(error), "error");
+      return false;
+    }
+  }
+
+  function equippedCountAtQuality(model, minimumQuality) {
+    var count = 0;
+    for (var part = 1; part <= 12; part++) {
+      var equip = null;
+      try { equip = model.getEquipByPart(part); } catch (e) {}
+      if (!equip) continue;
+      var config = null;
+      try {
+        config = window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      } catch (e) {}
+      if (config && Number(config.quality) >= minimumQuality) count++;
+    }
+    return count;
+  }
+
+  async function equipTaskItems(task, config, token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.Rpc !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    var targetCount = Math.max(1, Number(config && config.targetValue1) || 5);
+    var minimumQuality = Math.max(1, Number(config && config.targetValue2) || 1);
+    var currentCount = equippedCountAtQuality(model, minimumQuality);
+    if (currentCount >= targetCount) {
+      try { model.refreshTask(); } catch (e) {}
+      return true;
+    }
+    var candidates = (model.getOpenList() || []).filter(function (equip) {
+      var itemConfig = null;
+      try {
+        itemConfig =
+          window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      } catch (e) {}
+      return !!(
+        equip &&
+        Number(equip.uid) > 0 &&
+        itemConfig &&
+        Number(itemConfig.quality) >= minimumQuality &&
+        Number(itemConfig.subtype) >= 1 &&
+        Number(itemConfig.subtype) <= 12
+      );
+    });
+    if (!candidates.length) {
+      if ((model.getOpenList() || []).length > 0 && !sellRequestRunning) {
+        await autoSellOpenList(token, true);
+      }
+      if (lastChestFailure !== "equip-empty") {
+        lastChestFailure = "equip-empty";
+        addLog(
+          "没有可穿戴装备，当前 " + currentCount + "/" + targetCount +
+          "，继续开箱获取装备",
+          "warn"
+        );
+      }
+      if (!chestRequestRunning) {
+        addLog("可穿装备不足，自动开启1个宝箱补充装备", "warn");
+        openTaskChest(task, { type: 1 });
+      }
+      return false;
+    }
+    var equipped = 0;
+    var usedParts = {};
+    for (var i = 0; i < candidates.length &&
+      equippedCountAtQuality(model, minimumQuality) < targetCount; i++) {
+      ensureRunning(token);
+      var equip = candidates[i];
+      var itemConfig =
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[equip.id];
+      var part = Number(itemConfig.subtype);
+      var existing = null;
+      try { existing = model.getEquipByPart(part); } catch (e) {}
+      var existingConfig = existing &&
+        window.GameGlobalYDXZ.Config.KnightsItemConfig[existing.id];
+      if (usedParts[part] ||
+        (existingConfig &&
+          Number(existingConfig.quality) >= minimumQuality)) continue;
+      usedParts[part] = true;
+      var previousProto = null;
+      try {
+        previousProto = existing && existing.getProtoData
+          ? existing.getProtoData()
+          : existing;
+      } catch (e) {}
+      addLog(
+        "自动穿戴装备：部位 " + part + "，品质 " +
+        Number(itemConfig.quality) + "，UID " + equip.uid
+      );
+      try {
+        model.Rpc(10001, { uid: Number(equip.uid) });
+        model.updateEquipByPart(part, equip);
+        var openList = model.getOpenList();
+        for (var index = 0; index < openList.length; index++) {
+          if (Number(openList[index].uid) === Number(equip.uid)) {
+            if (previousProto) openList[index] = previousProto;
+            else openList.splice(index, 1);
+            break;
+          }
+        }
+        try { model.refreshTask(); } catch (e) {}
+        equipped++;
+        await sleep(40);
+      } catch (error) {
+        if (error && error.code === "STARTER_STOPPED") throw error;
+        addLog("穿戴装备失败：" + errorText(error), "error");
+      }
+    }
+    if (equipped === 0 && (model.getOpenList() || []).length > 0 && !sellRequestRunning) {
+      await autoSellOpenList(token, true);
+      if (!chestRequestRunning) openTaskChest(task, { type: 1 });
+    }
+    if (equipped > 0) {
+      lastChestFailure = "";
+      addLog(
+        "本次自动穿戴 " + equipped + " 件，当前进度 " +
+        equippedCountAtQuality(model, minimumQuality) + "/" + targetCount,
+        "success"
+      );
+      if (equippedCountAtQuality(model, minimumQuality) < targetCount) {
+        addLog("装备数量仍不足，自动开启1个宝箱继续获取", "warn");
+        openTaskChest(task, { type: 1 });
+      }
+    }
+    return equipped > 0;
+  }
+
+  function isSellEquipTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1004) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /出售.*装备|装备.*出售/.test(description);
+  }
+
+  var equipmentRecycleQueue=Promise.resolve(),equipmentRecycleHoldUntil=0;
+  function recycleOpenEquipmentConfirmed(model,items,type,token) {
+    var wanted=(items||[]).map(function(e){return Number(e.uid);}).filter(function(uid){return uid>0;});
+    var job=equipmentRecycleQueue.then(async function(){
+      if(Date.now()<equipmentRecycleHoldUntil)return 0;
+      var deadline=Date.now()+15000;
+      while(model._sellEquipPending){
+        if(Date.now()>deadline)throw new Error("原生装备出售仍在等待确认，请刷新游戏核对");
+        if(token!==undefined&&!equipmentTokenAlive(token))return 0;
+        await sleep(100);
+      }
+      var marker={info:model.info,starter:true};model._sellEquipPending=marker;
+      var total=0;
+      try{
+        try{var auto=model.getAutoModel();if(auto)auto.isOpen=false;}catch(e){}
+        for(var round=0;round<4;round++){
+          if(token!==undefined&&!equipmentTokenAlive(token))return total;
+          var worn={};for(var part=1;part<=12;part++){var eq=model.getEquipByPart&&model.getEquipByPart(part);if(eq)worn[Number(eq.uid)]=true;}
+          refreshComparePower(model);
+          var list=(model.getOpenList()||[]).filter(function(e){
+            if(!e||wanted.indexOf(Number(e.uid))<0||worn[Number(e.uid)]||Number(e.comparePower)>0)return false;
+            try{if(window.EquipmentCraft&&window.EquipmentCraft.protectedEquip(e))return false;}catch(err){}
+            return true;
+          });
+          if(!list.length)return total;
+          var batch=list.slice(0,50);
+          if(Number(type)===1&&typeof model.getSurplusElfResolutionCount==="function"){
+            var quota=Math.max(0,Number(model.getSurplusElfResolutionCount())||0);
+            if(!quota){addParallelLog("chest","今日分解次数不足，保留未处理装备","warn");return total;}
+            batch=batch.slice(0,quota);
+          }
+          var uids=batch.map(function(e){return Number(e.uid);});
+          if(model.info!==marker.info)throw new Error("账号装备数据已切换，停止出售");
+          var r=await gameRpc(model,10002,{uids:uids,type:type||0,decomposes:[]},15000);
+          if(!r||!Array.isArray(r.uids)||[0,1].indexOf(Number(r.result))<0||r.uids.some(function(uid){return uids.indexOf(Number(uid))<0;}))throw new Error("装备出售响应异常："+responseMessage(r,"未确认"));
+          if(model.info!==marker.info)throw new Error("出售回包时账号装备数据已变化，请刷新核对");
+          var confirmed=Array.from(new Set(r.uids.map(Number))),open=model.getOpenList();
+          for(var i=open.length-1;i>=0;i--)if(confirmed.indexOf(Number(open[i].uid))>=0)open.splice(i,1);
+          total+=confirmed.length;
+          try{var g=window.GameGlobalYDXZ;g.MessageCenter.ins().dispatch(23,type||0,r.items||[]);g.MessageCenter.ins().dispatch(16);g.MessageCenter.ins().dispatch(18);}catch(e){}
+          var remaining=uids.filter(function(uid){return confirmed.indexOf(uid)<0;});
+          if(remaining.length)addParallelLog("chest","出售部分确认：成功"+confirmed.length+"件，剩余"+remaining.length+"件，等待后只重试残留UID","warn");
+          if(confirmed.length===uids.length&&list.length<=50)return total;
+          await sleep(500*(round+1));
+        }
+        equipmentRecycleHoldUntil=Date.now()+10000;
+        addParallelLog("chest","出售残留已重试4轮，暂停10秒再核对；未确认装备保留，不继续发送重复请求","warn");
+        return total;
+      }catch(e){equipmentRecycleHoldUntil=Date.now()+10000;throw e;}
+      finally{if(model._sellEquipPending===marker)model._sellEquipPending=null;}
+    });
+    equipmentRecycleQueue=job.catch(function(){});return job;
+  }
+
+  async function sellTaskEquipment(task, config, token) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.sendSellEquip !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    try {
+      var kept = await keepHighPowerEquipment(token);
+      if (kept > 0) await sleep(80);
+    } catch (e) {}
+    refreshComparePower(model);
+    var candidates = (model.getOpenList() || []).filter(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return false;
+      if (keptEquipmentUids[equip.uid]) return false;
+      try {
+        if (window.EquipmentCraft &&
+          window.EquipmentCraft.protectedEquip(equip)) return false;
+      } catch (e) {}
+      return true;
+    });
+    if (!candidates.length) {
+      var stuckOpen = (model.getOpenList() || []).filter(function (equip) {
+        return equip && Number(equip.uid) > 0;
+      });
+      if (stuckOpen.length) {
+        // 开箱位已被保留/保护装备占满（无法继续开箱），先解除保留重试穿戴；若仍占着开箱位则直接出售破除死锁
+        stuckOpen.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+          try {
+            var ic = g.Config && g.Config.KnightsItemConfig && g.Config.KnightsItemConfig[equip.id];
+            var pt = Number(ic && ic.subtype) || 0;
+            if (pt >= 1 && pt <= 12 && previousOf(model, pt)) delete lockedEquipParts[pt];
+          } catch (e) {}
+        });
+        try {
+          var retryKept = await keepHighPowerEquipment(token);
+          if (retryKept > 0) await sleep(120);
+        } catch (e) {}
+        candidates = (model.getOpenList() || []).filter(function (equip) {
+          return equip && Number(equip.uid) > 0;
+        });
+        if (candidates.length) {
+          addLog("开箱位残留 " + candidates.length + " 件阻塞装备，强制出售以推进主线任务", "warn");
+        }
+      }
+    }
+    if (!candidates.length) {
+      if (!chestRequestRunning) {
+        addLog("没有可出售装备，继续开箱补充装备", "warn");
+        openTaskChest(task, { type: 1 }, true);
+      }
+      return false;
+    }
+    candidates.sort(function (left, right) {
+      var leftConfig = g.Config.KnightsItemConfig[left.id] || {};
+      var rightConfig = g.Config.KnightsItemConfig[right.id] || {};
+      return (Number(leftConfig.quality) || 0) -
+        (Number(rightConfig.quality) || 0) ||
+        (Number(left.lv) || 0) - (Number(right.lv) || 0);
+    });
+    ensureRunning(token);
+    addLog(
+      "自动批量出售任务装备 " + candidates.length + " 件"
+    );
+    sellRequestRunning = true;
+    try {
+      var started = await recycleOpenEquipmentConfirmed(model,candidates,0,token);
+      if (!started) {
+        sellRequestRunning = false;
+        addLog("装备出售正在处理中，稍后重试", "warn");
+        return false;
+      }
+      await sleep(150);
+      try { model.refreshTask(); } catch (e) {}
+      sellRequestRunning = false;
+      return true;
+    } catch (error) {
+      sellRequestRunning = false;
+      if (error && error.code === "STARTER_STOPPED") throw error;
+      addLog("出售任务装备失败：" + errorText(error), "error");
+      return false;
+    }
+  }
+
+  async function autoSellOpenList(token, includeKept, fast) {
+    var g = window.GameGlobalYDXZ;
+    var model = g && g.OpenBoxModel;
+    if (!model || typeof model.sendSellEquip !== "function" ||
+      typeof model.getOpenList !== "function") return false;
+    if (sellRequestRunning || keepEquipRunning || model._sellEquipPending) return false;
+    await keepHighPowerEquipment(token);
+    var list = model.getOpenList() || [];
+    if (!list.length) return false;
+    var decomposeMode = false;
+    try {
+      var activeTask = currentMainTask();
+      var activeConfig = activeTask &&
+        g.Config.KnightsMainTaskConfig[activeTask.id];
+      decomposeMode = Number(activeConfig && activeConfig.type) === 22;
+    } catch (e) {}
+    if (!(includeKept && fast)) {
+      refreshComparePower(model);
+      list = model.getOpenList() || [];
+      if (!list.length) return false;
+    }
+    var bestByPart = {};
+    list.forEach(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return;
+      var comparePower = Number(equip.comparePower);
+      if (!Number.isFinite(comparePower) || comparePower <= 0) return;
+      var itemConfig = null;
+      try { itemConfig = g.Config.KnightsItemConfig[equip.id]; } catch (e) {}
+      if (!itemConfig) return;
+      var part = Number(itemConfig.subtype) || 0;
+      var score = (Number(itemConfig.quality) || 0) * 1000000 +
+        (Number(equip.lv) || 0) * 1000 + Math.min(999, comparePower);
+      if (!bestByPart[part] || score > bestByPart[part].score) {
+        bestByPart[part] = { uid: Number(equip.uid), score: score };
+      }
+    });
+    var candidates = list.filter(function (equip) {
+      if (!equip || Number(equip.uid) <= 0) return false;
+      if (keptEquipmentUids[equip.uid]) return false;
+      try {
+        if (window.EquipmentCraft &&
+          window.EquipmentCraft.protectedEquip(equip)) return false;
+      } catch (e) {}
+      var comparePower = Number(equip.comparePower);
+      if (!Number.isFinite(comparePower)) return false;
+      if (!fastOpenEnabled() && comparePower>0) return false;
+      if (comparePower > 0) {
+        var itemConfig = null;
+        try { itemConfig = g.Config.KnightsItemConfig[equip.id]; } catch (e) {}
+        var part = Number(itemConfig && itemConfig.subtype) || 0;
+        if (!includeKept && bestByPart[part] &&
+          Number(bestByPart[part].uid) === Number(equip.uid)) return false;
+      }
+      return true;
+    });
+    if (!candidates.length) return false;
+    var sellLimit = Math.min(50, Math.max(20, starterChestProfile().sellBatch));
+    if (candidates.length > sellLimit) candidates = candidates.slice(0, sellLimit);
+    ensureRunning(token);
+    sellRequestRunning = true;
+    try {
+      var started = await recycleOpenEquipmentConfirmed(model,candidates,decomposeMode ? 1 : 0,token);
+      if (!started) {
+        sellRequestRunning = false;
+        return false;
+      }
+      if (includeKept && fast) {
+        addParallelLog("chest",
+          "极速开箱：立即" + (decomposeMode ? "分解" : "出售") +
+          " " + candidates.length + " 件装备",
+          "success"
+        );
+        candidates.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+        });
+      } else if (includeKept) {
+        addParallelLog("chest",
+          "清理宝箱装备：" + (decomposeMode ? "分解 " : "出售 ") +
+          candidates.length +
+          " 件保留装备以继续开箱",
+          "warn"
+        );
+        candidates.forEach(function (equip) {
+          delete keptEquipmentUids[equip.uid];
+        });
+      } else {
+        addParallelLog("chest",
+          "自动" + (decomposeMode ? "分解" : "出售") + "多余装备 " +
+          candidates.length + " 件（保留各部位最优）",
+          "success"
+        );
+      }
+      addParallelStat("chest", "items", started);
+      await sleep(fast ? 25 : 180);
+      try { model.refreshTask(); } catch (e) {}
+      sellRequestRunning = false;
+      return true;
+    } catch (error) {
+      sellRequestRunning = false;
+      if (error && error.code === "STARTER_STOPPED") throw error;
+      addParallelLog("chest",
+        "自动出售多余装备失败：" + errorText(error), "warn");
+      return false;
+    }
+  }
+
+  function chestTaskTypeLabel(type) {
+    if (type === 3) return "宝箱等级";
+    if (type === 19) return "角色等级";
+    if (type === 7) return "传奇角斗士";
+    return "类型" + type;
+  }
+
+  function isLevelUpTask(task, config) {
+    if (!task) return false;
+    if (config && Number(config.type) === 19) return true;
+    var desc = "";
+    try { desc = translatedText(config && config.desc, ""); } catch (e) {}
+    return /提升.*等级|提升至\d+级/.test(desc);
+  }
+
+  function ensureFastChestForLevelTask(task, config, token) {
+    if (!panel) return;
+    var parallelInput = panel.querySelector("#ys_parallel_open");
+    var changed = false;
+    if (parallelInput && !parallelInput.checked) {
+      parallelInput.checked = true;
+      changed = true;
+    }
+    if (changed) updateFeatureButtons();
+    if (!parallelChest.timer) {
+      startParallelChestLoop(token, false);
+      changed = true;
+    }
+    if (changed) {
+      addLog("检测到等级任务 " + mainTaskSummary(task) + "，已启动并行开箱", "success");
+    }
+  }
+
+  function isOpenBoxTask(task, config) {
+    if (!task) return false;
+    if (Number(task.id) === 1001) return true;
+    if (config && Number(config.type) === 1) return true;
+    var description = "";
+    try {
+      description = translatedText(config && config.desc, "");
+    } catch (e) {}
+    return /宝箱/.test(description);
+  }
+
+  function gameRpc(model, tag, payload, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var timeout = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        reject(new Error("请求 " + tag + " 超时"));
+      }, timeoutMs || 12000);
+      try {
+        model.Rpc(
+          tag,
+          payload || {},
+          function (reply) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            resolve(reply);
+          },
+          function (error) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            reject(error || new Error("请求 " + tag + " 失败"));
+          }
+        );
+      } catch (error) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(error);
+      }
+    });
+  }
+
+  function rpcSucceeded(reply) {
+    return !!reply &&
+      (reply.result === undefined || Number(reply.result) === 0);
+  }
+
+  function discountShopSummary() {
+    return "刷新 " + discountShop.refreshes + " 次，购买 " + discountShop.buys + " 笔，宝石券×" + discountShop.gemCount +
+      "，符文石×" + discountShop.runeCount + "，共耗钻 " + (discountShop.buyCost + discountShop.refreshCost) +
+      "（购买 " + discountShop.buyCost + " / 刷新 " + discountShop.refreshCost + "）";
+  }
+
+  function updateDiscountShopButton() {
+    if (!panel) return;
+    var button = panel.querySelector("#ys_discount_toggle");
+    if (button) {
+      button.textContent = "折扣商店：" + (discountShop.enabled ? "后台运行中（点击停止）" : "关闭");
+      button.style.background = discountShop.enabled ? "#245d67" : "#303a32";
+    }
+    var stats = panel.querySelector("#ys_discount_stats");
+    if (stats) stats.textContent = discountShopSummary();
+  }
+
+  function stopDiscountShop(reason) {
+    discountShop.enabled = false;
+    clearTimeout(discountShop.timer);
+    updateDiscountShopButton();
+    addLog("折扣商店已停止：" + reason + "；" + discountShopSummary(), "info");
+  }
+
+  function getHpRuneLevel(g) {
+    try {
+      var mm = g && g.MythicModel;
+      var mapCfg = (g && g.Config && g.Config.KnightsMythicsMapConfig) || {};
+      var ic = (g && g.Config && g.Config.KnightsItemConfig) || {};
+      var infos = (mm && Array.isArray(mm.mythicJackpotInfos)) ? mm.mythicJackpotInfos : [];
+      var cands = infos.filter(function (it) {
+        var mc = it && mapCfg[it.mapId];
+        var iid = mc && Number(mc.itemID);
+        if (!iid || Number(it.level || 0) <= 0) return false;
+        var meta = ic[iid] || {};
+        var txt = translatedText(meta.name, "");
+        return /生命|血量|HP/i.test(txt);
+      });
+      if (!cands.length) return 0;
+      cands.sort(function (a, b) {
+        var ia = Number(mapCfg[a.mapId].itemID), ib = Number(mapCfg[b.mapId].itemID);
+        var qa = Number((ic[ia] && ic[ia].quality) || 0), qb = Number((ic[ib] && ic[ib].quality) || 0);
+        return (qb - qa) || (Number(b.level || 0) - Number(a.level || 0));
+      });
+      return Number(cands[0].level || 0);
+    } catch (e) { return 0; }
+  }
+
+  async function runDiscountShopDaily(g, token) {
+    var ob = g && g.OpenBoxModel;
+    if (!ob) {
+      setDailyStopReason("discount_shop_buy", "停：模块未就绪", "#ffd27a");
+      return;
+    }
+    var hpLv0 = getHpRuneLevel(g);
+    if (hpLv0 >= 50) {
+      addLog("折扣商店（C4）：血量符文已达 " + hpLv0 + " 级（≥50级），不再购买宝石券与符文石", "success");
+      setDailyStopReason("discount_shop_buy", "停：血量符文已" + hpLv0 + "级(≥50停购)", "#a8df9b");
+      return;
+    }
+    var activity = typeof ob.getActivityInfo === "function" && ob.getActivityInfo();
+    var market = activity && activity.activity_market;
+    var rows = g && g.Config && g.Config.KnightsActivityBlackMarketConfig;
+    if (!market || !Array.isArray(market.ids) || !market.ids.length || !Array.isArray(market.records) || !rows) {
+      addLog("折扣商店（C4）：折扣商店数据未就绪（请先打开福利页），跳过", "warn");
+      setDailyStopReason("discount_shop_buy", "停：折扣商店未就绪", "#ffd27a");
+      return;
+    }
+    var wantGem = discountShop.gem !== false;
+    var wantRune = discountShop.rune !== false;
+    if (!wantGem && !wantRune) {
+      setDailyStopReason("discount_shop_buy", "停：未勾选宝石券/符文石", "#ffd27a");
+      return;
+    }
+    var buys = 0, refreshes = 0, gemCnt = 0, runeCnt = 0, diaUsed = 0, rlErr = 0;
+    var stopMsg = "";
+    for (var step = 0; step < 3000 && dailyTaskStillAlive(token); step++) {
+      var curHpLv = getHpRuneLevel(g);
+      if (curHpLv >= 50) {
+        stopMsg = "血量符文已达" + curHpLv + "级(停购)";
+        break;
+      }
+      var records = market.records.map(Number);
+      var purchase = null;
+      for (var i = 0; i < market.ids.length; i++) {
+        var row = rows[market.ids[i]];
+        if (!row) continue;
+        if (records.indexOf(i + 1) >= 0) continue;
+        if ((wantGem && Number(row.itemId) === 10800000) || (wantRune && Number(row.itemId) === 10900000)) {
+          purchase = { index: i + 1, row: row };
+          break;
+        }
+      }
+      var cost = purchase ? Number(purchase.row.cost) : Number(g.Config.KnightsSettingConfig.BlackMarketRefreshCost);
+      if (!Number.isFinite(cost) || cost < 0) { stopMsg = "费用配置异常"; break; }
+      if (Number(ob.getItemCountById(DIAMOND_ITEM_ID)) < cost) { stopMsg = "钻石不足"; break; }
+      try {
+        if (purchase) {
+          var rBuy = await gameRpc(ob, 10502, { index: purchase.index }, 12000);
+          if (!rpcSucceeded(rBuy) || Number(rBuy.index) !== purchase.index) { stopMsg = "购买未确认"; break; }
+          if (market.records.map(Number).indexOf(purchase.index) < 0) market.records.push(purchase.index);
+          buys++; diaUsed += cost; rlErr = 0;
+          if (Number(purchase.row.itemId) === 10800000) gemCnt += Number(purchase.row.itemCount) || 0;
+          else runeCnt += Number(purchase.row.itemCount) || 0;
+        } else {
+          var rRef = await gameRpc(ob, 10503, {}, 12000);
+          if (!rpcSucceeded(rRef) || !Array.isArray(rRef.ids) || !rRef.ids.length) { stopMsg = "刷新未确认"; break; }
+          market.ids = rRef.ids;
+          market.records = [];
+          refreshes++; diaUsed += cost; rlErr = 0;
+        }
+        if ((buys + refreshes) % 10 === 0) {
+          updateDailyRowBadge("discount_shop_buy", "刷" + refreshes + " 券×" + gemCnt + " 石×" + runeCnt, "#ffd27a");
+        }
+        await sleep(340);
+      } catch (e) {
+        var emsg = errorText(e);
+        if (/action_rate_limited/i.test(emsg) && rlErr < 6) {
+          rlErr++;
+          await sleep(Math.min(6000, rlErr * 1000));
+          continue;
+        }
+        stopMsg = emsg.slice(0, 20);
+        break;
+      }
+    }
+    addLog("折扣商店（C4）完成：刷新 " + refreshes + " 次，购 " + buys + " 笔（宝石券×" + gemCnt + "，符文石×" + runeCnt + "），耗钻 " + diaUsed + "；" + (stopMsg || "结束"), "success");
+    setDailyStopReason("discount_shop_buy", "停：" + (stopMsg || "完成") + "(券×" + gemCnt + " 石×" + runeCnt + ")", "#a8df9b");
+  }
+
+  async function discountShopTick() {
+    if (!discountShop.enabled || discountShop.busy) return;
+    discountShop.busy = true;
+    var delay = 350;
+    try {
+      var g = window.GameGlobalYDXZ;
+      var hpLv = getHpRuneLevel(g);
+      if (hpLv >= 50) { stopDiscountShop("血量符文已达 " + hpLv + " 级（≥50级），不再购买宝石券与符文石"); return; }
+      var ob = g && g.OpenBoxModel;
+      var activity = ob && typeof ob.getActivityInfo === "function" && ob.getActivityInfo();
+      var market = activity && activity.activity_market;
+      var rows = g && g.Config && g.Config.KnightsActivityBlackMarketConfig;
+      if (!market || !Array.isArray(market.ids) || !market.ids.length || !Array.isArray(market.records) || !rows) {
+        stopDiscountShop("折扣商店数据未就绪，请先进入游戏福利页"); return;
+      }
+      if (!discountShop.gem && !discountShop.rune) { stopDiscountShop("未选择宝石券或符文石"); return; }
+      var records = market.records.map(Number);
+      var purchase = null;
+      for (var i = 0; i < market.ids.length; i++) {
+        var row = rows[market.ids[i]];
+        if (!row) throw new Error("折扣商品配置缺失：" + market.ids[i]);
+        if (records.indexOf(i + 1) >= 0) continue;
+        if ((discountShop.gem && Number(row.itemId) === 10800000) ||
+            (discountShop.rune && Number(row.itemId) === 10900000)) {
+          purchase = { index: i + 1, row: row }; break;
+        }
+      }
+      var cost = purchase ? Number(purchase.row.cost) : Number(g.Config.KnightsSettingConfig.BlackMarketRefreshCost);
+      if (!Number.isFinite(cost) || cost < 0) throw new Error("折扣商店费用配置异常");
+      if (Number(ob.getItemCountById(DIAMOND_ITEM_ID)) < cost) { stopDiscountShop("钻石不足"); return; }
+      var reply;
+      if (purchase) {
+        reply = await gameRpc(ob, 10502, { index: purchase.index }, 12000);
+        if (!rpcSucceeded(reply) || Number(reply.index) !== purchase.index) throw new Error("购买未确认：" + JSON.stringify(reply));
+        if (market.records.map(Number).indexOf(purchase.index) < 0) market.records.push(purchase.index);
+        discountShop.buys++;
+        discountShop.buyCost += cost;
+        if (Number(purchase.row.itemId) === 10800000) discountShop.gemCount += Number(purchase.row.itemCount) || 0;
+        else discountShop.runeCount += Number(purchase.row.itemCount) || 0;
+      } else {
+        reply = await gameRpc(ob, 10503, {}, 12000);
+        if (!rpcSucceeded(reply) || !Array.isArray(reply.ids) || !reply.ids.length ||
+            !reply.ids.every(function (id) { return !!rows[id]; })) throw new Error("刷新未确认：" + JSON.stringify(reply));
+        market.ids = reply.ids;
+        market.records = [];
+        discountShop.refreshes++;
+        discountShop.refreshCost += cost;
+        if (discountShop.refreshes % 10 === 0) addLog("折扣商店累计：" + discountShopSummary(), "success");
+      }
+      discountShop.errors = 0;
+      try {
+        var shopView = gameView("NewServerCeleShopPanel");
+        if (shopView && typeof shopView.refreshUI === "function") shopView.refreshUI();
+      } catch (e) {}
+    } catch (e) {
+      var message = errorText(e);
+      if (/action_rate_limited/i.test(message) && discountShop.errors < 6) {
+        discountShop.errors++;
+        delay = Math.min(6000, discountShop.errors * 1000);
+      } else stopDiscountShop(message);
+    } finally {
+      discountShop.busy = false;
+      updateDiscountShopButton();
+      if (discountShop.enabled) discountShop.timer = setTimeout(discountShopTick, delay);
+    }
+  }
+

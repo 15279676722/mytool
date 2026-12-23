@@ -1,0 +1,560 @@
+  async function runGoldDice() {
+
+  // ==================== 可调参数 ====================
+  const CONFIG = {
+    // 日志开关：
+    // "normal" = 输出全部日志
+    // "errors" = 只输出错误
+    // "silent" = 完全不输出日志
+    logMode: "normal",
+
+    maxRuns: 0,                      // 0 = 不限制，黄金骰子耗尽后停止
+    goldPoint: 6,                    // 固定指定6点
+    gapMs: secretDiceProfile().gapMs,
+    maxAdaptiveGapMs: 500,           // 连续限频后的最大间隔
+    maxConcurrency: secretDiceProfile().concurrency,
+
+    autoClaimRewards: secretClaimRewards, // 开关开启时自动领取
+
+    maxRateLimitRetries: 6,          // 单次操作最多重试次数
+    requestTimeoutMs: 12000,         // 单次请求超时
+    baseCooldownMs: 2000,            // 首次限频等待
+    maxCooldownMs: 60000,            // 单次最大冷却时间
+    // 日志采样间隔：
+    // 1 = 每次操作都打印
+    // 100 = 每100次操作打印一次
+    logEvery: 20
+  };
+  // ===================================================
+
+  // 当前日志模式。运行时可在控制台调整：
+  // window.__ydLogMode = "normal" / "errors" / "silent"
+  window.__ydLogMode = CONFIG.logMode;
+
+  let logOperationCount = 0;
+  let logCurrentOperation = CONFIG.logEvery === 1;
+
+  // 每轮业务操作开始时调用，决定本轮是否输出日志
+  function beginLoggedOperation() {
+    logOperationCount++;
+    const interval = Math.max(
+      1,
+      Math.floor(Number(CONFIG.logEvery) || 1)
+    );
+    logCurrentOperation =
+      window.__ydLogMode === "normal" &&
+      (
+        interval === 1 ||
+        logOperationCount % interval === 0
+      );
+  }
+
+  // 局部 console，统一接管本脚本的日志输出
+  const scriptConsole = Object.freeze({
+    log: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.log(...args);
+      }
+    },
+    warn: (...args) => {
+      if (
+        window.__ydLogMode === "normal" &&
+        logCurrentOperation
+      ) {
+        window.console.warn(...args);
+      }
+    },
+    error: (...args) => {
+      if (window.__ydLogMode !== "silent") {
+        window.console.error(...args);
+      }
+    }
+  });
+  const console = scriptConsole;
+
+  const G = window.GameGlobalYDXZ;
+  const activityModel = G.OpenBoxActivityModel;
+  const sleep = ms => new Promise(resolve => ydWorkerSetTimeout(resolve, ms));
+  const getActivity = () => activityModel.GetActivityDataByType(36);
+
+  let activity = getActivity();
+
+  if (!activity) {
+    console.error("未找到秘境寻宝活动，请先进入秘境寻宝页面");
+    return;
+  }
+
+  let adaptiveGapMs = CONFIG.gapMs;
+  let adaptiveConcurrency = CONFIG.maxConcurrency;
+  let consecutiveSuccess = 0;
+  let rateLimitCount = 0;
+
+  function getErrorMessage(error) {
+    if (typeof error === "string") return error;
+
+    try {
+      return (
+        error?.message ||
+        error?.error ||
+        error?.reason ||
+        JSON.stringify(error)
+      );
+    } catch {
+      return String(error);
+    }
+  }
+
+  function isRateLimited(value) {
+    return getErrorMessage(value).includes("action_rate_limited");
+  }
+
+  function isTimeout(value) {
+    const text = getErrorMessage(value).toLowerCase();
+
+    return (
+      text.includes("request_timeout") ||
+      text.includes("socket_unavailable") ||
+      text.includes("timeout") ||
+      text.includes("timed out")
+    );
+  }
+
+  function getRetryAfterMs(value) {
+    const retryAfter =
+      Number(value?.retryAfterMs) ||
+      Number(value?.data?.retryAfterMs) ||
+      0;
+
+    return Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : 0;
+  }
+
+  function makeSnapshot() {
+    const current = getActivity();
+    const goldItem = current?.getBaseConfig()?.optionalItem;
+    const claimed = Array.isArray(current?.recordList)
+      ? current.recordList.map(Number).sort((a, b) => a - b).join(",")
+      : "";
+
+    return {
+      score: Number(current?.score) || 0,
+      goldCount:
+        goldItem
+          ? Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0
+          : 0,
+      claimed
+    };
+  }
+
+  function stateChanged(before, after) {
+    return (
+      after.score !== before.score ||
+      after.goldCount !== before.goldCount ||
+      after.claimed !== before.claimed
+    );
+  }
+
+  function withTimeout(promise, timeoutMs) {
+    let timer = null;
+
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("request_timeout");
+        error.code = "REQUEST_TIMEOUT";
+        reject(error);
+      }, timeoutMs);
+    });
+
+    return Promise.race([promise, timeout])
+      .finally(() => {
+        if (timer !== null) clearTimeout(timer);
+      });
+  }
+
+  function rateLimitWaitMs(value, attempt) {
+    const serverWaitMs = getRetryAfterMs(value);
+    const fallbackWaitMs =
+      CONFIG.baseCooldownMs * Math.pow(2, attempt - 1);
+
+    const waitMs = Math.min(
+      CONFIG.maxCooldownMs,
+      Math.max(1000, serverWaitMs || fallbackWaitMs)
+    );
+
+    return waitMs + Math.floor(Math.random() * 300);
+  }
+
+  function increaseGapAfterLimit() {
+    consecutiveSuccess = 0;
+    adaptiveConcurrency = 1;
+    adaptiveGapMs = Math.min(
+      CONFIG.maxAdaptiveGapMs,
+      Math.max(40, adaptiveGapMs + Math.max(25, Math.round(adaptiveGapMs * 0.25)))
+    );
+
+    console.warn(`后续请求间隔调整为${adaptiveGapMs}ms，并发降为1`);
+  }
+
+  let lastAppliedDiceSpeed = secretDiceSpeed;
+  function syncLiveDiceSpeed() {
+    if (secretDiceSpeed !== lastAppliedDiceSpeed) {
+      lastAppliedDiceSpeed = secretDiceSpeed;
+      const prof = secretDiceProfile();
+      CONFIG.gapMs = prof.gapMs;
+      CONFIG.maxConcurrency = prof.concurrency;
+      adaptiveGapMs = prof.gapMs;
+      adaptiveConcurrency = prof.concurrency;
+      consecutiveSuccess = 0;
+    }
+  }
+
+  function reduceGapAfterSuccess() {
+    consecutiveSuccess++;
+
+    if (consecutiveSuccess >= 30) {
+      consecutiveSuccess = 0;
+      if (adaptiveGapMs > CONFIG.gapMs) {
+        adaptiveGapMs = Math.max(
+          CONFIG.gapMs,
+          adaptiveGapMs - 10
+        );
+      } else if (adaptiveConcurrency < CONFIG.maxConcurrency) {
+        adaptiveConcurrency++;
+      }
+    }
+  }
+
+  function closePopups() {
+    const view = G.ViewManager;
+
+    view.closeEasy("OpenBoxCommonGetRewardWin");
+
+    setTimeout(() => {
+      try {
+        view.closeEasy("PleasanceGuessPanel");
+        view.closeEasy("PleasanceGuessResultPanel");
+        view.closeEasy("PleasanceGuessRewardPanel");
+      } catch (error) {
+        console.warn("关闭猜数弹窗失败:", error);
+      }
+    }, 0);
+  }
+
+  async function sendActivityRequest(
+    module,
+    index,
+    label,
+    checkStateAfterTimeout
+  ) {
+    for (
+      let attempt = 1;
+      attempt <= CONFIG.maxRateLimitRetries;
+      attempt++
+    ) {
+      activity = getActivity() || activity;
+      const before = makeSnapshot();
+
+      try {
+        const reply = await withTimeout(
+          new Promise((resolve, reject) => {
+            activityModel.sendActivityReward(
+              activity.id,
+              module,
+              index,
+              0,
+              resolve,
+              reject
+            );
+          }),
+          CONFIG.requestTimeoutMs
+        );
+
+        if (isRateLimited(reply)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(reply, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        return reply;
+      } catch (error) {
+        if (isRateLimited(error)) {
+          rateLimitCount++;
+          const waitMs = rateLimitWaitMs(error, attempt);
+
+          console.warn(
+            `${label}触发限频 ${attempt}/${CONFIG.maxRateLimitRetries}，` +
+            `等待${waitMs}ms后重试`,
+            error
+          );
+
+          increaseGapAfterLimit();
+          await sleep(waitMs);
+
+          if (checkStateAfterTimeout) {
+            const after = makeSnapshot();
+
+            if (stateChanged(before, after)) {
+              console.warn(`${label}状态已经变化，不再重发`);
+              return {
+                result: 0,
+                message: "state_changed_during_rate_limit",
+                before,
+                after
+              };
+            }
+          }
+
+          continue;
+        }
+
+        if (checkStateAfterTimeout && isTimeout(error)) {
+          console.error(
+            `${label}请求超时，等待状态同步，不立即重发`
+          );
+
+          await sleep(2500);
+          const after = makeSnapshot();
+
+          if (stateChanged(before, after)) {
+            console.warn(`${label}超时后状态发生变化，认定已执行`);
+            return {
+              result: 0,
+              message: "confirmed_by_state_after_timeout",
+              before,
+              after
+            };
+          }
+
+          throw new Error(
+            `${label}超时且状态没有变化，停止以避免重复操作`
+          );
+        }
+
+        throw error;
+      }
+    }
+
+    return {
+      result: -1,
+      error: "rate_limited_retry_exhausted"
+    };
+  }
+
+  async function claimMilestoneRewards() {
+    if (!CONFIG.autoClaimRewards) return;
+
+    for (let count = 0; count < 100; count++) {
+      activity = getActivity() || activity;
+
+      const nextStep = activity.getFirstUnclaimedBoxStep();
+      const score = Number(activity.getStep()) || 0;
+
+      if (nextStep > score) break;
+
+      console.log(`领取寻宝进度奖励，档位：${nextStep}`);
+
+      let reply = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          reply = await sendActivityRequest(
+            2,
+            nextStep,
+            `领取${nextStep}档奖励`,
+            false
+          );
+        } catch (error) {
+          console.warn(
+            `领取${nextStep}档奖励暂时异常（${attempt}/4）`,
+            error
+          );
+          await sleep(400 * attempt);
+          continue;
+        }
+        if (
+          reply &&
+          (
+            reply.result === 0 ||
+            reply.message === "pleasance_milestone_already_claimed"
+          )
+        ) {
+          break;
+        }
+        console.warn(
+          `领取${nextStep}档奖励未成功，等待状态同步（${attempt}/4）`,
+          reply
+        );
+        await sleep(400 * attempt);
+      }
+
+      console.log("进度奖励领取结果:", reply);
+
+      if (
+        !reply ||
+        (
+          reply.result !== 0 &&
+          reply.message !== "pleasance_milestone_already_claimed"
+        )
+      ) {
+        console.warn("进度奖励暂时未领取成功，稍后继续检查");
+        await sleep(2000);
+        continue;
+      }
+
+      const waitEnd = Date.now() + 2500;
+      let advanced = false;
+      while (Date.now() < waitEnd && !STOP.claim) {
+        await sleep(120);
+        activity = getActivity() || activity;
+        if (activity.getFirstUnclaimedBoxStep() !== nextStep) {
+          advanced = true;
+          break;
+        }
+      }
+      if (!advanced) {
+        console.warn("领奖状态仍在同步，稍后继续检查");
+        await sleep(500);
+        break;
+      }
+    }
+
+    await closePopups();
+  }
+
+  const initialConfig = activity.getBaseConfig();
+  const initialGoldItem = initialConfig.optionalItem;
+  const initialGoldCount =
+    initialGoldItem
+      ? Number(G.OpenBoxModel.getItemCountById(initialGoldItem.id)) || 0
+      : 0;
+
+  console.log("开始黄金骰子固定6点", {
+    活动ID: activity.id,
+    是否领取奖励: CONFIG.autoClaimRewards,
+    黄金骰子ID: initialGoldItem?.id,
+    当前数量: initialGoldCount,
+    初始间隔: `${adaptiveGapMs}ms`
+  });
+
+  closePopups();
+  if (!ACTIVE.claim) await claimMilestoneRewards();
+
+  for (let i = 1; CONFIG.maxRuns <= 0 || i <= CONFIG.maxRuns; ) {
+    beginLoggedOperation();
+    syncLiveDiceSpeed();
+
+    if (STOP.gold) {
+      console.warn(`已手动停止，在第${i}次之前`);
+      break;
+    }
+
+    activity = getActivity() || activity;
+
+    const base = activity.getBaseConfig();
+    const goldItem = base.optionalItem;
+
+    if (!goldItem || !goldItem.id) {
+      console.error("活动配置中没有黄金骰子");
+      break;
+    }
+
+    const consumePerUse = Number(goldItem.count) || 1;
+    let goldCount =
+      Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
+
+    if (goldCount < consumePerUse && !await refillSecret648("gold",activity,goldItem.id,consumePerUse)) {
+      console.warn(
+        `黄金骰子不足：每次需要${consumePerUse}个，` +
+        `当前${goldCount}个`
+      );
+      break;
+    }
+    goldCount = Number(G.OpenBoxModel.getItemCountById(goldItem.id)) || 0;
+
+    const remainRuns = CONFIG.maxRuns > 0 ? (CONFIG.maxRuns - i + 1) : 999999;
+    const affordable = Math.max(1, Math.floor(goldCount / consumePerUse));
+    const batch = Math.max(1, Math.min(adaptiveConcurrency, remainRuns, affordable));
+
+    try {
+      const replies = batch === 1
+        ? [await sendActivityRequest(1, CONFIG.goldPoint, "黄金骰子", true)]
+        : await Promise.all(Array.from({ length: batch }, () => sendActivityRequest(1, CONFIG.goldPoint, "黄金骰子", false)));
+
+      let failedReply = null, okCount = 0;
+      for (const reply of replies) {
+        if (!reply || reply.result !== 0) failedReply = reply;
+        else { okCount++; reduceGapAfterSuccess(); }
+      }
+
+      if (okCount > 0) {
+        i += okCount;
+        addUiMetric("goldDraw", okCount, `黄金骰子完成第 ${i - 1} 次（并发×${batch}）`, "success");
+      }
+
+      if (i <= batch + 1 || (i - 1) % CONFIG.logEvery < batch || adaptiveGapMs !== CONFIG.gapMs) {
+        console.log(`第${i - 1}次黄金骰子（不限次数）：${CONFIG.goldPoint}点`, { 本批并发: batch, 当前间隔: `${adaptiveGapMs}ms`, 累计限频: rateLimitCount });
+      }
+
+      if (failedReply) {
+        addUiMetric("error", 1, `黄金骰子第${i}次失败：` + getErrorMessage(failedReply), "error");
+        console.error("黄金骰子请求失败，停止:", failedReply);
+        break;
+      }
+
+      if ((i - 1) % 6 < batch) closePopups();
+      activity = getActivity() || activity;
+      if (CONFIG.autoClaimRewards && !ACTIVE.claim && activity.getFirstUnclaimedBoxStep() <= Number(activity.getStep())) {
+        await claimMilestoneRewards();
+      }
+    } catch (error) {
+      addUiMetric("error", 1, `黄金骰子第${i}次异常：` + getErrorMessage(error), "error");
+      console.error(`第${i}次黄金骰子异常，停止:`, error);
+      break;
+    }
+
+    if (adaptiveGapMs > 0) await sleep(adaptiveGapMs);
+  }
+  closePopups();
+
+  const latest = getActivity();
+  const finalGoldItem = latest?.getBaseConfig()?.optionalItem;
+  const finalGoldCount =
+    finalGoldItem
+      ? Number(G.OpenBoxModel.getItemCountById(finalGoldItem.id)) || 0
+      : 0;
+
+  console.log("黄金骰子执行结束", {
+    当前步数: latest?.score,
+    黄金骰子剩余: finalGoldCount,
+    累计限频: rateLimitCount,
+    最终间隔: `${adaptiveGapMs}ms`
+  });
+
+  }
+

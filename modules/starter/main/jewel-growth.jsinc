@@ -1,0 +1,651 @@
+  function jewelQuality(jewelId) {
+    try {
+      var config = window.GameGlobalYDXZ.Config.KnightsGemConfig[jewelId];
+      return Number(config && config.quality) || 0;
+    } catch (e) {}
+    return 0;
+  }
+
+  function jewelName(jewelId) {
+    try {
+      var config = window.GameGlobalYDXZ.Config.KnightsGemConfig[jewelId];
+      if (config && config.hint) return String(config.hint);
+    } catch (e) {}
+    return "ID " + jewelId;
+  }
+
+  function idleJewels(model, now) {
+    var list = [];
+    try { list = model.getAllJewel() || []; } catch (e) {}
+    if (!Array.isArray(list)) list = [];
+    if (!list.length) {
+      try {
+        var totals = model._jewelTotalCounts || {};
+        Object.keys(totals).forEach(function (id) {
+          if (Number(totals[id]) > 0 &&
+            typeof model.initJewelCount === "function") {
+            model.initJewelCount({
+              id: Number(id),
+              count: Number(totals[id])
+            });
+          }
+        });
+      } catch (e) {}
+      try { list = model.getAllJewel() || []; } catch (e) {}
+      if (!Array.isArray(list)) list = [];
+    }
+    return list.filter(function (item) {
+      if (!item || Number(item.id) <= 0) return false;
+      if (Number(item.status) === 1) return false;
+      return !jewelPending(jewelPendingUnids, Number(item.unid), now);
+    });
+  }
+
+  function unlockedJewelSlots() {
+    var level = 0;
+    try {
+      level =
+        Number(window.GameGlobalYDXZ.OpenBoxModel.getPlayerLv()) || 0;
+    } catch (e) {}
+    var unlockLevels = [30, 40, 50, 60, 70];
+    var columns = 5;
+    try {
+      var setting = window.GameGlobalYDXZ.Config.KnightsSettingConfig || {};
+      if (Array.isArray(setting.gemSlotUnlock) &&
+        setting.gemSlotUnlock.length) {
+        unlockLevels = setting.gemSlotUnlock;
+      }
+      if (Number(setting.JewelPanelColCount) > 0) {
+        columns = Number(setting.JewelPanelColCount);
+      }
+    } catch (e) {}
+    var rows = 0;
+    for (var index = 0; index < unlockLevels.length; index++) {
+      if (level >= (Number(unlockLevels[index]) || 0)) rows += 1;
+    }
+    return rows * columns;
+  }
+
+  function firstFreeJewelSlot(model, now) {
+    var occupied = {};
+    var setList = [];
+    try { setList = model.getSetJewels() || []; } catch (e) {}
+    if (Array.isArray(setList)) {
+      setList.forEach(function (slot) {
+        var position = Number(slot && slot.position);
+        if (position > 0) occupied[position] = true;
+      });
+    }
+    var total = unlockedJewelSlots();
+    for (var slot = 1; slot <= total; slot++) {
+      if (occupied[slot]) continue;
+      if (jewelPending(jewelPendingSlots, slot, now)) continue;
+      return slot;
+    }
+    return 0;
+  }
+
+  function jewelPanelComponent() {
+    if (jewelPanelCache && jewelPanelCache.jewelItems) {
+      return jewelPanelCache;
+    }
+    var found = null;
+    try {
+      var scene = null;
+      if (typeof cc !== "undefined" && cc && cc.director &&
+        typeof cc.director.getScene === "function") {
+        scene = cc.director.getScene();
+      }
+      var walk = function (node) {
+        if (found || !node) return;
+        var comps = node._components || node.components || [];
+        for (var index = 0; index < comps.length; index++) {
+          var comp = comps[index];
+          if (comp && typeof comp.getFirstEmptySlot === "function") {
+            found = comp;
+            return;
+          }
+        }
+        var children = node.children || [];
+        for (var child = 0; child < children.length; child++) {
+          walk(children[child]);
+          if (found) return;
+        }
+      };
+      if (scene) walk(scene);
+    } catch (e) {}
+    if (found) jewelPanelCache = found;
+    return found;
+  }
+
+  function weakestEquippedSlot(panel, model, now) {
+    var weakest = { slot: 0, id: 0, quality: Infinity };
+    var items = [];
+    try { items = (panel && panel.jewelItems) || []; } catch (e) { items = []; }
+    if (Array.isArray(items) && items.length) {
+      for (var index = 0; index < items.length; index++) {
+        var data = items[index] && items[index].data;
+        if (!data) break;
+        if (data.locked) continue;
+        if (!Number(data.color)) continue;
+        var position = index + 1;
+        if (jewelPending(jewelPendingSlots, position, now)) continue;
+        var quality = Number(data.jewelLevel) || 0;
+        if (quality < weakest.quality) {
+          weakest = {
+            slot: position,
+            id: Number(data.unid) || 0,
+            quality: quality
+          };
+        }
+      }
+      return weakest;
+    }
+    var setList = [];
+    try { setList = model.getSetJewels() || []; } catch (e) { setList = []; }
+    if (!Array.isArray(setList)) setList = [];
+    for (var i = 0; i < setList.length; i++) {
+      var entry = setList[i];
+      var pos = Number(entry && entry.position);
+      var gemId = Number(entry && entry.id);
+      if (pos <= 0 || gemId <= 0) continue;
+      if (jewelPending(jewelPendingSlots, pos, now)) continue;
+      var gemQuality = jewelQuality(gemId);
+      if (gemQuality < weakest.quality) {
+        weakest = { slot: pos, id: gemId, quality: gemQuality };
+      }
+    }
+    return weakest;
+  }
+
+  function jewelCommerceModel() {
+    var g = window.GameGlobalYDXZ;
+    if (g && g.OpenBoxModel && typeof g.OpenBoxModel.Rpc === "function") {
+      return g.OpenBoxModel;
+    }
+    return null;
+  }
+
+  function jewelBuyPlan(model, want) {
+    var shop = jewelCommerceModel() || model;
+    var voucher = 0;
+    var diamond = 0;
+    try {
+      voucher = Number(shop.getItemCountById(JEWEL_VOUCHER_ITEM_ID)) || 0;
+    } catch (e) {}
+    try {
+      diamond = Number(shop.getItemCountById(JEWEL_DIAMOND_ITEM_ID)) || 0;
+    } catch (e) {}
+    var need = Math.max(1, Number(want) || 1);
+    if (voucher > 0) {
+      return {
+        index: JEWEL_SHOP_VOUCHER_GOODS,
+        count: Math.min(voucher, need),
+        label: "用宝石券换 " + Math.min(voucher, need) +
+          " 个 1 级宝石（剩余券 " + voucher + "）"
+      };
+    }
+    if (diamond >= 30 &&
+      jewelTaskState.diamondBuys < JEWEL_DIAMOND_BUY_LIMIT) {
+      var byDiamond = Math.min(need, Math.floor(diamond / 30));
+      byDiamond = Math.max(1, byDiamond);
+      return {
+        index: JEWEL_SHOP_DIAMOND_GOODS,
+        count: byDiamond,
+        label: "花 " + (byDiamond * 30) + " 钻石买 " +
+          byDiamond + " 个 1 级宝石（剩余钻石 " + diamond + "）"
+      };
+    }
+    return null;
+  }
+
+  function buyJewelForTask(model, want, token) {
+    var shop = jewelCommerceModel() || model;
+    if (!shop || typeof shop.Rpc !== "function") return false;
+    var plan = jewelBuyPlan(model, want);
+    if (!plan) return false;
+    addLog("宝石任务缺宝石，商店购买：" + plan.label, "success");
+    try {
+      shop.Rpc(10020, { index: plan.index, count: plan.count },
+        function (reply) {
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog(
+              "购买宝石失败：" + responseMessage(reply, "未知原因"),
+              "warn"
+            );
+            jewelTaskState.nextBuyAt = Date.now() + 8000;
+            return;
+          }
+          if (plan.index === JEWEL_SHOP_DIAMOND_GOODS) {
+            jewelTaskState.diamondBuys += 1;
+          }
+          addLog("宝石已购买，等待到账后自动镶嵌", "success");
+          scheduleJewelRefresh(token, 1200);
+        });
+    } catch (error) {
+      addLog("购买宝石异常：" + errorText(error), "warn");
+      jewelTaskState.nextBuyAt = Date.now() + 8000;
+      return false;
+    }
+    return true;
+  }
+
+  function gemConfigById(gemId) {
+    try {
+      return window.GameGlobalYDXZ.Config.KnightsGemConfig[gemId] || null;
+    } catch (e) {}
+    return null;
+  }
+
+  // 3 = 纯蓝；6/8/10 = 含蓝双色宝石（红蓝/橙蓝/蓝绿）
+  function gemColourScore(colour) {
+    var value = Number(colour) || 0;
+    if (value === 3) return 300;
+    if (value === 6 || value === 8 || value === 10) return 200;
+    return 100;
+  }
+
+  function gemSelectBlueIndex(useArg) {
+    var list = [];
+    try {
+      var cfg = window.GameGlobalYDXZ.Config.KnightsUseItemSelectConfig[useArg];
+      list = (cfg && cfg.rewards) || [];
+    } catch (e) {
+      return -1;
+    }
+    if (!Array.isArray(list) || !list.length) return -1;
+    var best = -1;
+    var bestScore = -1;
+    for (var index = 0; index < list.length; index++) {
+      var gem = gemConfigById(Number(list[index] && list[index].id));
+      if (!gem) continue;
+      var score = gemColourScore(gem.colour) + (Number(gem.quality) || 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = index;
+      }
+    }
+    return best;
+  }
+
+  // 宝石箱：type16/subtype5，useType5=选择箱（可选颜色），useType1=随机箱（直接开）
+  function gemBoxInfo(itemId) {
+    var cfg = null;
+    try {
+      cfg = window.GameGlobalYDXZ.Config.KnightsItemConfig[itemId] || null;
+    } catch (e) {}
+    if (!cfg) return null;
+    if (Number(cfg.type) !== 16 || Number(cfg.subtype) !== 5) return null;
+    var useType = Number(cfg.useType) || 0;
+    if (useType !== 5 && useType !== 1) return null;
+    var list = [];
+    try {
+      var selectCfg =
+        window.GameGlobalYDXZ.Config.KnightsUseItemSelectConfig[cfg.useArg];
+      list = (selectCfg && selectCfg.rewards) || [];
+    } catch (e) {}
+    var hasGem = false;
+    for (var index = 0; index < list.length; index++) {
+      if (gemConfigById(Number(list[index] && list[index].id))) {
+        hasGem = true;
+        break;
+      }
+    }
+    if (!hasGem) return null;
+    return {
+      id: Number(itemId),
+      select: useType === 5,
+      index: useType === 5 ? gemSelectBlueIndex(cfg.useArg) : -1,
+      quality: Number(cfg.quality) || 0,
+      name: translatedText(cfg.name, "宝石箱 " + itemId)
+    };
+  }
+
+  function gemBoxesInBackpack(model) {
+    var result = [];
+    var all = {};
+    try {
+      all = model.getAllItem() || {};
+    } catch (e) {
+      all = {};
+    }
+    Object.keys(all).forEach(function (key) {
+      var count = Number(all[key]) || 0;
+      if (count <= 0) return;
+      var info = gemBoxInfo(Number(key));
+      if (!info) return;
+      info.count = count;
+      result.push(info);
+    });
+    result.sort(function (left, right) {
+      return (left.select === right.select ? 0 : (left.select ? -1 : 1)) ||
+        left.quality - right.quality || left.id - right.id;
+    });
+    return result;
+  }
+
+  function openGemBoxBatch(model, box, token) {
+    var count = Math.max(1, Math.min(Number(box.count) || 1, 10));
+    var selects = box.select && box.index >= 0 ? [box.index] : null;
+    addLog(
+      "打开宝石箱：" + box.name + " ×" + count +
+      (selects ? "（全部选蓝色）" : "（随机开出）"),
+      "info"
+    );
+    try {
+      model.Rpc(10025, {
+        index: box.id,
+        count: count,
+        selects: selects
+      }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog(
+            "打开宝石箱失败：" + responseMessage(reply, "未知原因") +
+            "（" + box.name + "）", "warn"
+          );
+          jewelTaskState.skipBoxUntil[box.id] = Date.now() + 30000;
+          return;
+        }
+        delete jewelTaskState.skipBoxUntil[box.id];
+        addLog("宝石箱已开启，等待宝石到账", "success");
+        scheduleJewelRefresh(token, 800);
+      });
+    } catch (error) {
+      addLog("打开宝石箱异常：" + errorText(error), "warn");
+      jewelTaskState.skipBoxUntil[box.id] = Date.now() + 30000;
+      return false;
+    }
+    return true;
+  }
+
+  function jewelComposeTarget(model) {
+    if (typeof model.GetOrientationCostList !== "function") return 0;
+    var list = [];
+    try {
+      list = model.GetOrientationCostList() || [];
+    } catch (e) {}
+    if (!Array.isArray(list)) return 0;
+    var best = 0;
+    var bestScore = -1;
+    for (var index = 0; index < list.length; index++) {
+      var item = list[index];
+      if (!item || !item.isEnough) continue;
+      var score = gemColourScore(item.colour) + (Number(item.quality) || 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = Number(item.id) || 0;
+      }
+    }
+    return best;
+  }
+
+  // 只挑同款（同色同等级）3 颗、优先蓝色，命中即可合成
+  function jewelSynthesisPlan(model, now) {
+    var list = idleJewels(model, now);
+    var groups = {};
+    for (var index = 0; index < list.length; index++) {
+      var gemId = Number(list[index] && list[index].id);
+      if (gemId <= 0) continue;
+      var gem = gemConfigById(gemId);
+      if (!gem) continue;
+      if (Number(gem.synthesisQuality) <= 0) continue;
+      if (!groups[gemId]) groups[gemId] = [];
+      groups[gemId].push(list[index]);
+    }
+    var best = null;
+    Object.keys(groups).forEach(function (key) {
+      var items = groups[key];
+      if (items.length < 3) return;
+      var gem = gemConfigById(Number(key));
+      var score = gemColourScore(gem && gem.colour) +
+        (Number(gem && gem.quality) || 0);
+      if (!best || score > best.score) {
+        best = {
+          id: Number(key),
+          score: score,
+          items: items.slice(0, 3)
+        };
+      }
+    });
+    return best;
+  }
+
+  function composeJewelOnce(model, token) {
+    var advancedId = jewelComposeTarget(model);
+    if (advancedId > 0) {
+      addLog("定向合成宝石：" + jewelName(advancedId), "success");
+      try {
+        model.Rpc(10015, { id: advancedId }, function (reply) {
+          if (reply && reply.result !== undefined &&
+            Number(reply.result) !== 0) {
+            addLog("定向合成失败：" +
+              responseMessage(reply, "未知原因"), "warn");
+            return;
+          }
+          addLog("定向合成成功，等待任务进度", "success");
+          scheduleJewelRefresh(token, 1500);
+        });
+      } catch (error) {
+        addLog("定向合成异常：" + errorText(error), "warn");
+        return false;
+      }
+      return true;
+    }
+    var plan = jewelSynthesisPlan(model, Date.now());
+    if (!plan) return false;
+    addLog("合成宝石：3 颗 " + jewelName(plan.id), "success");
+    try {
+      model.Rpc(10012, {
+        jewelids: [plan.id, plan.id, plan.id]
+      }, function (reply) {
+        if (reply && reply.result !== undefined &&
+          Number(reply.result) !== 0) {
+          addLog("合成宝石失败：" + responseMessage(reply, "未知原因"),
+            "warn");
+          jewelTaskState.composeFailAt = Date.now();
+          return;
+        }
+        addLog("合成宝石成功，等待任务进度", "success");
+        jewelTaskState.composeFailAt = 0;
+        scheduleJewelRefresh(token, 1200);
+      });
+    } catch (error) {
+      addLog("合成宝石异常：" + errorText(error), "warn");
+      return false;
+    }
+    return true;
+  }
+
+  function scheduleJewelRefresh(token, delay) {
+    setTimeout(function () {
+      if (!running || token !== runToken) return;
+      try { window.GameGlobalYDXZ.OpenBoxModel.refreshTask(); } catch (e) {}
+    }, delay || 1500);
+  }
+
+  // 12=获取宝石(商城) 13=镶嵌宝石 15=合成宝石，文案可读时以文案为准
+  function jewelTaskKind(config) {
+    var type = config ? Number(config.type) || 0 : 0;
+    var desc = "";
+    try {
+      desc = translatedText(config && config.desc, "");
+    } catch (e) {}
+    if (/合成/.test(desc)) return "compose";
+    if (/镶嵌|装备|穿戴/.test(desc)) return "inlay";
+    if (/获得|获取|购买|收集/.test(desc)) return "obtain";
+    if (type === 15) return "compose";
+    if (type === 13) return "inlay";
+    return "obtain";
+  }
+
+  function jewelKindText(kind) {
+    if (kind === "compose") return "合成宝石";
+    if (kind === "inlay") return "镶嵌宝石";
+    return "获取宝石";
+  }
+
+  function inlayJewelOnce(model, idle, panel, token) {
+    var now = Date.now();
+    if (!idle.length) return false;
+    var freeSlot = 0;
+    if (panel && typeof panel.getFirstEmptySlot === "function") {
+      try { freeSlot = Number(panel.getFirstEmptySlot()) || 0; } catch (e) {}
+    }
+    if (freeSlot <= 0) freeSlot = firstFreeJewelSlot(model, now);
+    var replaceSlot = 0;
+    if (freeSlot <= 0) {
+      var weakest = weakestEquippedSlot(panel, model, now);
+      var bestQuality = 0;
+      for (var index = 0; index < idle.length; index++) {
+        var quality = jewelQuality(Number(idle[index] && idle[index].id));
+        if (quality > bestQuality) bestQuality = quality;
+      }
+      if (weakest.slot > 0 && bestQuality > weakest.quality) {
+        replaceSlot = weakest.slot;
+      }
+    }
+    var targetSlot = freeSlot > 0 ? freeSlot : replaceSlot;
+    if (targetSlot <= 0) return false;
+    var sorted = idle.slice(0);
+    sorted.sort(function (left, right) {
+      var diff = jewelQuality(left.id) - jewelQuality(right.id) ||
+        Number(left.id) - Number(right.id);
+      return replaceSlot > 0 ? -diff : diff;
+    });
+    var pick = sorted[0];
+    var pickId = Number(pick.id);
+    var pickUnid = Number(pick.unid);
+    jewelMarkPending(jewelPendingSlots, targetSlot, now);
+    jewelMarkPending(jewelPendingUnids, pickUnid, now);
+    addLog(
+      (replaceSlot > 0 ? "替换宝石：" : "镶嵌宝石：") + jewelName(pickId) +
+      "（槽位 " + targetSlot + "）", "success"
+    );
+    try {
+      model.sendSetJewel(pickUnid, targetSlot, pickId);
+    } catch (error) {
+      delete jewelPendingSlots[targetSlot];
+      delete jewelPendingUnids[pickUnid];
+      addLog("镶嵌宝石失败：" + errorText(error), "warn");
+      return false;
+    }
+    return true;
+  }
+
+  function startJewelTask(task, config, token) {
+    var now = Date.now();
+    if (now < jewelTaskState.nextAt) return false;
+    var model = jewelModel();
+    if (!model) {
+      if (!jewelTaskState.debugged) {
+        jewelTaskState.debugged = true;
+        try {
+          var g = window.GameGlobalYDXZ;
+          var keys = g ? Object.keys(g).filter(function (k) {
+            return /jewel|gem/i.test(k);
+          }) : [];
+          addLog("宝石调试：GameGlobalYDXZ=" + (!!g) + "，含宝石键 " +
+            (keys.length ? keys.join(",") : "无") , "warn");
+        } catch (e) {}
+      }
+      if (now >= jewelTaskState.nextLogAt) {
+        jewelTaskState.nextLogAt = now + 15000;
+        addLog("暂未找到宝石系统，等待游戏界面加载完成", "warn");
+      }
+      jewelTaskState.nextAt = now + 4000;
+      return false;
+    }
+    var type = config ? Number(config.type) || 0 : 0;
+    var kind = jewelTaskKind(config);
+    var idle = idleJewels(model, now);
+    var progressKey = (Number(task && task.id) || 0) + ":" +
+      (Number(task && task.progress) || 0);
+    if (progressKey !== jewelTaskState.progressKey) {
+      jewelTaskState.progressKey = progressKey;
+      jewelTaskState.progressSince = now;
+      jewelTaskState.stallKind = "";
+    } else if (now - jewelTaskState.progressSince > 25000 &&
+      !jewelTaskState.stallKind) {
+      jewelTaskState.progressSince = now;
+      jewelTaskState.stallKind = kind === "compose" ? "inlay" : "compose";
+      addLog(
+        "宝石任务 25 秒没进度，临时改试" +
+        jewelKindText(jewelTaskState.stallKind) + "兜底", "warn"
+      );
+    }
+
+    // 1) 背包里的宝石箱先开：选择箱全部选蓝色，随机箱直接开
+    var boxes = gemBoxesInBackpack(model);
+    for (var boxIndex = 0; boxIndex < boxes.length; boxIndex++) {
+      var box = boxes[boxIndex];
+      if (Number(jewelTaskState.skipBoxUntil[box.id] || 0) > now) continue;
+      if (openGemBoxBatch(model, box, token)) {
+        jewelTaskState.nextAt = now + 900;
+        return true;
+      }
+    }
+
+    // 2) 镶嵌类任务
+    if (kind === "inlay" &&
+      inlayJewelOnce(model, idle, jewelPanelComponent(), token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 3) 合成类任务
+    if (kind === "compose" && composeJewelOnce(model, token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 4) 兜底：换另一种动作试一次
+    if (jewelTaskState.stallKind === "compose" &&
+      composeJewelOnce(model, token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+    if (jewelTaskState.stallKind === "inlay" &&
+      inlayJewelOnce(model, idle, jewelPanelComponent(), token)) {
+      jewelTaskState.nextAt = now + 2600;
+      scheduleJewelRefresh(token, 1500);
+      return true;
+    }
+
+    // 5) 背包里没有可开的宝石箱：去商城买（宝石券优先，钻石兜底）
+    if (now >= jewelTaskState.nextBuyAt) {
+      var want = Math.max(1, Number(config && config.targetValue1) || 1);
+      if (kind === "compose") want = 3;
+      if (kind === "inlay") want = 1;
+      if (buyJewelForTask(model, want, token)) {
+        jewelTaskState.nextAt = now + 2200;
+        jewelTaskState.nextBuyAt = now + 2000;
+        return true;
+      }
+      if (now >= jewelTaskState.nextBuyLogAt) {
+        jewelTaskState.nextBuyLogAt = now + 30000;
+        addLog(
+          "宝石任务缺材料（" + jewelKindText(kind) +
+          "）：宝石箱已空、宝石券和钻石都不够买" +
+          (parallelChestEnabled() ? "，先继续开箱攒资源" : "，且自动开箱已关闭"),
+          "warn"
+        );
+      }
+      jewelTaskState.nextBuyAt = now + 12000;
+    }
+    if (now >= jewelTaskState.nextLogAt) {
+      jewelTaskState.nextLogAt = now + 20000;
+      addLog(
+        "宝石任务等待材料：类型 " + type + "（" + jewelKindText(kind) +
+        "），可用宝石 " + idle.length + "，宝石箱 " + boxes.length,
+        "warn"
+      );
+    }
+    jewelTaskState.nextAt = now + 3000;
+    return false;
+  }
+

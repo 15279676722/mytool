@@ -1,0 +1,22 @@
+[
+  "core/bootstrap.jsinc",
+  "core/metrics.jsinc",
+  "growth/chest.jsinc",
+  "growth/equipment.jsinc",
+  "growth/artifact.jsinc",
+  "activities/normal-dice.jsinc",
+  "activities/gold-dice.jsinc",
+  "activities/rewards.jsinc",
+  "growth/einherjar.jsinc",
+  "growth/artifact-compose.jsinc",
+  "shop/merit.jsinc",
+  "shop/gifts.jsinc",
+  "growth/soul.jsinc",
+  "core/costs.jsinc",
+  "ui/version.jsinc",
+  "growth/partner.jsinc",
+  "growth/pet-soul.jsinc",
+  "activities/bulwark.jsinc",
+  "activities/spells-wish.jsinc",
+  "ui/layout.jsinc"
+]

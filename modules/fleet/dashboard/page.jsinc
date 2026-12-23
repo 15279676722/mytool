@@ -1,0 +1,276 @@
+function getDashboardHtml(key='') {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>跃动多开起号总控台</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft YaHei", sans-serif; background: #0b131c; color: #e4f0fb; font-size: 13px; }
+  .wrap { max-width: 1600px; margin: 0 auto; padding: 14px; }
+  .card { background: #111d2b; border: 1px solid #263d58; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  h1 { margin: 0 0 6px; font-size: 20px; color: #9fd0ff; }
+  .sub { color: #88a6c4; font-size: 12px; margin-bottom: 10px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  input, textarea, select { background: #0a1420; border: 1px solid #304b69; color: #e9f4ff; border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: #6ab0ff; }
+  button { cursor: pointer; border-radius: 6px; padding: 7px 12px; font-size: 12px; font-weight: bold; border: 1px solid #486b91; background: #1c3654; color: #eaf4ff; }
+  button:hover { filter: brightness(1.12); }
+  .btn-green { background: #1f5c35; border-color: #6fd892; }
+  .btn-red { background: #6b2924; border-color: #e07b72; }
+  .btn-gold { background: #5c4019; border-color: #e2be68; color: #fff1c7; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px; border-bottom: 1px solid #1d3147; text-align: left; font-size: 12px; }
+  th { background: #162638; color: #9fc7f0; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; }
+  .b-on { background: #184a2a; color: #8af0a8; }
+  .b-run { background: #4d3712; color: #ffd97d; }
+  .b-off { background: #263240; color: #9ab0c4; }
+  .b-err { background: #5a2220; color: #ffa49c; }
+  .logs { background: #070d14; border: 1px solid #22374f; border-radius: 8px; padding: 10px; height: 220px; overflow: auto; font: 12px/1.5 Consolas, monospace; color: #b5d3ea; white-space: pre-wrap; }
+input[type=checkbox]{width:21px!important;height:21px!important;accent-color:#36be9b;cursor:pointer;vertical-align:middle}label:has(input[type=checkbox]){cursor:pointer;padding:6px}td:has(input[type=checkbox]){cursor:pointer}
+body{background:var(--wall,#0b131c)}
+.card,dialog{background:var(--panel,#111d2b);border:1px solid var(--edge,#304b69)}
+th,.pager,tbody tr:hover{background:var(--raised,#162638)}
+.pager{padding:10px;border-radius:10px}
+dialog{width:min(850px,95vw);color:#e4f0fb;border-radius:16px;padding:22px;max-height:92vh;box-shadow:0 18px 80px #0009}
+dialog::backdrop{background:#030913aa}
+dialog header,dialog footer{display:flex;align-items:center;justify-content:space-between;padding:10px 0;font-size:18px}
+dialog footer{justify-content:flex-end;border-top:1px solid var(--edge);margin-top:18px}
+dialog h3{font-size:14px;color:#92ccff;margin-top:22px}
+dialog input[type=color]{vertical-align:middle;padding:2px}
+dialog section .row{margin:14px 0}
+.previewBtn{color:#8ae5d1}
+#tbody td:last-child{white-space:normal!important;min-width:208px;width:265px}
+#tbody td:last-child button{margin:2px;padding:6px 8px}
+#gearView{width:min(940px,96vw);background:#2b1e14;border:3px solid #a87e46;border-radius:16px;padding:14px 16px;color:#4a2b13;box-shadow:0 20px 80px #000c}
+#gearView header{padding:4px 4px 10px;color:#ffe6a6}
+#gearView header button{background:#6b3b1e;border-color:#d4a359;color:#fff0cc}
+#gearInfo{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:linear-gradient(180deg,#442c1a,#2f1d11);border:1px solid #8a6234;border-radius:10px;padding:8px 14px;color:#ffe8b8;margin-bottom:10px}
+#gearInfo .g-role{display:flex;align-items:center;gap:10px}
+#gearInfo .g-lv{background:linear-gradient(180deg,#ffcf5c,#d4851c);color:#3c1d05;font-weight:900;padding:2px 9px;border-radius:99px;font-size:13px}
+#gearInfo .g-res{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;font-weight:bold}
+#gearInfo .g-pill{background:#1d120a;border:1px solid #7d5932;border-radius:99px;padding:3px 10px;color:#ffe49b}
+#gearInfo .g-pill.dia{color:#7ee3ff}
+#gearInfo .g-pill.vou{color:#9effa8}
+#gearBody{display:grid;grid-template-columns:255px 1fr;gap:14px;background:linear-gradient(180deg,#f0dbb2 0%,#e4c794 100%);border:2px solid #9f7541;border-radius:12px;padding:14px;box-shadow:inset 0 0 24px #b88a4d55}
+#gearSide{display:flex;flex-direction:column;gap:8px;color:#4e2c11}
+.g-hero-card{background:linear-gradient(180deg,#f9eccd,#e6c891);border:2px solid #b58447;border-radius:12px;padding:10px;text-align:center;box-shadow:inset 0 1px 0 #fff9}
+.g-crest{margin:2px auto 6px;display:grid;place-items:center;width:68px;height:68px;border:3px solid #d99b2e;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3cc,#d69a38);color:#4d2405;font-size:18px;font-weight:900;box-shadow:0 4px 12px #8a561055}
+.g-power-bar{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(90deg,#9c2c18,#d9521f,#9c2c18);color:#fff5c2;font-weight:900;font-size:18px;padding:4px 14px;border-radius:99px;border:1.5px solid #ffd46b;text-shadow:0 1px 3px #4a1004;letter-spacing:.3px}
+.g-stat-box{background:#e7cb98;border:1.5px solid #bc9259;border-radius:9px;padding:8px 10px;font-size:13px;line-height:1.7}
+.g-stat-row{display:flex;justify-content:space-between;align-items:center;border-bottom:1px dashed #c8a26d;padding:1px 0}
+.g-stat-row:last-child{border-bottom:none}
+.g-stat-row span{color:#5e3514;font-weight:bold}
+.g-stat-row b{color:#3c1f08;font-size:14px}
+.g-stat-row.hot span,.g-stat-row.hot b{color:#0f7b72}
+.g-detail-btn{width:100%;background:linear-gradient(180deg,#d8ad6d,#b98443);border:1.5px solid #8a5d27;color:#4a260a;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:bold;text-align:left;display:flex;justify-content:space-between}
+.g-extra-stats{background:#efe0bd;border:1px solid #be965d;border-radius:8px;padding:6px 8px;font-size:11px;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;max-height:140px;overflow:auto}
+#gearRight{display:flex;flex-direction:column;gap:10px}
+#gearGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#gearGrid button{position:relative;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.35;padding:8px 6px 6px;border-radius:10px;border:2.5px solid var(--rank);background:var(--bg);color:#fff8e6;min-height:84px;box-shadow:0 3px 8px #5c3a1644,inset 0 1px 0 #fff5;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+#gearGrid button[aria-pressed=true]{outline:3px solid #22d3ee;transform:translateY(-1px)}
+#gearGrid .g-part-ico{font-size:20px;line-height:1}
+#gearGrid .g-part-name{font-size:12px;font-weight:900;color:#fff7d6;text-shadow:0 1px 2px #000a}
+#gearGrid .g-part-lv{background:#0009;color:#ffe699;font-size:11px;font-weight:bold;padding:1px 7px;border-radius:99px}
+.g-crest img{width:62px;height:62px}
+#gearGrid .g-stars{position:absolute;top:3px;left:2px;bottom:3px;display:flex;flex-direction:column;justify-content:flex-start;pointer-events:none;font-size:14px;line-height:15px;text-shadow:0 1px 2px #321}
+#gearGrid .g-part-ref{position:absolute;top:3px;left:18px;font-size:9px;background:linear-gradient(180deg,#ff5e9c,#7c3aed);color:#fff;padding:1px 4px;border-radius:4px;font-weight:bold}
+#gearGrid .g-part-q{position:absolute;top:3px;right:4px;font-size:9px;background:#0008;color:var(--rank);padding:1px 4px;border-radius:4px;font-weight:bold}
+#gearSpecials{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.g-spec-tile{background:linear-gradient(160deg,#cf4747,#8a1f24);border:2px solid #ff9d8f;border-radius:10px;padding:7px 6px;text-align:center;color:#fff4e0;box-shadow:0 3px 6px #5c3a1633}
+.g-spec-tile .ico{font-size:18px}
+.g-spec-tile b{display:block;font-size:12px;color:#ffe6a3}
+.g-spec-tile small{display:inline-block;margin-top:2px;background:#0007;padding:1px 6px;border-radius:99px;font-size:10px;color:#fff}
+#gearSystems{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;background:#d8b782;border:1.5px solid #b48a52;border-radius:10px;padding:9px}
+.g-sys-item{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}
+.g-sys-badge{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:18px;background:radial-gradient(circle at 30% 30%,#fff0b8,#d89d3c);border:2px solid #966424;box-shadow:0 2px 5px #5c3a1644}
+.g-sys-item b{font-size:12px;color:#4a260a}
+.g-sys-item small{font-size:10px;color:#6e4019;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gearAttrs{margin-top:10px;padding:9px 12px;background:#3a2515;border:1px solid #8a6234;border-radius:9px;color:#ffe9b5;line-height:1.7;font-size:12px}
+#gearAttrs span{display:inline-block;margin-right:14px;color:#a5f3d8}
+#gearState{color:#cfa976;margin:6px 2px 0;font-size:11px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+@media(max-width:780px){#gearBody{grid-template-columns:1fr}#gearGrid,#gearSpecials,#gearSystems{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v106）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+    <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
+    <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
+<details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">
+<summary style="cursor:pointer;font-weight:bold">性能监控　<span id="hostSummary">采样中…</span></summary>
+<label style="display:block;margin:12px 0"><input type="checkbox" id="recoverStalled" checked> 网络异常持续 30 秒自动重连并续跑，每次最多 2 个号。脚本失联 1 分钟或任务连续 15 分钟无进展时，检查原页签并重启运行中的账号（每号每小时最多一次，修改即生效）</label>
+<div class="row"><label>异地登录后 <select id="remoteMode"><option value="-1">不自动重连</option><option value="0">立即重连</option><option value="30" selected>30 分钟后</option><option value="60">60 分钟后</option><option value="custom">自定义</option></select></label>
+<label id="remoteCustom" hidden><input type="number" id="remoteMinutes" min="1" max="1440" value="30" style="width:85px"> 分钟</label>
+<button id="remoteSave">保存策略</button><span class="sub" id="remoteInfo"></span></div>
+<div class="sub">异地登录自动重连每号每小时最多一次，立即重连可能使其他设备下线。取消仅对本次离线生效。</div>
+<div class="sub">需开启自动起号。只提醒已完成主线、单独日常、专项及失联账号。超时按本次脚本记录的超时日志条数统计，重注后清零。进展按任务步骤、成功日志、等级或战力变化估算。</div>
+<div style="max-height:320px;overflow:auto"><table><thead><tr><th>账号</th><th>状态</th><th>单窗JS内存</th><th>最近进展</th><th>超时记录</th><th>最近采样</th><th>自动恢复尝试</th></tr></thead><tbody id="healthRows"></tbody></table></div>
+</details>
+<dialog id="prefs">
+<header><b>⚙ 设置</b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div class="row"><button id="gameTab" onclick="showPrefs(true)">游戏设置</button><button id="deskTab" onclick="showPrefs(false)">控制台设置</button></div>
+<section id="gamePrefs"><h3>上线与招募</h3>
+      <label style="margin-top:16px"><input id="autoStartOnLaunch" type="checkbox" /> 启动窗口后自动起号（角色或主线目标达160级、主线完成时自动执行勾选的日常）</label>
+<div class="row">      <label>群雄战力上限（万）<input id="warlordCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <label>秘宝战力上限（万）<input id="rarityCapWan" type="number" min="0" step="100" style="width:100px" /></label>
+      <span style="color:#88a6c4;font-size:11px">0不限；达到上限停止该项招募、培养和补给</span></div>
+<div class="row">      <label>主魔兽目标等级<input id="petMainLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
+      <label>助战魔兽目标等级<input id="petAssistLv" type="number" min="1" max="1000" step="10" style="width:80px" /></label>
+      <label><input type="checkbox" id="fastChest"> 极速开箱（关闭时每2秒最多一批，优先提升战力）</label>
+      <label>战魂洗练目标<select id="einherjarMode"><option value="red_or_color">全红或彩保留</option><option value="all_color">全彩保留</option><option value="all_color_atk">全彩+每条主属性为攻击百分比</option></select></label>
+      <span style="color:#88a6c4;font-size:11px">保存后实时下发所有在线账号；魔兽未达标且钻&gt;100万时自动先跑循环秘境</span></div>
+<h3>游戏连接</h3>    <div class="row">
+      <label style="flex:1;min-width:260px">游戏网址：<input id="gameUrl" style="width:100%;margin-top:4px" placeholder="粘贴你的游戏登录页网址（如 https://...）" /></label>
+      <label style="flex:1;min-width:260px">脚本加载器 URL：<input id="loaderUrl" style="width:100%;margin-top:4px" /></label>
+    </div></section>
+<section id="deskPrefs" hidden><h3>主题与背景</h3>
+<div class="row"><select id="skin" onchange="applySkin(true)"><option value="navy">深海蓝</option><option value="forest">松石绿</option><option value="plum">暮光紫</option><option value="graphite">石墨灰</option></select>
+<label>自定义背景 <input type="color" id="wall" value="#0b131c" oninput="applySkin(false)"></label><small>外观自动保存到当前浏览器</small></div>
+<h3>浏览器与性能</h3>    <div class="row">
+      <label style="flex:1;min-width:280px">本机浏览器路径（自动识别 Edge/Chrome）：<input id="browserPath" style="width:100%;margin-top:4px" /></label></div>    <div class="row">
+      <button type="button" id="fleetLite" onclick="toggleLite(this)">极速模式</button> <small>开启后收起面板，关闭日常刷屏日志，任务照常跑。关闭后可查看详细日志。</small> <label>浏览器布局 <select id="tabMode"><option value="windows">每号独立窗口（默认）</option><option value="tabs">同一窗口多标签</option></select></label><small>多标签共享 Cookie 与本地存储，切换布局请先关闭各账号窗口再上线。</small><label>性能模式：
+        <select id="perfMode" style="min-width:340px">
+          <option value="standard">标准模式（独立进程 · 原画质 · 约1.3~1.5GB/号）</option>
+          <option value="balanced">均衡省内存（共享内核隔离窗口 · 12帧 · 约650~850MB/号）</option>
+          <option value="extreme">极致多开（共享内核小窗 · 5帧低缩放 · 约500~650MB/号）</option>
+          <option value="norender">纯挂机无渲染（共享内核 · 1帧关画面 · 极限省CPU）</option>
+        </select>
+      </label>
+      <span style="color:#88a6c4;font-size:11px">切换模式后点「保存全局设置」并「重启所选」生效</span>
+    </div>
+<h3>定时重启</h3>    <div class="row">
+      <label><input id="autoRestartEnabled" onchange="markRestartDraft()" type="checkbox" /> 开启定时重启</label>
+      <label>间隔（分钟）：<input id="autoRestartMinutes" oninput="markRestartDraft()" type="number" min="1" max="1440" style="width:80px" /></label>
+      <label>重启范围：<select id="autoRestartScope" onchange="markRestartDraft()"><option value="active">当前正在练号的账号</option><option value="running">当前已打开的账号窗口</option><option value="batches">选定批次内已打开的窗口</option><option value="all">全部账号（含已关闭账号）</option></select></label></div>
+<div id="restartPreview" style="flex:1 0 100%;box-sizing:border-box;background:#0c1926;border:1px solid #2f4962;border-radius:9px;padding:10px 14px;line-height:1.8;font-size:13px"></div>
+<h3>批次自动轮转</h3>    <div class="row">
+      <label>每批时长（分钟）：<input id="rotMinutes" type="number" min="1" max="1440" value="60" onchange="updateBatchRotationCfg()" style="width:80px" /></label>
+      <label><input id="rotSwitchIdle" type="checkbox" checked onchange="updateBatchRotationCfg()" /> 本批今日任务全部完成/空闲时提前切下一批</label>
+      <span style="color:#88a6c4;font-size:11px">修改后立即生效并保存；轮转运行中自动暂停定时重启</span>
+    </div></section>
+<footer><button class="btn-green" onclick="saveGlobal()">保存并下发全局设置</button></footer></dialog>
+<span id="restartCountdown" class="sub"></span>
+<dialog id="gearView"><header><b id="gearTitle">角色预览</b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div id="gearInfo"></div><div id="gearBody"><aside id="gearSide"></aside><div id="gearRight"><div id="gearGrid"></div><div id="gearSpecials"></div><div id="gearSystems"></div></div></div><div id="gearAttrs"></div><div id="gearState" role="status"></div></dialog>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong style="color:#9fd0ff;font-size:14px">账号管理与批量操作</strong>
+        <span id="fleetSummaryBar" style="margin-left:10px;color:#8fc6ff;font-size:12px"></span>
+      </div>
+      <div class="row" style="margin:0">
+        <button id="btnRefreshNow" onclick="manualRefresh()">刷新数据</button>
+        <button class="btn-gold" onclick="openUnfinishedOverview()">未完成任务总览</button>
+        <button id="btnDetailMode" class="btn-gold" onclick="toggleDetailMode()">详细信息：关</button>
+        <button onclick="exportCsv()">导出CSV</button>
+        <button class="btn-gold" onclick="exportSettings()">导出配置</button>
+        <button onclick="document.getElementById('configFile').click()">导入配置</button>
+        <input id="configFile" type="file" accept=".json,application/json" style="display:none" onchange="importSettings(this)" />
+        <span id="fleetTargetCount">当前选中 0 号</span>
+        <button disabled data-fleet-action="randomNames" onclick="randomFleetNames()">随机改游戏名</button>
+        <button disabled data-fleet-action="avatar" onclick="batchAvatars()">一键换头（随机）</button>
+        <button disabled data-fleet-action="launch" class="btn-green" onclick="batchAction('launch')">上线所选</button>
+        <button disabled data-fleet-action="restart" class="btn-gold" onclick="batchAction('restart')">重启所选</button>
+        <button disabled data-fleet-action="start_starter" class="btn-green" onclick="batchAction('start_starter')">所选开始起号（含日常）</button>
+        <button disabled data-fleet-action="stop_starter" class="btn-red" onclick="batchAction('stop_starter')">所选停止起号（含日常）</button>
+        <button disabled data-fleet-action="close" class="btn-red" onclick="batchAction('close')">关闭所选窗口</button><span id="fleetActionResult" role="status"></span>
+      </div>
+    </div>
+    <div class="row">
+      <input id="addAcc" placeholder="账号" style="width:150px" />
+      <input id="addPwd" type="password" placeholder="密码" style="width:130px" />
+      <input id="addSrv" placeholder="区服关键字（如 9区）" style="width:140px" />
+      <input id="addInv" placeholder="邀请码（可选）" style="width:110px" />
+      <button class="btn-green" onclick="addSingle()">+ 添加账号</button>
+      <button onclick="toggleBatchBox()">批量粘贴导入</button>
+      <button onclick="exportFleetFile(false)">导出账号和批次</button>
+      <button onclick="exportFleetFile(true)">仅导出批次</button>
+      <button onclick="exportAccountsOnly()">导出 TXT</button>
+      <button onclick="document.getElementById('accountsFile').click()">导入账号 / 批次</button>
+      <input id="accountsFile" type="file" accept=".json,.txt,.csv,text/plain,application/json" style="display:none" onchange="importAccountsFile(this)" />
+    </div>
+    <div id="batchBox" style="display:none;margin-bottom:10px">
+      <textarea id="batchText" rows="4" style="width:100%" placeholder="每行一个账号，逗号或空格分隔：账号,密码,区服,邀请码&#10;例如：&#10;20430378611,123456,9区,w888"></textarea>
+      <div class="row" style="margin-top:6px"><button class="btn-green" onclick="importBatch()">确认导入</button></div>
+    </div>
+
+    <div id="fleetBatchPanel" style="border:1px solid #35526e;border-radius:10px;padding:14px;margin:12px 0">
+      <strong style="color:#9fd0ff">自定义练号批次</strong>
+      <p class="sub">顶部操作仅作用于当前列表内勾选的账号。上线按全局自动起号设置执行。勾选账号后可保存为批次。支持多选批次；重复账号只操作一次。手动批次重启只处理已打开的窗口。定时选择「全部账号」会启动已关闭账号。启动批次可开启尚未运行的账号。</p>
+      <div class="row"><button onclick="selectAllFleetAccounts(true)">勾选当前列表全部</button><button onclick="selectAllFleetAccounts(false)">清空账号选择</button><span id="fleetSelectedCount"></span><input id="fleetBatchName" placeholder="新批次名称，例如第二批10号"><button class="btn-green" onclick="saveFleetBatch()">将勾选账号保存为新批次</button><select id="fleetBatchFilter" onchange="setPage(1)"><option value="">显示全部账号</option></select></div>
+      <div class="row" style="margin:10px 0">
+        <label>每组 <select id="randomGroupPreset" onchange="byId('randomGroupSize').hidden=this.value!=='custom';if(this.value!=='custom')byId('randomGroupSize').value=this.value"><option>3</option><option>5</option><option selected>10</option><option>20</option><option value="custom">自定义</option></select> 号</label>
+        <input hidden type="number" min="1" max="1000" id="randomGroupSize" value="10" style="width:75px">
+        <input id="groupPrefix" maxlength="32" placeholder="批次名前缀（默认随机批次）">
+        <button disabled data-fleet-action="group" onclick="randomFleetGroups()">随机分组所选账号</button>
+      </div>
+      <div id="fleetBatchList"></div>
+      <div class="row" style="margin-top:10px"><button class="btn-gold" onclick="runFleetBatch('restart')">重启选中批次</button><button class="btn-green" onclick="runFleetBatch('launch')">启动选中批次</button><button class="btn-red" onclick="runFleetBatch('close')">关闭选中批次</button><button onclick="cancelFleetOperation()">取消后续操作</button></div>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px dashed #35526e;align-items:center">
+        <strong style="color:#ffd97d">按批次自动轮转练号</strong>
+        <button class="btn-green" onclick="startBatchRotation()">启动选中批次轮转</button>
+        <button class="btn-gold" onclick="nextBatchRotation()">立即切下一批</button>
+        <button class="btn-red" onclick="stopBatchRotation()">停止轮转</button>
+        <span id="batchRotationStatus" class="sub" style="color:#83dacc"></span>
+      </div>
+      <div id="fleetOperationStatus" class="sub"></div>
+      <div class="sub">默认定时范围为正在运行起号、日常或专项的账号；已完成但窗口保留的号不会按此范围重启。仅在重启范围选「选定批次内已打开的窗口」时，「纳入定时重启」生效，勾选后请保存全局设置。</div>
+    </div>
+<dialog id="fleetPlan" style="width:min(760px,90vw);background:#111f2e;color:#e2eef9;border:1px solid #477495;border-radius:12px">
+  <header><b id="planTitle"></b><button id="planClose" onclick="this.closest('dialog').close()">关闭</button></header>
+  <p id="planInfo" style="color:#ffcf76"></p>
+  <div id="planRows" style="max-height:55vh;overflow:auto;overflow-wrap:anywhere;line-height:1.6"></div>
+  <div class="row"><button id="planAgain">重新随机</button><button id="planApply" class="btn-green">确认</button></div>
+</dialog>
+<dialog id="avatarReport"><header><b id="avatarTotals"></b><button onclick="this.closest('dialog').close()">关闭</button></header><div id="avatarResults" style="line-height:2"></div></dialog>
+<dialog id="avatarDialog" style="width:min(500px,92vw)">
+<header><b id="avatarTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<div style="display:flex;align-items:center;gap:12px;margin:15px 0"><span id="avatarNow"></span>当前头像 <span class="sub" id="avatarNote" role="status"></span></div>
+<div id="avatarGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:9px"></div>
+<div class="row" style="margin-top:16px"><span id="avatarPages"><button id="avatarPrev">上一页</button> <span id="avatarPage"></span> <button id="avatarNext">下一页</button></span><button id="avatarAll" disabled>所选账号统一换此头像</button><button id="avatarApply" class="btn-green" style="margin-left:auto" disabled>确认更换</button></div>
+</dialog>
+<dialog id="dayDialog"><header><b id="dayTitle"></b><button onclick="this.closest('dialog').close()">关闭</button></header>
+<p class="sub">按北京时间 0 点换日，统计已勾选或今天执行过的每日项。家园只统计每日任务领奖，一锤定音只统计签到。持续养成不计入。离线时显示上次记录。</p><div id="dayList"></div></dialog>
+<dialog id="liveTasksDialog" style="width:min(560px,92vw);max-height:80vh"><header><b id="liveTasksTitle">正在执行任务</b><button onclick="this.closest('dialog').close()">关闭</button></header><div id="liveTasksList" style="overflow:auto;max-height:66vh;margin-top:6px"></div></dialog>
+<dialog id="unfinishedDialog" style="width:min(760px,95vw);max-height:84vh"><header><b id="unfinishedTitle">全部账号未完成任务总览</b><button class="btn-green" onclick="selectAllUnfinishedAccounts()">一键勾选全部未完成账号</button><button onclick="this.closest('dialog').close()">关闭</button></header><div id="unfinishedBody" style="overflow:auto;max-height:70vh;margin-top:8px;line-height:1.7;font-size:12px"></div></dialog>
+<div class="row"><b>筛选</b><select id="ruleKey" onchange="showRuleInput()"></select>
+<select id="ruleOp" onchange="byId('ruleEntry').hidden=['空白','有值'].includes(this.value)"></select>
+<span id="ruleEntry" onkeydown="if(event.key==='Enter')addRule()"></span><button onclick="addRule()">添加条件</button>
+<button onclick="filterRules.length=0;byId('fleetBatchFilter').value='';applyRules()">清空筛选</button><span id="filters"></span></div>
+<div class="row pager"><label>排序 <select id="powerOrder" onchange="setPage(1)"><option value="0">默认顺序</option><option value="-1">战力从高到低</option><option value="1">战力从低到高</option></select></label>
+<label>每页 <select id="pageSize" onchange="setPage(1)"><option>5</option><option selected>10</option><option>20</option><option>50</option><option>100</option></select></label>
+<button id="prevPage" onclick="setPage(pageNo-1)">上一页</button><span id="pageInfo"></span><button id="nextPage" onclick="setPage(pageNo+1)">下一页</button><small>翻页保留勾选，顶部操作包含当前筛选范围内所有已选页。</small></div>
+<div style="overflow:auto"><table>
+      <thead id="thead">
+        <tr>
+          <th><label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:5px"><input id="fleetAll" type="checkbox" onchange="toggleFleetList(this.checked)" style="width:18px;height:18px">本页全选</label> 账号 / 区服</th>
+          <th>等级 / 总战力</th>
+          <th>群雄 / 秘宝战力</th>
+          <th>魔兽（出战 / 助战）</th>
+          <th>战宠（出战 / 助战）</th>
+          <th>战魂（品阶 / 星数）</th>
+          <th>状态 / 进度</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <div id="logTitle" style="color:#9fc7f0;font-weight:bold;margin-bottom:6px">实时日志（点击某账号的「日志」按钮切换）</div>
+    <div id="logBody" class="logs">暂无日志</div>
+  </div>
+</div>
+
+<script>
+const fleetKey=${JSON.stringify(key)};
+
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+

@@ -1,0 +1,425 @@
+  function executeFleetCommand(action, payload) {
+    if(zoneReady&&["fill_and_start","start_starter","island_login"].includes(action))return zoneReady.then(function(){if(zoneDisposed||starterGeneration!==window.__YD_STARTER_GENERATION__)return {ok:false,reason:zoneDeniedText};return executeFleetCommand(action,payload)});
+    if(!['stop_starter','stop_daily','specialist_stop','island_mode','island_stop','island_login_cancel'].includes(action)&&action!=="set_recruit_caps")try{checkFleetZone(payload&&payload.server)}catch(e){return {ok:false,reason:e.message}}
+    payload = payload || {};
+    if(action==="resume_connected")return reconnectTasks();
+    if(action==="avatar_list"||action==="avatar_set")return avatarCommand(action,payload).catch(e=>({ok:false,reason:errorText(e)}));
+    if(/^island_|^role_rename$/.test(action))return executeIslandFleetCommand(action,payload).catch(function(e){islandLog(action+" 失败："+errorText(e));return {ok:false,reason:errorText(e)};});
+    if(islandOnlyMode&&["fill_and_start","start_starter","start_daily","specialist_start"].indexOf(action)>=0)return {ok:false,reason:"纯海岛模式已开启，请先切回普通模式"};
+    if(action==="set_recruit_caps"){
+      if(panel&&typeof payload.fastChest==="boolean"){
+        const fast=panel.querySelector("#ys_fast_open");
+        if(fast){fast.checked=payload.fastChest;updateFeatureButtons();syncChestMaxOptionVisibility();}
+      }
+      var prevCaps = Object.assign({}, recruitPowerCaps);
+      recruitPowerCaps={campEnabled:payload.campEnabled===true,meritIds:Array.isArray(payload.meritIds)?[...new Set(payload.meritIds.map(Number))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(payload.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(payload.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(payload.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(payload.petAssistLv)||300)),fastChest:payload.fastChest===true,einherjarMode:["red_or_color","all_color","all_color_atk"].indexOf(payload.einherjarMode)>=0?payload.einherjarMode:"red_or_color"};
+      try{window.localStorage.setItem("yd_starter_recruit_power_caps",JSON.stringify(recruitPowerCaps));}catch(e){}
+      addLog("总控台已下发目标：群雄 "+(recruitPowerCaps.warlordWan||"不限")+"万 / 秘宝 "+(recruitPowerCaps.rarityWan||"不限")+"万 / 魔兽主"+recruitPowerCaps.petMainLv+"助"+recruitPowerCaps.petAssistLv+"级 / 战魂 "+recruitPowerCaps.einherjarMode,"info");
+      // 动态调整目标后，若对应模块未达新目标且已结束，自动拉起续跑
+      try {
+        var gCap = window.GameGlobalYDXZ;
+        if (gCap && gCap.OpenBoxModel && !islandOnlyMode && !(specialistState && specialistState.running)) {
+          var selCap = loadDailySelection();
+          var toResume = [];
+          function isTaskRunning(id) { return !!(dailyBatchState && dailyBatchState.runningFlags && dailyBatchState.runningFlags[id]); }
+          // 1. 魔兽目标
+          var pmCap = gCap.PetModel;
+          if (pmCap && selCap["pet_auto_enhance"] !== false && !isTaskRunning("pet_auto_enhance")) {
+            var mainP = pmCap.petSlot && Number(pmCap.petSlot.uid) > 0 ? pmCap.petSlot : null;
+            var mainOk = !!(mainP && Number(mainP.lv || 0) >= Number(recruitPowerCaps.petMainLv || 500));
+            var assistOk = monsterAssistsGoalReached(gCap, Number(recruitPowerCaps.petAssistLv || 300));
+            if (!mainOk || !assistOk) toResume.push({ id: "pet_auto_enhance", name: "魔兽养成", fn: runPetAutoEnhance });
+          }
+          // 2. 群雄未达上限则自动拉起续跑
+          if (!recruitCapReached(gCap, "warlord")) {
+            if (selCap["warlord_auto_recruit"] !== false && !isTaskRunning("warlord_auto_recruit")) toResume.push({ id: "warlord_auto_recruit", name: "群雄招募", fn: runWarlordAutoRecruit });
+            if (selCap["warlord_auto_train"] !== false && !isTaskRunning("warlord_auto_train")) toResume.push({ id: "warlord_auto_train", name: "群雄培养", fn: runWarlordAutoTrain });
+          }
+          // 3. 秘宝未达上限则自动拉起续跑
+          if (!recruitCapReached(gCap, "rarity")) {
+            if (selCap["rarity_auto_recruit"] !== false && !isTaskRunning("rarity_auto_recruit") && !rarityCrystalBlock(gCap)) toResume.push({ id: "rarity_auto_recruit", name: "秘宝招募", fn: runRarityAutoRecruit });
+            if (selCap["rarity_auto_train"] !== false && !isTaskRunning("rarity_auto_train")) toResume.push({ id: "rarity_auto_train", name: "秘宝培养", fn: runRarityAutoTrain });
+          }
+          // 4. 战魂未达当前洗练目标则自动拉起续跑
+          var eModeNeed = recruitPowerCaps.einherjarMode || "red_or_color";
+          var eNeedStar = eModeNeed === "red_or_color" ? 7 : 8;
+          var eDoneNow = false;
+          try {
+            var hsCap = getTranscendentEinherjars(gCap), hCap0 = hsCap && hsCap[0];
+            if (hCap0 && Array.isArray(hCap0.attrLocal) && hCap0.attrLocal.length >= (Number(hCap0.refineMaxLevel) || 10)) {
+              eDoneNow = hCap0.attrLocal.every(function (a) { return Number(a.starLv) >= eNeedStar; });
+              if (eDoneNow && eModeNeed === "all_color_atk") eDoneNow = false;
+            }
+          } catch (e) {}
+          if ((recruitPowerCaps.einherjarMode !== prevCaps.einherjarMode || !eDoneNow) && selCap["pagoda_einherjar48"] !== false && !isTaskRunning("pagoda_einherjar48")) {
+            toResume.push({ id: "pagoda_einherjar48", name: "战魂洗练", fn: runPagoda48AndEinherjar });
+          }
+          if (toResume.length) {
+            if (dailyBatchState && dailyBatchState.running) {
+              var curTok = "daily:" + dailyBatchState.token;
+              toResume.forEach(function (t) {
+                if (dailyBatchState.stopReasons) delete dailyBatchState.stopReasons[t.id];
+                dailyBatchState.runningFlags[t.id] = true;
+                addLog("总控台更新目标，自动拉起[" + t.name + "]续跑", "info");
+                t.fn(gCap, curTok).catch(function (e) { addLog(t.name + "续跑异常：" + errorText(e), "warn"); }).finally(function () {
+                  if (dailyBatchState && dailyBatchState.runningFlags) delete dailyBatchState.runningFlags[t.id];
+                });
+              });
+            } else {
+              addLog("总控台更新目标，自动启动：" + toResume.map(function (t) { return t.name; }).join("、"), "info");
+              runSelectedDailyTasks(toResume.map(function (t) { return t.id; }));
+            }
+          }
+        }
+      } catch (e) {}
+      return {ok:true};
+    }
+    if(action==="specialist_info") {try{return specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}}
+    if(action==="specialist_stop"){specialistState.cancelled=true;specialistState.token++;specialistState.message="已请求停止，等待当前操作结束";return {ok:true};}
+    if(action==="specialist_start"){
+      if(specialistState.running)return {ok:false,reason:"该账号已有专项正在执行，请先停止"};
+      try{specialistInfo(payload.type);}catch(e){return {ok:false,reason:errorText(e)};}
+      specialistState={running:true,logs:[],token:specialistState.token+1,type:payload.type,phase:"准备中",message:"准备中",voucherSpent:0,voucherBudget:Math.max(0,Math.min(1000000000,Number(payload.voucherBudget)||0)),diamondBudget:Math.max(0,Math.min(1000000000,Number(payload.diamondBudget)||0)),startedAt:Date.now(),cfg:null,packs:{}};
+      runSpecialist(payload.type,payload);return {ok:true};
+    }
+    if(specialistState.running&&["start_daily","fill_and_start","start_starter","sync_cfg"].indexOf(action)>=0)return {ok:false,reason:"专项强化运行中，请先停止专项"};
+    if (action === "ping") {
+      var snap = getFleetSnapshot();
+      fleetState.peers[FLEET_TAB_ID] = snap;
+      sendFleetMessage({ type: "hb", data: snap });
+      return { ok: true };
+    }
+    if (action === "fill_and_start") {
+      if (!panel) openPanel();
+      try {
+        var accIn = panel && panel.querySelector("#ys_account");
+        var pwdIn = panel && panel.querySelector("#ys_password");
+        var invIn = panel && panel.querySelector("#ys_invite");
+        var srvIn = panel && panel.querySelector("#ys_server");
+        if (accIn && payload.account != null) accIn.value = String(payload.account);
+        if (pwdIn && payload.password != null) pwdIn.value = String(payload.password);
+        if (invIn && payload.invite != null) invIn.value = String(payload.invite);
+        if (srvIn && payload.server) {
+          var wantSrv = String(payload.server).trim();
+          for (var si = 0; si < srvIn.options.length; si++) {
+            var opt = srvIn.options[si];
+            if (String(opt.value) === wantSrv || String(opt.textContent || "").indexOf(wantSrv) >= 0) {
+              srvIn.selectedIndex = si;
+              break;
+            }
+          }
+        }
+      } catch (e) {}
+      if (!running && startButton) {
+        addLog("总控台远程指令：自动填号并启动起号", "success");
+        startButton.click();
+      }
+      return { ok: true };
+    }
+    if (action === "start_starter") {
+      if (!panel) openPanel();
+      if (!running && startButton) {
+        addLog("总控台远程指令：开始起号", "success");
+        startButton.click();
+      }
+      return { ok: true };
+    }
+    if (action === "stop_starter") {
+      cancelCampSettlement();
+      if (running) {
+        stopReason = "总控台远程停止";
+        saveResume({main:false});
+        runToken++;
+        running = false;
+        setStatus("总控台已停止起号", "warn");
+        addLog("总控台远程指令：停止起号", "warn");
+      }
+      return { ok: true };
+    }
+    if (action === "start_daily") {
+      if (!panel) openPanel();
+      if (!dailyBatchState.running) {
+        addLog("总控台远程指令：启动日常任务清单批量执行", "success");
+        var sel = loadDailySelection();
+        var ids = Object.keys(sel).filter(function (k) { return sel[k]; });
+        if (ids.length) runSelectedDailyTasks(ids);
+      }
+      return { ok: true };
+    }
+    if (action === "stop_daily") {
+      cancelCampSettlement();
+      if (dailyBatchState.running) {
+        saveResume({daily:false,handled:true,pending:[],inflight:[]});
+        dailyBatchState.running = false;
+        dailyBatchState.token += 1;
+        addLog("总控台远程指令：停止日常任务批量执行", "warn");
+      }
+      return { ok: true };
+    }
+    if (action === "sync_cfg") {
+      try {
+        if (payload.selection) saveDailySelection(payload.selection);
+        if (payload.advCfg) saveDailyAdvCfg(payload.advCfg);
+        addLog("总控台远程指令：已同步最新日常任务与高级配置", "success");
+      } catch (e) {}
+      return { ok: true };
+    }
+    return { ok: false, reason: "unknown_action" };
+  }
+
+  function initFleetChannel() {
+    if (fleetState.channel) return;
+    if (typeof window.BroadcastChannel === "function") {
+      try {
+        var ch = new BroadcastChannel(FLEET_CHANNEL_NAME);
+        ch.onmessage = function (ev) {
+          var msg = ev && ev.data;
+          if (!msg || typeof msg !== "object") return;
+          if (msg.type === "hb" && msg.data && msg.data.tabId) {
+            fleetState.peers[msg.data.tabId] = msg.data;
+            updateFleetOnlineBadge();
+          } else if (msg.type === "bye" && msg.tabId) {
+            delete fleetState.peers[msg.tabId];
+            updateFleetOnlineBadge();
+          } else if (msg.type === "cmd") {
+            if (msg.target === "all" || msg.target === FLEET_TAB_ID) {
+              executeFleetCommand(msg.action, msg.payload);
+            }
+          }
+        };
+        fleetState.channel = ch;
+      } catch (e) {}
+    }
+    function hbLoop() {
+      if(window.__YD_STARTER_GENERATION__!==starterGeneration)return;
+      var snap = getFleetSnapshot();
+      fleetState.peers[FLEET_TAB_ID] = snap;
+      sendFleetMessage({ type: "hb", data: snap });
+      updateFleetOnlineBadge();
+      fleetState.hbTimer = workerSetTimeout(hbLoop, fleetLite?6000:2000);
+    }
+    hbLoop();
+    sendFleetMessage({ type: "cmd", target: "all", action: "ping" });
+    window.addEventListener("beforeunload", function () {
+      sendFleetMessage({ type: "bye", tabId: FLEET_TAB_ID });
+    });
+  }
+
+  function openFleetConsole() {
+    var old = document.getElementById("yd_fleet_console_panel");
+    if (old) {
+      old.remove();
+      if (fleetState.uiTimer) { workerClearTimeout(fleetState.uiTimer); fleetState.uiTimer = null; }
+      return;
+    }
+    sendFleetMessage({ type: "cmd", target: "all", action: "ping" });
+    var box = document.createElement("div");
+    box.id = "yd_fleet_console_panel";
+    box.style.cssText =
+      "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483645;" +
+      "width:min(94vw,980px);max-height:86vh;display:flex;flex-direction:column;" +
+      "border:1px solid #7ab6ff;border-radius:12px;background:#0c141d;color:#e3f0ff;" +
+      "box-shadow:0 16px 48px rgba(0,0,0,.78);font:12px/1.45 sans-serif;overflow:hidden";
+    box.innerHTML =
+      "<div style='display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#132338;border-bottom:1px solid #2b4568;gap:8px;flex-wrap:wrap'>" +
+        "<div>" +
+          "<strong style='font-size:15px;color:#b8d8ff'>多号起号总控台（同浏览器多标签页互联）</strong>" +
+          "<span id='yf_summary' style='margin-left:10px;color:#9fd8ff;font-size:12px'></span>" +
+        "</div>" +
+        "<div style='display:flex;gap:6px;flex-wrap:wrap'>" +
+          "<button id='yf_all_start' type='button' style='padding:5px 10px;border:1px solid #78d88a;border-radius:6px;background:#1f5732;color:#eaffed;font-weight:bold;cursor:pointer'>全部开始起号</button>" +
+          "<button id='yf_all_stop' type='button' style='padding:5px 10px;border:1px solid #e07a70;border-radius:6px;background:#682924;color:#ffecea;font-weight:bold;cursor:pointer'>全部停止起号</button>" +
+          "<button id='yf_all_daily' type='button' style='padding:5px 10px;border:1px solid #e6c26b;border-radius:6px;background:#59401a;color:#fff0c7;font-weight:bold;cursor:pointer'>全部跑日常</button>" +
+          "<button id='yf_all_daily_stop' type='button' style='padding:5px 10px;border:1px solid #a0a8b0;border-radius:6px;background:#353d47;color:#eef3f7;cursor:pointer'>全部停日常</button>" +
+          "<button id='yf_sync_cfg' type='button' style='padding:5px 10px;border:1px solid #7ab6ff;border-radius:6px;background:#1d3b66;color:#e3f0ff;cursor:pointer'>同步本页配置到全部</button>" +
+          "<button id='yf_close' type='button' style='padding:5px 10px;border:1px solid #6b7b8c;border-radius:6px;background:#222c36;color:#d6e2ed;cursor:pointer'>关闭</button>" +
+        "</div>" +
+      "</div>" +
+      "<div style='padding:10px 14px;overflow:auto;flex:1'>" +
+        "<div style='font-size:11px;color:#8fb0d4;margin-bottom:8px'>提示：每个游戏标签页粘贴加载同一套脚本后会自动上线；已启用 Web Worker 后台防节流保活。若要多号完全隔离不串号且彻底禁用浏览器后台降频，可使用配套便携多开 .exe 启动器。</div>" +
+        "<table style='width:100%;border-collapse:collapse;font-size:12px'>" +
+          "<thead><tr style='background:#152538;color:#9fc7f0;text-align:left'>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>账号 / 角色</th>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>区服</th>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>等级 / 战力</th>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>运行状态</th>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>当前进度</th>" +
+            "<th style='padding:6px 8px;border-bottom:1px solid #29415e'>单号操作</th>" +
+          "</tr></thead>" +
+          "<tbody id='yf_tbody'></tbody>" +
+        "</table>" +
+        "<div style='margin-top:10px;border:1px solid #28405c;border-radius:8px;background:#081018;padding:8px 10px'>" +
+          "<div id='yf_log_title' style='color:#9fc7f0;font-weight:bold;margin-bottom:6px'>实时日志</div>" +
+          "<div id='yf_log_body' style='max-height:160px;overflow:auto;font:11px/1.45 monospace;color:#b8d4e8;white-space:pre-wrap'></div>" +
+        "</div>" +
+      "</div>";
+    document.body.appendChild(box);
+
+    function dispatchCmd(target, action, payload) {
+      if (target === "all" || target === FLEET_TAB_ID) {
+        executeFleetCommand(action, payload);
+      }
+      sendFleetMessage({ type: "cmd", target: target, action: action, payload: payload });
+    }
+
+    box.querySelector("#yf_close").onclick = function () {
+      if (fleetState.uiTimer) { workerClearTimeout(fleetState.uiTimer); fleetState.uiTimer = null; }
+      box.remove();
+    };
+    box.querySelector("#yf_all_start").onclick = function () { dispatchCmd("all", "start_starter"); };
+    box.querySelector("#yf_all_stop").onclick = function () { dispatchCmd("all", "stop_starter"); };
+    box.querySelector("#yf_all_daily").onclick = function () { dispatchCmd("all", "start_daily"); };
+    box.querySelector("#yf_all_daily_stop").onclick = function () { dispatchCmd("all", "stop_daily"); };
+    box.querySelector("#yf_sync_cfg").onclick = function () {
+      dispatchCmd("all", "sync_cfg", { selection: loadDailySelection(), advCfg: loadDailyAdvCfg() });
+      addLog("多号总控台：已将本页日常勾选与高级配置广播同步到全部在线标签页", "success");
+    };
+
+    function renderFleet() {
+      if (!document.getElementById("yd_fleet_console_panel")) return;
+      var now = Date.now();
+      fleetState.peers[FLEET_TAB_ID] = getFleetSnapshot();
+      var list = Object.keys(fleetState.peers).map(function (id) { return fleetState.peers[id]; })
+        .filter(function (p) { return p && now - (p.ts || 0) < 35000; })
+        .sort(function (a, b) {
+          if (a.tabId === FLEET_TAB_ID) return -1;
+          if (b.tabId === FLEET_TAB_ID) return 1;
+          return String(a.account || "").localeCompare(String(b.account || ""));
+        });
+      var onlineCnt = 0, runCnt = 0, dailyCnt = 0;
+      list.forEach(function (p) {
+        if (now - (p.ts || 0) < 12000) onlineCnt++;
+        if (p.running) runCnt++;
+        if (p.dailyRunning) dailyCnt++;
+      });
+      var sumEl = box.querySelector("#yf_summary");
+      if (sumEl) sumEl.textContent = "在线 " + onlineCnt + " 页签 · 起号中 " + runCnt + " · 日常中 " + dailyCnt;
+      var tbody = box.querySelector("#yf_tbody");
+      if (tbody) {
+        tbody.innerHTML = list.map(function (p) {
+          var isSelf = p.tabId === FLEET_TAB_ID;
+          var stale = (now - (p.ts || 0)) >= 12000;
+          var stBadges = [];
+          if (stale) stBadges.push("<span style='color:#ff9b9b'>离线/休眠</span>");
+          else {
+            stBadges.push(p.running ? "<span style='color:#7ee08f'>起号中</span>" : "<span style='color:#9fb3c4'>起号待命</span>");
+            if (p.dailyRunning) stBadges.push("<span style='color:#ffd27a'>日常(" + (p.dailyActiveCount || 0) + ")</span>");
+            stBadges.push(p.hidden ? "<span style='color:#9fd8ff'>后台</span>" : "<span style='color:#a8df9b'>前台</span>");
+          }
+          var pwrStr = p.power > 0 ? (p.power >= 10000 ? (p.power / 10000).toFixed(1) + "万" : String(p.power)) : "-";
+          return "<tr style='border-bottom:1px solid #1c2f45;background:" + (p.tabId === fleetState.selectedLogTabId ? "#152a42" : "transparent") + "'>" +
+            "<td style='padding:6px 8px'>" + (isSelf ? "<b style='color:#7ee08f'>[本页]</b> " : "") + escapeHtml(p.account || "-") +
+              (p.roleName && p.roleName !== p.account ? (" <span style='color:#8fb0d4'>(" + escapeHtml(p.roleName) + ")</span>") : "") + "</td>" +
+            "<td style='padding:6px 8px;color:#b8d4e8'>" + escapeHtml(p.serverName || "-") + "</td>" +
+            "<td style='padding:6px 8px'>Lv." + (p.lv || 0) + " / " + pwrStr + "</td>" +
+            "<td style='padding:6px 8px'>" + stBadges.join(" · ") + "</td>" +
+            "<td style='padding:6px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffe6a8' title='" + escapeHtml((p.taskText || "") + " " + (p.statusText || "")) + "'>" + escapeHtml(p.taskText || p.statusText || "-") + "</td>" +
+            "<td style='padding:6px 8px;white-space:nowrap'>" +
+              "<button data-yf-cmd='" + (p.running ? "stop_starter" : "start_starter") + "' data-yf-id='" + p.tabId + "' type='button' style='padding:3px 7px;margin-right:4px;border:1px solid " + (p.running ? "#e07a70" : "#78d88a") + ";border-radius:4px;background:" + (p.running ? "#5a2420" : "#1c4d2d") + ";color:#fff;cursor:pointer;font-size:11px'>" + (p.running ? "停起号" : "起号") + "</button>" +
+              "<button data-yf-cmd='" + (p.dailyRunning ? "stop_daily" : "start_daily") + "' data-yf-id='" + p.tabId + "' type='button' style='padding:3px 7px;margin-right:4px;border:1px solid #d7b46a;border-radius:4px;background:#4b3518;color:#ffe6a8;cursor:pointer;font-size:11px'>" + (p.dailyRunning ? "停日常" : "日常") + "</button>" +
+              "<button data-yf-log='" + p.tabId + "' type='button' style='padding:3px 7px;border:1px solid #7ab6ff;border-radius:4px;background:#1c3658;color:#e3f0ff;cursor:pointer;font-size:11px'>日志</button>" +
+            "</td>" +
+          "</tr>";
+        }).join("");
+        tbody.querySelectorAll("button[data-yf-cmd]").forEach(function (b) {
+          b.onclick = function () {
+            dispatchCmd(b.getAttribute("data-yf-id"), b.getAttribute("data-yf-cmd"));
+          };
+        });
+        tbody.querySelectorAll("button[data-yf-log]").forEach(function (b) {
+          b.onclick = function () {
+            fleetState.selectedLogTabId = b.getAttribute("data-yf-log");
+            renderFleet();
+          };
+        });
+      }
+      var selPeer = fleetState.peers[fleetState.selectedLogTabId] || fleetState.peers[FLEET_TAB_ID];
+      var logTitle = box.querySelector("#yf_log_title");
+      var logBody = box.querySelector("#yf_log_body");
+      if (selPeer && logTitle && logBody) {
+        logTitle.textContent = "实时日志 — " + (selPeer.account || selPeer.tabId) + "（最近 " + (selPeer.recentLogs ? selPeer.recentLogs.length : 0) + " 条）";
+        logBody.textContent = (selPeer.recentLogs && selPeer.recentLogs.length) ? selPeer.recentLogs.join("\n") : "暂无日志";
+      }
+      fleetState.uiTimer = workerSetTimeout(renderFleet, 1500);
+    }
+    renderFleet();
+  }
+
+  initFleetChannel();
+
+  function createLauncher() {
+    if (document.getElementById("yd_starter_toggle")) return;
+    var button = document.createElement("button");
+    button.id = "yd_starter_toggle";
+    button.type = "button";
+    button.textContent = "起号";
+    button.style.cssText =
+      "position:fixed;right:8px;top:calc(38% + 74px);z-index:2147483599;" +
+      "width:60px;height:60px;border:2px solid #e9c06d;border-radius:50%;" +
+      "background:rgba(86,57,21,.96);color:#fff1c2;" +
+      "font:bold 15px sans-serif;cursor:pointer";
+    button.onclick = openPanel;
+    document.body.appendChild(button);
+  }
+
+  if(!window.__YD_FLEET_ZONE_POLICY__&&typeof fetch==="function"&&typeof AbortController==="function")zoneReady=refreshStarterZones().finally(function(){zoneReady=null});
+  if (document.body) createLauncher();
+  else document.addEventListener("DOMContentLoaded", createLauncher);
+
+  window.YDStarter = {
+    checkFleetZone:checkFleetZone,
+    dispose:function(){
+      zoneDisposed=true;clearTimeout(legacyTimer);
+      cancelCampSettlement();
+      islandLoginState.token++;islandLoginState.running=false;
+      if(islandAutoSpeed.timer)clearInterval(islandAutoSpeed.timer);islandAutoSpeed.timer=0;
+      running=false;runToken++;dailyBatchState.running=false;dailyBatchState.token++;
+      specialistState.cancelled=true;specialistState.running=false;specialistState.token++;
+      stopParallelChestLoop();stopMythicParallelLoop();stopParallelWarlordLoop();
+      if(discountShop.enabled)stopDiscountShop("脚本更新");
+      redeemRunToken++;redeemIndependentRunning=false;redeemStopped=true;
+      if(dailyBatchState.executionTimer)clearInterval(dailyBatchState.executionTimer);
+      document.removeEventListener("visibilitychange",onPanelVisibility);
+      if(fleetState.hbTimer)workerClearTimeout(fleetState.hbTimer);
+      if(fleetState.uiTimer)workerClearTimeout(fleetState.uiTimer);
+      if(fleetState.channel)fleetState.channel.close();
+    },
+    openPanel: openPanel,
+    openFleetConsole: openFleetConsole,
+    setFleetLite: function(enabled){
+      if(fleetLite===enabled)return;
+      window.__YD_FLEET_LITE__=fleetLite=enabled;
+      lastLiteError="";
+      if(enabled && window.__YD_COLLAPSE_PANELS__){
+        [panel,dailyBatchState.panel,parallelLogPanel].forEach(function(box){
+          if(!box||box.classList.contains("yd-compact-panel"))return;
+          var button=box.querySelector("#ys_min,#ys_daily_min,#ys_parallel_logs_min");
+          if(button)button.click();
+        });
+      }
+      if(logEl)logEl.style.display=enabled?"none":"";
+      if(parallelLogPanel)parallelLogPanel.style.display=enabled?"none":"block";
+      if(!enabled)repaintPanels();
+      var box=dailyBatchState.panel;
+      if(!box||!box.isConnected)return;
+      box.querySelector("#ys_daily_execution_graph").hidden=enabled;
+      box.querySelector("#ys_daily_live_list").parentElement.hidden=enabled;
+      box.querySelector("#ys_daily_err_wrap").hidden=enabled;
+      clearInterval(dailyBatchState.executionTimer);
+      dailyBatchState.executionTimer=enabled?null:setInterval(renderDailyExecutionGraph,1000);
+    },
+    getFleetSnapshot: getFleetSnapshot,
+    executeFleetCommand: executeFleetCommand,
+    setBackgroundKeepAlive: function (en) {
+      bgKeepAlive.enabled = !!en;
+      if (bgKeepAlive.enabled) { initBgKeepAliveWorker(); startBgEgretPump(); }
+      return bgKeepAlive.enabled;
+    },
+    redeemCodes: redeemCodes,
+    redrawLauncher: createLauncher,
+    islandModeVersion:17,
+    version: starterVersionText
+  };
+  startIslandAutoSpeed();
+  if(islandOnlyMode)setIslandOnlyMode(true);
+})(window);

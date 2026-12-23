@@ -1,0 +1,337 @@
+function normalizeRecruitCaps(value) {
+  return {campEnabled:value?.campEnabled!==false,meritIds:Array.isArray(value?.meritIds)?[...new Set(value.meritIds.map(Number).filter(v=>Number.isSafeInteger(v)&&v>0))]:[],warlordWan:Math.max(0,Math.min(100000000,Number(value&&value.warlordWan)||0)),rarityWan:Math.max(0,Math.min(100000000,Number(value&&value.rarityWan)||0)),petMainLv:Math.max(1,Math.min(1000,Number(value&&value.petMainLv)||500)),petAssistLv:Math.max(1,Math.min(1000,Number(value&&value.petAssistLv)||300)),fastChest:value?.fastChest===true,einherjarMode:['red_or_color','all_color','all_color_atk'].includes(value&&value.einherjarMode)?value.einherjarMode:'red_or_color'};
+}
+async function syncRecruitCaps(inst, force = false) {
+  if(!inst.cdp||!inst.cdp.connected)return;
+  const caps=normalizeRecruitCaps(config.recruitCaps),signature=JSON.stringify(caps);
+  if(!force&&inst.recruitCapsSignature===signature)return;
+  const reply=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.executeFleetCommand("set_recruit_caps",'+signature+')');
+  if(reply&&reply.ok)inst.recruitCapsSignature=signature;
+}
+
+async function sendAccountCommand(accId, action, payload = {}) {
+  if(['start_starter','fill_and_start','start_daily'].includes(action)&&instances.has(accId))instances.get(accId).netStopped=false;
+  const net=instances.get(accId)?.netJob;
+  if(['stop_starter','stop_daily'].includes(action)){
+    if(net)net.cancelled=true;
+    const target=instances.get(accId);if(target)target.netStopped=true;
+  }
+  if(config.islandOnly&&["start_starter","fill_and_start","start_daily","specialist_start"].includes(action))throw new Error("纯海岛模式中，不能启动其他任务");
+  const inst = instances.get(accId);
+  if (!inst || !inst.cdp || !inst.cdp.connected) {
+    throw new Error('该账号未连接或尚未注入脚本');
+  }
+  if(!['stop_starter','stop_daily','specialist_stop','island_mode','island_stop','island_login_cancel'].includes(action))await checkZone(inst.acc,inst.cdp,!['island_login','fill_and_start','start_starter','set_recruit_caps','island_snapshot'].includes(action));
+  if((inst.tabs||config.tabMode)&&!['island_login','stop_starter','stop_daily'].includes(action)){
+    const mismatch=await inst.cdp.evalJson('!!window.GameGlobalYDXZ?.actorModel?.actorID && String(window.UserInfo?.openId||"")!=='+JSON.stringify(inst.acc.account));
+    if(mismatch)throw Error('标签页登录账号不符，已拦截操作，请重新登录或改用独立窗口');
+  }
+  if(['island_redeem','island_build','island_construct','island_action','island_automation','island_return_refill','island_claim_ship'].includes(action)){
+    const version=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion || 0');
+    if(Number(version)<13){addInstLog(inst,'更新海岛自动化流程');if(!inst.islandUpgradePromise)inst.islandUpgradePromise=attachAndInject(inst,false).finally(()=>inst.islandUpgradePromise=null);await inst.islandUpgradePromise;}
+    const ready=await inst.cdp.evalJson('window.YDStarter && window.YDStarter.islandModeVersion >= 13');
+    if(!ready)throw new Error('海岛兑换码脚本更新未完成，请重注后重试');
+  }
+  // 手动点「起号」时也自动补填该账号的账号/密码/邀请码/区服，避免报错后密码被清空
+  if(action==='stop_starter'){
+    const result=await inst.cdp.evalJson('(()=>{const api=window.YDStarter;if(!api)return null;const daily=api.getFleetSnapshot().dailyRunning;const main=api.executeFleetCommand("stop_starter");const tasks=api.executeFleetCommand("stop_daily");return {ok:!!(main&&main.ok&&tasks&&tasks.ok),daily};})()');
+    if(result&&result.ok&&result.daily)inst.resumeDaily=true;
+    addInstLog(inst,result&&result.ok?'已停止起号与日常':'停止未确认');
+    return result||{ok:false,reason:'脚本未就绪'};
+  }
+  let realAction = action;
+  let realPayload = payload;
+  if (action === 'start_starter' && inst.acc) {
+    realAction = 'fill_and_start';
+    realPayload = {
+      account: inst.acc.account || '',
+      password: inst.acc.password || '',
+      invite: inst.acc.invite || '',
+      server: inst.acc.server || ''
+    };
+  }
+  if(['island_rewards','island_gold_store'].includes(realAction)){
+    return inst.cdp.evalJson('('+islandBenefits.toString()+')('+JSON.stringify(realAction)+')',true,1200000);
+  }
+  const res = await inst.cdp.evalJson(
+    (['island_snapshot','island_refresh','island_detail'].includes(realAction)?'('+installIslandReadCompat.toString()+')();':'')+'window.YDStarter && window.YDStarter.executeFleetCommand(' + JSON.stringify(realAction) + ', ' + JSON.stringify(realPayload) + ')', /^island_|^role_rename$|^avatar_(list|set)$/.test(realAction), ['island_purchase','island_speed_max'].includes(realAction) ? 90000 : realAction==='island_login'?900000:['island_build','island_construct','island_claim_ship'].includes(realAction)?420000:['island_refill','island_action','island_return_refill'].includes(realAction)?420000:15000
+  );
+  if(action==='start_starter'&&res&&res.ok&&inst.resumeDaily){
+    const snap=await inst.cdp.evalJson('window.YDStarter.getFleetSnapshot()');
+    if(snap.loggedIn&&!snap.dailyRunning)await sendAccountCommand(accId,'start_daily');
+    inst.resumeDaily=false;
+  }
+  if(realAction==='avatar_set'&&res?.ok&&res.current&&inst.snapshot){
+    Object.assign(inst.snapshot,res.current);roleHistory.remember(inst.acc,inst.snapshot);
+  }
+  if(realAction==='specialist_start' && res && res.ok && inst.acc){
+    inst.acc.specialistPlans=inst.acc.specialistPlans||{};inst.acc.specialistPlans[payload.type]=payload;saveConfig(config);
+  }
+  if(realAction!=='island_snapshot')addInstLog(inst, '执行指令：' + realAction);
+  return res || { ok: false, reason: '脚本未返回结果，请重注最新脚本' };
+}
+
+// 启动或点刷新时，自动尝试重连之前打开、尚未关闭的隔离浏览器窗口（按账号记录的 lastPort）
+async function resumeConnected(inst,cdp,job){
+  const current=()=>!job?.cancelled&&instances.get(inst.id)===inst&&inst.cdp===cdp&&cdp.connected&&!config.islandOnly&&!scriptUpdate.running;
+  if(!current())return;
+  try{
+    const state=await cdp.evalJson('(()=>{try{return sessionStorage.getItem("yd_fleet_resume_v1") ? (window.YDStarter?"ready":"missing") : ""}catch{return ""}})()');
+    if(!state||!current()){if(job&&current())addInstLog(inst,'已重连，无任务续跑记录');return;}
+    for(let attempt=0;attempt<30;attempt++){
+      if(!current())return;
+      if(await cdp.evalJson('!!(window.GameGlobalYDXZ?.actorModel?.actorID && window.GameGlobalYDXZ?.OpenBoxModel?.info?.taskinfo)'))break;
+      if(attempt===29)throw Error('角色尚未登录，保留续跑记录');
+      await sleep(1000);
+    }
+    if(!current())return;
+    if(state==='missing'&&!await cdp.evalJson('!!window.YDStarter')){
+      await checkZone(inst.acc,cdp,true);
+      if(!current())return;
+      await injectConnectedAccount(inst,cdp,false);
+    }
+    if(!current())return;
+    await syncRecruitCaps(inst);
+    if(!current())return;
+    const r=await sendAccountCommand(inst.id,'resume_connected');
+    if(job&&r?.skipped)addInstLog(inst,'已重连，当前无可续跑任务');
+    else if(r?.message)addInstLog(inst,r.message);
+    else if(!r?.ok)addInstLog(inst,'未续跑：'+(r?.reason||'请更新脚本'));
+  }catch(e){addInstLog(inst,'重连续跑暂停：'+e.message)}
+}
+async function tryReconnectAccount(acc) {
+  if (!acc || !acc.lastPort) return false;
+  const cur = instances.get(acc.id);
+  if (cur && cur.cdp && cur.cdp.connected) return true;
+  try {
+    const list = await httpGetJson('http://127.0.0.1:' + acc.lastPort + '/json/list', 1500);
+    const shared = Number(acc.lastPort) === Number(config.sharedCdpPort) && Number(config.sharedCdpPort) > 0;
+    const target = (list || []).find(t => t.type === 'page' && t.webSocketDebuggerUrl && !String(t.url || '').startsWith('devtools://') &&
+      (!shared || targetAccount(t.url || '') === String(acc.account || acc.id)) && claimTarget(acc, acc.lastPort, t));
+    if (!target) return false;
+    const cdp = new CdpClient(target.webSocketDebuggerUrl);
+    await cdp.connect();
+    const inst = cur || {
+      id: acc.id,
+      acc,
+      port: acc.lastPort,
+      proc: null,
+      cdp: null,
+      state: 'online',
+      lastMsg: '',
+      snapshot: null,
+      logs: []
+    };
+    if (inst.cdp) inst.cdp.close();
+    inst.cdp = cdp;
+    inst.port = acc.lastPort;
+    inst.targetId = target.id || '';
+    inst.sharedMode = shared;
+    inst.accMarker = shared ? '_yd_acc=' + encodeURIComponent(acc.account || acc.id) : '';
+    inst.state = 'online';
+    instances.set(acc.id, inst);
+    try{
+      await checkZone(acc,cdp);
+      if(localStarter&&await cdp.evalJson('!!window.YDStarter && !window.YDStarter.checkFleetZone'))await attachAndInject(inst,false);
+    }catch(e){
+      inst.state='error';addInstLog(inst,'重连暂停：'+e.message);
+      await cdp.evalJson('window.YDStarter?.dispose?.()').catch(()=>{});return false;
+    }
+    if(config.islandOnly)await sendAccountCommand(acc.id,'island_mode',{enabled:true});
+    addInstLog(inst, '已自动重连运行中的浏览器窗口（CDP端口 ' + acc.lastPort + '）');
+          await resumeConnected(inst,cdp);
+    try {
+      const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
+      if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
+    } catch (e) {}
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+let reconnectInFlight = null;
+function reconnectExistingWindows() {
+  if (reconnectInFlight) return reconnectInFlight;
+  reconnectInFlight = reconnectExistingWindowsImpl().finally(() => { reconnectInFlight = null; });
+  return reconnectInFlight;
+}
+async function reconnectExistingWindowsImpl() {
+  let sharedPages = [];
+  if (config.sharedCdpPort) {
+    try {
+      const list = await httpGetJson('http://127.0.0.1:' + config.sharedCdpPort + '/json/list', 1500);
+      sharedPages = (list || []).filter((t) => t.type === 'page' && t.webSocketDebuggerUrl && !String(t.url || '').startsWith('devtools://'));
+    } catch (e) {}
+  }
+
+  const jobs = config.accounts.map(async (a) => {
+    try {
+      const cur = instances.get(a.id);
+      if (cur && cur.cdp && cur.cdp.connected) return true;
+      // 优先匹配共享内核中的对应页签
+      if (sharedPages.length) {
+        const marker = '_yd_acc=' + encodeURIComponent(a.account || a.id);
+        const t = sharedPages.find(p => targetAccount(p.url || '') === String(a.account || a.id) && claimTarget(a, config.sharedCdpPort, p));
+        if (t) {
+          const cdp = new CdpClient(t.webSocketDebuggerUrl);
+          await cdp.connect();
+          const inst = cur || {
+            id: a.id,
+            acc: a,
+            port: config.sharedCdpPort,
+            sharedMode: true,
+            accMarker: marker,
+            targetId: t.id || '',
+            targetFps: getActivePerfMode().targetFps || 0,
+            proc: null,
+            cdp: null,
+            state: 'online',
+            lastMsg: '',
+            snapshot: null,
+            logs: []
+          };
+          if (inst.cdp) inst.cdp.close();
+          inst.cdp = cdp;
+          inst.sharedMode = true;
+          inst.port = config.sharedCdpPort;
+          inst.targetId = t.id || '';
+          inst.state = 'online';
+          instances.set(a.id, inst);
+          addInstLog(inst, '已自动重连共享内核中的隔离窗口（端口 ' + config.sharedCdpPort + '）');
+          await resumeConnected(inst,cdp);
+          try {
+            const snap = await cdp.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? window.YDStarter.getFleetSnapshot() : null');
+            if (snap && typeof snap === 'object'){inst.snapshot=snap;roleHistory.remember(inst.acc,snap)}
+          } catch (e) {}
+          return true;
+        }
+      }
+      return await tryReconnectAccount(a);
+    } catch (e) {
+      return false;
+    }
+  });
+  const res = await Promise.all(jobs);
+  const okCnt = res.filter(Boolean).length;
+  if (okCnt > 0) console.log('[Fleet] 已自动重连 ' + okCnt + ' 个运行中的浏览器窗口');
+}
+
+// Poll all connected instances once (used by both periodic timer and manual「刷新数据」button)
+async function pollAllSnapshotsNow(tryReconnect = false) {
+  if (tryReconnect) await reconnectExistingWindows();
+  const jobs = [];
+  for (const [, inst] of instances) {
+    if (!inst.cdp || !inst.cdp.connected) continue;
+    jobs.push((async () => {
+      try {
+        const source=inst.cdp;
+        await syncRecruitCaps(inst);
+        const snap = await source.evalJson('window.YDStarter && window.YDStarter.getFleetSnapshot ? (window.YDStarter.setFleetLite && window.YDStarter.setFleetLite('+JSON.stringify(config.fleetLite!==false)+'),Object.assign({},window.YDStarter.getFleetSnapshot(),{jsHeapMB:Math.round(((performance.memory&&performance.memory.usedJSHeapSize)||0)/1048576),scriptInfo:'+readPageScript+'})) : null');
+        if(inst.cdp!==source||instances.get(inst.id)!==inst)return;
+        inst.scriptInfo=snap?.scriptInfo||null;
+        roleHistory.remember(inst.acc,snap);
+        if (snap && typeof snap === 'object') {
+          inst.snapshot = snap;
+          observeProgress(inst,snap,Date.now());
+          observeDisconnect(inst,snap,Date.now());
+          if(snap.islandOnly!==undefined&&!!snap.islandOnly!==!!config.islandOnly)await sendAccountCommand(inst.id,'island_mode',{enabled:!!config.islandOnly});
+          if(islandCache.has(inst.id)||config.islandOnly){if(snap.loggedIn&&!inst.islandAutoReady&&!snap.running&&!snap.dailyRunning&&!(snap.specialist&&snap.specialist.running)){const auto=await sendAccountCommand(inst.id,'island_automation');if(auto&&auto.ok)inst.islandAutoReady=true;}const sea=await sendAccountCommand(inst.id,'island_snapshot');if(sea&&sea.ok){islandCache.set(inst.id,sea);if(sea.moveInfo&&sea.stage===2&&inst.cdp&&inst.cdp.connected){inst.cdp.evalJson('window.YDStarter&&Number(window.YDStarter.islandModeVersion)>=17&&window.YDStarter.executeFleetCommand("island_auto_speed_tick",{})').catch(()=>{});}}}
+          if (inst.state !== 'online') inst.state = 'online';
+        } else if (inst.acc && inst.acc.activityConsole && inst.state === 'online' && !inst.activityReinjecting && !restartAllInProgress) {
+          inst.activityReinjecting = true;
+          addInstLog(inst, '检测到活动控制台页签发生刷新/重载，3秒后自动重新登录并续注活动控制台...');
+          setTimeout(() => {
+            attachAndInject(inst, true)
+              .catch((e) => addInstLog(inst, '刷新后自动续注失败：' + (e && e.message || e)))
+              .finally(() => { inst.activityReinjecting = false; });
+          }, 3000);
+        }
+      } catch (e) {}
+    })());
+  }
+  await Promise.all(jobs);
+}
+
+let lastLitePoll=0;
+// Background poller: refresh live snapshots from all connected instances every 2.5s + check periodic auto-restart
+setInterval(async () => {
+  if (!batchRotation.running && !scriptUpdate.running && !config.islandOnly && config.autoRestartEnabled && nextAutoRestartAt > 0 && Date.now() >= nextAutoRestartAt && !restartAllInProgress && config.accounts.length > 0) {
+    restartAllAccounts('定时自动重启（每 ' + config.autoRestartMinutes + ' 分钟）').catch(e => {fleetOperation={action:'restart',running:false,rows:[],message:'检查失败 · '+e.message};rescheduleAutoRestart()});
+  }
+  if (batchRotation.running) await tickBatchRotation();
+  if(!(config.fleetLite!==false)||config.islandOnly||Date.now()-lastLitePoll>=4900){lastLitePoll=Date.now();await pollAllSnapshotsNow();}
+  await tickIslandConstruction();
+}, 2500);
+
+function readEquipmentPreview(){
+  const g=window.GameGlobalYDXZ,ob=g?.OpenBoxModel,c=g?.Config||{};
+  if(!ob?.getEquipByPart||!g.actorModel?.actorID)return {error:'请等待角色登录并进入游戏'};
+  const title=(key,fallback)=>{
+    if(key==null||key==='')return fallback;
+    try{
+      if(window.CommonUtils?.ConvertLanguageToText){const t=window.CommonUtils.ConvertLanguageToText(Number(key));if(t&&String(t)!==String(key))return String(t).slice(0,48);}
+    }catch{}
+    return String(c.KnightsLangConfig?.[key]||key||fallback).slice(0,48);
+  };
+  const slots=Array.from({length:12},(_,idx)=>{
+    const part=idx+1,e=ob.getEquipByPart(part);
+    if(!e)return null;
+    const row=c.KnightsItemConfig?.[e.id]||{};
+    let refineStars=null;
+    try{
+      const n=g.EquipModel?.checkRefineOpenById?.(e.id)===false?0:g.EquipModel?.getLvBySlot?.(part);
+      if(Number.isSafeInteger(n)&&n>=0)refineStars=n;
+    }catch{}
+    const attrs=e.attrs||e.attr||e.attrList||e.extraAttr||[];
+    return {part,name:title(row.nameCN||row.name||e.name,'装备 '+e.id),quality:Number(row.quality??e.quality),level:Number(e.lv??e.level),
+      refineStars,refine:e.refineMap?Object.values(e.refineMap).reduce((n,x)=>n+Number(x),0):Number(e.refineLv||0),
+      attrs:Array.isArray(attrs)?attrs.slice(0,24).map(a=>{
+        const id=a?.type??a?.id??a?.attrType;
+        return [title(c.KnightsAttributeConfig?.[id]?.name,'属性 '+id),Number(a?.value??a?.val),Number(c.KnightsAttributeConfig?.[id]?.type||1)];
+      }):[]};
+  });
+  // 读取角色总属性（速度/生命/攻击/防御 + 吸血/反击/连击/闪避/暴击/击晕 + 全部抗性）
+  let baseStats=[],combatStats=[],extraStats=[];
+  try{
+    const raw=typeof ob.getPlayerAttrs==='function'?ob.getPlayerAttrs():null;
+    if(raw&&typeof raw==='object'){
+      const baseIds=[[1,'速度'],[2,'生命'],[3,'攻击'],[4,'防御']];
+      const combatIds=[[5,'吸血'],[6,'反击'],[7,'连击'],[8,'闪避'],[9,'暴击'],[10,'击晕']];
+      const attrCfg=c.KnightsAttributeConfig||{};
+      baseStats=baseIds.map(([id,fb])=>({id,name:title(attrCfg[id]?.name,fb),val:Number(raw[id]||0)}));
+      combatStats=combatIds.map(([id,fb])=>({id,name:title(attrCfg[id]?.name,fb),val:Number(raw[id]||0)}));
+      const seen=new Set([1,2,3,4,5,6,7,8,9,10]);
+      for(const k in raw){
+        const id=Number(k),v=Number(raw[k]||0);
+        if(seen.has(id)||!v)continue;
+        const ac=attrCfg[id];
+        if(!ac)continue;
+        extraStats.push({id,name:title(ac.name,'属性'+id),val:v,type:Number(ac.type||1)});
+      }
+    }
+  }catch{}
+  // 读取 4 个特殊部位：坐骑 / 神器 / 战鹰 / 战旗
+  const specials=[];
+  try{
+    const hm=g.HorseModel;
+    const hLv=Number(hm?.horseLv||hm?.lv||hm?.info?.lv||0),hRank=Number(hm?.horseRank||hm?.rank||hm?.info?.rank||0);
+    specials.push({key:'horse',icon:'🐴',label:'坐骑',name:hRank>0?(hRank+'阶'):'坐骑',lv:hLv,quality:hLv>0?8:0});
+  }catch{specials.push({key:'horse',icon:'🐴',label:'坐骑',name:'坐骑',lv:0,quality:0});}
+  try{
+    const art=g.ArtifactModel?.getEquipArtifact?.();
+    const ac=art&&c.KnightsArtifactConfig?.[art.id];
+    specials.push({key:'artifact',icon:'🏺',label:'神器',name:ac?title(ac.name,'神器'):'神器',lv:Number(art?.lv||art?.level||0),quality:Number(ac?.quality||art?.quality||0)});
+  }catch{specials.push({key:'artifact',icon:'🏺',label:'神器',name:'神器',lv:0,quality:0});}
+  try{
+    const em=g.ElfinModel;
+    const eLv=Number(em?.elfinLv||em?.lv||em?.info?.lv||0),eRank=Number(em?.elfinRank||em?.stage||em?.info?.stage||0);
+    specials.push({key:'elfin',icon:'🦅',label:'战鹰',name:eRank>0?(eRank+'阶'):'战鹰',lv:eLv,quality:eLv>0?8:0});
+  }catch{specials.push({key:'elfin',icon:'🦅',label:'战鹰',name:'战鹰',lv:0,quality:0});}
+  try{
+    const wi=g.WingModel?.drawWingInfo||g.WingModel?.getWingInfo?.();
+    specials.push({key:'wing',icon:'🚩',label:'战旗',name:'战旗',lv:Number(wi?.lv||wi?.level||0),quality:Number(wi?.quality||(wi?8:0))});
+  }catch{specials.push({key:'wing',icon:'🚩',label:'战旗',name:'战旗',lv:0,quality:0});}
+  return {slots,baseStats,combatStats,extraStats,specials,ts:Date.now()};
+}
+
