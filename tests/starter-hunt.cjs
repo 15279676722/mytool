@@ -50,7 +50,7 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  c.KnightsFishBaseConfig.multiLevel=11;balances[30400002]=30;
  await check(10811);assert.equal(calls[0][1].count,1);
  info.level=9;beforePay=()=>{};ctx.owner='mock2';balances[10300000]=0;
- await check();await check();assert.equal(paid,1);
+ await check();await check();assert.equal(paid,5);
  for(const [i,name] of ['雪鹿王','恐鸭','疣猪','灵魂鹿','限定'].entries()) {
    c.KnightsFishConfig[1]={type:i===4?6:i+1,name};c.KnightsFishConfig[2]={type:i===4?6:i+1,name:'其他'};
    old={uid:3,id:1,len:1,attack:10};
@@ -91,17 +91,37 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  assert.deepEqual(calls.map(x=>x[0]),[10814,10815]);
  assert.equal(calls[0][1].count,3);assert.equal(calls[0][1].useDiamond,false);
  assert.equal(info.level,2);assert.equal(info.upgradetime,0);
- // 模拟10级前即使未开第3农场且体力充足也优先买光捕猎礼包
+ // 模拟10级前即使未开第3农场且体力充足也优先买光捕猎礼包（整档一次买光剩余限购）
  c.KnightsFishBoxConfig[2]={orderSilverCost:[1]};
  info.unlockedScene=1;info.scene=1;info.level=2;info.exp=0;info.upgradetime=0;
  status=1;balances[12300000]=50;for(const t of info.tools)t.attrs=[{type:7}];
  ctx.owner='mock3';paid=0;calls=[];
  await step(g,ctx);
- assert.equal(paid,1);assert.equal(ctx.progressed,true);assert.deepEqual(calls,[]);
+ assert.equal(paid,5);assert.equal(ctx.progressed,true);assert.deepEqual(calls,[]);
  // 模拟9级满进度升10级前优先买完礼包，不提前发10813
  info.level=9;info.exp=1;ctx.owner='mock4';paid=0;calls=[];
  await step(g,ctx);
- assert.equal(paid,1);assert.deepEqual(calls,[]);
+ assert.equal(paid,5);assert.deepEqual(calls,[]);
+ // 模拟捕猎委托自动配置为：史诗及以上+且满足+攻击/任意+自动提交订单+15倍加速（仅变更时保存）
+ let savedDelegate=0;
+ m._atuoFishingModel={qualitySelectIndex:0,conditionOperator:0,isOpenCondition1:false,filter11SelectIndex:0,filter12SelectIndex:0,isOpenCondition2:true,filter21SelectIndex:1,filter22SelectIndex:1,isOpenNewRecordStop:true,isOpenAttrBetterStop:true,isOpenAutoSubmitOrder:false,isOpenMulti:true,isOpenMulti15:false,saveRecord(){savedDelegate++;}};
+ info.level=10;info.exp=0;
+ await step(g,ctx);
+ assert.equal(savedDelegate,1);
+ assert.equal(m._atuoFishingModel.qualitySelectIndex,2);
+ assert.equal(m._atuoFishingModel.conditionOperator,1);
+ assert.equal(m._atuoFishingModel.isOpenCondition1,true);
+ assert.equal(m._atuoFishingModel.filter11SelectIndex,3);
+ assert.equal(m._atuoFishingModel.isOpenAutoSubmitOrder,true);
+ assert.equal(m._atuoFishingModel.isOpenMulti,false);
+ assert.equal(m._atuoFishingModel.isOpenMulti15,true);
+ // 模拟未到 info.fish.time 上钩完成时间时不抢跑发 handleFishDeal
+ info.fish={time:Date.now()+2000,fishList:[{uid:30,id:4}]};
+ m.currentFishInfoList=info.fish.fishList;actions=[];
+ m.handleFishDeal=(...args)=>{actions.push(args[0]);};
+ const waitDelay=await step(g,ctx);
+ assert.deepEqual(actions,[]);assert.ok(waitDelay>=1000);assert.equal(savedDelegate,1);
+ info.fish=null;
  // 模拟替换失败时立即回调同步，避免因本地uid互换导致错误出售旧猎物
  info.level=10;info.exp=0;
  const caught2={id:3,uid:31,len:5,attack:12};

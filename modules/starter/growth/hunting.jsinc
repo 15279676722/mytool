@@ -112,19 +112,20 @@
       const free=!row.payId && row.costCount?.every(n=>+n===0);
       if(!free && !(row.payId>0)) continue;
       const count=Number(ob.getBuyItemCount(gid)),key=ctx.owner+"/"+gid;
+      const qty=Math.max(0,Number(row.limit)-count);
       const guard=()=>ctx.alive() && !m.isAtuoFishing && !m._fishNeedsSync && !m._fishSyncPending &&
         m.info.level>0 && m.info.level<10 && !m.info.upgradetime && m.info===ctx.info &&
-        count>=0 && count<row.limit && +ob.getBuyItemCount(gid)===count &&
+        count>=0 && qty>0 && +ob.getBuyItemCount(gid)===count &&
         huntActivities(g).some(x=>x.id===a.id);
       if(!guard()) continue;
       if(huntTaskState.purchases.get(key)>=count) return false;
       huntTaskState.purchases.set(key,count);
-      if(free) ob.sendBuyGoods(gid,1);
+      if(free) ob.sendBuyGoods(gid,qty);
       else {
-        const result=await voucherPayOnce(row.payId,1,"捕猎活动礼包#"+pid,guard);
+        const result=await voucherPayOnce(row.payId,qty,"捕猎活动礼包#"+pid,guard);
         if(!result.ok) throw Error("礼包"+pid+"未确认，暂停该档："+result.reason);
       }
-      addLog("捕猎礼包 "+pid+" ×1，等待限购和资源同步");
+      addLog("捕猎礼包 "+pid+" ×"+qty+"，等待限购和资源同步");
       return true;
     }
     return false;
@@ -202,6 +203,31 @@
     }
   }
 
+  function syncHuntDelegate(g) {
+    const m=g?.FishingModel, af=m?._atuoFishingModel||m?.atuoFishingModel;
+    if(!af) return;
+    const target={
+      qualitySelectIndex:2,
+      conditionOperator:1,
+      isOpenCondition1:true,
+      filter11SelectIndex:3,
+      filter12SelectIndex:0,
+      isOpenCondition2:false,
+      filter21SelectIndex:0,
+      filter22SelectIndex:0,
+      isOpenNewRecordStop:false,
+      isOpenAttrBetterStop:false,
+      isOpenAutoSubmitOrder:true,
+      isOpenMulti:false,
+      isOpenMulti15:true
+    };
+    let changed=false;
+    for(const [k,v] of Object.entries(target)) {
+      if(af[k]!==v){af[k]=v;changed=true;}
+    }
+    if(changed) af.saveRecord?.();
+  }
+
   // 客户端先修改本地栏位，再异步回填服务端结果。跨农场同步保留失败记录。
   const huntSettlements=new WeakMap();
   function settleHunt(g,loop,fish,last) {
@@ -217,6 +243,11 @@
       state.syncNeeded=false;
       last.reason=state.reason;
       return 2000;
+    }
+    const readyAt=Number(m.info?.fish?.time||0);
+    if(readyAt>0 && readyAt+300>now) {
+      last.reason="等待上钩 "+name;
+      return Math.min(Math.max(readyAt-now+350,300),5000);
     }
     if(state.sent && !state.reply && now-state.sent<16000 && state.info===m.info) {
       last.reason="等待结算 "+name;
@@ -265,6 +296,7 @@
     const m=g.FishingModel,ob=g.OpenBoxModel,c=g.Config,info=m?.info;
     if(!m || !ob?.isSystemOpen?.(21,false) || m.isAtuoFishing || m._fishSyncPending || m._fishDealPending) return 2000;
     if(!info || m._fishNeedsSync) {m.recoverFishState();return 4000;}
+    syncHuntDelegate(g);
     const ctx={...loop,info};
     if(huntTaskState.last?.info!==info)huntTaskState.last={info};
     const last=huntTaskState.last;
@@ -430,7 +462,8 @@
     m.consumeNowBait();
     for(const f of r.data.fishList) m.updateHandbookByFishInfo?.(f);
     ob.refreshTask?.();
-    return 900;
+    const wait=Number(r.data?.time||0)-Date.now();
+    return wait>0?Math.min(wait+350,5000):900;
   }
 
   function startHuntTask(task,config,token) {
