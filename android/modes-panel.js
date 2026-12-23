@@ -11,7 +11,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     policy.features[({egg:'eggDraw',moon:'moonDraw',chess:'chess'})[id]||'bulwarkAutomation']===true;
   let active=null, status=null, toggle=null, viewed='', owner='', options={};
   const defaults={maxGames:1,keepTickets:0,csTargetRank:10,csMaxPowerRatio:95,csAllowDiamondRefresh:false,
-    csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwSmartRow:true,cwAutoDeck:true,cwBuyTickets:false,acPivotRound:6,dtAutoClaimReward:true,
+    csGuardEnabled:false,csGuardMinutes:10,cwCampId:1,cwWeiV2:true,cwProbe:true,cwPredictEnemy:true,cwSmartRow:true,cwAutoDeck:true,cwBuyTickets:false,acPivotRound:6,dtAutoClaimReward:true,
     dtTargetTowerLv:3,dtBuyTickets:false,mnShieldTriggerPct:90,mnOpenerSummons:4,mnBuyTickets:false,mode:'all',maxRetries:2,useRefreshItem:true,
     speed:3,stopRound:149,autoSkill:true,autoLayout:true,autoFire:true,autoRevive:false,allowPacks:false,
     rounds:1,score_cap:0,skills:true,diamond:false,revive:false,buy:false,prices:[],max:0,chosen:[]};
@@ -45,6 +45,57 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     if(e.point!=null)parts.push(e.point+'分');
     if(e.ePower!=null)parts.push('战力'+e.ePower+(e.sPower!=null?'/我'+e.sPower:''));
     return line1+'\n   '+parts.join(' · ');
+  }
+  const percent=(hits,total)=>total?(100*hits/total).toFixed(1)+'%':'—';
+  const deltaText=d=>Number.isFinite(d)?(d>0?'+':'')+d+'分':'分差待确认';
+  function cwSummary(report){
+    const m=report.summary;
+    return mnSummary(report.total)+'\n近 '+m.games+' 局采样 · 已结算 '+m.settled+' 局 · 胜率 '+percent(m.wins,m.settled)+
+      ' · '+(m.scored?deltaText(m.points)+'（'+m.scored+'局）':'暂无积分');
+  }
+  function cwDetail(backToMode,g,index){
+    head('群雄 · 回合记录',backToMode);
+    const t=g.rounds[index];
+    if(!t)return text(90,60,'等待采集');
+    const names=a=>a?.map(x=>x.name||x.id).join('、')||'无';
+    const moves=a=>a?.map(x=>(x.name||x.id)+' '+(x.posIsSelf?'我':'敌')+(x.row+1)+'行'+(x.col+1)+'列').join('、')||'—';
+    text(74,55,(g.mode||'群雄')+' · 第 '+t.turn+' 回合 · 剩余费用 '+(t.remaining??'—')+'\n'+(t.plan||t.reason||''),16);
+    text(140,70,'我方手牌  '+names(t.selfHand),16);
+    text(214,70,'对方手牌  '+names(t.hand),16);
+    text(290,94,'我方出牌  '+moves(t.selfActual),16,0x94e5a8);
+    text(390,94,'对方预测  '+moves(t.predicted),16);
+    text(490,94,'对方实际  '+moves(t.actual),16,0xffd97d);
+    text(590,100,'动作采样  '+((t.events||[]).map(x=>x.type).join('、')||'—'),15);
+    button(18,705,274,55,'上一回合',()=>cwDetail(backToMode,g,Math.max(0,index-1)));
+    button(307,705,274,55,'下一回合',()=>cwDetail(backToMode,g,Math.min(g.rounds.length-1,index+1)));
+    if(win.navigator?.clipboard?.writeText)button(18,778,560,56,'复制本局 JSON',()=>{
+      const label=text(840,34,'复制中…',15);
+      win.navigator.clipboard.writeText(JSON.stringify(g)).then(()=>label.text='已复制',()=>label.text='设备未允许复制');
+    });
+  }
+  function cwHistory(backToMode,page=0,confirm=false){
+    head('群雄 · 战绩与落牌',backToMode);
+    const report=modes.arena.cardWarReport(),m=report.summary;
+    text(66,59,cwSummary(report),17,0xffd97d);
+    text(129,76,'有效 '+m.turns+' 回合 · 漏采 '+m.missed+' · 全中 '+percent(m.exact,m.turns)+
+      '\n出牌 '+percent(m.hits,m.cards)+' · 武将 '+percent(m.unitHits,m.units)+' · 法术 '+percent(m.spellHits,m.spells)+report.warning,16);
+    const rows=report.samples.slice().reverse(),pages=Math.max(1,Math.ceil(rows.length/6));
+    const groups=Object.entries(report.groups);
+    const lines=groups.map(([k,a])=>k+'  '+a.wins+'/'+a.games+'胜  '+percent(a.wins,a.games)+'  场均 '+a.averageTurns.toFixed(1)+' 回合  '+(a.scored?a.averagePoints.toFixed(1)+'分':'—'));
+    text(205,134,lines.slice(0,6).join('\n')||'等待对局结算',16);
+    rows.slice(page*6,page*6+6).forEach((g,i)=>{
+      const result=g.win==null?'未结算':g.win?'胜':'负';
+      const title='#'+(rows.length-page*6-i)+'  '+(g.mode||'群雄')+' 对 '+(['未知','蜀','吴','魏'][g.otherCamp]||'未知')+'  '+result+'  '+deltaText(g.delta)+'  '+g.rounds.length+'回合  ›';
+      button(18,350+54*i,560,49,title,()=>cwDetail(()=>cwHistory(backToMode,page),g,g.rounds.length-1),g.win==null?0:g.win?1:2);
+    });
+    button(18,692,164,54,'上一页',()=>cwHistory(backToMode,Math.max(0,page-1)));
+    button(195,692,204,54,(page+1)+' / '+pages+' · 最新',()=>cwHistory(backToMode));
+    button(412,692,166,54,'下一页',()=>cwHistory(backToMode,Math.min(pages-1,page+1)));
+    if(!active)button(18,770,560,56,confirm?'确认清空战绩及采样':'清空战绩及采样',()=>{
+      if(!confirm)return cwHistory(backToMode,page,true);
+      if(modes.arena.clearCardWar())cwHistory(backToMode);
+    },2);
+    updateStats=()=>cwHistory(backToMode,page);
   }
   function mnHistory(backToMode,page=0,confirmReset=false){
     head('战宠塔防 · 逐局战绩',backToMode);
@@ -105,7 +156,19 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
         field('战力上限','csMaxPowerRatio',[80,90,95,100,110],['80%','90%','95%','100%','110%']);
         field('目标排名','csTargetRank',[10,5,3,1,0]);flag('钻石刷新','csAllowDiamondRefresh');flag('守榜','csGuardEnabled');field('守榜间隔（分）','csGuardMinutes',[5,10,15,30]);
       }
-      if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow');flag('自动配卡','cwAutoDeck');flag('自动买10票','cwBuyTickets')}
+      if(id==='cardWar'){field('阵营','cwCampId',[1,2,3],['蜀','吴','魏']);flag('智能站位','cwSmartRow');flag('自动配卡','cwAutoDeck');flag('自动买10票','cwBuyTickets');
+        flag('魏国法术流 V2','cwWeiV2');flag('预判解阵','cwPredictEnemy');flag('落牌统计','cwProbe');
+        button(303,405,274,62,'逐局战绩与回合 ›',()=>cwHistory(repaint));
+        const summary=text(480,62,'',17,0xffd97d), details=text(548,130,'',16);
+        updateStats=()=>{
+          const r=modes.arena.cardWarReport(),m=r.summary;
+          summary.text=cwSummary(r);
+          details.text='出牌 '+percent(m.hits,m.cards)+' · 武将位置 '+percent(m.unitHits,m.units)+' · 法术 '+percent(m.spellHits,m.spells)+'\n'+
+            Object.entries(r.groups).filter(([k])=>k.startsWith('魏V2')).map(([k,a])=>k+'  '+a.wins+'/'+a.games+'胜 · '+percent(a.wins,a.games)).join('   ')+
+            '\n'+(o.cwProbe&&o.cwPredictEnemy?'本机最近30局 · 点击逐局战绩看回合':'开启预判和落牌统计可记录回合')+r.warning;
+        };
+        updateStats();
+      }
       if(id==='autoChess')field('转阵回合','acPivotRound',[4,5,6,7,8]);
       if(id==='defenceTower'){
         const preset=modes.arena.towerDefaults, key='yd_app_tower_'+owner;
@@ -245,7 +308,7 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
           else{
             const controller=task.controller=group?modes.arena:modes[id];
             const key=group?'__YD_ARENA_PVP_HOST__':id==='dragon'?'__YD_DRAGONT_CONSOLE_HOST__':'__YD_BULWARK_CONSOLE_HOST__';
-            win[key]={canRun:alive,onMinionStats:()=>updateStats?.(),onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
+            win[key]={canRun:alive,onMinionStats:()=>updateStats?.(),onCardWarStats:()=>updateStats?.(),onStatus:s=>{if(s.action&&task.message!==s.action)note(s.action)}};
             try{
               controller.start(opts);
               while(controller.status().running&&alive())await new Promise(r=>setTimeout(r,350));

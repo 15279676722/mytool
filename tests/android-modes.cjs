@@ -31,3 +31,20 @@ for(const mode of ['crossSports','cardWar','autoChess','defenceTower','minionTow
  a.start({mode,maxGames:1});a.stop('测试停止');assert(!a.status().running);
 }
 console.log('11 mode panels and navigation PASS');
+
+list(1);buttons.find(b=>b.label.text.startsWith('群雄天梯')).click();
+const cw=w.YDNativeModes.arena;
+assert.ok(buttons.some(b=>b.label.text==='魏国法术流 V2 · 开'));
+assert.ok(buttons.some(b=>b.label.text==='落牌统计 · 开'));
+const report=cw.cardWarReport();
+report.samples.push({mode:'魏V2',otherCamp:1,win:true,delta:2,rounds:[{turn:1,actual:[],predicted:[],plan:'防法正第1行'}]});
+buttons.find(b=>b.label.text.includes('逐局战绩与回合')).click();
+assert(children.some(c=>c.text.includes('魏V2 对 蜀')&&c.text.includes('100.0%')));
+buttons.find(b=>b.label.text.includes('+2分')).click();
+assert(children.some(c=>c.text.includes('防法正第1行')));
+buttons[0].click();
+buttons.find(b=>b.label.text==='清空战绩及采样').click();
+assert.equal(cw.cardWarReport().samples.length,1);
+buttons.find(b=>b.label.text.startsWith('确认清空')).click();
+assert.equal(cw.cardWarReport().samples.length,0);
+console.log('PASS Android Wei V2 summary, match detail and reset');

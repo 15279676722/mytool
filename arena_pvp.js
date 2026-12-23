@@ -1552,6 +1552,7 @@
   let cwStats = loadCwStats();
   function saveCwStats() {
     try { localStorage.setItem(CW_STATS_KEY, JSON.stringify(cwStats)); } catch (_) {}
+    w.__YD_ARENA_PVP_HOST__?.onCardWarStats?.();
   }
   function cwStatsSummary() {
     const known = cwStats.wins + cwStats.losses;
@@ -1747,7 +1748,7 @@
     if (!el) return;
     const m=measureProbe(samples);
     const rate=(n,d)=>d ? (100*n/d).toFixed(1)+'% ('+n+'/'+d+')' : '—';
-    const last=samples.at(-1)?.rounds.at(-1);
+    const last=samples[samples.length-1]?.rounds.slice(-1)[0];
     const groups=Object.entries(probeGroups(samples)).map(([k,a])=>k+' '+rate(a.wins,a.games)+' · 场均 '+a.averageTurns.toFixed(1)+' 回合 · 场均积分 '+(a.averagePoints?.toFixed(1)??'—'));
     const moves=list=>list ? list.map(x=>x.name+'@'+(x.posIsSelf?'我':'敌')+(x.row+1)+'行'+(x.col+1)+'列').join('、')||'空过' : '未采集';
     el.textContent=(cfg.cwProbe && cfg.cwPredictEnemy ? '' : '采集暂停，需同时开启测试与 P2\n')+
@@ -1762,10 +1763,12 @@
     try { localStorage.setItem(probeKey,JSON.stringify(samples)); probeWarning=''; }
     catch (_) { probeWarning='\n本地存储失败，请及时导出'; }
     showProbe();
+    w.__YD_ARENA_PVP_HOST__?.onCardWarStats?.();
   }
 
   function finishProbe(actual,reason) {
-    clearInterval(probeTimer);
+    if (probeTimer!=null) clearInterval(probeTimer);
+    probeTimer=null;
     const t=pendingProbe;
     pendingProbe=null;
     if (!t) return;
@@ -1774,7 +1777,7 @@
       if (!game || game.rounds.some(x=>x.turn===t.turn)) return;
       t.actual=actual; t.reason=reason; game.rounds.push(t);
       saveProbe();
-      const m=measureProbe([{rounds:[game.rounds.at(-1)]}]);
+      const m=measureProbe([{rounds:[game.rounds[game.rounds.length-1]]}]);
       log('群雄测试 第'+t.turn+'回合 '+(reason || ('出牌重合 '+m.hits+'/'+m.cards+'，位置一致 '+(m.unitHits+m.spellHits)+'/'+actual.length)));
     } catch (_) {}
   }
@@ -2287,6 +2290,24 @@
       atk:Number(c.atk||0),firstAtk:c.firstAtk,avoid:c.avoid,protect:c.protect,
       invincibleBody:c.invincibleBody,isPredicted:c.isPredicted,value:risk(c)
     }));
+    // 法正按准备阶段已有单位定行。并列时保留 AI 原行，不改动原始预测样本。
+    let fazheng=null;
+    const density=rows.map(r=>friendly.filter(x=>x.row===r).length);
+    for (const x of rivals.filter(c=>c.isPredicted && id(c)===106101)) {
+      const free=r=>rows.filter(col=>!rivals.some(y=>y!==x && y.row===r && y.col===col));
+      const available=rows.filter(r=>free(r).length && density[r]>0);
+      if (!available.length) continue;
+      const max=Math.max(...available.map(r=>density[r]));
+      const tied=available.filter(r=>density[r]===max);
+      x.row=tied.includes(x.row)?x.row:tied[0];
+      const cells=free(x.row);
+      if (!cells.includes(x.col)) x.col=cells[0];
+      const exposed=friendly.filter(c=>c.row===x.row&&!hard(c)).length;
+      if (!exposed) continue;
+      x.value+=exposed*660;
+      fazheng={row:x.row,cells,uid:x.uid,exposed};
+    }
+    if (fazheng && pendingProbe?.turn===Number(bm.turnCount)) pendingProbe.fazheng=fazheng;
     const watch = (bm.otherHandCardDataList||[]).some(c=>c && id(c)===107107) &&
       !rivals.some(c=>c.isPredicted && id(c)===107107) && !bagua;
     const targeted = new Set(forecast.filter(x=>x.posIsSelf).map(x=>x.row*3+x.col));
@@ -2318,6 +2339,8 @@
         if (d>=x.hp) return worth * (id(x)===407105 && !x.silenced ? .25 : 1);
         return Math.min(worth*.48, d*13) - (id(x)===307109 ? 95 : 0);
       };
+      const cover = fazheng && fazheng.exposed>=2 && fazheng.cells.length>1 &&
+        spells.filter(c=>id(c)===303201).length>=2;
       for (const card of spells) {
         const k=id(card), level=lv(card);
         if (!known.has(k)) continue;
@@ -2328,12 +2351,13 @@
         };
         const pool=alive();
         const dmg=base=>Math.max(0,base+power-reduce);
+        if (k===303201 && cover && casts.some(([c,p])=>id(c)===303201 && p.row===fazheng.row)) continue;
         if (k===304201) {
           for (const row of rows) {
             const line=pool.filter(x=>x.row===row).sort((a,b)=>a.col-b.col);
             const x=line[0], d=dmg(2+level);
             if (!x) offer({row,col:0},(2+level+power)*21,0,2+level+power);
-            else if (!immune(x)) offer(x,hit(x,d)*(x.isPredicted ? 0.48 : 1),d);
+            else if (!immune(x)) offer(x,hit(x,d)*(x.uid===fazheng?.uid ? 0.95 : x.isPredicted ? 0.48 : 1),d);
           }
         } else for (const x of pool) {
           // 103 类指定法术必须有已落场目标。沉默术是区域 303，可预铺。
@@ -2341,7 +2365,8 @@
           if (k===303201 && !x.silenced) {
             const d=dmg(level);
             const bonus = x.invincibleBody>0 ? 220 : 0;
-            offer(x,(Math.max(hit(x,d),x.value*.84)+bonus)*(x.isPredicted ? 0.46 : 1),d);
+            const intercept=x.uid===fazheng?.uid;
+            offer(x,(Math.max(hit(x,d),x.value*.84)+bonus)*(intercept ? 0.78 : x.isPredicted ? 0.46 : 1),d);
           } else if (k===304202 && !hard(x)) {
             offer(x,(x.silenced?155:x.value)*(id(x)===407105&&!x.silenced ? 0.25 : 1)+(slots>0&&level>1?65:0),x.hp);
           } else if (k===304203 && !hard(x)) {
@@ -2372,6 +2397,15 @@
         ship+=face;
         points+=score+12;
         casts.push([card,{row:x.row,col:x.col,posIsSelf:false}]);
+      }
+      // 沉默按格生效，不能当作整行命中。高风险时用第二张覆盖不同空格。
+      if (cover) {
+        const first=casts.find(([c,p])=>id(c)===303201 && p.row===fazheng.row && fazheng.cells.includes(p.col));
+        const extra=spells.find(c=>id(c)===303201 && !casts.some(([a])=>a.uid===c.uid));
+        if (first && extra) {
+          casts.push([extra,{row:fazheng.row,col:fazheng.cells.find(c=>c!==first[1].col),posIsSelf:false}]);
+          points+=fazheng.exposed*215;
+        }
       }
       const left=alive(), locked=left.filter(immune), usable=left.filter(x=>!hard(x));
       const expected=usable.reduce((n,x)=>n+Math.min(720,x.value),0)/Math.max(1,left.length);
@@ -2425,6 +2459,7 @@
               if (!target) score+=atk*6;
               else score+=(immune(target)?140:0)+(atk>=target.hp?100:0);
             }
+            if (row===fazheng?.row && !hard(c)) score-=185;
             if (!shield && col===0 && danger>=selfHp && selfHp>0) score+=340;
             if (!pos || score>pos.score) pos={row,col,posIsSelf:true,score};
           }
@@ -2449,7 +2484,7 @@
       if (ship>=otherHp && otherHp>0 && exposure<selfHp-selfLoss) points+=6500;
       if (points>high) {
         best=records; high=points;
-        best._planSummary='魏国 V2 · '+spent+'/'+selfCost+'费 · '+records.length+'张'+
+        best._planSummary='魏国 V2 · '+spent+'/'+selfCost+'费 · '+records.length+'张'+(fazheng?' · 防法正第'+(fazheng.row+1)+'行':'')+
           (watch?' · 留牌防诸葛亮':rivals.some(x=>id(x)===107107&&x.isPredicted)?' · 诸葛亮预警':'');
       }
     }

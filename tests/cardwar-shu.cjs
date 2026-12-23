@@ -318,3 +318,17 @@ assert.equal(run([unit(307108,9)],[grunt]).length,1);
 assert.equal(run([unit(307107,10)],[grunt,zhuge]).length,1);
 assert.deepEqual(Array.from(v2.chooseCardWarMulliganIndices([silence,split,xu,unit(307108,9)],{_selfCamp:3})),[1,2,3]);
 console.log('PASS Wei V2');
+
+const axe=spell(304201,1), fa=unit(106101,5,{hp:5,row:2,col:2});
+const home={0:{0:[unit(307106,2)],1:[unit(307102,5,{col:1})]},1:{0:[unit(306104,3,{row:1})]}};
+const vsFa=(cards,map={})=>v2.planSelfCardWarRecords({...bm1,_selfCamp:3,selfHandCardDataList:cards,
+  otherHandCardDataList:[fa],selfSetCardDataMap:home,otherSetCardDataMap:map},
+  {calcAiReadyRecordData:()=>[{uid:fa.uid,row:2,col:2,posIsSelf:false}]});
+assert.equal(vsFa([axe])[0].row,0);
+const cover=vsFa([silence,spell(303201,1)]);
+assert.equal(cover.length,2);
+assert.ok(cover.every(x=>x.row===0));
+assert.notEqual(cover[0].col,cover[1].col);
+assert.notEqual(vsFa([axe],{0:{0:[unit(107105,6,{protect:1})]}})[0].row,0);
+assert.equal(fa.row,2);
+console.log('PASS Fa Zheng priorities, blocked row and split coverage');
