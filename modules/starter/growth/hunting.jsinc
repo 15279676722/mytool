@@ -228,6 +228,8 @@
     if(changed) af.saveRecord?.();
   }
 
+  const huntServerNowMs=()=>((typeof window!=="undefined"&&Number(window.GameServer?.serverTimeMilli))||Date.now());
+  const huntServerNowSec=()=>((typeof window!=="undefined"&&Number(window.GameServer?.serverTime))||Math.floor(huntServerNowMs()/1000));
   // 客户端先修改本地栏位，再异步回填服务端结果。跨农场同步保留失败记录。
   const huntSettlements=new WeakMap();
   function settleHunt(g,loop,fish,last) {
@@ -244,10 +246,10 @@
       last.reason=state.reason;
       return 2000;
     }
-    const readyAt=Number(m.info?.fish?.time||0);
-    if(readyAt>0 && readyAt+300>now) {
+    const readyAt=Number(m.info?.fish?.time||0), srvNow=huntServerNowMs();
+    if(readyAt>0 && readyAt+300>srvNow) {
       last.reason="等待上钩 "+name;
-      return Math.min(Math.max(readyAt-now+350,300),5000);
+      return Math.min(Math.max(readyAt-srvNow+350,300),5000);
     }
     if(state.sent && !state.reply && now-state.sent<16000 && state.info===m.info) {
       last.reason="等待结算 "+name;
@@ -278,10 +280,12 @@
       if(huntSettlements.get(m)!==state || state.sent!==now) return;
       state.reply=reply||{};
       if(Number(state.reply.result||0)!==0) {
-        state.rejected.add(state.key);
+        const code=Number(state.reply.result);
+        state.retries=(state.retries||0)+1;
+        if(code!==1 || state.retries>=3) state.rejected.add(state.key);
         state.sent=0;
         state.syncNeeded=true;
-        state.reason=state.action+" "+name+" 未完成，返回码 "+state.reply.result;
+        state.reason=state.action+" "+name+" 未完成，返回码 "+code;
         addLog("捕猎："+state.reason+"，同步农场后重新判断","warn");
         last.reason=state.reason;
         if(state.info===m.info) m.recoverFishState();
@@ -352,7 +356,7 @@
     }
     if(!(info.level>0)) throw Error("等级未同步");
     if(info.upgradetime>0) {
-      const nowSec=Math.floor(Date.now()/1000), left=Number(info.upgradetime)-nowSec;
+      const nowSec=huntServerNowSec(), left=Number(info.upgradetime)-nowSec;
       const perTicket=Number(c.KnightsSettingConfig?.timeTicketReduceTime)||300;
       const tickets=count(10700000);
       if(left>0 && tickets>0) {
@@ -361,7 +365,7 @@
         info.upgradetime=Number(r.upgradetime)||0;
         loop.progressed=true;
         addLog("捕猎农场使用加速券 ×"+use);
-        if(info.upgradetime<=Math.floor(Date.now()/1000)) {
+        if(info.upgradetime<=huntServerNowSec()) {
           const check=await rpc(10815);
           if(check.level>0) Object.assign(info,{level:check.level,exp:check.exp,upgradetime:check.upgradetime});
         }
@@ -462,7 +466,7 @@
     m.consumeNowBait();
     for(const f of r.data.fishList) m.updateHandbookByFishInfo?.(f);
     ob.refreshTask?.();
-    const wait=Number(r.data?.time||0)-Date.now();
+    const wait=Number(r.data?.time||0)-huntServerNowMs();
     return wait>0?Math.min(wait+350,5000):900;
   }
 

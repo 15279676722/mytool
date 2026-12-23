@@ -115,12 +115,14 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  assert.equal(m._atuoFishingModel.isOpenAutoSubmitOrder,true);
  assert.equal(m._atuoFishingModel.isOpenMulti,false);
  assert.equal(m._atuoFishingModel.isOpenMulti15,true);
- // 模拟未到 info.fish.time 上钩完成时间时不抢跑发 handleFishDeal
- info.fish={time:Date.now()+2000,fishList:[{uid:30,id:4}]};
+ // 模拟未到 info.fish.time 上钩完成时间时不抢跑发 handleFishDeal（含本机与服务端时钟偏差）
+ global.window={GameServer:{serverTimeMilli:Date.now()-110000,serverTime:Math.floor((Date.now()-110000)/1000)}};
+ info.fish={time:global.window.GameServer.serverTimeMilli+2000,fishList:[{uid:30,id:4}]};
  m.currentFishInfoList=info.fish.fishList;actions=[];
  m.handleFishDeal=(...args)=>{actions.push(args[0]);};
  const waitDelay=await step(g,ctx);
  assert.deepEqual(actions,[]);assert.ok(waitDelay>=1000);assert.equal(savedDelegate,1);
+ delete global.window;
  info.fish=null;
  // 模拟替换失败时立即回调同步，避免因本地uid互换导致错误出售旧猎物
  info.level=10;info.exp=0;
