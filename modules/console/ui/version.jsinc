@@ -4,7 +4,7 @@
   versionLine.setAttribute("data-control-version",
     String(featureControl() && featureControl().controlVersion || 0));
   versionLine.setAttribute("data-runtime-build",
-    String(window.__YD_RUNTIME_BUILD__ || ""));
+    String(window.__YD_CONSOLE_BUILD__ || window.__YD_RUNTIME_BUILD__ || ""));
   updateVersionLine();
   var versionTimer=setInterval(updateVersionLine, 1000);
   function setSettingsVisible(visible) {

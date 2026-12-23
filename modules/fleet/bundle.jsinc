@@ -1,3 +1,7 @@
+function scriptTime(id){
+  const digits=String(id||'').match(/^(\d{12}(?:\d{2})?)(?:-|$)/)?.[1];
+  return digits?Number(digits.padEnd(14,'0')):0;
+}
 async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false, startup = false) {
   if (!forceRefresh && cachedBundle && Date.now() - cachedBundle.fetchedAt < 300000) {
     return cachedBundle;
@@ -23,16 +27,16 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
   const candidates=await Promise.allSettled(requests);
   const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
   const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
-  if(movingProject)valid.sort((a,b)=>Number((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-Number((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
-  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12,14}["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
+  if(movingProject)valid.sort((a,b)=>scriptTime((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-scriptTime((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
+  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12}(?:\d{2})?["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
   if(verifyUpdate&&!remote)throw Error('未获得有效线上版本，保留当前脚本');
   const remoteVersion=remote?.match(/loaderVersion\s*=\s*["'](\d+)/)?.[1];
   if(movingProject||verifyUpdate){
-    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>Number(b.loaderVersion)-Number(a.loaderVersion))[0];
-    if(best&&Number(remoteVersion||0)<=Number(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
+    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>scriptTime(b.loaderVersion)-scriptTime(a.loaderVersion))[0];
+    if(best&&scriptTime(remoteVersion||0)<=scriptTime(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
   }
   loaderTxt=remote||valid[0]||'';
-  if(movingProject&&Number((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<Number(MIN_STARTER_BUNDLE.loaderVersion)){
+  if(movingProject&&scriptTime((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<scriptTime(MIN_STARTER_BUNDLE.loaderVersion)){
     loaderTxt='const runtimeToken = "'+MIN_STARTER_BUNDLE.runtimeToken+'"; const loaderVersion = "'+MIN_STARTER_BUNDLE.loaderVersion+'"; const commit = "'+MIN_STARTER_BUNDLE.commit+'";';
   }
   if (!loaderTxt) throw lastErr || new Error('无法拉取 starter_loader.js');
@@ -66,7 +70,7 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
     }));
   } catch (e) { lastErr = (e && e.errors && e.errors[0]) || e; }
   if (!protectedCode) throw lastErr || new Error('无法拉取 starter.protected.js');
-  if(cachedBundle?.protectedCode&&Number(cachedBundle.loaderVersion)>Number(loaderVersion))return cachedBundle;
+  if(cachedBundle?.protectedCode&&scriptTime(cachedBundle.loaderVersion)>scriptTime(loaderVersion))return cachedBundle;
   cachedBundle = { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt: Date.now() };
   return cachedBundle;
 }

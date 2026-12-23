@@ -15,8 +15,12 @@ function build(){
 }
 module.exports=build;
 if(require.main===module){
- const version=process.argv[2];
- if(!/^\d{12}$/.test(version))throw Error('Expected YYYYMMDDHHmm');
+ const time=require('./release-time.cjs');
+ const current=path.join(root,'../mytool-dist/android/assistant.jqa');
+ const prior=fs.existsSync(current)?fs.readFileSync(current).subarray(4,16).toString('ascii'):'';
+ if(prior&&!/^\d{12}$/.test(prior))throw Error('安卓旧版本无法识别');
+ const version=time.version(prior,process.argv[2]||time.stamp());
+ require('./assemble.cjs').assemble(['console']);
  const base=path.resolve(root,process.env.YD_OVERLAY||'../../安卓/automation-overlay');
  const code=require('../build/node_modules/javascript-obfuscator').obfuscate(build(),{compact:true,simplify:false,renameGlobals:false,stringArray:false,controlFlowFlattening:false,deadCodeInjection:false}).getObfuscatedCode();
  new vm.Script(code);

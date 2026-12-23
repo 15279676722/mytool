@@ -28,24 +28,21 @@ function arg(name) {
 const push = process.argv.includes("--push");
 const label = arg("--label") || "build";
 
-function pad(n) { return String(n).padStart(2, "0"); }
-function stamp(d) {
-  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
-    pad(d.getHours()) + pad(d.getMinutes());
-}
+const {version}=require('../scripts/release-time.cjs');
 function git(args, cwd) {
   return execFileSync("git", args, { cwd: cwd || DIST_DIR, encoding: "utf8" }).trim();
 }
 
 // ---------- 1. 构建 ----------
-const now = new Date();
-const buildId = stamp(now) + "-" + label;
-require('../scripts/assemble.cjs').assemble(['starter']);
+const prior = push && fs.readFileSync(LOADER,'utf8').match(/const loaderVersion = "(\d+)"/)?.[1];
+if(push && !prior)throw Error('无法读取旧版起号版本号');
+const buildId = version(prior);
+const [assembled] = require('../scripts/assemble.cjs').assemble(['starter']);
 let source = fs.readFileSync(SOURCE, "utf8");
 new vm.Script(source, { filename: "starter.js" }); // 源码语法检查
 
 const banner =
-  "(function(w){try{w.__YD_RUNTIME_BUILD__=" + JSON.stringify(buildId) +
+  "(function(w){try{w.__YD_STARTER_BUILD__=w.__YD_RUNTIME_BUILD__=" + JSON.stringify(buildId) +
   ";}catch(e){}})(typeof window!=='undefined'?window:this);\n";
 
 const result = JavaScriptObfuscator.obfuscate(banner + source, {
@@ -130,7 +127,7 @@ git(["add", "starter.protected.js"]);
 git(["commit", "-m", "build: " + label]);
 const sha = git(["rev-parse", "HEAD"]);
 
-const loaderVersion = stamp(now);
+const loaderVersion = buildId;
 let loader = fs.readFileSync(LOADER, "utf8");
 const before = loader;
 loader = loader
@@ -142,5 +139,6 @@ git(["add", "starter_loader.js"]);
 git(["commit", "-m", "chore: bump loader to " + loaderVersion + " (" + label + ")"]);
 
 git(["push", "origin", "HEAD:master"]);
+fs.writeFileSync(path.resolve(__dirname,'../modules/published-starter.json'),JSON.stringify({version:buildId,digest:assembled.digest},null,2)+"\n");
 console.log("[publish] 运行包 commit " + sha.slice(0, 7) + "，加载器版本 " + loaderVersion);
 console.log("[publish] 已推送 mytool-dist/master");

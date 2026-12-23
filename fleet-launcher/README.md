@@ -9,7 +9,7 @@
 - 换电脑：复制 v11.exe → 启动 → 导入配置 → 启动账号。
 - 已有电脑：将 v11.exe 放到原 fleet_config.json 所在目录，退出旧总控台后运行 v11；不要同时运行两个总控台。
 
-构建：Node 24 SEA，使用 sea-config.json 生成 blob，再用 postject 注入 Node 可执行文件。
+构建：Node 24 SEA，从 mytool 根目录运行 node scripts/build-fleet.cjs 生成带版本信息的 blob，再用 postject 注入 Node 可执行文件。
 
 ## v12 专项强化
 

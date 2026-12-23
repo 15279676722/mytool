@@ -62,7 +62,7 @@ function pageScriptInfo(){
   const meta=window.__YD_PAGE_SCRIPT__;
   const known=meta&&meta.api===api;
   return {version:String(known?meta.version:window.__YD_STARTER_LOADER_VERSION__||''),
-    build:String(known?meta.build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||'').slice(0,100),
+    build:String(known?meta.build:window.__YD_STARTER_BUILD__||window.__YD_RUNTIME_BUILD__||'').slice(0,100),
     commit:known?meta.commit:'',source:known?(meta.commit.startsWith('local')?'内置':'在线'):'旧版页签'};
 }
 const readPageScript='('+pageScriptInfo.toString()+')()';
@@ -78,7 +78,7 @@ function scriptInstaller(bundle){
     'window.__YD_PROTECTED_RUNTIME__={token:'+JSON.stringify(bundle.runtimeToken)+',issuedAt:Date.now()};'+
     'try{\n'+bundle.protectedCode+'\n}finally{delete window.__YD_PROTECTED_RUNTIME__;}'+
     'const api=window.YDStarter;if(!api||api===previous||typeof api.getFleetSnapshot!=="function"||typeof api.executeFleetCommand!=="function"||typeof api.checkFleetZone!=="function")throw Error("新版脚本未初始化");'+
-    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||""});'+
+    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_STARTER_BUILD__||window.__YD_RUNTIME_BUILD__||""});'+
     'return '+readPageScript+';})()';
 }
 function beginScriptUpdate(){
@@ -105,7 +105,7 @@ async function runScriptUpdate(job){
     if(!cdp?.connected)throw Error('窗口未连接');
     const current=await cdp.evalJson(readPageScript);
     inst.scriptInfo=current;
-    if(current?.version&&Number(current.version)>Number(target))return 'newer';
+    if(current?.version&&scriptTime(current.version)>scriptTime(target))return 'newer';
     if(current?.version===target&&(!current.commit||current.commit===pack.commit))return 'same';
     if(!current&&!await cdp.evalJson('!!(document.body&&window.GameGlobalYDXZ)'))throw Error('正在等待游戏页面');
     await checkZone(inst.acc,cdp);

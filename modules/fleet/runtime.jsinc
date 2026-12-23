@@ -363,10 +363,17 @@ let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode
 
 const bundleLoads=new Map();
 let localStarter=null;
+let fleetBuildStamp='开发版';
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local106',loaderVersion:'202612201602',protectedCode:sea.getAsset('starter37','utf8')};
-}catch(e){}
+  if(sea.isSea()){
+    const {version,embedded}=JSON.parse(sea.getAsset('versions','utf8'));
+    if(!/^\d{12}$/.test(version)||!/^\d{12}$/.test(embedded))throw Error('总控版本信息无效');
+    fleetBuildStamp=version;
+    localStarter={...MIN_STARTER_BUNDLE,commit:'local'+embedded,loaderVersion:embedded,
+      protectedCode:'window.__YD_STARTER_BUILD__="'+embedded+'";\n'+sea.getAsset('starter37','utf8')};
+  }
+}catch(e){throw Error('内置版本信息读取失败，请用 scripts/build-fleet.cjs 打包：'+e.message);}
 
 function checkStartupScript(){
   const url=config.loaderUrl||DEFAULT_LOADER_URLS[0];

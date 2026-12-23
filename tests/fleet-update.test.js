@@ -7,7 +7,7 @@ const loader=(n,c)=>'const runtimeToken="fixture";const loaderVersion="'+n+'";co
 const instances=new Map(),pages={},local={commit:'local67',loaderVersion:'202612151946',protectedCode:fixture,runtimeToken:'fixture'};
 const ctx={require,Buffer,localStarter:local,cachedBundle:null,DEFAULT_LOADER_URLS:[url],MIN_STARTER_BUNDLE:local,
   config:{loaderUrl:url,accounts:[],fleetLite:true},instances,accountWindowRunning:id=>instances.has(id),
-  restartAllInProgress:false,restartCheckPending:false,reconnectExistingWindows:async()=>{},checkZone:async a=>{if(a.id==='blocked')throw Error('区服未授权')},syncRecruitCaps:async()=>{}};
+  reconnecting:new Set(),restartAllInProgress:false,restartCheckPending:false,reconnectExistingWindows:async()=>{},checkZone:async a=>{if(a.id==='blocked')throw Error('区服未授权')},syncRecruitCaps:async()=>{}};
 let mode='normal',downloads=0;
 ctx.fetchText=async u=>{
  if(mode==='offline')throw Error('offline');
@@ -30,6 +30,8 @@ function add(id,version){
  instances.set(id,{acc,cdp:{connected:true,evalJson:async expr=>vm.runInContext(expr,page)}});
 }
 (async()=>{
+ assert(ctx.scriptTime('202612152100')>ctx.scriptTime('20261214235959'));
+ assert.equal(ctx.scriptTime('202612152100-label'),ctx.scriptTime('20261215210000'));
  for(const test of ['offline','bad','old','limited','normal']){
    mode=test;downloads=0;ctx.cachedBundle=null;
    const pending=ctx.checkStartupScript();
@@ -38,7 +40,7 @@ function add(id,version){
    assert.ok(packs.every(pack=>pack===packs[0]));
    assert.equal(packs[0].loaderVersion,['normal','limited'].includes(test)?'202612152100':local.loaderVersion);
    assert.equal(ctx.job().checking,false);
-   if(test==='normal')assert.equal(downloads,1);
+   if(test==='normal')assert.equal(downloads,3); // startup races three mirrors once
  }
  ctx.cachedBundle=null;
  add('one','202612111000');add('two',undefined);add('busy','202612111000');add('blocked','202612111000');add('same','202612152100');add('ahead','202612162100');add('closed');
@@ -48,7 +50,7 @@ function add(id,version){
  mode='normal';downloads=0;
  const work=ctx.beginScriptUpdate();assert.equal(ctx.beginScriptUpdate(),undefined);await work;
  const r=ctx.job().results;
- assert.equal(downloads,1);assert.equal(r.one,'已重注');assert.equal(r.two,'已重注');assert.match(r.busy,/专项/);assert.match(r.blocked,/未授权/);assert.equal(r.same,'版本一致');assert.equal(r.ahead,'页签较新，保留');assert(!r.closed);
+ assert.equal(downloads,4);assert.equal(r.one,'已重注');assert.equal(r.two,'已重注');assert.match(r.busy,/专项/);assert.match(r.blocked,/未授权/);assert.equal(r.same,'版本一致');assert.equal(r.ahead,'页签较新，保留');assert(!r.closed);
  assert.equal(instances.get('one').scriptInfo.version,'202612152100');
  assert.equal(pages.busy.window.__YD_STARTER_LOADER_VERSION__,'202612111000');
  assert.throws(()=>vm.runInContext(ctx.scriptInstaller({...local,protectedCode:'void 0;'}),pages.two),/未初始化/);

@@ -8336,7 +8336,7 @@
   var priorityRows = box.querySelector("#yd_priority_rows");
   function currentVersionSummary() {
     var control = featureControl();
-    var buildTime = window.__YD_RUNTIME_BUILD__ || "未知";
+    var buildTime = window.__YD_CONSOLE_BUILD__ || window.__YD_RUNTIME_BUILD__ || "未知";
     var controlVersion = control && control.controlVersion ||
       window.__YD_CONTROL_VERSION__ || "旧缓存";
     var source = String(window.__YD_CONTROL_SOURCE__ || "");
@@ -8356,7 +8356,7 @@
   versionLine.setAttribute("data-control-version",
     String(featureControl() && featureControl().controlVersion || 0));
   versionLine.setAttribute("data-runtime-build",
-    String(window.__YD_RUNTIME_BUILD__ || ""));
+    String(window.__YD_CONSOLE_BUILD__ || window.__YD_RUNTIME_BUILD__ || ""));
   updateVersionLine();
   var versionTimer=setInterval(updateVersionLine, 1000);
   function setSettingsVisible(visible) {

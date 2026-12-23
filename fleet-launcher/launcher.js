@@ -366,10 +366,17 @@ let cachedBundle = null; // { loaderVersion, commit, runtimeToken, protectedCode
 
 const bundleLoads=new Map();
 let localStarter=null;
+let fleetBuildStamp='开发版';
 try{
   const sea=require('node:sea');
-  if(sea.isSea())localStarter={...MIN_STARTER_BUNDLE,commit:'local106',loaderVersion:'202612201602',protectedCode:sea.getAsset('starter37','utf8')};
-}catch(e){}
+  if(sea.isSea()){
+    const {version,embedded}=JSON.parse(sea.getAsset('versions','utf8'));
+    if(!/^\d{12}$/.test(version)||!/^\d{12}$/.test(embedded))throw Error('总控版本信息无效');
+    fleetBuildStamp=version;
+    localStarter={...MIN_STARTER_BUNDLE,commit:'local'+embedded,loaderVersion:embedded,
+      protectedCode:'window.__YD_STARTER_BUILD__="'+embedded+'";\n'+sea.getAsset('starter37','utf8')};
+  }
+}catch(e){throw Error('内置版本信息读取失败，请用 scripts/build-fleet.cjs 打包：'+e.message);}
 
 function checkStartupScript(){
   const url=config.loaderUrl||DEFAULT_LOADER_URLS[0];
@@ -396,6 +403,10 @@ function getBundle(url,force=false){
   if(!bundleLoads.has(url))bundleLoads.set(url,loadBundle(url,force).finally(()=>bundleLoads.delete(url)));
   return bundleLoads.get(url);
 }
+function scriptTime(id){
+  const digits=String(id||'').match(/^(\d{12}(?:\d{2})?)(?:-|$)/)?.[1];
+  return digits?Number(digits.padEnd(14,'0')):0;
+}
 async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false, startup = false) {
   if (!forceRefresh && cachedBundle && Date.now() - cachedBundle.fetchedAt < 300000) {
     return cachedBundle;
@@ -421,16 +432,16 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
   const candidates=await Promise.allSettled(requests);
   const failed=candidates.find(r=>r.status==='rejected');if(failed)lastErr=failed.reason;
   const valid=candidates.filter(r=>r.status==='fulfilled'&&r.value&&r.value.length>100).map(r=>r.value);
-  if(movingProject)valid.sort((a,b)=>Number((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-Number((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
-  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12,14}["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
+  if(movingProject)valid.sort((a,b)=>scriptTime((b.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0)-scriptTime((a.match(/loaderVersion\s*=\s*["']([^"']+)/)||[])[1]||0));
+  const remote=valid.find(t=>/loaderVersion\s*=\s*["']\d{12}(?:\d{2})?["']/.test(t)&&/commit\s*=\s*["'][a-f0-9]{40}["']/.test(t)&&/runtimeToken\s*=\s*["'][^"']+["']/.test(t));
   if(verifyUpdate&&!remote)throw Error('未获得有效线上版本，保留当前脚本');
   const remoteVersion=remote?.match(/loaderVersion\s*=\s*["'](\d+)/)?.[1];
   if(movingProject||verifyUpdate){
-    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>Number(b.loaderVersion)-Number(a.loaderVersion))[0];
-    if(best&&Number(remoteVersion||0)<=Number(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
+    const best=[cachedBundle,localStarter].filter(x=>x?.protectedCode).sort((a,b)=>scriptTime(b.loaderVersion)-scriptTime(a.loaderVersion))[0];
+    if(best&&scriptTime(remoteVersion||0)<=scriptTime(best.loaderVersion))return cachedBundle={...best,remoteVersion,fetchedAt:Date.now()};
   }
   loaderTxt=remote||valid[0]||'';
-  if(movingProject&&Number((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<Number(MIN_STARTER_BUNDLE.loaderVersion)){
+  if(movingProject&&scriptTime((loaderTxt.match(/loaderVersion\s*=\s*"([^"]+)"/)||[])[1]||0)<scriptTime(MIN_STARTER_BUNDLE.loaderVersion)){
     loaderTxt='const runtimeToken = "'+MIN_STARTER_BUNDLE.runtimeToken+'"; const loaderVersion = "'+MIN_STARTER_BUNDLE.loaderVersion+'"; const commit = "'+MIN_STARTER_BUNDLE.commit+'";';
   }
   if (!loaderTxt) throw lastErr || new Error('无法拉取 starter_loader.js');
@@ -464,7 +475,7 @@ async function loadBundle(primaryUrl, forceRefresh = false, verifyUpdate = false
     }));
   } catch (e) { lastErr = (e && e.errors && e.errors[0]) || e; }
   if (!protectedCode) throw lastErr || new Error('无法拉取 starter.protected.js');
-  if(cachedBundle?.protectedCode&&Number(cachedBundle.loaderVersion)>Number(loaderVersion))return cachedBundle;
+  if(cachedBundle?.protectedCode&&scriptTime(cachedBundle.loaderVersion)>scriptTime(loaderVersion))return cachedBundle;
   cachedBundle = { loaderVersion, commit, runtimeToken, protectedCode, fetchedAt: Date.now() };
   return cachedBundle;
 }
@@ -1205,7 +1216,7 @@ function pageScriptInfo(){
   const meta=window.__YD_PAGE_SCRIPT__;
   const known=meta&&meta.api===api;
   return {version:String(known?meta.version:window.__YD_STARTER_LOADER_VERSION__||''),
-    build:String(known?meta.build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||'').slice(0,100),
+    build:String(known?meta.build:window.__YD_STARTER_BUILD__||window.__YD_RUNTIME_BUILD__||'').slice(0,100),
     commit:known?meta.commit:'',source:known?(meta.commit.startsWith('local')?'内置':'在线'):'旧版页签'};
 }
 const readPageScript='('+pageScriptInfo.toString()+')()';
@@ -1221,7 +1232,7 @@ function scriptInstaller(bundle){
     'window.__YD_PROTECTED_RUNTIME__={token:'+JSON.stringify(bundle.runtimeToken)+',issuedAt:Date.now()};'+
     'try{\n'+bundle.protectedCode+'\n}finally{delete window.__YD_PROTECTED_RUNTIME__;}'+
     'const api=window.YDStarter;if(!api||api===previous||typeof api.getFleetSnapshot!=="function"||typeof api.executeFleetCommand!=="function"||typeof api.checkFleetZone!=="function")throw Error("新版脚本未初始化");'+
-    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_RUNTIME_BUILD__||window.__YD_STARTER_BUILD__||""});'+
+    'window.__YD_PAGE_SCRIPT__=Object.assign('+JSON.stringify(identity)+',{api,build:window.__YD_STARTER_BUILD__||window.__YD_RUNTIME_BUILD__||""});'+
     'return '+readPageScript+';})()';
 }
 function beginScriptUpdate(){
@@ -1248,7 +1259,7 @@ async function runScriptUpdate(job){
     if(!cdp?.connected)throw Error('窗口未连接');
     const current=await cdp.evalJson(readPageScript);
     inst.scriptInfo=current;
-    if(current?.version&&Number(current.version)>Number(target))return 'newer';
+    if(current?.version&&scriptTime(current.version)>scriptTime(target))return 'newer';
     if(current?.version===target&&(!current.commit||current.commit===pack.commit))return 'same';
     if(!current&&!await cdp.evalJson('!!(document.body&&window.GameGlobalYDXZ)'))throw Error('正在等待游戏页面');
     await checkZone(inst.acc,cdp);
@@ -2295,7 +2306,7 @@ dialog section .row{margin:14px 0}
 <body>
 <div class="wrap">
   <div class="card">
-<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 v106）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
+<div class="row">    <h1 style="margin-right:auto">跃动多开起号总控台（便携版 ${typeof fleetBuildStamp==="undefined"?"开发版":fleetBuildStamp}）</h1><p><a href="/island" style="color:#7ee0d3">🏝 切换海岛指挥台 →</a> <button onclick="restoreNormalMode()">恢复普通模式</button></p><button id="openPrefs" onclick="openPrefs()">⚙ 设置</button></div>
     <div class="row"><button class="btn-green" id="scriptUpdateBtn" onclick="updateOpenTabs()">检查并更新起号脚本</button><span id="scriptProgress" role="status"></span></div>
     <div class="sub">只更新版本落后的已打开页签，不看账号勾选。重注后需手动开始任务；专项运行中会跳过。</div>
 <details style="margin:12px 0;padding:12px;border:1px solid #49738c;border-radius:10px">

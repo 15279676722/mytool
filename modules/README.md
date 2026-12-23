@@ -15,7 +15,7 @@
 - 提交时同时包含修改的模块、顺序清单（若变化）、modules/outputs.json 和更新后的兼容入口。不要手改校验值。
 - 运行 `node scripts/assemble.cjs --check` 检查合并结果和语法，再运行 `node tests/assemble.cjs` 及对应业务测试。前者只检查，后者在临时目录验证。
 - 如果旧入口有手工更改，工具会停止覆盖。先把这些更改迁移到片段中，核对合并内容与当前入口完全一致后运行合并命令更新校验值。两个位置都有改动时先备份，再逐项对照。
-- 原有起号和网页构建命令自动合并对应模块。Windows SEA 打包前运行 `node scripts/assemble.cjs starter fleet`。
+- 原有起号和网页构建命令自动合并对应模块。Windows SEA 打包前使用 `node scripts/build-fleet.cjs` 自动合并并生成带版本信息的 blob。
 
 ## 常用位置
 
