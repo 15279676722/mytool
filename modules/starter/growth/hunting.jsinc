@@ -195,15 +195,73 @@
       } finally {huntTaskState.running=false;}
       if(!loop.alive())return;
       if(loop.pause)return finish(loop.pause);
-      waits=delay>=2000?waits+1:0;
+      waits=!loop.progressed && delay>=2000?waits+1:0;
       if(waits>=6)return finish("等待同步");
       updateDailyRowBadge("hunt_auto_growth","捕猎养成中","#ffd27a");
       await sleep(delay);
     }
   }
 
+  // 客户端先修改本地栏位，再异步回填服务端结果。跨农场同步保留失败记录。
+  const huntSettlements=new WeakMap();
+  function settleHunt(g,loop,fish,last) {
+    const m=g.FishingModel, now=Date.now();
+    const uid=String(fish.uid), name=huntFishName(g.Config,fish.id)||fish.id;
+    let state=huntSettlements.get(m);
+    if(!state || state.owner!==loop.owner || state.uid!==uid || state.id!==fish.id) {
+      state={owner:loop.owner,uid,id:fish.id,rejected:new Set()};
+      huntSettlements.set(m,state);
+    }
+    // 第六个参数是原生结算回调，替换时客户端会交换两个对象的 uid，失败须立即触发同步。
+    if(state.syncNeeded) {
+      state.syncNeeded=false;
+      last.reason=state.reason;
+      return 2000;
+    }
+    if(state.sent && !state.reply && now-state.sent<16000 && state.info===m.info) {
+      last.reason="等待结算 "+name;
+      return 300;
+    }
+    if(state.sent){
+      // 同一猎物仍在待处理列表，成功回包也不能直接重复执行。
+      const result=state.reply?.result??"未确认";
+      state.rejected.add(state.key);
+      state.sent=0;
+      state.reason=state.action+" "+name+" 未完成，返回码 "+result;
+      addLog("捕猎："+state.reason+"，同步农场后重新判断","warn");
+      last.reason=state.reason;
+      if(state.info===m.info)m.recoverFishState();
+      return 2000;
+    }
+    const args=huntDeal(g,fish);
+    const action=["出售","上阵","替换"][args[0]];
+    const key=JSON.stringify(args);
+    if(state.rejected.has(key) || state.rejected.size>=3) {
+      loop.pause="等待处理猎物";
+      last.reason=state.reason+"，已暂停重复请求，请检查当前猎物";
+      return 5000;
+    }
+    state.sent=now;state.info=m.info;state.key=key;state.action=action;state.reply=null;
+    last.reason=action+" "+name;
+    m.handleFishDeal(args[0],args[1],args[2],args[3],args[4],reply=>{
+      if(huntSettlements.get(m)!==state || state.sent!==now) return;
+      state.reply=reply||{};
+      if(Number(state.reply.result||0)!==0) {
+        state.rejected.add(state.key);
+        state.sent=0;
+        state.syncNeeded=true;
+        state.reason=state.action+" "+name+" 未完成，返回码 "+state.reply.result;
+        addLog("捕猎："+state.reason+"，同步农场后重新判断","warn");
+        last.reason=state.reason;
+        if(state.info===m.info) m.recoverFishState();
+      }
+    });
+    return 300;
+  }
+
   async function huntStep(g,loop) {
     loop.pause="";
+    loop.progressed=false;
     const m=g.FishingModel,ob=g.OpenBoxModel,c=g.Config,info=m?.info;
     if(!m || !ob?.isSystemOpen?.(21,false) || m.isAtuoFishing || m._fishSyncPending || m._fishDealPending) return 2000;
     if(!info || m._fishNeedsSync) {m.recoverFishState();return 4000;}
@@ -235,11 +293,8 @@
       addLog("捕猎 Lv."+info.level+" · 农场"+farm.scene+" · "+text+(tasks.length?" · 解锁还需 "+tasks.join("，"):""));
     };
     const pending=m.currentFishInfoList?.[0];
-    if(pending) {
-      const args=huntDeal(g,pending);
-      m.handleFishDeal(...args);
-      return 120;
-    }
+    if(pending) return settleHunt(g,loop,pending,last);
+    huntSettlements.delete(m);
     if(farm.unlock) {
       await rpc(10820,{id:farm.ground+1});
       info.unlockedScene=farm.ground+1;
@@ -264,15 +319,48 @@
       }
     }
     if(!(info.level>0)) throw Error("等级未同步");
-    if(info.upgradetime>0 && Date.now()>(loop.syncAt||0)) {
-      loop.syncAt=Date.now()+5000;
-      const r=await rpc(10815);
-      if(r.level>0) Object.assign(info,{level:r.level,exp:r.exp,upgradetime:r.upgradetime});
-      return 500;
+    if(info.upgradetime>0) {
+      const nowSec=Math.floor(Date.now()/1000), left=Number(info.upgradetime)-nowSec;
+      const perTicket=Number(c.KnightsSettingConfig?.timeTicketReduceTime)||300;
+      const tickets=count(10700000);
+      if(left>0 && tickets>0) {
+        const use=Math.min(tickets,Math.max(1,Math.ceil(left/perTicket)));
+        const r=await rpc(10814,{count:use,useDiamond:false});
+        info.upgradetime=Number(r.upgradetime)||0;
+        loop.progressed=true;
+        addLog("捕猎农场使用加速券 ×"+use);
+        if(info.upgradetime<=Math.floor(Date.now()/1000)) {
+          const check=await rpc(10815);
+          if(check.level>0) Object.assign(info,{level:check.level,exp:check.exp,upgradetime:check.upgradetime});
+        }
+        return 500;
+      }
+      if(left<=0 || Date.now()>(loop.syncAt||0)) {
+        loop.syncAt=Date.now()+5000;
+        const r=await rpc(10815);
+        if(r.level>0) Object.assign(info,{level:r.level,exp:r.exp,upgradetime:r.upgradetime});
+        return 500;
+      }
     }
+    const hasHuntPackLeft=()=>{
+      if(!ctx.owner || !ob.info?.rechargeinfo?.records || !ob.getBuyItemCount) return false;
+      for(const a of activities) for(const pid of c.KnightsActivityType47BaseConfig[a.id]?.shopId||[]) {
+        const gid=c.KnightsPackageConfig[pid]?.ShopGoodsId, row=c.KnightsShopGoodsConfig[gid];
+        if(!row?.switch || !(row.limit>0)) continue;
+        const free=!row.payId && row.costCount?.every(n=>+n===0);
+        if(!free && !(row.payId>0)) continue;
+        const bought=Number(ob.getBuyItemCount(gid));
+        if(bought>=0 && bought<row.limit) return true;
+      }
+      return false;
+    };
     if(info.level<10 && !info.upgradetime) {
       const costs=c.KnightsFishBoxConfig[info.level].orderSilverCost;
       if(info.exp===costs.length) {
+        if(info.level===9) {
+          if(await huntBuy(g,ctx,activities)) {loop.progressed=true;return 2500;}
+          if(hasHuntPackLeft()) {note("升10级前等待捕猎礼包同步");return 2000;}
+        }
         const r=await rpc(10813);
         info.upgradetime=r.upgradetime;
         m.recoverFishState();
@@ -309,10 +397,10 @@
         return 700;
       }
     }
-    // 解锁阶段有足够资源时先推进任务，避免排队购买拖延开场。
+    // 10级前未在升级计时时买光已开放的捕猎活动礼包。
     const lackEnergy=!(count(12300000)>=c.KnightsSettingConfig.FishCostEnergy);
-    if(info.level<10 && !info.upgradetime && (t || lackEnergy || farm.ground>=3) &&
-      await huntBuy(g,ctx,activities)) return 2500;
+    if(info.level<10 && !info.upgradetime &&
+      await huntBuy(g,ctx,activities)) {loop.progressed=true;return 2500;}
     if(t && info.level<10) {loop.pause="等待钻石";note(status+" · 钻石不足，等待补充");return 6000;}
     // 解锁任务需要强化工具时，优先强化当前最低的可升级工具。
     if(farm.missing.some(x=>/工具|捕猎装备|猎具|突破/.test(translatedText(x.desc)))) {

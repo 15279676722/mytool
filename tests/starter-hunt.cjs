@@ -4,7 +4,7 @@ const block=src.slice(src.indexOf('  const huntTaskState ='),src.indexOf('  var 
 let calls=[],paid=0,beforePay=()=>{},balances={},status=1;
 const {step,deal,farm,summary,daily,row}=new Function('translatedText','gameRpc','rpcSucceeded','addLog','voucherPayOnce',
   block+src.slice(src.indexOf('  function huntGrowthRow('),src.indexOf('  function buildGrowthProgress('))+';return {row:huntGrowthRow,step:huntStep,deal:huntDeal,farm:huntFarm,summary:huntSummary,daily:runHuntDaily}')(
-  x=>x||'',async(m,id,p)=>{calls.push([id,p]);return {result:0,attrs:[{type:7}],data:{fishList:[]},exp:1}},
+  x=>x||'',async(m,id,p)=>{calls.push([id,p]);if(id===10814)return {result:0,upgradetime:0};if(id===10815)return {result:0,level:info.level+1,exp:0,upgradetime:0};return {result:0,attrs:[{type:7}],data:{fishList:[]},exp:1}},
   x=>x.result===0,()=>{},async(id,n,label,guard)=>{beforePay();if(!guard())return {ok:false};paid+=n;return {ok:true}});
 const act={id:6047,isOpenActivity:()=>true};
 const info={unlockedScene:1,scene:1,level:1,exp:0,food:30400001,tools:[1,2,3,4].map(id=>({id,attrs:[{type:7}],quality:1}))};
@@ -64,5 +64,59 @@ async function check(id) {calls=[];await step(g,ctx);assert.deepEqual(calls.map(
  assert.equal(deal(g,{uid:1,id:3,len:1,attack:5})[0],2);
  c.KnightsFishConfig[4]={type:5,effectType:[]};
  assert.deepEqual(deal(g,{uid:5,id:4}),[0,[5]]);
+ // 模拟15倍捕猎中，上阵遭到服务端拒绝，同步后发现同类栏位已满。
+ let syncs=0,actions=[],reply;
+ const caught={id:3,uid:26,len:4,attack:9};
+ m.currentFishInfoList=[caught];m.isCanPutFishIntoFishBox=()=>true;
+ m.handleFishDeal=(...args)=>{actions.push(args[0]);reply=args[5];};
+ m.recoverFishState=()=>{syncs++;m.info={...m.info};};
+ await step(g,ctx);await step(g,ctx);
+ assert.deepEqual(actions,[1]);
+ reply({result:7});await step(g,ctx);assert.equal(syncs,1);
+ m.isCanPutFishIntoFishBox=()=>false;
+ old={uid:2,id:2,len:99};
+ await step(g,ctx);assert.deepEqual(actions,[1,2]);
+ reply({result:7});await step(g,ctx);assert.equal(syncs,2);
+ for(let i=0;i<10;i++)await step(g,ctx);
+ assert.deepEqual(actions,[1,2]);assert.equal(ctx.pause,'等待处理猎物');
+ assert.match(summary(g),/返回码 7/);
+ m.currentFishInfoList=[{uid:27,id:4}];
+ await step(g,ctx);assert.deepEqual(actions,[1,2,0]);
+ reply({result:0});m.currentFishInfoList=[{uid:28,id:4}];
+ await step(g,ctx);assert.deepEqual(actions,[1,2,0,0]);
+ // 模拟农场升级倒计时直接使用加速券（10814 + 10815）完成升级
+ m.info=info;ctx.info=info;m.currentFishInfoList=[];info.level=1;info.exp=1;info.upgradetime=Math.floor(Date.now()/1000)+650;
+ balances[10700000]=100;calls=[];
+ await step(g,ctx);
+ assert.deepEqual(calls.map(x=>x[0]),[10814,10815]);
+ assert.equal(calls[0][1].count,3);assert.equal(calls[0][1].useDiamond,false);
+ assert.equal(info.level,2);assert.equal(info.upgradetime,0);
+ // 模拟10级前即使未开第3农场且体力充足也优先买光捕猎礼包
+ c.KnightsFishBoxConfig[2]={orderSilverCost:[1]};
+ info.unlockedScene=1;info.scene=1;info.level=2;info.exp=0;info.upgradetime=0;
+ status=1;balances[12300000]=50;for(const t of info.tools)t.attrs=[{type:7}];
+ ctx.owner='mock3';paid=0;calls=[];
+ await step(g,ctx);
+ assert.equal(paid,1);assert.equal(ctx.progressed,true);assert.deepEqual(calls,[]);
+ // 模拟9级满进度升10级前优先买完礼包，不提前发10813
+ info.level=9;info.exp=1;ctx.owner='mock4';paid=0;calls=[];
+ await step(g,ctx);
+ assert.equal(paid,1);assert.deepEqual(calls,[]);
+ // 模拟替换失败时立即回调同步，避免因本地uid互换导致错误出售旧猎物
+ info.level=10;info.exp=0;
+ const caught2={id:3,uid:31,len:5,attack:12};
+ old={uid:2,id:2,len:99};
+ m.currentFishInfoList=[caught2];m.isCanPutFishIntoFishBox=()=>false;
+ syncs=0;actions=[];
+ m.handleFishDeal=(...args)=>{
+   actions.push(args[0]);
+   if(args[0]===2){caught2.uid=2;caught2.id=2;}
+   reply=args[5];
+ };
+ m.recoverFishState=()=>{syncs++;caught2.uid=31;caught2.id=3;m.info={...m.info};};
+ await step(g,ctx);assert.deepEqual(actions,[2]);
+ reply({result:7});assert.equal(syncs,1);
+ await step(g,ctx);assert.deepEqual(actions,[2]);
+ await step(g,ctx);assert.deepEqual(actions,[2]);assert.equal(ctx.pause,'等待处理猎物');
  console.log('捕猎分阶段模拟通过');
 })().catch(e=>{console.error(e);process.exitCode=1});
