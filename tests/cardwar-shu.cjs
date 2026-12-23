@@ -18,7 +18,7 @@ const cardCfg = {
   20710101: { id: 20710101, type: 1, camp: 2, quality: 7, cost: 5, atk: 6, hp: 2, layStrategy: 4, danger: 6, baseValue: 580 }
 };
 
-const store = new Map();
+const store = new Map([['yd_arena_pvp_v2',JSON.stringify({cwWeiV2:false})]]);
 const noopEl = () => {
   const el = { style: {}, dataset: {}, innerHTML: '', textContent: '', appendChild() {}, remove() {}, querySelectorAll() { return []; }, addEventListener() {} };
   el.querySelector = () => noopEl();
@@ -269,3 +269,52 @@ savedDeck=null;
 assert.equal(ensureAutoShuDeckApplied(weiG,weiModel,31,true,3),false);
 assert.equal(savedDeck,null);
 console.log('PASS Wei 24 spell deck, skin, missing cards and unchanged deck');
+
+store.set('yd_arena_pvp_v2',JSON.stringify({cwWeiV2:true}));
+delete win.YDArenaPvP;
+vm.runInNewContext(code,win);
+const v2=win.YDArenaPvP._testCardWar;
+weiOwned.push({id:307105,uid:99});
+weiCards[30710503]={camp:3,cost:6,type:1,level:3,warlordId:307105};
+const deck2=v2.buildAutoShuDeck(weiG,weiModel,31,3);
+assert.ok(deck2.cardIds.includes(30710503)&&!deck2.cardIds.includes(30430403));
+let seq=50;
+const unit=(base,cost,extra={})=>{
+  const id=base*100+6;
+  cardCfg[id]={type:1,cost,hp:15,atk:4,level:6,...extra};
+  return mkCard(++seq,id,{row:0,col:0,...extra});
+};
+const spell=(base,cost)=>unit(base,cost,{type:2,hp:0,atk:0});
+const silence=spell(303201,1), kill=spell(304202,4), split=spell(303202,2);
+function run(cards, enemies=[], predicted=[],budget=10){
+  const map={};
+  for (const x of enemies) (map[x.row]??={})[x.col]=[x];
+  const bm={...bm1,_selfCamp:3,selfCost:budget,otherHandCardDataList:predicted,
+    selfHandCardDataList:cards,otherSetCardDataMap:map};
+  let calls=0;
+  const result=v2.planSelfCardWarRecords(bm,{calcAiReadyRecordData(){calls++;return predicted.map(({uid,row,col})=>({uid,row,col,posIsSelf:false}));}});
+  assert.equal(calls,1);
+  if(result.length)assert.match(result._planSummary,/V2/);
+  assert.ok(result.reduce((n,r)=>n+cards.find(c=>c.uid===r.uid).cost,0)<=budget);
+  return result;
+}
+for (const key of ['protect','avoid']) {
+  assert.equal(run([silence,kill,split],[unit(107105,6,{[key]:1})]).length,0);
+}
+const tough=unit(107103,5,{invincibleBody:1,hp:40});
+assert.equal(run([kill],[tough]).length,0);
+assert.deepEqual(Array.from(run([kill,silence],[tough]),r=>r.uid),[silence.uid,kill.uid]);
+assert.equal(tough.invincibleBody,1);
+const zhuge=unit(107107,8,{row:2,col:1,hp:8});
+assert.equal(run([kill],[],[zhuge]).length,0);
+assert.equal(run([silence],[],[zhuge])[0].row,2);
+const grunt=unit(103301,1);
+assert.equal(run([split],[grunt],[zhuge])[0].row,0);
+assert.equal(run([split],[grunt,zhuge])[0].row,0);
+const xu=unit(306103,4);
+assert.equal(run([xu,silence],[grunt],[],5).find(r=>r.uid===xu.uid).row,0);
+assert.equal(run([unit(307107,10)]).length,0);
+assert.equal(run([unit(307108,9)],[grunt]).length,1);
+assert.equal(run([unit(307107,10)],[grunt,zhuge]).length,1);
+assert.deepEqual(Array.from(v2.chooseCardWarMulliganIndices([silence,split,xu,unit(307108,9)],{_selfCamp:3})),[1,2,3]);
+console.log('PASS Wei V2');
