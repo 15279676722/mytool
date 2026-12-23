@@ -10,6 +10,8 @@ new Function(html.split('<script>')[1].split('</script>')[0]);
 const data={config:{restartBatches:[],fleetLite:true},scriptUpdate:{results:{}},items:Array.from({length:23},(_,i)=>({id:'id'+i,account:'a'+i,state:'online',snapshot:{lv:2,taskText:'主线测试',diamonds:0,voucherBalance:500,power:i+1}}))};
 data.config.recruitCaps={rarityWan:7000};
 Object.assign(data.items[0].snapshot,{rarityPower:17000000,dailyReport:{growth:[{id:'rarity_goal',note:'战力 1700万 · 星淬晶500 · 升级缺碎片 0/1'}]}});
+data.items[2].loginFailure={code:'banned',at:Date.now()};
+data.items[3].loginFailure={code:'credentials',at:Date.now()};
 data.items[1].snapshot.rarityPower=70000000;
 data.items[22].snapshot.rarityPower=20000000;
 Object.assign(data.items[22],{state:'stopped'});
@@ -22,6 +24,7 @@ window.fetch=async url=>({json:async()=>url==='/api/equipment'?${JSON.stringify(
 `).replace('</body>',`<script>
 setTimeout(async()=>{
 const ok=(v,n)=>{if(!v)throw Error(n)};
+ok(byId('tbody').textContent.includes('已封号')&&byId('tbody').textContent.includes('账号密码错误'),'login badges');
 ok(byId('tbody').textContent.includes('目标7000万 · 还差5300.0万星淬晶500 · 升级缺碎片 0/1')&&byId('tbody').textContent.includes('目标7000万 · 已达标'),'rarity goal');
 byId('tbody').querySelector('button[title][data-progress]').click();
 ok(byId('dayList').textContent.includes('升级缺碎片'),'rarity details');byId('dayDialog').close();

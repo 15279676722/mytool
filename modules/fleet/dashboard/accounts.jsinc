@@ -409,7 +409,10 @@ function renderTable(data) {
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
     const rowNum = pageStartIdx + rowIdx + 1;
-    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
+    const failure=it.loginFailure;
+    const authLabel=failure?.code==='banned'?'已封号':failure?.code==='credentials'?'账号密码错误':'';
+    const authBadge=authLabel?'<div style="margin-top:4px"><span class="badge b-err" title="上次登录反馈 '+esc(new Date(failure.at).toLocaleString('zh-CN'))+'">'+authLabel+'</span></div>':'';
+    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' + authBadge +
       (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 

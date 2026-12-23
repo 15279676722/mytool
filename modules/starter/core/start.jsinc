@@ -56,6 +56,7 @@
           break;
         } catch (err) {
           if (err && err.code === "STARTER_STOPPED") throw err;
+          recordLoginFailure(account,errorText(err));
           loginErr = err;
           var em = errorText(err);
           // loginTheme 由起号入口统一等待10秒重试，覆盖登录流程外抛出的同类异常。
@@ -71,8 +72,10 @@
       }
       if (loginErr) throw loginErr;
       addLog("登录成功，等待选区并进入游戏主城", "success");
-      await waitMainScene(token, targetServerZone);
+      try {await waitMainScene(token, targetServerZone);}
+      catch(err){if(err?.code!=="STARTER_STOPPED")recordLoginFailure(account,errorText(err));throw err;}
     }
+    lastLoginFailure=null;
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
     if(loadDailySelection().daily_chest_exchange){

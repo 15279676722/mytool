@@ -410,6 +410,16 @@
     );
   }
 
+  var lastLoginFailure=null;
+  function recordLoginFailure(account,message) {
+    const text=String(message||"").replace(/\s/g,"");
+    if(!account || /未被封|解除封禁|解封成功|未封禁|没有被封|尚未封号|未封号|未封停/.test(text))return;
+    const code=/封号|封禁|封停|被封锁|已被封|(?:帐号|账号|账户|角色)(?:已|已被|被)?(?:冻结|禁用|禁止登录)|(?:account|user)(?:is|hasbeen)?banned/i.test(text)
+      ?"banned":/(?:账号|帐号|账户|用户名|密码|口令)(?:或密码|和密码|密码)?(?:输入)?(?:错误|有误|不正确|不匹配|不对|错了)|invalidcredentials|incorrectpassword|wrongpassword/i.test(text)
+      ?"credentials":"";
+    if(code)lastLoginFailure={account:String(account).trim(),code,at:Date.now()};
+  }
+
   function isAccountExistsMessage(text) {
     return /已存在|已经存在|重复|exist|registered/i.test(String(text || ""));
   }

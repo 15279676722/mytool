@@ -1187,6 +1187,16 @@
     );
   }
 
+  var lastLoginFailure=null;
+  function recordLoginFailure(account,message) {
+    const text=String(message||"").replace(/\s/g,"");
+    if(!account || /未被封|解除封禁|解封成功|未封禁|没有被封|尚未封号|未封号|未封停/.test(text))return;
+    const code=/封号|封禁|封停|被封锁|已被封|(?:帐号|账号|账户|角色)(?:已|已被|被)?(?:冻结|禁用|禁止登录)|(?:account|user)(?:is|hasbeen)?banned/i.test(text)
+      ?"banned":/(?:账号|帐号|账户|用户名|密码|口令)(?:或密码|和密码|密码)?(?:输入)?(?:错误|有误|不正确|不匹配|不对|错了)|invalidcredentials|incorrectpassword|wrongpassword/i.test(text)
+      ?"credentials":"";
+    if(code)lastLoginFailure={account:String(account).trim(),code,at:Date.now()};
+  }
+
   function isAccountExistsMessage(text) {
     return /已存在|已经存在|重复|exist|registered/i.test(String(text || ""));
   }
@@ -21488,6 +21498,7 @@
           break;
         } catch (err) {
           if (err && err.code === "STARTER_STOPPED") throw err;
+          recordLoginFailure(account,errorText(err));
           loginErr = err;
           var em = errorText(err);
           // loginTheme 由起号入口统一等待10秒重试，覆盖登录流程外抛出的同类异常。
@@ -21503,8 +21514,10 @@
       }
       if (loginErr) throw loginErr;
       addLog("登录成功，等待选区并进入游戏主城", "success");
-      await waitMainScene(token, targetServerZone);
+      try {await waitMainScene(token, targetServerZone);}
+      catch(err){if(err?.code!=="STARTER_STOPPED")recordLoginFailure(account,errorText(err));throw err;}
     }
+    lastLoginFailure=null;
     closeStartupPopups();
     addLog("已进入游戏主城", "success");
     if(loadDailySelection().daily_chest_exchange){
@@ -22584,6 +22597,7 @@
       hidden: !!document.hidden,
       keepAlive: !!bgKeepAlive.enabled,
       workerOk: !!bgKeepAlive.workerOk,
+      loginFailure:lastLoginFailure,
       statusText: statusTxt,
       taskText: chainDone ? ("主线已完成" + (activeDailyNames.length ? " · 日常执行中（"+activeDailyNames.length+"项）" : running && parallelChestEnabled() ? " · 并行开箱中" : "")) : mainTaskTxt || (activeDailyNames.length ? ("日常并行中(" + activeDailyNames.length + "项)") : ""),
       fleetPulse:{...fleetPulse},
@@ -22738,7 +22752,7 @@
       try{controller.insertOrUpdateAccountInfo(account,password);}catch(e){}
       await Promise.resolve(controller.onLoginOK());ensureRunning(token);
       islandLoginState.phase="选服并进入角色";islandLog("海岛上线：登录成功，正在选服进入游戏");
-      await waitMainScene(token,zone);ensureRunning(token);
+      await waitMainScene(token,zone);ensureRunning(token);lastLoginFailure=null;
       var roleReady=await waitFor(function(){return islandCharacterOnline();},10000,function(){ensureRunning(token);});
       if(!roleReady)throw new Error("游戏角色数据尚未确认，请稍后刷新");
       islandLoginState.phase="角色已登录";islandLog("海岛上线完成：角色已进入游戏；未启动主线、日常、开箱或礼包购买");
@@ -22749,7 +22763,7 @@
         for(var remaining=10;remaining>0;remaining--){ensureRunning(token);islandLoginState.phase="等待登录主题（重试"+(attempt+1)+"/20，"+remaining+"秒）";await sleep(1000);}
       }
       }
-    }catch(e){if(token!=="island-login:"+islandLoginState.token)throw e;islandLoginState.phase="上线失败";islandLoginState.error=errorText(e);islandLog("海岛上线停止："+errorText(e));throw e;}
+    }catch(e){if(token!=="island-login:"+islandLoginState.token)throw e;recordLoginFailure(account,errorText(e));islandLoginState.phase="上线失败";islandLoginState.error=errorText(e);islandLog("海岛上线停止："+errorText(e));throw e;}
     finally{if(token==="island-login:"+islandLoginState.token)islandLoginState.running=false;}
   }
 

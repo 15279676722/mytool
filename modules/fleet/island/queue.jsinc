@@ -189,6 +189,7 @@ async function startServer() {
             server: a.server,
             invite: a.invite,
             health:(accountWindowRunning(a.id)||inst?.socketUntil>Date.now()&&!inst.manualClose)?healthFor(inst,Date.now()):null,
+            loginFailure:roleHistory.loginStatus(a),
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
             scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',

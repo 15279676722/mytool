@@ -577,6 +577,22 @@ function createRoleHistory(dir, accounts) {
   const fields=('avatarId avatarCustom roleName lv power warlordPower warlordCount rarityPower rarityCount petMain petAssists partnerMain partnerAssists einherjarText diamonds voucherBalance voucherBalanceUpdatedAt chests yufu superOre hpRuneLv supremeCnt minRefineStar trialStage taskText').split(' ');
   const key=a=>require('node:crypto').createHash('sha256').update(JSON.stringify([a.account,a.server||''])).digest('hex');
   let rows={},timer,dirty=false;
+  const auth={};
+  function validFailure(f){
+    return Number.isFinite(f?.at) && (f.code==='banned'||f.code==='credentials');
+  }
+  function loginStatus(a){return auth[key(a)]||null;}
+  function observeLogin(a,s){
+    if(!a||!s)return;
+    const id=key(a),old=auth[id],f=s.loginFailure;
+    if(s.loggedIn && s.lv>0 && s.power>0){
+      if(old && (!s.ts||s.ts>=old.at)){delete auth[id];schedule();}
+      return;
+    }
+    if(!validFailure(f)||f.account!==String(a.account).trim()||f.at<=(old?.at||0)||f.at<=(rows[id]?.at||0))return;
+    auth[id]={code:f.code,at:f.at};
+    dirty=true;flush();
+  }
   function pick(source) {
     const item={};
     for(const field of fields){
@@ -601,7 +617,8 @@ function createRoleHistory(dir, accounts) {
   try{
     const data=JSON.parse(fs.readFileSync(file,'utf8'));
     for(const a of accounts){
-      const id=key(a),r=data[id];
+      const id=key(a),r=data[id],f=data.loginFailures?.[id];
+      if(validFailure(f))auth[id]={code:f.code,at:f.at};
       if(r?.info?.lv>0 && Number.isFinite(r.at))rows[id]={at:r.at,info:pick(r.info),gear:r.gear};
     }
   }catch(e){if(e.code!=='ENOENT')console.warn('无法读取本机角色记录',e.message)}
@@ -610,7 +627,7 @@ function createRoleHistory(dir, accounts) {
     if(!dirty)return;
     try{
       const tmp=file+'.'+process.pid+'.tmp';
-      fs.writeFileSync(tmp,JSON.stringify(rows),'utf8');
+      fs.writeFileSync(tmp,JSON.stringify({...rows,loginFailures:auth}),'utf8');
       fs.renameSync(tmp,file);dirty=false;
     }catch(e){console.warn('保存本机角色记录失败',e.message)}
   }
@@ -619,6 +636,7 @@ function createRoleHistory(dir, accounts) {
     if(!timer)timer=setTimeout(flush,10000).unref();
   }
   function remember(a,s){
+    observeLogin(a,s);
     if(!a||!s?.loggedIn||!(s.lv>0)||!(s.power>0))return;
     const id=key(a),prev=rows[id],info=pick(s);
     if(prev&&prev.at>s.ts)return;
@@ -643,6 +661,7 @@ function createRoleHistory(dir, accounts) {
   }
   function prune(accounts){
     const keep=new Set(accounts.map(key));
+    for(const k of Object.keys(auth))if(!keep.has(k)){delete auth[k];dirty=true}
     for(const k of Object.keys(rows))if(!keep.has(k)){delete rows[k];dirty=true}
     flush();
   }
@@ -656,7 +675,7 @@ function createRoleHistory(dir, accounts) {
     }
     return entry.gear;
   }
-  return {remember,display,flush,prune,gear};
+  return {remember,display,flush,prune,gear,loginStatus};
 }
 
 let config = loadConfig();
@@ -3617,7 +3636,10 @@ function renderTable(data) {
     actBtns=actBtns.replace('</td>','<button class="btn-gold" data-special-id="'+esc(it.id)+'">专项强化</button></td>');
     const batchNames=(data.config.restartBatches||[]).filter(b=>b.accountIds.includes(it.id)).map(b=>b.name).join(' / ');
     const rowNum = pageStartIdx + rowIdx + 1;
-    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' +
+    const failure=it.loginFailure;
+    const authLabel=failure?.code==='banned'?'已封号':failure?.code==='credentials'?'账号密码错误':'';
+    const authBadge=authLabel?'<div style="margin-top:4px"><span class="badge b-err" title="上次登录反馈 '+esc(new Date(failure.at).toLocaleString('zh-CN'))+'">'+authLabel+'</span></div>':'';
+    const accCell = '<td><span style="display:inline-block;min-width:24px;color:#7e9db8;font-size:11px;font-weight:bold">#' + rowNum + '</span><input type="checkbox" style="width:18px;height:18px;vertical-align:middle;cursor:pointer" data-fleet-account="'+esc(it.id)+'" '+(fleetSelectedAccounts.has(it.id)?'checked':'')+'> '+avatarBtn(it,s)+'<b style="cursor:pointer;color:#9fd8ff;text-decoration:underline" title="点击自动切换到该账号浏览器窗口" onclick="act(\\'' + it.id + '\\',\\'' + (isAlive ? 'focus' : 'launch') + '\\')">' + esc(it.label || it.account) + '</b>' + authBadge +
       (s.roleName && s.roleName !== it.account ? ' <span style="color:#8fb0d4">(' + esc(s.roleName) + ')</span>' : '') +
       '<div style="color:#7e9db8;font-size:11px;margin-top:2px">' + esc(s.serverName || it.server || '-') + '</div><div style="color:#bddab6;font-size:11px">'+esc(batchNames||'未分批')+'</div></td>';
 
@@ -4612,6 +4634,7 @@ async function startServer() {
             server: a.server,
             invite: a.invite,
             health:(accountWindowRunning(a.id)||inst?.socketUntil>Date.now()&&!inst.manualClose)?healthFor(inst,Date.now()):null,
+            loginFailure:roleHistory.loginStatus(a),
             windowRunning:accountWindowRunning(a.id),trainingActive:accountTrainingActive(a.id),state: inst ? inst.state : 'stopped',
             scriptInfo:inst?.cdp?.connected?inst.scriptInfo||null:null,
             lastMsg: inst ? inst.lastMsg : '',
