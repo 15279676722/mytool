@@ -14,7 +14,7 @@ const suite=read('tests/cardwar-shu.cjs');
 function run(code,old){
   const trace=[];
   const harness={runInNewContext(src,ctx){
-    vm.runInNewContext((old?'Array.prototype.flatMap=undefined;':'')+src,ctx);
+    vm.runInNewContext((old?'Array.prototype.flat=undefined;Array.prototype.flatMap=undefined;':'')+src,ctx);
     const api=ctx.YDArenaPvP._testCardWar;
     for(const k of Object.keys(api)){
       const original=api[k];

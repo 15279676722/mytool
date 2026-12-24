@@ -2286,7 +2286,7 @@
         307109:450,407105:400,108101:480,407102:590,307104:470,107105:540})[k];
       return (core || 90 + 35*Number(cfgTbl[c.id]?.danger || 1)) + 9*(c.atk||0);
     };
-    const rivals = units(false).concat(predictedEnemyByRow.flat()).map(c=>({
+    const rivals = predictedEnemyByRow.reduce((all,row)=>all.concat(row),units(false)).map(c=>({
       id:c.id,uid:c.uid,row:c.row,col:c.col,hp:Number(c.hp||cfgTbl[c.id]?.hp||1),
       atk:Number(c.atk||0),firstAtk:c.firstAtk,avoid:c.avoid,protect:c.protect,
       invincibleBody:c.invincibleBody,isPredicted:c.isPredicted,value:risk(c)
