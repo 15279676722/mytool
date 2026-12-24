@@ -7,8 +7,8 @@ module.exports=function(read){
    return src.slice(start,end);
  }
  function prefix(s,b){return cut(s,'(function',b)}
- const a=read('arena_pvp.js'),d=read('dragontd.js'),b=read('bulwark.js'),c=read('chess-runner.js'),s=read('console.js');
- const api=(name,body)=>`w.YDNativeModes.${name}={${name==='arena'?'cardWarReport:()=>({total:cwStats,summary:measureProbe(samples),groups:probeGroups(samples),samples,warning:probeWarning}),clearCardWar:()=>{if(state.running||state.busy)return false;stopObservation();samples=[];cwStats=defaultCwStats();saveProbe();saveCwStats();return true},minionStats:()=>mnStats,resetMnStats,towerDefaults:DEFAULT_DT_HEROES.slice(),towerChoices:()=>listDtSelectableHeroes(w.GameGlobalYDXZ),':''}stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
+ const a=require('./arena-source.cjs')(read('arena_pvp.js')),d=read('dragontd.js'),b=read('bulwark.js'),c=read('chess-runner.js'),s=read('console.js');
+ const api=(name,body)=>`w.YDNativeModes.${name}={${name==='arena'?'cardWarReport:()=>({arenaRevision,total:cwStats,summary:measureProbe(samples),groups:probeGroups(samples),samples,warning:probeWarning}),clearCardWar:()=>{if(state.running||state.busy)return false;stopObservation();samples=[];cwStats=defaultCwStats();saveProbe();saveCwStats();return true},minionStats:()=>mnStats,resetMnStats,towerDefaults:DEFAULT_DT_HEROES.slice(),towerChoices:()=>listDtSelectableHeroes(w.GameGlobalYDXZ),':''}stop,status:()=>({running:state.running,action:state.action,busy:state.busy}),start(opts){
    if(state.running||state.busy)throw Error("上一轮仍在结算");
    cfg=Object.assign(defaults(),opts);
    ${body}

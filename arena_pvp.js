@@ -1629,6 +1629,7 @@
   }
 
   // 群雄落牌观察。只读取本次决策已有的预测和交锋阶段的副本。
+  const arenaRevision = '__ARENA_REV__';
   const probeKey = 'yd.cw.probe.1';
   let samples = [], pendingProbe, probeTimer, probeWarning = '';
   try {
@@ -1752,7 +1753,7 @@
     const groups=Object.entries(probeGroups(samples)).map(([k,a])=>k+' '+rate(a.wins,a.games)+' · 场均 '+a.averageTurns.toFixed(1)+' 回合 · 场均积分 '+(a.averagePoints?.toFixed(1)??'—'));
     const moves=list=>list ? list.map(x=>x.name+'@'+(x.posIsSelf?'我':'敌')+(x.row+1)+'行'+(x.col+1)+'列').join('、')||'空过' : '未采集';
     el.textContent=(cfg.cwProbe && cfg.cwPredictEnemy ? '' : '采集暂停，需同时开启测试与 P2\n')+
-      m.games+' 局 · 有效 '+m.turns+' 回合 · 未采集 '+m.missed+' · 整回合一致 '+rate(m.exact,m.turns)+
+      '策略 '+arenaRevision+' · '+m.games+' 局 · 有效 '+m.turns+' 回合 · 未采集 '+m.missed+' · 整回合一致 '+rate(m.exact,m.turns)+
       '\n出牌重合 '+rate(m.hits,m.cards)+' · 武将位置 '+rate(m.unitHits,m.units)+' · 法术目标 '+rate(m.spellHits,m.spells)+
       '\n胜率 '+rate(m.wins,m.settled)+' · 净积分 '+(m.scored ? (m.points>0?'+':'')+m.points+'（'+m.scored+' 局）':'—')+
       (groups.length?'\n'+groups.join('\n'):'')+
@@ -1800,7 +1801,7 @@
       let game=samples.find(x=>x.id===id);
       if (!game) {
         const selfCamp=Number(bm._selfCamp||cfg.cwCampId||0);
-        game={id,rounds:[],selfCamp,otherCamp:Number(bm._otherCamp||0),
+        game={id,arenaRevision,rounds:[],selfCamp,otherCamp:Number(bm._otherCamp||0),
           mode:selfCamp===3?(cfg.cwWeiV2?'魏V2':'魏旧版'):['未知','蜀','吴'][selfCamp],
           startPoint:matchPoint??w.GameGlobalYDXZ?.CardWarModel?.point};
         matchPoint=undefined;
@@ -2272,7 +2273,7 @@
     const lv = c => Math.max(1,Math.min(6,Number(cfgTbl[c.id]?.level || c.id%100 || 1)));
     const magic = c => c.checkIsMagic?.() || cfgTbl[c.id]?.type === 2;
     const rows = [0,1,2];
-    const units = side => rows.flatMap(r=>getRowRoles(r,side,null));
+    const units = side => rows.reduce((all,r)=>all.concat(getRowRoles(r,side,null)),[]);
     const friendly = units(true);
     const immune = c => c.avoid > 0 || c.protect > 0;
     const hard = c => immune(c) || c.invincibleBody > 0;
@@ -2339,6 +2340,8 @@
         if (d>=x.hp) return worth * (id(x)===407105 && !x.silenced ? .25 : 1);
         return Math.min(worth*.48, d*13) - (id(x)===307109 ? 95 : 0);
       };
+      const engine=own.some(c=>[307104,307106,306103,306104].includes(id(c)));
+      const repeat=own.some(c=>[307104,307106].includes(id(c)));
       const cover = fazheng && fazheng.exposed>=2 && fazheng.cells.length>1 &&
         spells.filter(c=>id(c)===303201).length>=2;
       for (const card of spells) {
@@ -2361,7 +2364,18 @@
           }
         } else for (const x of pool) {
           // 103 类指定法术必须有已落场目标。沉默术是区域 303，可预铺。
-          if (immune(x) || (x.isPredicted && k!==303201)) continue;
+          if (x.isPredicted && k!==303201) continue;
+          // 指定已在场单位只作为第二段的起点，免疫本身不计伤害。
+          if (immune(x)) {
+            if (k===303202 || k===304204) {
+              const rest=pool.filter(y=>y!==x);
+              const d=dmg(k===303202?[0,3,4,5,6,8,10][level]:3+Math.ceil(level/2));
+              const gain=rest.reduce((n,y)=>n+Math.max(0,hit(y,d)),0);
+              if (gain>0 && (k===303202 || engine || gain>=450))
+                offer(x,gain/(k===303202?rest.length:3));
+            }
+            continue;
+          }
           if (k===303201 && !x.silenced) {
             const d=dmg(level);
             const bonus = x.invincibleBody>0 ? 220 : 0;
@@ -2383,9 +2397,16 @@
             offer(x,hit(x,d)+pool.reduce((n,y)=>n+(y===x?0:hit(y,dmg(3+Math.ceil(level/2)))/3),0),d);
           }
         }
+        if (!pick && k===303201 && engine && (repeat || !casts.length)) {
+          for (const row of rows) for (const col of rows) {
+            if (pool.some(y=>y.row===row&&y.col===col) ||
+                casts.some(([,p])=>p.row===row&&p.col===col)) continue;
+            offer({row,col},20+pool.filter(y=>y.isPredicted&&y.row===row&&!immune(y)).length*30);
+          }
+        }
         if (!pick) continue;
         const {x,d,score,face}=pick;
-        if (watch && [303201,304202].includes(k) && score<330 && selfHp>attacks) continue;
+        if (watch && !(engine && k===303201) && [303201,304202].includes(k) && score<330 && selfHp>attacks) continue;
         if (k===303201) { x.silenced=true; x.invincibleBody=0; }
         if (k===304203) { slots--; selfLoss+=level===6?0:7-level; }
         if (k===304202 && level>1 && slots>0) slots--;
@@ -2424,7 +2445,8 @@
         let value=110+Number(c.atk||0)*11+Number(c.hp||0)*5;
         if (k===307107) {
           const copies=Math.min(slots,left.length);
-          value=copies ? 100+copies*(left.reduce((n,x)=>n+Math.min(620,x.value),0)/left.length)-35*(6-level) : -800;
+          const avgCopy=left.length?left.reduce((n,x)=>n+Math.max(480,Math.min(760,x.value)),0)/left.length:0;
+          value=copies ? value+(copies>=2?500:260)+copies*(avgCopy*1.65+260)-25*(6-level) : -800;
         } else if (k===307108) value=slots>0&&usable.length?250+expected*1.75:-150;
         else if (k===407102) value+=level===6 || (level>=3?own.length<=left.length:own.length<left.length) ? expected+100 : 0;
         else if (k===307105) value+=locked.length?480:0;
@@ -2478,8 +2500,10 @@
         play(c,p);
       }
       if (!records.length) continue;
-      const exposure=rows.reduce((n,r)=>n+(friendly.some(c=>c.row===r)||rows.some(col=>virtual.has(r+'_'+col))?0:
+      const simaCopies=heroes.some(c=>id(c)===307107)?Math.min(slots,left.length):0;
+      const rawExposure=rows.reduce((n,r)=>n+(friendly.some(c=>c.row===r)||rows.some(col=>virtual.has(r+'_'+col))?0:
         left.filter(x=>x.row===r).reduce((v,x)=>v+x.atk*(x.isPredicted ? 0.45 : 1),0)),0);
+      const exposure=simaCopies>0?rawExposure*Math.max(0,1-simaCopies/3):rawExposure;
       points-=exposure*10+(exposure>=selfHp-selfLoss?3500:0);
       if (ship>=otherHp && otherHp>0 && exposure<selfHp-selfLoss) points+=6500;
       if (points>high) {
@@ -2488,6 +2512,7 @@
           (watch?' · 留牌防诸葛亮':rivals.some(x=>id(x)===107107&&x.isPredicted)?' · 诸葛亮预警':'');
       }
     }
+    if (!best.length) best._planSummary='魏国 V2 空过 · '+selfCost+'费 · '+(combos.length?'没有可获益的合法目标或组合':'费用或空位不足');
     return best;
   }
 
@@ -2853,11 +2878,20 @@
         backlineKeepBonus + finisherBonus + lethal + selfDeadPenalty;
     };
     const combos = [];
+    const dfsHand = hand.slice().sort((a, b) => Number(b.cost || 0) - Number(a.cost || 0));
+    for (let i = 0; i < dfsHand.length; i++) {
+      const card = dfsHand[i];
+      const cost = Number(card.cost || 0);
+      if (cost > selfCost) continue;
+      const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
+      if (!isMagic && selfEmptyCount < 1) continue;
+      combos.push([card]);
+    }
     const dfs = (idx, leftCost, heroCnt, cur) => {
-      if (cur.length > 0) combos.push(cur.slice());
+      if (cur.length > 1) combos.push(cur.slice());
       if (combos.length >= 400) return;
-      for (let i = idx; i < hand.length; i++) {
-        const card = hand[i];
+      for (let i = idx; i < dfsHand.length; i++) {
+        const card = dfsHand[i];
         const cost = Number(card.cost || 0);
         if (cost > leftCost) continue;
         const isMagic = typeof card.checkIsMagic === 'function' && card.checkIsMagic();
@@ -3290,11 +3324,12 @@
       return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), posIsSelf: sides[0], exScore: bid === 103201 ? 35 : 0 };
     };
 
+    let weiFallback="";
     if (weiActive(bm)) {
       try {
         return planWei({bm,combos,cfgTbl,predictedEnemyByRow,forecast,getRowRoles,
           selfSpellPower,selfHp,otherHp,selfCost,pickPositionForCard});
-      } catch (err) { log('魏国 V2 计算异常，使用通用策略：'+err.message); }
+      } catch (err) { weiFallback='【V2 回退通用策略】'+String(err.message||err)+' '; log(weiFallback); }
     }
     const cardPlayOrderRank = (c) => {
       const bid = baseIdOf(c);
@@ -3376,6 +3411,7 @@
         ' 我方[' + (playList.length ? playList.join(', ') : '留牌') + ']' +
         '（模拟评 ' + (delta >= 0 ? '+' : '') + delta + '）';
     } catch (_) {}
+    if (weiFallback) bestRecords._planSummary=weiFallback+(bestRecords._planSummary||'空过');
     return bestRecords;
   }
 
@@ -3487,9 +3523,12 @@
               playedCount++;
             }
           }
-        } catch (_) {}
+        } catch (err) { planSummary='出牌异常：'+String(err.message||err); }
         beginProbe(bm,null,null);
-        if (pendingProbe && pendingProbe.turn===Number(bm.turnCount)) pendingProbe.plan=planSummary;
+        if (pendingProbe && pendingProbe.turn===Number(bm.turnCount)) {
+          pendingProbe.plan=planSummary;
+          pendingProbe.strategy=planSummary.startsWith('【V2 回退')?'fallback':planSummary.startsWith('魏国 V2')?'V2':'general';
+        }
         if (playedCount > 0 || planSummary) {
           log('群雄天梯第 ' + (bm.turnCount || 1) + ' 回合：' + (planSummary || ('自动上阵/施法 ' + playedCount + ' 张牌')));
           if (playedCount > 0) await sleep(260);

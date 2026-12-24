@@ -53,6 +53,18 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     return mnSummary(report.total)+'\n近 '+m.games+' 局采样 · 已结算 '+m.settled+' 局 · 胜率 '+percent(m.wins,m.settled)+
       ' · '+(m.scored?deltaText(m.points)+'（'+m.scored+'局）':'暂无积分');
   }
+  async function copyReport(data,label) {
+    const raw=JSON.stringify(data);
+    try {
+      if(win.RuntimeUtil?.copyToClipboard && await win.RuntimeUtil.copyToClipboard(raw)){
+        label.text='已复制 JSON';return;
+      }
+    } catch (_) {}
+    try {
+      await win.navigator.clipboard.writeText(raw);
+      label.text='已复制 JSON';
+    } catch (_) {label.text='复制失败，请在回合明细查看';}
+  }
   function cwDetail(backToMode,g,index){
     head('群雄 · 回合记录',backToMode);
     const t=g.rounds[index];
@@ -68,16 +80,16 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     text(590,100,'动作采样  '+((t.events||[]).map(x=>x.type).join('、')||'—'),15);
     button(18,705,274,55,'上一回合',()=>cwDetail(backToMode,g,Math.max(0,index-1)));
     button(307,705,274,55,'下一回合',()=>cwDetail(backToMode,g,Math.min(g.rounds.length-1,index+1)));
-    if(win.navigator?.clipboard?.writeText)button(18,778,560,56,'复制本局 JSON',()=>{
+    button(18,778,560,56,'复制本局 JSON',()=>{
       const label=text(840,34,'复制中…',15);
-      win.navigator.clipboard.writeText(JSON.stringify(g)).then(()=>label.text='已复制',()=>label.text='设备未允许复制');
+      copyReport(g,label);
     });
   }
   function cwHistory(backToMode,page=0,confirm=false){
     head('群雄 · 战绩与落牌',backToMode);
     const report=modes.arena.cardWarReport(),m=report.summary;
     text(66,59,cwSummary(report),17,0xffd97d);
-    text(129,76,'有效 '+m.turns+' 回合 · 漏采 '+m.missed+' · 全中 '+percent(m.exact,m.turns)+
+    text(129,76,'策略 '+report.arenaRevision+' · 有效 '+m.turns+' 回合 · 漏采 '+m.missed+' · 全中 '+percent(m.exact,m.turns)+
       '\n出牌 '+percent(m.hits,m.cards)+' · 武将 '+percent(m.unitHits,m.units)+' · 法术 '+percent(m.spellHits,m.spells)+report.warning,16);
     const rows=report.samples.slice().reverse(),pages=Math.max(1,Math.ceil(rows.length/6));
     const groups=Object.entries(report.groups);
@@ -91,7 +103,8 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     button(18,692,164,54,'上一页',()=>cwHistory(backToMode,Math.max(0,page-1)));
     button(195,692,204,54,(page+1)+' / '+pages+' · 最新',()=>cwHistory(backToMode));
     button(412,692,166,54,'下一页',()=>cwHistory(backToMode,Math.min(pages-1,page+1)));
-    if(!active)button(18,770,560,56,confirm?'确认清空战绩及采样':'清空战绩及采样',()=>{
+    const copy=button(18,770,272,56,'复制最近5局 JSON',()=>copyReport({samples:rows.slice(0,5).reverse()},copy));
+    if(!active)button(302,770,276,56,confirm?'确认清空战绩及采样':'清空战绩及采样',()=>{
       if(!confirm)return cwHistory(backToMode,page,true);
       if(modes.arena.clearCardWar())cwHistory(backToMode);
     },2);

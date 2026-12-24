@@ -11,6 +11,7 @@ function prepare(name,source,panel,requested) {
   const id=version(/^\d{12}$/.test(previous)?previous:'',requested);
   const declared=/\bversion:\s*'[^']+'/g;
   if(!previous||source.match(declared)?.length!==1)throw Error('Missing or ambiguous module version '+name);
+  if(name==='arena_pvp')source=require('./arena-source.cjs')(source);
   const code=source.replace(declared,"version: '"+id+"'");
   new vm.Script(code);
   const pin=new RegExp('(mytool-dist[/@])[a-f0-9]{40}(/'+name+'\\.protected\\.js)','g');
@@ -24,6 +25,7 @@ function prepare(name,source,panel,requested) {
 function build(name) {
   assemble(['console']);
   const src=path.join(root,name+'.js'),panel=path.join(root,'modules/console/activities/bulwark.jsinc');
+  if(name==='arena_pvp')cp.execFileSync(process.execPath,['tests/cardwar-parity.cjs'],{cwd:root,stdio:'inherit'});
   const pack=prepare(name,fs.readFileSync(src,'utf8'),fs.readFileSync(panel,'utf8'));
   const ob=require(path.join(root,'build/node_modules/javascript-obfuscator'));
   const output=ob.obfuscate(pack.code,{target:'browser',compact:true,renameGlobals:false,stringArray:true,stringArrayEncoding:['base64'],controlFlowFlattening:false,deadCodeInjection:false,selfDefending:false,debugProtection:false}).getObfuscatedCode();

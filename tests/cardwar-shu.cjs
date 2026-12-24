@@ -316,6 +316,23 @@ assert.equal(run([xu,silence],[grunt],[],5).find(r=>r.uid===xu.uid).row,0);
 assert.equal(run([unit(307107,10)]).length,0);
 assert.equal(run([unit(307108,9)],[grunt]).length,1);
 assert.equal(run([unit(307107,10)],[grunt,zhuge]).length,1);
+// 10费满手低费牌时，排在手牌末尾的司马懿不应被 400 组合上限截断，面对敌方多单位（非斩杀回合）应优先上场
+const simaTail=unit(307107,10,{atk:10,hp:18});
+const crowdedHand=[
+  spell(303201,1),spell(303202,2),spell(304201,1),unit(307106,2),unit(306104,3),
+  unit(307101,3),unit(307104,4),spell(304202,4),unit(307102,5),simaTail
+];
+const enemyBoard=[
+  unit(107105,6,{row:0,col:0,atk:8,hp:20}),
+  unit(107107,8,{row:1,col:0,atk:6,hp:18}),
+  unit(108101,6,{row:2,col:0,atk:7,hp:22})
+];
+const simaMap={};
+for(const x of enemyBoard)(simaMap[x.row]??={})[x.col]=[x];
+const simaPlan=v2.planSelfCardWarRecords({...bm1,_selfCamp:3,selfCost:10,selfPlayerHp:50,otherPlayerHp:50,
+  selfHandCardDataList:crowdedHand,otherHandCardDataList:[],otherSetCardDataMap:simaMap},
+  {calcAiReadyRecordData:()=>[]});
+assert.ok(simaPlan.some(r=>r.uid===simaTail.uid),'10费手牌末尾的司马懿应当上场');
 assert.deepEqual(Array.from(v2.chooseCardWarMulliganIndices([silence,split,xu,unit(307108,9)],{_selfCamp:3})),[1,2,3]);
 console.log('PASS Wei V2');
 
@@ -332,3 +349,17 @@ assert.notEqual(cover[0].col,cover[1].col);
 assert.notEqual(vsFa([axe],{0:{0:[unit(107105,6,{protect:1})]}})[0].row,0);
 assert.equal(fa.row,2);
 console.log('PASS Fa Zheng priorities, blocked row and split coverage');
+
+for(const key of ['avoid','protect']){
+  const shield=unit(107105,6,{[key]:1});
+  const incoming=unit(106101,5,{row:1,col:1,hp:5});
+  assert.equal(run([split],[shield],[incoming])[0].uid,split.uid);
+  assert.equal(run([kill,spell(304203,7)],[shield],[incoming]).length,0);
+  const old=bm1.selfSetCardDataMap;
+  bm1.selfSetCardDataMap=home;
+  assert.equal(run([silence],[shield])[0].uid,silence.uid);
+  assert.equal(run([axe],[shield])[0].uid,axe.uid);
+  assert.equal(run([silence],[])[0].uid,silence.uid);
+  bm1.selfSetCardDataMap=old;
+}
+console.log('PASS protected board combos');

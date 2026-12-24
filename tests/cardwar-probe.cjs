@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const src=require('fs').readFileSync(require.resolve('../arena_pvp.js'),'utf8');
-const probe=src.slice(src.indexOf('  const probeKey'),src.indexOf('  function snapshotCardWarBattle'));
+const probe=src.slice(src.indexOf('  const arenaRevision'),src.indexOf('  function snapshotCardWarBattle'));
 const cfg={cwProbe:true,cwPredictEnemy:true}, state={}, w={GameGlobalYDXZ:{CardWarModel:{point:100}}};
 let poll, stored;
 const localStorage={getItem:()=>stored,setItem:(_,v)=>stored=v};

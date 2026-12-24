@@ -15,6 +15,7 @@ function build(){
 }
 module.exports=build;
 if(require.main===module){
+ require('node:child_process').execFileSync(process.execPath,['tests/cardwar-parity.cjs'],{cwd:root,stdio:'inherit'});
  const time=require('./release-time.cjs');
  const current=path.join(root,'../mytool-dist/android/assistant.jqa');
  const prior=fs.existsSync(current)?fs.readFileSync(current).subarray(4,16).toString('ascii'):'';
