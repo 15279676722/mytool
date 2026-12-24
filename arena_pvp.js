@@ -1659,6 +1659,22 @@
     };
     return {self:side(true),enemy:side(false)};
   }
+  function summarizeTurns(game) {
+    let budget=0,used=0,passes=0,turns=0,observed=0,out=0,remaining=0;
+    for(const t of game.rounds) {
+      if (t.cost>0 && t.remaining>=0 && t.remaining<=t.cost && Array.isArray(t.selfActual)) {
+        budget+=t.cost;used+=t.cost-t.remaining;turns++;
+        if(!t.selfActual.length)passes++;
+      }
+      if(t.lastPhase>=7 && t.after?.enemy && t.before?.enemy && t.actual) {
+        const survivors=new Set(t.after.enemy.cards.map(x=>x.uid));
+        const started=new Set(t.before.enemy.cards.concat(t.actual.filter(x=>!x.magic)).map(x=>x.uid));
+        t.enemyOut=Array.from(started).filter(uid=>!survivors.has(uid)).length;
+        t.enemyLeft=survivors.size;observed++;out+=t.enemyOut;remaining+=t.enemyLeft;
+      }
+    }
+    return {budget,used,turns,passes,utilization:budget?used/budget:null,observed,out,averageLeft:observed?remaining/observed:null};
+  }
   function probeGroups(games) {
     const out={};
     for (const g of games) {
@@ -1751,16 +1767,19 @@
     const rate=(n,d)=>d ? (100*n/d).toFixed(1)+'% ('+n+'/'+d+')' : '—';
     const last=samples[samples.length-1]?.rounds.slice(-1)[0];
     const groups=Object.entries(probeGroups(samples)).map(([k,a])=>k+' '+rate(a.wins,a.games)+' · 场均 '+a.averageTurns.toFixed(1)+' 回合 · 场均积分 '+(a.averagePoints?.toFixed(1)??'—'));
+    const stats=samples.slice(-1)[0]?.metrics;
     const moves=list=>list ? list.map(x=>x.name+'@'+(x.posIsSelf?'我':'敌')+(x.row+1)+'行'+(x.col+1)+'列').join('、')||'空过' : '未采集';
     el.textContent=(cfg.cwProbe && cfg.cwPredictEnemy ? '' : '采集暂停，需同时开启测试与 P2\n')+
       '策略 '+arenaRevision+' · '+m.games+' 局 · 有效 '+m.turns+' 回合 · 未采集 '+m.missed+' · 整回合一致 '+rate(m.exact,m.turns)+
       '\n出牌重合 '+rate(m.hits,m.cards)+' · 武将位置 '+rate(m.unitHits,m.units)+' · 法术目标 '+rate(m.spellHits,m.spells)+
       '\n胜率 '+rate(m.wins,m.settled)+' · 净积分 '+(m.scored ? (m.points>0?'+':'')+m.points+'（'+m.scored+' 局）':'—')+
+      (stats?'\n最近一局 · 用费 '+rate(stats.used,stats.budget)+' · 空过 '+stats.passes+' · 敌方离场 '+stats.out+' · 平均余敌 '+(stats.averageLeft?.toFixed(1)??'—'):'')+
       (groups.length?'\n'+groups.join('\n'):'')+
       (last?'\n第 '+last.turn+' 回合 · '+(last.reason||('预测 '+moves(last.predicted)+'\n实际 '+moves(last.actual))):'')+probeWarning;
   }
 
   function saveProbe() {
+    for(const game of samples) if (!game.metrics || game.win==null || game===samples[samples.length-1]) game.metrics=summarizeTurns(game);
     try { localStorage.setItem(probeKey,JSON.stringify(samples)); probeWarning=''; }
     catch (_) { probeWarning='\n本地存储失败，请及时导出'; }
     showProbe();
@@ -2319,6 +2338,7 @@
       .filter(x=>x.row===r).reduce((v,x)=>v+x.atk*(x.isPredicted ? 0.45 : 1),0),0);
     // 空过也承担漏行伤害，避免低血量时所有非致胜方案都低于零而放弃出牌。
     let best = [], high = -exposed*10-(exposed>=selfHp?3500:0);
+    let bestRank=exposed>=selfHp?-1:0, bestSpent=0;
     for (const combo of combos) {
       const heroes = combo.filter(c=>!magic(c));
       const spells = combo.filter(magic).sort((a,b)=>order(id(a))-order(id(b)));
@@ -2359,8 +2379,8 @@
           for (const row of rows) {
             const line=pool.filter(x=>x.row===row).sort((a,b)=>a.col-b.col);
             const x=line[0], d=dmg(2+level);
-            if (!x) offer({row,col:0},(2+level+power)*21,0,2+level+power);
-            else if (!immune(x)) offer(x,hit(x,d)*(x.uid===fazheng?.uid ? 0.95 : x.isPredicted ? 0.48 : 1),d);
+            if (!x) offer({row,col:0},(2+level+power)*21+(ship+2+level+power>=otherHp && !rivals.some(y=>y.isPredicted)?9000:0),0,2+level+power);
+            else if (!immune(x)) offer(x,(hit(x,d)+(d>=x.hp?310:0))*(x.uid===fazheng?.uid ? 0.95 : x.isPredicted ? 0.48 : 1),d);
           }
         } else for (const x of pool) {
           // 103 类指定法术必须有已落场目标。沉默术是区域 303，可预铺。
@@ -2431,13 +2451,31 @@
       const left=alive(), locked=left.filter(immune), usable=left.filter(x=>!hard(x));
       const expected=usable.reduce((n,x)=>n+Math.min(720,x.value),0)/Math.max(1,left.length);
       const useMagic=casts.length>0;
+      // 先按法术后的幸存单位估算随机控制/回手，不重复计算同一目标。
+      const sima=heroes.some(c=>id(c)===307107);
+      const freeAfterCopy=sima?Math.max(0,slots-left.length):slots;
+      const ctrl=Math.min(freeAfterCopy,own.filter(c=>id(c)===307108).length);
+      const kills=own.filter(c=>id(c)===407102 && (lv(c)===6 ||
+        (lv(c)>=3?own.length<=left.length:own.length<left.length))).length;
+      const returns=useMagic?own.reduce((n,c)=>n+(id(c)===306103?(lv(c)===6?2:1):0),0):0;
+      const chance=usable.length/Math.max(1,left.length);
+      const randomOut=Math.min(usable.length,(ctrl+kills+returns)*chance);
+      const removed=enemy.filter(x=>x.hp<=0).reduce((n,x)=>n+(x.isPredicted?0.55:1),0);
+      const cleared=removed+randomOut;
+      points+=cleared*310;
+      if (left.length===randomOut && cleared>0) points+=225;
+      for(const x of enemy) {
+        if(!x.isPredicted || !(x.silenced || x.hp<=0)) continue;
+        if([106101,107107,307107,307108,407102].includes(id(x))) points+=330;
+      }
+      const directShip=ship;
       const cao=own.find(c=>id(c)===307106);
       if (cao) {
         const damage=(1+casts.length)*Math.ceil(lv(cao)/2);
         ship+=damage; points+=damage*16;
       }
       if (useMagic && has(307101)) points+=casts.length*48;
-      if (useMagic && has(306103)) points+=expected*Math.min(usable.length,own.some(c=>id(c)===306103&&lv(c)===6)?2:1);
+      if (returns) points+=expected*Math.min(usable.length,returns);
       if (useMagic && has(306104) && left.length) points+=115;
       if (has(307104)) points+=casts.length*50;
       for (const c of heroes) {
@@ -2447,7 +2485,7 @@
           const copies=Math.min(slots,left.length);
           const avgCopy=left.length?left.reduce((n,x)=>n+Math.max(480,Math.min(760,x.value)),0)/left.length:0;
           value=copies ? value+(copies>=2?500:260)+copies*(avgCopy*1.65+260)-25*(6-level) : -800;
-        } else if (k===307108) value=slots>0&&usable.length?250+expected*1.75:-150;
+        } else if (k===307108) value=freeAfterCopy>0&&usable.length?250+expected*1.75:-150;
         else if (k===407102) value+=level===6 || (level>=3?own.length<=left.length:own.length<left.length) ? expected+100 : 0;
         else if (k===307105) value+=locked.length?480:0;
         else if (k===307106) value+=380;
@@ -2457,6 +2495,8 @@
         else if (k===307109) value+=left.length*45;
         else if (k===306103 && !useMagic) value-=140;
         points+=value;
+        // 典韦有全场优先目标时，不需要与其对位。先比较先攻风险，再比较普通站位分。
+        const crossRow=k===307105 && locked.length>0;
         let pos=null;
         for (const row of rows) {
           const line=left.filter(x=>x.row===row).sort((a,b)=>a.col-b.col);
@@ -2476,14 +2516,19 @@
             if (k===407105) score=lethal&&usable.length?140-col*22:safe*.4;
             if (k===307102) score+=!target?130:0;
             if (k===307107 && level===6) score=col===0?20:0;
-            if ([307104,407102,307105].includes(k)) {
+            if (crossRow) {
+              score-=Math.min(100,danger*(shield?1:3));
+            } else if ([307104,407102,307105].includes(k)) {
               const atk=Number(c.atk||0)+(k===307104?casts.length*Math.ceil(level/2):0);
               if (!target) score+=atk*6;
               else score+=(immune(target)?140:0)+(atk>=target.hp?100:0);
             }
             if (row===fazheng?.row && !hard(c)) score-=185;
             if (!shield && col===0 && danger>=selfHp && selfHp>0) score+=340;
-            if (!pos || score>pos.score) pos={row,col,posIsSelf:true,score};
+            const incoming=first+line.filter(x=>x.firstAtk>0).length*(bagua?.increaseDmg||0);
+            const risk=!crossRow || !incoming ? 0 : shield ? 1 : incoming>=c.hp ? 3 : 2;
+            if (!pos || risk<pos.risk || (risk===pos.risk && score>pos.score))
+              pos={row,col,posIsSelf:true,score,risk};
           }
         }
         if (!pos) continue;
@@ -2505,10 +2550,19 @@
         left.filter(x=>x.row===r).reduce((v,x)=>v+x.atk*(x.isPredicted ? 0.45 : 1),0)),0);
       const exposure=simaCopies>0?rawExposure*Math.max(0,1-simaCopies/3):rawExposure;
       points-=exposure*10+(exposure>=selfHp-selfLoss?3500:0);
-      if (ship>=otherHp && otherHp>0 && exposure<selfHp-selfLoss) points+=6500;
-      if (points>high) {
+      // 空行巨斧在出兵位置不确定时不能当作确定斩杀。曹植需存活至回合结束。
+      const finish=directShip>=otherHp && otherHp>0 && !rivals.some(x=>x.isPredicted);
+      const danger=exposure>=selfHp-selfLoss;
+      const rank=finish?2:danger?-1:0;
+      if (ship>=otherHp && otherHp>0 && !danger) points+=600;
+      // 只给实际打出的牌计费，收益接近时优先利用剩余费用。
+      points+=spent*9;
+      const prefer=finish ? spent<bestSpent : points>high || (points===high && spent>bestSpent);
+      if (rank>bestRank || (rank===bestRank && prefer)) {
+        bestRank=rank; bestSpent=spent;
         best=records; high=points;
-        best._planSummary='魏国 V2 · '+spent+'/'+selfCost+'费 · '+records.length+'张'+(fazheng?' · 防法正第'+(fazheng.row+1)+'行':'')+
+        best._estimate={spent,remaining:selfCost-spent,enemyCount:rivals.length,expectedOut:+cleared.toFixed(2),directShip,finish};
+        best._planSummary='魏国 V2 · '+spent+'/'+selfCost+'费 · 预计解阵'+cleared.toFixed(1)+' · 余'+(selfCost-spent)+'费'+(fazheng?' · 防法正第'+(fazheng.row+1)+'行':'')+
           (watch?' · 留牌防诸葛亮':rivals.some(x=>id(x)===107107&&x.isPredicted)?' · 诸葛亮预警':'');
       }
     }
@@ -2878,6 +2932,7 @@
         backlineKeepBonus + finisherBonus + lethal + selfDeadPenalty;
     };
     const combos = [];
+    const comboLimit=weiActive(bm)?1023:400; // 10 张手牌的全部非空子集，含剩余费用可用的追加牌
     const dfsHand = hand.slice().sort((a, b) => Number(b.cost || 0) - Number(a.cost || 0));
     for (let i = 0; i < dfsHand.length; i++) {
       const card = dfsHand[i];
@@ -2889,7 +2944,7 @@
     }
     const dfs = (idx, leftCost, heroCnt, cur) => {
       if (cur.length > 1) combos.push(cur.slice());
-      if (combos.length >= 400) return;
+      if (combos.length >= comboLimit) return;
       for (let i = idx; i < dfsHand.length; i++) {
         const card = dfsHand[i];
         const cost = Number(card.cost || 0);
@@ -3513,10 +3568,11 @@
       if (battlePanel.readyBtn && battlePanel.readyBtn.visible && battlePanel.readyBtn.enabled !== false && Date.now() - state.lastActionAt > 450) {
         state.lastActionAt = Date.now();
         let playedCount = 0;
-        let planSummary = '';
+        let planSummary = '',estimate;
         try {
           if (typeof bm.addReadyRecordData === 'function') {
             const records = planSelfCardWarRecords(bm, ai);
+            estimate=records._estimate;
             planSummary = (records && records._planSummary) || '';
             for (const rec of records) {
               bm.addReadyRecordData(rec, true);
@@ -3526,7 +3582,7 @@
         } catch (err) { planSummary='出牌异常：'+String(err.message||err); }
         beginProbe(bm,null,null);
         if (pendingProbe && pendingProbe.turn===Number(bm.turnCount)) {
-          pendingProbe.plan=planSummary;
+          pendingProbe.plan=planSummary; pendingProbe.estimate=estimate;
           pendingProbe.strategy=planSummary.startsWith('【V2 回退')?'fallback':planSummary.startsWith('魏国 V2')?'V2':'general';
         }
         if (playedCount > 0 || planSummary) {

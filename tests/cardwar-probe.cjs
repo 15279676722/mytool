@@ -58,3 +58,10 @@ t.settleProbe(9,false,{point:97,_isFight:false});
 assert.equal(game.delta,-3);
 assert.equal(t.probeGroups(t.samples)['魏V2 对 蜀'].averagePoints,-3);
 console.log('PASS combat events and settled score');
+
+assert.equal(game.metrics.used,4);
+assert.equal(game.metrics.budget,6);
+assert.equal(game.metrics.passes,0);
+assert.equal(game.metrics.observed,1);
+assert.equal(game.metrics.out,2);
+assert.equal(game.metrics.averageLeft,0);

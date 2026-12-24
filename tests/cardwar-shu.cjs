@@ -363,3 +363,30 @@ for(const key of ['avoid','protect']){
   bm1.selfSetCardDataMap=old;
 }
 console.log('PASS protected board combos');
+
+const dian=unit(307105,6,{atk:14,hp:12});
+for(const key of ['avoid','protect']){
+  for(const row of [0,1,2]){
+    const threat=unit(307104,3,{row,firstAtk:1,atk:15,hp:8,[key]:1});
+    assert.notEqual(run([dian],[threat])[0].row,row);
+    assert.notEqual(run([dian],[],[threat])[0].row,row);
+  }
+}
+const ambush=unit(307104,3,{firstAtk:1,atk:2,avoid:1,hp:8});
+assert.notEqual(run([dian],[ambush])[0].row,0);
+const lanes=[0,1,2].map(row=>unit(307104,3,{row,firstAtk:1,atk:[17,5,14][row],avoid:1}));
+assert.equal(run([dian],lanes)[0].row,1);
+console.log('PASS Dian Wei cross-row targeting and first strike avoidance');
+
+const savedEnemyHp=bm1.otherPlayerHp;
+bm1.otherPlayerHp=200;
+const fullBudget=run(Array.from({length:10},()=>spell(304201,1)),[],[],10);
+bm1.otherPlayerHp=savedEnemyHp;
+assert.equal(fullBudget.length,10);
+assert.equal(fullBudget._estimate.remaining,0);
+const clearBoard=run([kill,split,axe],[unit(307106,2,{hp:20}),unit(106103,3,{row:1,hp:7})],[],7);
+assert.equal(clearBoard._estimate.expectedOut,2);
+assert.ok(clearBoard._estimate.spent<=7);
+const noWaste=run([kill,spell(304203,7)],[],[],10);
+assert.equal(noWaste.length,0);
+console.log('PASS full budget and clearance');

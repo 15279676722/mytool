@@ -77,7 +77,10 @@ function createModePanel(win, layer, menu, back, btn, start, stop, running, log,
     text(290,94,'我方出牌  '+moves(t.selfActual),16,0x94e5a8);
     text(390,94,'对方预测  '+moves(t.predicted),16);
     text(490,94,'对方实际  '+moves(t.actual),16,0xffd97d);
-    text(590,100,'动作采样  '+((t.events||[]).map(x=>x.type).join('、')||'—'),15);
+    const stats=g.metrics;
+    text(585,52,'本回合敌方离场 '+(t.enemyOut??'—')+' · 余敌 '+(t.enemyLeft??'—')+
+      (stats?'\n全局用费 '+percent(stats.used,stats.budget)+' · 空过 '+stats.passes+' · 离场合计 '+stats.out+' · 平均余敌 '+(stats.averageLeft?.toFixed(1)??'—'):''),15,0xffd97d);
+    text(641,58,'动作采样  '+((t.events||[]).map(x=>x.type).join('、')||'—'),15);
     button(18,705,274,55,'上一回合',()=>cwDetail(backToMode,g,Math.max(0,index-1)));
     button(307,705,274,55,'下一回合',()=>cwDetail(backToMode,g,Math.min(g.rounds.length-1,index+1)));
     button(18,778,560,56,'复制本局 JSON',()=>{
