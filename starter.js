@@ -134,7 +134,8 @@
     { code: "JQYD129", label: "跃动主宰永久动态称号" },
     { code: "JQYD131", label: "多倍挑战" },
     { code: "JQYDDZFLM", label: "冬至兑换码" }  ,
-    { code: "25QUSANJUN", label: "三军令牌24张" }  
+    { code: "25QUSANJUN", label: "三军令牌24张" }  ,
+    { code: "JQYD12-25GX", label: "50w代金" }  
   ];
 
   function errorText(error) {
